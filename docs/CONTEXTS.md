@@ -47,13 +47,15 @@ dictation.
 
 ## Suggested groups
 
-If you have never made a group, Home offers ready-made ones once you have dictated a little. It looks at your last 200 dictations on this device and needs at least five, with three or more in the same kind of place: email, code, chat, or notes. It offers only the kinds it found, and a group gets only the apps and websites you dictated into.
+If you have never made a group, Home offers ready-made ones once you have dictated a little. It looks at your last 200 dictations on this device and needs at least five, with three or more in the same kind of place: email, code, chat, or notes. Once you have more than 60, a kind needs one in 20 of them. It offers only the kinds it found, and a group gets only the apps and websites you dictated into.
 
-For each group, the card shows one sentence as Verenu writes it now and as the group would write it. Use the × to leave a group out, then select **Add**. **Undo** deletes the new groups again.
+For each group, the card shows one sentence as Verenu writes it now and as the group would write it. Uncheck a group to leave it out, then select **Add**. **Undo** deletes the new groups again.
 
 The card asks once. **No thanks** ends it on all of your synced devices, and so does leaving it unanswered for seven days. It does not appear when cleanup is off or set to Basic, when the legacy pages are on, or when you have made a group before, even if you deleted it. The same groups are always available as templates.
 
-Your dictations are counted on your device, and the counts are not sent anywhere. Groups you add sync to your own paired devices like any other group, with their apps and websites. If you already made a group with the same name on another device, that one stays. The offer only shows website icons this device already has, and a globe for the rest.
+Verenu recognizes the kind of place from a built-in list of well-known apps and websites, such as Gmail, VS Code, and Slack. No AI is involved. An app that is not on the list, or that people use for anything, such as Word, gets no offer.
+
+Your dictations are counted on your device, and the counts are not sent anywhere. Groups you add sync to your own paired devices like any other group, with their apps and websites. If you already made a group with the same name on another device, that one stays. The offer shows logos that come with Verenu and icons this device already has, and a globe for the rest.
 
 ## Create a context
 

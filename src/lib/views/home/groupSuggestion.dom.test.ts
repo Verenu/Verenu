@@ -21,10 +21,10 @@ let failOn: string;
 let focused: boolean;
 
 const settle = () => vi.advanceTimersByTimeAsync(50);
-const title = () => screen.queryByRole('heading', { name: /^You dictate/ })?.textContent ?? null;
+const title = () => screen.queryByRole('heading', { name: /own style\?$/ })?.textContent ?? null;
 const button = (name: string) => screen.getByRole('button', { name });
-const show = async (props: { blocked?: boolean; installedApps?: [] | null } = {}) => {
-  const view = render(GroupSuggestion, { blocked: false, installedApps: [], ...props });
+const show = async (props: { blocked?: boolean } = {}) => {
+  const view = render(GroupSuggestion, { blocked: false, ...props });
   await settle();
   return view;
 };
@@ -69,12 +69,12 @@ describe('GroupSuggestion', () => {
 
   it('offers fitting groups, adds them with one click, and takes them back', async () => {
     await show();
-    expect(title()).toBe('You dictate email and code. Write them differently?');
+    expect(title()).toBe('Give email and code their own style?');
     expect(settings.group_suggestion_shown_at).toBe(new Date(Date.now() - 50).toISOString());
     await fireEvent.click(button('Add both'));
     await settle();
     expect(contexts.map(({ name }) => name)).toEqual(['Everywhere', 'Email', 'Code']);
-    expect(screen.getByRole('status').textContent).toContain('Email and Code added. They start with your next dictation in Gmail or Code.');
+    expect(screen.getByRole('status').textContent).toContain('Email and Code added. They start with your next dictation in Gmail or VS Code.');
     expect(settings.group_suggestion_done).toBe(true);
     await fireEvent.click(button('Undo'));
     await settle();
@@ -83,21 +83,30 @@ describe('GroupSuggestion', () => {
     expect(screen.getByText('Email and Code removed.')).toBeTruthy();
   });
 
-  it('asks for no website icon online', async () => {
+  it('shows the real logo, and asks for no other icon online', async () => {
+    usage.places.push({ app_name: 'chrome', website_domain: 'keep.google.com', dictations: 3 });
     await show();
-    const icons = invoke.mock.calls.filter(([command]) => command === 'get_site_icon');
-    expect(icons.length).toBeGreaterThan(0);
-    expect(icons.every(([, args]) => args.savedOnly === true)).toBe(true);
+    expect(document.querySelector<HTMLImageElement>('[aria-label="Email"] img')?.src).toMatch(/gmail|svg/);
+    expect(invoke.mock.calls.filter(([command]) => command === 'get_site_icon').map(([, args]) => args)).toEqual([{ domain: 'keep.google.com', savedOnly: true }]);
   });
 
-  it('leaves one out', async () => {
+  it('leaves one out, and takes it in again', async () => {
     await show();
-    await fireEvent.click(button('Leave out Code'));
-    await settle();
-    expect(screen.queryByRole('button', { name: /^Leave out/ })).toBeNull();
+    const code = screen.getByRole('checkbox', { name: 'Add Code' });
+    await fireEvent.click(code);
+    expect(button('Add Email')).toBeTruthy();
+    await fireEvent.click(code);
+    expect(button('Add both')).toBeTruthy();
+    await fireEvent.click(code);
     await fireEvent.click(button('Add Email'));
     await settle();
     expect(contexts.map(({ name }) => name)).toEqual(['Everywhere', 'Email']);
+  });
+
+  it('adds nothing when all are unchecked', async () => {
+    await show();
+    for (const box of screen.getAllByRole('checkbox')) await fireEvent.click(box);
+    expect((button('Add') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('takes no for an answer, and can take the no back', async () => {
@@ -116,6 +125,19 @@ describe('GroupSuggestion', () => {
     first.unmount();
     await show();
     expect(title()).toBeNull();
+  });
+
+  it('comes back whole when Undo is faster than its way out', async () => {
+    await show();
+    Element.prototype.animate = () => ({ cancel() {}, currentTime: 0, set onfinish(_done: () => void) {} }) as unknown as Animation;
+    await fireEvent.click(button('No thanks'));
+    const card = document.querySelector<HTMLElement>('.suggestion')!;
+    expect(card.classList.contains('leaving')).toBe(true);
+    await fireEvent.click(button('Undo'));
+    await settle();
+    expect(document.querySelector('.suggestion')).toBe(card);
+    expect(card.classList.contains('leaving')).toBe(false);
+    expect(card.inert).toBe(false);
   });
 
   it.each([
@@ -159,12 +181,11 @@ describe('GroupSuggestion', () => {
     expect(settings.group_suggestion_done).toBe(true);
   });
 
-  it('waits for messages, app names, and the end of a dictation', async () => {
+  it('waits for messages and the end of a dictation', async () => {
     dictation.phase = 'listening';
-    const view = await show({ blocked: true, installedApps: null });
+    const view = await show({ blocked: true });
     expect(title()).toBeNull();
     await view.rerender({ blocked: false });
-    await view.rerender({ installedApps: [] });
     await settle();
     expect(title()).toBeNull();
     dictation.phase = 'ready';

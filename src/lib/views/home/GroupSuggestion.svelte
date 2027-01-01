@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import type { InstalledApp } from '../../appMappings';
   import { formatIpcError } from '../../errors';
   import {
-    addLabel, createSuggestedGroups, groupExample, groupNames, hasOwnGroups, OFFER_MS, offerExpired, offerTitle, removeSuggestedGroups, startsIn, suggestGroups,
-    type GroupSuggestionUsage, type SuggestedGroup, type SuggestedPlace,
+    addLabel, createSuggestedGroups, groupExample, groupNames, placeNames, hasOwnGroups, OFFER_MS, offerExpired, offerTitle, removeSuggestedGroups, startsIn, suggestGroups,
+    type GroupSuggestionUsage, type SuggestedGroup,
   } from '../../groupSuggestion';
   import { contextsStore, loadContexts } from '../../contextsStore.svelte';
+  import { joinNames } from '../../contextTargets';
   import { unfold } from '../../motion';
-  import { currentTab, goTab, phone, phoneAppLabel } from '../../phone/phone.svelte';
+  import { currentTab, goTab, phone } from '../../phone/phone.svelte';
   import { loadSettingsSnapshot, saveSetting } from '../../settings';
   import { appStore } from '../../stores';
   import { invoke, listen } from '../../tauri';
@@ -17,20 +17,21 @@
   import Notice from '../../components/Notice.svelte';
   import SiteIcon from '../../components/SiteIcon.svelte';
   import { dictation, followDictation } from './dictationPhase.svelte';
-  import { formatAppLabel } from './helpers';
+  import { clear, come } from './heroMotion';
 
   /** Offers ready-made context groups once, for the apps someone really dictates into. */
-  let { blocked, installedApps, showing = $bindable(false) }: {
+  let { blocked, showing = $bindable(false), looked = $bindable(false) }: {
     /** Something on Home needs attention first. */
     blocked: boolean;
-    /** Null until they are known, since apps are recognized by name. */
-    installedApps: InstalledApp[] | null;
+    /** The offer is on screen. */
     showing?: boolean;
+    /** Whether there is an offer is known. */
+    looked?: boolean;
   } = $props();
 
   const NOTICE_MS = 8000;
   const RETRY_MS = 800;
-  const PLACES_SHOWN = 2;
+  const LOGO = $derived(phone.on ? 36 : 32);
 
   /** There may be something to offer. It is checked once everything about the moment is right. */
   let due = $state(false);
@@ -38,6 +39,8 @@
   let behind = false;
   let tone = $state('casual');
   let groups = $state.raw<SuggestedGroup[]>([]);
+  /** Kinds they unchecked. */
+  let skipped = $state.raw<string[]>([]);
   /** Groups the person just added here, and can still take back. */
   let added = $state.raw<{ groups: SuggestedGroup[]; ids: number[] } | null>(null);
   let declined = $state(false);
@@ -53,13 +56,14 @@
 
   const atHome = $derived(currentTab() === 'home');
   const offering = $derived(groups.length > 0 && !declined && !hasOwnGroups() && !appStore.legacyFeaturesEnabled);
-  const visible = $derived(atHome && (added !== null || (offering && !blocked)));
+  const chosen = $derived(groups.filter(({ template }) => !skipped.includes(template.id)));
+  const visible = $derived(atHome && offering && !blocked && !added);
   $effect(() => { showing = visible; });
 
   /** Ends the offer without a word. If this fails, the next look ends it again. */
   const finish = () => invoke('save_setting', { key: 'group_suggestion_done', value: true }).catch(() => {});
 
-  const ready = $derived(installedApps !== null && !blocked && atHome && dictation.phase === 'ready');
+  const ready = $derived(!blocked && atHome && dictation.phase === 'ready');
 
   /**
    * Looks again. Only called when a new card cannot move the list from under a pointer: as Home
@@ -104,7 +108,7 @@
       if (!found) { groups = []; return; }
       if (groups.length > 0) return;
       // Something changed while this was read. It comes back once the moment is right again.
-      if (!ready || !installedApps) { due = true; return; }
+      if (!ready) { due = true; return; }
       if (behind && document.hasFocus()) return;
       if (found.usage.dictating) {
         // A dictation is stored a moment before it is over.
@@ -112,12 +116,14 @@
         if (tries > 0) retryTimer = setTimeout(() => { if (ready) void check(tries - 1); }, RETRY_MS);
         return;
       }
-      const apps = installedApps;
       tone = found.tone;
-      groups = suggestGroups(found.usage.places, tone, (exe) => (phone.on ? phoneAppLabel(exe, apps) : formatAppLabel(exe, apps)));
+      groups = suggestGroups(found.usage.places, tone);
+      skipped = [];
       if (groups.length > 0) void markShown();
     } catch (reason) {
       console.error('group suggestion failed:', reason);
+    } finally {
+      if (mine === seq && !due) looked = true;
     }
   }
 
@@ -198,11 +204,11 @@
   }
 
   async function add() {
-    if (busy) return;
+    if (busy || chosen.length === 0) return;
     busy = true;
     error = '';
     try {
-      const wanted = groups;
+      const wanted = chosen;
       // Another device may have answered, or the week may be over, while the card was open.
       const ids = (await eligible()) ? await createSuggestedGroups(wanted) : null;
       if (ids) void finish();
@@ -261,70 +267,60 @@
     await focusCard();
   }
 
-  function leaveOut(group: SuggestedGroup) {
-    groups = groups.filter((item) => item !== group);
-    void focusCard();
-  }
+  const toggle = (id: string, on: boolean) => { skipped = on ? skipped.filter((item) => item !== id) : [...skipped, id]; };
+
+  /** In a window the card takes the place of the shortcut, and becomes it again. */
+  const enter = (node: HTMLElement) => (phone.on ? unfold(node) : come(node));
+  const leave = (node: HTMLElement) => (phone.on ? unfold(node) : clear(node));
 </script>
 
-{#snippet where(places: SuggestedPlace[], size: number)}
-  {#each places.slice(0, PLACES_SHOWN) as place (place.key)}
-    <span class="place">{#if place.kind === 'app'}<AppIcon exe={place.exe} label={place.label} {size} />{:else}<SiteIcon domain={place.domain} {size} savedOnly />{/if}<span>{place.label}</span></span>
-  {/each}
-  {#if places.length > PLACES_SHOWN}<span class="place" title={places.slice(PLACES_SHOWN).map(({ label }) => label).join(', ')}>and {places.length - PLACES_SHOWN} more</span>{/if}
-{/snippet}
-
-{#if visible}
-  <section bind:this={card} class={['suggestion', phone.on ? 'ph-note' : 'ui-card']} class:done={added} tabindex="-1" aria-labelledby="group-suggestion-title" transition:unfold>
-    {#if added}
-      <div class="added">
-        {#if !phone.on}<Icon name="check" size={16} stroke={2.25} />{/if}
-        <p role="status"><b id="group-suggestion-title">{groupNames(added.groups)} added.</b> {startsIn(added.groups)}</p>
-        {#if !phone.on}
-          <button type="button" class="btn-quiet btn-compact" disabled={busy} onclick={undoAdd}><Icon name="undo" size={14} />Undo</button>
-          <button type="button" class="icon-btn" aria-label="Dismiss" onclick={dismissAdded}><Icon name="close" size={14} /></button>
-        {/if}
-      </div>
-      {#if error}<p class="problem" role="alert">{error}</p>{/if}
-      {#if phone.on}
-        <div class="ph-note-actions">
-          <button type="button" class="ph-btn main" onclick={() => { seeing = true; goTab('contexts'); }}>See groups</button>
-          <button type="button" class="ph-btn" disabled={busy} onclick={undoAdd}>Undo</button>
-        </div>
+{#if added && atHome}
+  <section bind:this={card} class={['suggestion done', phone.on ? 'ph-note' : 'ui-card']} tabindex="-1" aria-labelledby="group-suggestion-title" transition:unfold>
+    <div class="added">
+      {#if !phone.on}<Icon name="check" size={16} stroke={2.25} />{/if}
+      <p role="status"><b id="group-suggestion-title">{groupNames(added.groups)} added.</b> {startsIn(added.groups)}</p>
+      {#if !phone.on}
+        <button type="button" class="btn-quiet btn-compact" disabled={busy} onclick={undoAdd}><Icon name="undo" size={14} />Undo</button>
+        <button type="button" class="icon-btn" aria-label="Dismiss" onclick={dismissAdded}><Icon name="close" size={14} /></button>
       {/if}
-    {:else}
-      <h2 id="group-suggestion-title">{offerTitle(groups)}</h2>
-      {#each groups as group (group.template.id)}
-        {@const example = groupExample(group.template, tone)}
-        <div class="group" role="group" aria-label={group.template.name}>
-          <div class="who">
-            <b><Icon name={group.template.icon} size={phone.on ? 20 : 16} />{group.template.name}</b>
-            <div class="places">{@render where(group.places, phone.on ? 20 : 16)}</div>
-          </div>
-          <dl>
-            <div class="now"><dt>Now</dt><dd>{example.now}</dd></div>
-            <div><dt>{group.template.name}</dt><dd>{example.then}</dd></div>
-          </dl>
-          {#if groups.length > 1}
-            <button type="button" class={['leave-out', phone.on ? 'ph-icon-btn' : 'icon-btn']} disabled={busy} aria-label={`Leave out ${group.template.name}`} title={`Leave out ${group.template.name}`} onclick={() => leaveOut(group)}><Icon name="close" size={phone.on ? 18 : 14} /></button>
-          {/if}
+    </div>
+    {#if error}<p class="problem" role="alert">{error}</p>{/if}
+    {#if phone.on}
+      <div class="ph-note-actions">
+        <button type="button" class="ph-btn main" onclick={() => { seeing = true; goTab('contexts'); }}>See groups</button>
+        <button type="button" class="ph-btn" disabled={busy} onclick={undoAdd}>Undo</button>
+      </div>
+    {/if}
+  </section>
+{:else if visible}
+  <section bind:this={card} class={['suggestion', phone.on ? 'ph-note' : 'ui-card']} tabindex="-1" aria-labelledby="group-suggestion-title" in:enter out:leave>
+    <h2 id="group-suggestion-title">{offerTitle(groups)}</h2>
+    <div class="groups" style:--columns={groups.length === 4 ? 2 : groups.length}>
+      {#each groups as { template, places } (template.id)}
+        {@const example = groupExample(template, tone)}
+        {@const names = placeNames(places)}
+        {@const [place] = places}
+        {@const on = !skipped.includes(template.id)}
+        <div class="group" class:off={!on} role="group" aria-label={template.name}>
+          <svelte:element this={groups.length > 1 ? 'label' : 'div'} class="who">
+            {#if place.kind === 'app'}<AppIcon exe={place.exe} label={place.label} size={LOGO} />{:else}<SiteIcon domain={place.domain} size={LOGO} savedOnly />{/if}
+            <span class="name"><b>{template.name}</b><span title={names.length > 1 ? names.join(', ') : undefined}>{joinNames(names, groups.length === 3 ? 2 : 3)}</span></span>
+            {#if groups.length > 1}
+              <input type="checkbox" checked={on} disabled={busy} aria-label={`Add ${template.name}`} onchange={(event) => toggle(template.id, event.currentTarget.checked)} />
+              <span class="box" aria-hidden="true"><Icon name="check" size={13} stroke={3} /></span>
+            {/if}
+          </svelte:element>
+          <p class="now">Now: {example.now}</p>
+          <p class="then"><span class="sr">{`With ${template.name}: `}</span>{example.then}</p>
         </div>
       {/each}
-      {#if error}<p class="problem" role="alert">{error}</p>{/if}
-      {#if phone.on}
-        <p class="rest">Other apps stay as they are.</p>
-        <div class="ph-note-actions">
-          <button type="button" class="ph-btn main" disabled={busy} onclick={add}>{busy ? 'Adding…' : addLabel(groups)}</button>
-          <button type="button" class="ph-btn" disabled={busy} onclick={decline}>No thanks</button>
-        </div>
-      {:else}
-        <div class="foot">
-          <p class="rest">Other apps stay as they are.</p>
-          <button type="button" class="btn-quiet" disabled={busy} onclick={decline}>No thanks</button>
-          <button type="button" class="btn-primary" disabled={busy} onclick={add}>{busy ? 'Adding…' : addLabel(groups)}</button>
-        </div>
-      {/if}
-    {/if}
+    </div>
+    {#if error}<p class="problem" role="alert">{error}</p>{/if}
+    <div class={phone.on ? 'ph-note-actions' : 'foot'}>
+      {#if !phone.on}<button type="button" class="btn-quiet" disabled={busy} onclick={decline}>No thanks</button>{/if}
+      <button type="button" class={phone.on ? 'ph-btn main' : 'btn-primary'} disabled={busy || chosen.length === 0} onclick={add}>{busy ? 'Adding…' : addLabel(chosen, groups.length)}</button>
+      {#if phone.on}<button type="button" class="ph-btn" disabled={busy} onclick={decline}>No thanks</button>{/if}
+    </div>
   </section>
 {/if}
 
@@ -333,55 +329,53 @@
 <style>
   .suggestion:focus { outline: 0; }
   .suggestion:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-  h2 { margin: 0; color: var(--ink); font-size: var(--fs-lead); font-weight: 600; line-height: 1.35; text-wrap: balance; }
+  h2 { margin: 0; color: var(--ink); font-size: var(--fs-heading); font-weight: 600; letter-spacing: -0.01em; line-height: 1.35; text-wrap: balance; }
   b { color: var(--ink); font-weight: 600; }
-  dl, dd, .foot p, .added p { margin: 0; }
-  dd { overflow-wrap: anywhere; white-space: pre-line; }
-  .who b, .place { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .place > span { min-width: 0; overflow-wrap: anywhere; }
-  .who b :global(svg) { flex: none; color: var(--ink-mute); }
-  .rest, .place { color: var(--ink-mute); }
-  .problem { margin: 12px 0 0; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
+  p { margin: 0; }
+  .problem { margin-top: 12px; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
+  .sr { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap; }
 
-  .ui-card { padding: 18px 20px 16px; }
+  /* Each kind in a column of its own. */
+  .groups { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 32px 40px; margin-top: 20px; }
+  .group { min-width: 0; }
+  .who { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; }
+  label.who { cursor: pointer; }
+  .name { display: grid; flex: 1; min-width: 0; line-height: 18px; }
+  .name b { font-size: var(--fs-lead); }
+  .name span { overflow: hidden; color: var(--ink-mute); font-size: var(--fs-small); text-overflow: ellipsis; white-space: nowrap; }
+  .now, .then { overflow-wrap: anywhere; }
+  .now { margin-top: 14px; color: var(--ink-mute); font-size: var(--fs-small); line-height: 18px; }
+  .then { margin-top: 8px; color: var(--ink); font-size: var(--fs-body); line-height: 20px; white-space: pre-line; }
+  .who > :global(:first-child), .now, .then, .name { transition: opacity var(--ui-duration-base) var(--ui-ease-out); }
+  .off :is(.now, .then, .name), .off .who > :global(:first-child) { opacity: .45; }
+
+  input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; opacity: 0; }
+  .box { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--paper); color: transparent; }
+  input:checked + .box { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+  input:focus-visible + .box { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  .ui-card { padding: 22px 24px 20px; }
   .ui-card.done { padding: 10px 10px 10px 16px; }
-  .ui-card .group { display: grid; grid-template-columns: 148px minmax(0, 1fr) 24px; gap: 8px 16px; padding: 14px 0; border-bottom: 1px solid var(--line-soft); }
-  .ui-card :is(.who, .places) { display: flex; flex-direction: column; gap: 6px; line-height: 20px; }
-  .ui-card .who b { font-size: var(--fs-body); }
-  .ui-card .place { font-size: var(--fs-small); }
-  .ui-card dl { display: grid; gap: 4px; font-size: var(--fs-body); line-height: 20px; }
-  .ui-card dl > div { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 10px; }
-  .ui-card dt { color: var(--ink-mute); font-size: var(--fs-small); }
-  .ui-card dd { color: var(--ink); }
-  .ui-card .now dd { color: var(--ink-mute); }
-  .ui-card .leave-out { width: 24px; height: 24px; }
+  .ui-card.done:not(:first-child) { margin-top: 8px; }
   .foot, .added { display: flex; align-items: center; gap: 8px; }
-  .foot { margin-top: 14px; }
-  .foot p, .added p { flex: 1; min-width: 0; }
-  .foot p { font-size: var(--fs-small); }
+  .foot { justify-content: flex-end; margin-top: 20px; }
+  .added p { flex: 1; min-width: 0; }
   .ui-card .added { color: var(--ink-soft); font-size: var(--fs-body); line-height: 1.45; }
   .ui-card .added > :global(svg) { flex: none; color: var(--success); }
 
   .ph-note.suggestion { margin: 0; }
-  .ph-note h2 { margin-bottom: 14px; font-size: 20px; letter-spacing: -0.015em; line-height: 1.3; }
-  .ph-note .group { position: relative; }
-  .ph-note .group + .group { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--s3); }
-  .ph-note .who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 28px; }
-  .ph-note .who:not(:last-child) { padding-right: 36px; }
-  .ph-note .places { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 14px; }
-  .ph-note dt { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap; }
-  .ph-note dl > div { margin-top: 8px; }
-  .ph-note .now { color: var(--ink-mute); font-size: 14px; }
-  .ph-note .now dt { position: static; display: inline; width: auto; height: auto; clip-path: none; }
-  .ph-note .now dt::after { content: ': '; }
-  .ph-note .now dd { display: inline; }
-  .ph-note .leave-out { position: absolute; top: -10px; right: 0; }
-  .ph-note .group + .group .leave-out { top: 4px; }
-  .ph-note .rest { margin: 16px 0 12px; font-size: 14px; }
+  .ph-note h2 { font-size: 20px; letter-spacing: -0.015em; line-height: 1.3; }
+  .ph-note .groups { --columns: 1 !important; gap: 28px; margin: 18px 0 22px; }
+  .ph-note .who { min-height: 44px; }
+  .ph-note .name { line-height: 21px; }
+  .ph-note .name b { font-size: 17px; }
+  .ph-note .name span, .ph-note .now { font-size: 14px; line-height: 20px; }
+  .ph-note .now { margin-top: 10px; }
+  .ph-note .then { font-size: 16px; line-height: 23px; }
+  .ph-note .box { width: 24px; height: 24px; border-radius: 7px; }
   .ph-note .added { margin-bottom: 14px; }
 
   @media (max-width: 720px) {
-    .ui-card .group { grid-template-columns: minmax(0, 1fr) 24px; }
-    .ui-card dl { grid-row: 2; grid-column: 1 / -1; }
+    .groups { --columns: 1 !important; }
   }
 </style>

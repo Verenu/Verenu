@@ -47,6 +47,8 @@ async function dictated(page, session, run) {
 }
 
 const card = page => page.locator('.suggestion');
+/** The confirmation. The offer is still fading out when it comes in. */
+const added = page => page.locator('.suggestion.done');
 const devices = page => page.locator('.devices-card');
 const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
@@ -56,20 +58,24 @@ for (const phone of [false, true]) {
 
     test('offers the groups that fit, adds them with one click, and takes them back', async ({ page, session }, info) => {
       await dictated(page, session, async () => {
-        await expect(card(page).getByRole('heading')).toHaveText('You dictate email and code. Write them differently?');
+        await expect(card(page).getByRole('heading')).toHaveText('Give email and code their own style?');
         expect(await fits(page)).toBe(true);
         await expect(devices(page), 'One offer at a time').toHaveCount(0);
+        await expect(page.locator('.dictate-banner'), 'The offer has the place of the shortcut').toHaveCount(0);
+        const logo = card(page).getByRole('group', { name: 'Email', exact: true }).locator('img');
+        expect(await logo.evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
         await info.attach('offer', { body: await page.screenshot(), contentType: 'image/png' });
         await card(page).getByRole('button', { name: 'Add both', exact: true }).click();
-        await expect(card(page)).toContainText('Email and Code added.');
+        await expect(added(page)).toContainText('Email and Code added.');
         const groups = (await session.invoke('get_contexts')).filter(group => !group.is_everywhere);
         expect(groups.map(({ name, tone, cleanup_intensity }) => [name, tone, cleanup_intensity])).toEqual([['Email', 'formal', 'medium'], ['Code', 'casual', 'light']]);
         expect(groups.every(group => group.custom_instructions.split('\n').length === 3)).toBe(true);
         expect((await session.invoke('get_context_websites', { contextId: null })).map(({ context_id, domain }) => [context_id, domain])).toEqual([[groups[0].id, 'mail.google.com']]);
         expect((await session.invoke('get_context_targets', { contextId: null })).map(({ context_id, executable }) => [context_id, executable])).toEqual([[groups[1].id, 'code']]);
+        if (!phone) await expect(page.locator('.dictate-banner')).toBeVisible();
         await info.attach('added', { body: await page.screenshot(), contentType: 'image/png' });
-        await card(page).getByRole('button', { name: 'Undo', exact: true }).click();
-        await expect(card(page)).toBeHidden();
+        await added(page).getByRole('button', { name: 'Undo', exact: true }).click();
+        await expect(card(page)).toHaveCount(0);
         await expect.poll(async () => (await session.invoke('get_contexts')).length).toBe(1);
         await page.reload();
         await expect(page.getByText('Synthetic mail words here.').first()).toBeVisible();

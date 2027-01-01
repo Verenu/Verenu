@@ -21,7 +21,9 @@
 </script>
 
 <script lang="ts">
+  import { siteLogo } from '../placeLogos';
   import Icon from './Icon.svelte';
+  import PlaceLogo from './PlaceLogo.svelte';
 
   let { domain, size = 16, savedOnly = false }: {
     domain: string;
@@ -30,10 +32,12 @@
     savedOnly?: boolean;
   } = $props();
 
+  const logo = $derived(siteLogo(domain));
   let dataUri = $state<string | null>(null);
 
   $effect(() => {
     dataUri = null;
+    if (logo) return;
     let cancelled = false;
     loadSiteIcon(domain, savedOnly).then((uri) => {
       if (!cancelled) dataUri = uri;
@@ -44,7 +48,9 @@
   });
 </script>
 
-{#if dataUri}
+{#if logo}
+  <PlaceLogo {logo} {size} />
+{:else if dataUri}
   <img
     class="site-icon"
     src={dataUri}

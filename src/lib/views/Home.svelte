@@ -11,7 +11,8 @@
   // groups were offered. An offer still open then is remembered, so Home does not swap the two.
   const GROUPS_OFFER_KEY = 'verenu-home-groups';
   let offeredGroups = false;
-  try { offeredGroups = localStorage.getItem(GROUPS_OFFER_KEY) === 'open'; } catch { /* Then the two swap once. */ }
+  let groupsOpen = false;
+  try { offeredGroups = groupsOpen = localStorage.getItem(GROUPS_OFFER_KEY) === 'open'; } catch { /* Then the two swap once. */ }
 
   /** Deleting history elsewhere must also drop the remembered rows, even while Home is not mounted. */
   function watchHistoryPruned() {
@@ -122,12 +123,20 @@
   let appFilter: string | null = null;
   let apps: string[] = [];
   let installedApps: InstalledApp[] = [];
-  let installedAppsKnown = false;
   let suggestingGroups = false;
   let groupsOffered = offeredGroups;
   $: rememberGroupsOffer(suggestingGroups);
+  $: groupsBlocked = addingDevice || !heroSettled || !readinessKnown || !cleanupReady || shortcutUnavailable
+    || Boolean(historyError || failedEntry || cancelledEntry || appStore.recoveryStorageWarning || appStore.globalMessage) || appStore.providerStatusAlerts.length > 0;
+  let groupsLooked = false;
+  // An offer that was still open takes its place at once, without the shortcut first.
+  const groupsWereOpen = groupsOpen;
+  $: awaitingGroups = groupsWereOpen && !groupsLooked && (!heroSettled || !readinessKnown || !groupsBlocked);
   function rememberGroupsOffer(showing: boolean) {
     if (showing) groupsOffered = offeredGroups = true;
+    // By the time there are groups to offer, the lesson has done its job.
+    if (showing) teaching = false;
+    if (showing || currentTab() === 'home') groupsOpen = showing;
     try {
       if (showing) localStorage.setItem(GROUPS_OFFER_KEY, 'open');
       // On another tab of the phone the card is only out of sight.
@@ -412,8 +421,7 @@
   onMount(() => {
     invoke<InstalledApp[]>('get_installed_apps')
       .then(list => { installedApps = list ?? []; })
-      .catch(() => { installedApps = []; })
-      .finally(() => { installedAppsKnown = true; });
+      .catch(() => { installedApps = []; });
     getVersion().then(v => currentVersion = v);
     void refreshApps();
     loadHotkey()
@@ -552,12 +560,12 @@
       onDismiss={dismissUpdate}
     />
   {/if}
-  <!-- By the time there are groups to offer, the lesson has done its job. -->
-  {#if showLesson && !suggestingGroups}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
-  <GroupSuggestion bind:showing={suggestingGroups} installedApps={installedAppsKnown ? installedApps : null}
-    blocked={addingDevice || !heroSettled || !readinessKnown || !cleanupReady || shortcutUnavailable || Boolean(historyError || failedEntry || cancelledEntry || appStore.recoveryStorageWarning || appStore.globalMessage) || appStore.providerStatusAlerts.length > 0} />
+  {#if showLesson}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
+  {#if phone.on}{@render groupsOffer()}{/if}
   {#if phone.on && showHint}<HomeHero {keyLabels} {offerable} onadd={() => (addingDevice = true)} />{/if}
 {/snippet}
+
+{#snippet groupsOffer()}<GroupSuggestion bind:showing={suggestingGroups} bind:looked={groupsLooked} blocked={groupsBlocked} />{/snippet}
 
 {#if phone.on}
   <PhoneHome {recents} {stats} {statsLoaded} {deletedWords} {failedEntry} {cancelledEntry} {loading} {historyError} {hasMoreHistory} {loadingMore} {retrying}
@@ -576,7 +584,7 @@
     {/if}
   </header>
 
-  {#if showHint}<HomeHero {keyLabels} {offerable} onadd={() => (addingDevice = true)} />{/if}
+  <HomeHero {keyLabels} {offerable} shortcut={showHint && !suggestingGroups && !awaitingGroups} groups={groupsOffer} onadd={() => (addingDevice = true)} />
 
   <!-- What stops dictation comes first, then news. -->
   <div class="home-notices">{@render notices()}</div>

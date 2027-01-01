@@ -1,6 +1,7 @@
 import { normalizeExe } from './appMappings';
 import { isBrowser, joinNames } from './contextTargets';
 import { CONTEXT_TEMPLATES, type ContextTemplate } from './contextTemplates';
+import { knownApp, knownSite, type PlaceKind } from './knownPlaces';
 import { contextsStore, deleteContext, loadContexts } from './contextsStore.svelte';
 import type { ToneId } from './settings';
 import { invoke } from './tauri';
@@ -17,37 +18,13 @@ export type SuggestedGroup = { template: ContextTemplate; places: SuggestedPlace
 /** Enough dictations to know someone a little, and enough of one kind to call it a habit. */
 const MIN_DICTATIONS = 5;
 const MIN_OF_A_KIND = 3;
+/** Three out of two hundred is no habit. */
+const MIN_SHARE = 0.05;
 /** An offer nobody answers ends by itself. */
 export const OFFER_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Websites that are clearly for one of the templates, by what people call them. */
-const SITES = new Map(Object.entries({
-  'mail.google.com': { template: 'email', label: 'Gmail' },
-  'outlook.office.com': { template: 'email', label: 'Outlook' },
-  'outlook.office365.com': { template: 'email', label: 'Outlook' },
-  'outlook.live.com': { template: 'email', label: 'Outlook' },
-  'outlook.cloud.microsoft': { template: 'email', label: 'Outlook' },
-  'mail.proton.me': { template: 'email', label: 'Proton Mail' },
-  'mail.yahoo.com': { template: 'email', label: 'Yahoo Mail' },
-  'app.fastmail.com': { template: 'email', label: 'Fastmail' },
-  'github.com': { template: 'code', label: 'GitHub' },
-  'gitlab.com': { template: 'code', label: 'GitLab' },
-  'vscode.dev': { template: 'code', label: 'VS Code for the Web' },
-  'app.slack.com': { template: 'chat', label: 'Slack' },
-  'discord.com': { template: 'chat', label: 'Discord' },
-  'web.whatsapp.com': { template: 'chat', label: 'WhatsApp' },
-  'web.telegram.org': { template: 'chat', label: 'Telegram' },
-  'teams.microsoft.com': { template: 'chat', label: 'Teams' },
-  'teams.cloud.microsoft': { template: 'chat', label: 'Teams' },
-  'messages.google.com': { template: 'chat', label: 'Google Messages' },
-  'www.notion.so': { template: 'notes', label: 'Notion' },
-  'keep.google.com': { template: 'notes', label: 'Google Keep' },
-}));
-
-const NOUNS: Record<string, string> = { email: 'email', code: 'code', chat: 'chat', notes: 'notes' };
-
 /** The same words as the app writes them now, in the tone it uses now, and as the group would. */
-const EXAMPLES: Record<string, { now: Record<ToneId, string>; then: string }> = {
+const EXAMPLES: Record<PlaceKind, { now: Record<ToneId, string>; then: string }> = {
   email: {
     now: {
       very_casual: "hi sam, i can't make tuesday, could we do wednesday? thanks, alex",
@@ -87,36 +64,37 @@ export function groupExample(template: ContextTemplate, tone: string): { now: st
   return { now: example.now[tone as ToneId] ?? example.now.casual, then: example.then };
 }
 
-function placeOf(place: DictatedPlace, appName: (exe: string) => string): { template: string; target: SuggestedPlace } | null {
+function placeOf(place: DictatedPlace): { kind: PlaceKind; target: SuggestedPlace } | null {
   if (place.website_domain) {
     const domain = place.website_domain.toLowerCase();
-    const site = SITES.get(domain);
+    const site = knownSite(domain);
     // Never the browser itself: a group for it would take every other page along.
-    return site ? { template: site.template, target: { kind: 'website', key: `site:${domain}`, label: site.label, domain } } : null;
+    return site && { kind: site.kind, target: { kind: 'website', key: `site:${domain}`, label: site.label, domain } };
   }
   if (!place.app_name || isBrowser(place.app_name)) return null;
   const exe = normalizeExe(place.app_name);
-  const label = appName(exe);
-  const template = CONTEXT_TEMPLATES.find((item) => item.apps.test(label) || item.apps.test(exe));
-  return template ? { template: template.id, target: { kind: 'app', key: `app:${exe}`, label, exe } } : null;
+  const app = knownApp(exe);
+  return app && { kind: app.kind, target: { kind: 'app', key: `app:${exe}`, label: app.label, exe } };
 }
 
 /** Groups that fit where someone really dictates, most used first. Empty when it is too early to say. */
-export function suggestGroups(places: DictatedPlace[], tone: string, appName: (exe: string) => string): SuggestedGroup[] {
-  if (places.reduce((sum, place) => sum + place.dictations, 0) < MIN_DICTATIONS) return [];
-  const found = new Map<string, { count: number; places: Map<string, SuggestedPlace> }>();
-  for (const place of places) {
-    const match = placeOf(place, appName);
+export function suggestGroups(places: DictatedPlace[], tone: string): SuggestedGroup[] {
+  const total = places.reduce((sum, place) => sum + place.dictations, 0);
+  if (total < MIN_DICTATIONS) return [];
+  const found = new Map<PlaceKind, { count: number; places: Map<string, SuggestedPlace> }>();
+  // The most used place of a group is the one it shows.
+  for (const place of [...places].sort((a, b) => b.dictations - a.dictations)) {
+    const match = placeOf(place);
     if (!match) continue;
-    const entry = found.get(match.template) ?? { count: 0, places: new Map() };
+    const entry = found.get(match.kind) ?? { count: 0, places: new Map() };
     entry.count += place.dictations;
     if (!entry.places.has(match.target.key)) entry.places.set(match.target.key, match.target);
-    found.set(match.template, entry);
+    found.set(match.kind, entry);
   }
   return [...found]
-    .filter(([, entry]) => entry.count >= MIN_OF_A_KIND)
+    .filter(([, entry]) => entry.count >= Math.max(MIN_OF_A_KIND, total * MIN_SHARE))
     .sort(([, a], [, b]) => b.count - a.count)
-    .map(([id, entry]) => ({ template: CONTEXT_TEMPLATES.find((item) => item.id === id)!, places: [...entry.places.values()] }))
+    .map(([kind, entry]) => ({ template: CONTEXT_TEMPLATES.find(({ id }) => id === kind)!, places: [...entry.places.values()] }))
     // Someone who writes very casually everywhere would see no difference.
     .filter(({ template }) => template.id !== 'chat' || tone !== 'very_casual');
 }
@@ -128,19 +106,25 @@ export function offerExpired(shownAt: string | null | undefined, now = Date.now(
 
 export function offerTitle(groups: SuggestedGroup[]): string {
   const one = groups.length === 1 && groups[0].template.id !== 'notes';
-  return `You dictate ${joinNames(groups.map(({ template }) => NOUNS[template.id]), groups.length)}. Write ${one ? 'it' : 'them'} differently?`;
+  return `Give ${joinNames(groups.map(({ template }) => template.id), groups.length)} ${one ? 'its' : 'their'} own style?`;
 }
 
-export function addLabel(groups: SuggestedGroup[]): string {
+/** `of` is how many were offered. */
+export function addLabel(groups: SuggestedGroup[], of = groups.length): string {
   if (groups.length === 1) return `Add ${groups[0].template.name}`;
+  if (groups.length < of) return groups.length === 0 ? 'Add' : `Add ${groups.length} groups`;
   return groups.length === 2 ? 'Add both' : `Add all ${groups.length}`;
 }
+
+/** What the places are called, each once: Outlook has several websites. */
+export const placeNames = (places: SuggestedPlace[]): string[] => [...new Set(places.map(({ label }) => label))];
 
 export const groupNames = (groups: SuggestedGroup[]): string => joinNames(groups.map(({ template }) => template.name), groups.length);
 
 export function startsIn(groups: SuggestedGroup[]): string {
-  const labels = [...new Set(groups.flatMap(({ places }) => places.map(({ label }) => label)))];
-  const where = labels.length > 3 ? 'one of those places' : labels.length === 3 ? `${labels[0]}, ${labels[1]}, or ${labels[2]}` : labels.join(' or ');
+  const labels = placeNames(groups.flatMap(({ places }) => places));
+  // "Gmail or Slack", "Gmail, Slack, or 2 more places".
+  const where = joinNames(labels).replace(/ and (?=[^,]*$)/, ' or ').replace(/\d+ more$/, '$& places');
   return `${groups.length === 1 ? 'It starts' : 'They start'} with your next dictation in ${where}.`;
 }
 

@@ -8,9 +8,7 @@ import { addLabel, createSuggestedGroups, groupExample, groupNames, offerExpired
 
 const app = (app_name: string, dictations: number): DictatedPlace => ({ app_name, website_domain: null, dictations });
 const site = (website_domain: string, dictations: number): DictatedPlace => ({ app_name: 'chrome', website_domain, dictations });
-const names: Record<string, string> = { 'code.exe': 'Visual Studio Code', 'com.google.android.gm': 'Gmail', 'slack.exe': 'Slack', 'obsidian.exe': 'Obsidian' };
-const name = (exe: string) => names[exe] ?? exe;
-const suggest = (places: DictatedPlace[], tone = 'casual') => suggestGroups(places, tone, name);
+const suggest = (places: DictatedPlace[], tone = 'casual') => suggestGroups(places, tone);
 const ids = (places: DictatedPlace[], tone?: string) => suggest(places, tone).map(({ template }) => template.id);
 
 describe('suggestGroups', () => {
@@ -20,6 +18,11 @@ describe('suggestGroups', () => {
     expect(ids([site('mail.google.com', 3), app('calculator.exe', 2)])).toEqual(['email']);
   });
 
+  it('needs a habit, not three in two hundred', () => {
+    expect(ids([site('mail.google.com', 150), app('code.exe', 9), app('calculator.exe', 41)])).toEqual(['email']);
+    expect(ids([site('mail.google.com', 150), app('code.exe', 10), app('calculator.exe', 40)])).toEqual(['email', 'code']);
+  });
+
   it('never offers Code to someone who only writes email', () => {
     expect(ids([site('mail.google.com', 40), app('com.google.android.gm', 3)])).toEqual(['email']);
   });
@@ -27,7 +30,7 @@ describe('suggestGroups', () => {
   it('puts the most used first and adds up places of one kind', () => {
     const groups = suggest([app('code.exe', 4), site('mail.google.com', 2), app('com.google.android.gm', 3)]);
     expect(groups.map(({ template }) => template.id)).toEqual(['email', 'code']);
-    expect(groups[0].places.map(({ key }) => key)).toEqual(['site:mail.google.com', 'app:com.google.android.gm']);
+    expect(groups[0].places.map(({ key }) => key)).toEqual(['app:com.google.android.gm', 'site:mail.google.com']);
   });
 
   it('targets a page, never the browser it is in', () => {
@@ -52,18 +55,19 @@ describe('what the offer says', () => {
   const all = suggest([site('mail.google.com', 5), app('code.exe', 4), app('slack.exe', 3), app('obsidian.exe', 3)]);
 
   it('names the kinds and counts the groups', () => {
-    expect(offerTitle(both)).toBe('You dictate email and code. Write them differently?');
-    expect(offerTitle(both.slice(0, 1))).toBe('You dictate email. Write it differently?');
-    expect(offerTitle(all)).toBe('You dictate email, code, chat, and notes. Write them differently?');
+    expect(offerTitle(both)).toBe('Give email and code their own style?');
+    expect(offerTitle(both.slice(0, 1))).toBe('Give email its own style?');
+    expect(offerTitle(all)).toBe('Give email, code, chat, and notes their own style?');
     expect([addLabel(both.slice(0, 1)), addLabel(both), addLabel(all)]).toEqual(['Add Email', 'Add both', 'Add all 4']);
+    expect([addLabel([], 2), addLabel(both.slice(1), 2), addLabel(both, 4)]).toEqual(['Add', 'Add Code', 'Add 2 groups']);
     expect(groupNames(all)).toBe('Email, Code, Chat, and Notes');
   });
 
   it('says where the groups start', () => {
     expect(startsIn(both.slice(0, 1))).toBe('It starts with your next dictation in Gmail.');
-    expect(startsIn(both)).toBe('They start with your next dictation in Gmail or Visual Studio Code.');
-    expect(startsIn(all.slice(0, 3))).toBe('They start with your next dictation in Gmail, Visual Studio Code, or Slack.');
-    expect(startsIn(all)).toBe('They start with your next dictation in one of those places.');
+    expect(startsIn(both)).toBe('They start with your next dictation in Gmail or VS Code.');
+    expect(startsIn(all.slice(0, 3))).toBe('They start with your next dictation in Gmail, VS Code, or Slack.');
+    expect(startsIn(all)).toBe('They start with your next dictation in Gmail, VS Code, or 2 more places.');
   });
 
   it('shows a difference for every group and tone', () => {
@@ -99,7 +103,7 @@ describe('adding the groups', () => {
     const [email, code] = groups.map(({ template }) => template);
     expect(invoke).toHaveBeenCalledWith('add_suggested_groups', { groups: [
       { name: 'Email', icon: 'pencil', tone: 'formal', cleanup_intensity: 'medium', custom_instructions: email.instructions, apps: [], websites: ['mail.google.com'] },
-      { name: 'Code', icon: 'code', tone: 'casual', cleanup_intensity: 'light', custom_instructions: code.instructions, apps: [{ executable: 'code.exe', name: 'Visual Studio Code' }], websites: [] },
+      { name: 'Code', icon: 'code', tone: 'casual', cleanup_intensity: 'light', custom_instructions: code.instructions, apps: [{ executable: 'code.exe', name: 'VS Code' }], websites: [] },
     ] });
   });
 
