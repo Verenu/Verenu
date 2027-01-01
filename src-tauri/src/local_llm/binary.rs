@@ -184,7 +184,9 @@ pub fn is_runtime_installed(root: &Path) -> bool {
     #[cfg(target_os = "android")]
     return root.join(crate::android::local_ai::LLAMA_BINARY).is_file();
     #[cfg(not(target_os = "android"))]
-    root.join(runtime_binary_name()).is_file() && !unfinished_marker(root).exists()
+    {
+        root.join(runtime_binary_name()).is_file() && !unfinished_marker(root).exists()
+    }
 }
 
 /// There while an install runs. The program can arrive before the libraries it needs, as with CUDA.
