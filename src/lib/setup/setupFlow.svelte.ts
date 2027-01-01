@@ -114,7 +114,7 @@ export class SetupFlow {
   private keyChecks = 0;
   private keyRevision = 0;
   /** What was chosen before they opened the services. It stays chosen until they go on with one of those. */
-  private beforeKey = $state<{ engine: Engine | null; keyProvider: KeyProvider; cleanup: CleanupIntensity | null } | null>(null);
+  private beforeKey = $state<{ engine: Engine | null; keyProvider: KeyProvider; cleanup: CleanupIntensity | null; keyCheck: KeyCheck } | null>(null);
 
   /** The on-device models the person agreed to download. Nothing else is ever fetched. */
   private approved = $state<string[]>([]);
@@ -296,7 +296,8 @@ export class SetupFlow {
     });
 
     $effect(() => {
-      if (this.loaded && this.pickedCleanup) cleanupDownload.rememberLevel(this.cleanupLevel);
+      // The services reset the level, and nobody has chosen one of those yet.
+      if (this.loaded && this.pickedCleanup && this.scene !== 'key') cleanupDownload.rememberLevel(this.cleanupLevel);
     });
 
     $effect(() => {
@@ -316,7 +317,7 @@ export class SetupFlow {
       const tested = this.scene === 'try' && this.firstWords !== '';
       const reached: Scene = tested ? 'choices' : this.scene;
       const progress: SetupProgress = { version: SETUP_PROGRESS_VERSION, step: SCENES.indexOf(reached) };
-      const { engine, keyProvider } = this.scene === 'key' && this.beforeKey?.engine ? this.beforeKey : this;
+      const { engine, keyProvider } = this.scene === 'key' && this.beforeKey ? this.beforeKey : this;
       if (engine) progress.provider = engine === 'key' ? keyProvider : 'local';
       if (engine === 'device' && this.approved.length) progress.downloading = [...this.approved];
       if (this.loaded && !this.keepSavedProgress) void saveSetting('setup_progress', progress).catch(() => {});
@@ -366,6 +367,10 @@ export class SetupFlow {
       }
       this.approved = this.engine === 'device' ? saved?.downloading ?? [] : [];
       this.scene = resumeScene(saved?.step ?? 0, { asksPermission: this.asksPermission, engineReady: this.engineReady, downloading: this.downloading });
+      if (this.scene === 'key') {
+        this.beforeKey = this.choice();
+        this.engine ??= 'key'; // the one in view is what a key pasted now is for
+      }
       this.keepSavedProgress = (!keysKnown || localKnown === null) && SCENES.indexOf(this.scene) < (saved?.step ?? 0);
     } catch (err) {
       console.error('Failed to load setup:', err);
@@ -460,17 +465,17 @@ export class SetupFlow {
     if (on && this.pickedCleanup) this.cancelCleanup();
   }
 
-  private choice() { return { engine: this.engine, keyProvider: this.keyProvider, cleanup: this.cleanup }; }
+  private choice() { return { engine: this.engine, keyProvider: this.keyProvider, cleanup: this.cleanup, keyCheck: this.keyCheck }; }
 
   /** They left the services without going on with one. */
   private unchooseKey(before: NonNullable<typeof this.beforeKey>) {
     this.engine = before.engine;
     this.cleanup = before.cleanup;
-    if (before.engine !== 'key' || before.keyProvider === this.keyProvider) return;
+    // A newer answer about the same key counts. What another service said about its own does not.
+    if (before.engine !== 'key' || (before.keyProvider === this.keyProvider && this.keyCheck.status !== 'idle')) return;
     this.keyProvider = before.keyProvider;
-    // What the other service said about its key is not about this one.
     this.keyError = '';
-    this.keyCheck = { status: 'idle', message: '' };
+    this.keyCheck = before.keyCheck;
     this.keyChecks++;
   }
 

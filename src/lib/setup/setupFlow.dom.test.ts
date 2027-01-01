@@ -494,6 +494,19 @@ describe('on-device AI clean-up', () => {
     stop();
   });
 
+  it('keeps the level when they quit while looking at services', async () => {
+    const { flow, settings, stop } = await open();
+    flow.downloadCleanup();
+    flow.cleanup = 'high';
+    await waitFor(() => expect(settings.cleanup_intensity).toBe('high'));
+    flow.chooseKey('groq');
+    flow.go('key');
+    await sentence();
+    cleanup();
+    expect((await start()).flow.cleanupLevel).toBe('high');
+    stop();
+  });
+
   it('does not fetch the engine again after it was stopped in Settings', async () => {
     const { flow, stop } = await open();
     flow.downloadCleanup();
@@ -835,6 +848,42 @@ describe('services', () => {
     flow.go('engine', 'jumped');
     expect(flow.keyProvider).toBe('groq');
     expect(flow.keyCheck.status).toBe('idle');
+  });
+
+  it('still knows a key was refused after they looked at another service', async () => {
+    backend({ validation: 'invalid' });
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    expect(await flow.saveKey('gsk_placeholder')).toBe(false);
+    flow.go('done', 'skipped');
+    flow.go('key');
+    flow.chooseKey('openai');
+    flow.chooseKey('groq');
+    flow.go('done', 'skipped');
+    expect(flow.readiness.kind).toBe('key-rejected');
+    flow.go('key');
+    flow.chooseKey('openai');
+    flow.go('done', 'skipped');
+    expect(flow.keyProvider).toBe('groq');
+    expect(flow.readiness.kind).toBe('key-rejected');
+  });
+
+  it('chooses no service for someone who quits before going on with one', async () => {
+    const { settings } = backend({ keys: { groq: true } });
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    await waitFor(() => expect(settings.setup_progress).toMatchObject({ step: 2 }));
+    expect(settings.setup_progress).not.toHaveProperty('provider');
+    cleanup();
+    const again = (await start()).flow;
+    expect(again.scene).toBe('key');
+    await sentence();
+    expect(settings.transcription_default_model).toBeUndefined();
+    expect(await again.saveKey('gsk_placeholder')).toBe(true);
+    again.go('try');
+    await waitFor(() => expect(String(settings.transcription_default_model)).toContain('groq/'));
   });
 
   it('moves the focus to the services it unfolds, and picks none of them', async () => {
