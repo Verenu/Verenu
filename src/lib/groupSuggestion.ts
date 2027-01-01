@@ -1,9 +1,8 @@
 import { normalizeExe } from './appMappings';
 import { isBrowser, joinNames } from './contextTargets';
-import { CONTEXT_TEMPLATES, freeContextName, type ContextTemplate } from './contextTemplates';
-import { assignApp, assignWebsite, contextsStore, deleteContext, loadContexts } from './contextsStore.svelte';
+import { CONTEXT_TEMPLATES, type ContextTemplate } from './contextTemplates';
+import { contextsStore, deleteContext, loadContexts } from './contextsStore.svelte';
 import type { ToneId } from './settings';
-import type { Context } from './stores';
 import { invoke } from './tauri';
 
 /** One app or website that dictations went to. A page in a browser has both. */
@@ -149,33 +148,20 @@ export const hasOwnGroups = (): boolean => contextsStore.contexts.some((context)
 
 /** Makes all of them or none. Null when a group of their own appeared meanwhile, such as through sync. */
 export async function createSuggestedGroups(groups: SuggestedGroup[]): Promise<number[] | null> {
+  const ids = await invoke<number[] | null>('add_suggested_groups', {
+    groups: groups.map(({ template, places }) => ({
+      name: template.name,
+      icon: template.icon,
+      tone: template.tone,
+      cleanup_intensity: template.cleanup,
+      custom_instructions: template.instructions,
+      apps: places.flatMap((place) => (place.kind === 'app' ? [{ executable: place.exe, name: place.label }] : [])),
+      websites: places.flatMap((place) => (place.kind === 'website' ? [place.domain] : [])),
+    })),
+  });
   await loadContexts(true);
-  if (contextsStore.error) throw new Error(contextsStore.error);
-  if (hasOwnGroups()) return null;
-  const made: number[] = [];
-  try {
-    for (const { template, places } of groups) {
-      const created = await invoke<Context>('create_context', {
-        name: freeContextName(template.name, contextsStore.contexts.map((context) => context.name), 30),
-        icon: template.icon,
-        tone: template.tone,
-        cleanupIntensity: template.cleanup,
-        customInstructions: template.instructions,
-        contextualFormattingOverride: null,
-      });
-      made.push(created.id);
-      for (const place of places) {
-        if (place.kind === 'app') await assignApp(created.id, { name: place.label, exe: place.exe });
-        else await assignWebsite(created.id, place.domain);
-      }
-    }
-  } catch (error) {
-    await removeSuggestedGroups(made).catch(() => {});
-    throw error;
-  }
-  await loadContexts(true);
-  window.dispatchEvent(new Event('verenu:context-saved'));
-  return made;
+  if (ids) window.dispatchEvent(new Event('verenu:context-saved'));
+  return ids;
 }
 
 /** Takes each id out of `ids` once its group is gone, so a second try only does what is left. */

@@ -1043,6 +1043,7 @@ pub fn run() {
              commands::cancel_t3_connect,
              commands::disconnect_t3,
              commands::create_context,
+             commands::add_suggested_groups,
              commands::update_context,
              commands::save_context_if_unchanged,
              commands::update_context_settings,

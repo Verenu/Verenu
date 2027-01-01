@@ -520,6 +520,7 @@ fn allowed(command: &str) -> bool {
             | "assign_sub_app"
             | "delete_sub_app"
             | "create_context"
+            | "add_suggested_groups"
             | "duplicate_context"
             | "update_context"
             | "save_context_if_unchanged"

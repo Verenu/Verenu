@@ -411,6 +411,63 @@ pub fn insert_context_with_override_and_delivery(
     query_context_conn(&conn, id)
 }
 
+/// Ids are never used twice, so a deleted group still counts.
+pub(super) fn had_groups_conn(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM contexts WHERE is_everywhere = 0)
+             OR COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'contexts'), 0) > ?1",
+        params![EVERYWHERE_CONTEXT_ID],
+        |row| row.get(0),
+    )?)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SuggestedGroup {
+    pub name: String,
+    pub icon: String,
+    pub tone: String,
+    pub cleanup_intensity: String,
+    pub custom_instructions: String,
+    pub apps: Vec<SuggestedApp>,
+    pub websites: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SuggestedApp {
+    pub executable: String,
+    pub name: String,
+}
+
+/// Adds all suggested groups or none, and returns their ids. `None` when a group exists or existed
+/// by now, such as one that just synced, so a suggestion never takes an app or website from it.
+pub fn insert_suggested_groups(db: &Db, groups: &[SuggestedGroup]) -> Result<Option<Vec<i64>>> {
+    let mut conn = lock_conn(db)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if had_groups_conn(&tx)? {
+        return Ok(None);
+    }
+    let mut ids = Vec::with_capacity(groups.len());
+    for group in groups {
+        tx.execute("INSERT INTO contexts (name, is_everywhere) VALUES (?1, 0)", params![normalize_context_name(&group.name)?])?;
+        let id = tx.last_insert_rowid();
+        update_context_settings_with_override_and_delivery_conn(
+            &tx, id, Some(&group.icon), Some(&group.tone), Some(&group.cleanup_intensity), Some(&group.custom_instructions), None, None,
+        )?;
+        for app in &group.apps {
+            tx.execute(
+                "INSERT INTO context_targets (context_id, executable, app_name, platform) VALUES (?1, ?2, ?3, ?4)",
+                params![id, normalize_executable(&app.executable)?, normalize_optional_trimmed(Some(&app.name)), current_platform_tag()],
+            )?;
+        }
+        for website in &group.websites {
+            tx.execute("INSERT INTO context_website_targets (context_id, domain) VALUES (?1, ?2)", params![id, normalize_domain(website)?])?;
+        }
+        ids.push(id);
+    }
+    tx.commit()?;
+    Ok(Some(ids))
+}
+
 fn context_name_exists(conn: &Connection, name: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM contexts WHERE name = ?1)",
@@ -1394,6 +1451,30 @@ mod tests {
         let result = query_context(&db, context.id).unwrap();
         assert_eq!(result.tone.as_deref(), Some("formal"));
         assert_eq!(result.icon.as_deref(), Some("AG"));
+    }
+
+    #[test]
+    fn suggested_groups_are_added_whole_or_not_at_all() {
+        let db = open(":memory:").unwrap();
+        let group = |name: &str, apps: &[&str], sites: &[&str]| SuggestedGroup {
+            name: name.into(), icon: "pencil".into(), tone: "formal".into(), cleanup_intensity: "medium".into(), custom_instructions: "One.\nTwo.".into(),
+            apps: apps.iter().map(|exe| SuggestedApp { executable: exe.to_string(), name: "App".into() }).collect(),
+            websites: sites.iter().map(|site| site.to_string()).collect(),
+        };
+        // The second group wants an app the first one has. Nothing stays, and the offer can be tried again.
+        assert!(insert_suggested_groups(&db, &[group("Email", &["mail.exe"], &[]), group("Code", &["mail.exe"], &[])]).is_err());
+        assert_eq!(query_contexts(&db).unwrap().len(), 1);
+
+        let ids = insert_suggested_groups(&db, &[group("Email", &[], &["mail.example.test"]), group("Code", &["Code.exe"], &[])]).unwrap().unwrap();
+        let email = query_context(&db, ids[0]).unwrap();
+        assert_eq!((email.name.as_str(), email.tone.as_deref(), email.custom_instructions.as_deref()), ("Email", Some("formal"), Some("One.\nTwo.")));
+        assert_eq!(resolve_context_for_target(&db, "chrome", Some("mail.example.test")).unwrap().id, ids[0]);
+        assert_eq!(resolve_context_for_target(&db, "code.exe", None).unwrap().id, ids[1]);
+
+        // A group that is there, or was, keeps what it has.
+        assert!(insert_suggested_groups(&db, &[group("Chat", &["code.exe"], &[])]).unwrap().is_none());
+        for id in ids { delete_context(&db, id).unwrap(); }
+        assert!(insert_suggested_groups(&db, &[group("Chat", &[], &[])]).unwrap().is_none());
     }
 
     #[test]

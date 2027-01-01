@@ -29,10 +29,11 @@
   } = $props();
 
   const NOTICE_MS = 8000;
-  const RETRY_MS = 1500;
+  const RETRY_MS = 800;
   const PLACES_SHOWN = 2;
 
-  let usage = $state.raw<GroupSuggestionUsage | null>(null);
+  /** There may be something to offer. It is checked once everything about the moment is right. */
+  let due = $state(false);
   let tone = $state('casual');
   let groups = $state.raw<SuggestedGroup[]>([]);
   /** Groups the person just added here, and can still take back. */
@@ -54,47 +55,62 @@
   /** Ends the offer without a word. If this fails, the next look ends it again. */
   const finish = () => invoke('save_setting', { key: 'group_suggestion_done', value: true }).catch(() => {});
 
+  const ready = $derived(installedApps !== null && !blocked && atHome && dictation.phase === 'ready');
+
   /**
-   * Checks whether there is something to offer. Only called when the card cannot move the list from
-   * under a pointer: as Home opens, when the window comes back, or while another app has the focus.
+   * Looks again. Only called when a new card cannot move the list from under a pointer: as Home
+   * opens, when the window comes back, or while another app has the focus. An open card stays as it
+   * is, or leaves if it got an answer on another device or its time is over.
    */
-  async function look(tries = 3) {
+  function look() {
     clearTimeout(retryTimer);
-    if (added || declined || busy || appStore.legacyFeaturesEnabled) return;
+    if (groups.length > 0) void check();
+    else due = true;
+  }
+  $effect(() => {
+    if (!due || !ready) return;
+    due = false;
+    untrack(() => void check());
+  });
+
+  /** Whether the offer may still be made, by what is stored right now. */
+  async function eligible(): Promise<{ usage: GroupSuggestionUsage; tone: string } | null> {
+    const [usage, settings] = await Promise.all([invoke<GroupSuggestionUsage | null>('get_group_suggestion_usage'), loadSettingsSnapshot(), loadContexts()]);
+    if (!usage || !settings || usage.had_groups || settings.group_suggestion_done || appStore.legacyFeaturesEnabled) return null;
+    if (offerExpired(settings.group_suggestion_shown_at)) {
+      void finish();
+      return null;
+    }
+    // A group has its own cleanup level, so it would turn cleanup on for someone who chose Off or Basic.
+    const everywhere = contextsStore.contexts.find((context) => context.is_everywhere);
+    const cleanup = everywhere?.cleanup_intensity ?? settings.cleanup_intensity ?? 'medium';
+    if (settings.cleanup_enabled === false || ['none', 'rules'].includes(cleanup)) return null;
+    return { usage, tone: everywhere?.tone ?? settings.default_tone ?? 'casual' };
+  }
+
+  async function check(tries = 5) {
+    if (added || declined || busy) return;
     const mine = ++seq;
     try {
-      const [found, settings] = await Promise.all([invoke<GroupSuggestionUsage | null>('get_group_suggestion_usage'), loadSettingsSnapshot(), loadContexts()]);
+      const found = await eligible();
       if (mine !== seq || added || declined || busy) return;
-      const everywhere = contextsStore.contexts.find((context) => context.is_everywhere);
-      const cleanup = everywhere?.cleanup_intensity ?? settings?.cleanup_intensity ?? 'medium';
-      const expired = offerExpired(settings?.group_suggestion_shown_at);
-      // A group has its own cleanup level, so it would turn cleanup on for someone who chose Off or Basic.
-      const fits = found && !found.had_groups && !settings.group_suggestion_done && !expired
-        && settings.cleanup_enabled !== false && !['none', 'rules'].includes(cleanup);
-      if (expired && !settings?.group_suggestion_done) void finish();
-      if (!fits) { usage = null; groups = []; return; }
+      if (!found) { groups = []; return; }
       if (groups.length > 0) return;
-      if (found.dictating) {
-        if (tries > 0) retryTimer = setTimeout(() => { if (!document.hasFocus()) void look(tries - 1); }, RETRY_MS);
+      // Something changed while this was read. It comes back once the moment is right again.
+      if (!ready || !installedApps) { due = true; return; }
+      if (found.usage.dictating) {
+        // A dictation is stored a moment before it is over.
+        if (tries > 0) retryTimer = setTimeout(() => { if (ready && !document.hasFocus()) void check(tries - 1); }, RETRY_MS);
         return;
       }
-      tone = everywhere?.tone ?? settings.default_tone ?? 'casual';
-      usage = found;
+      const apps = installedApps;
+      tone = found.tone;
+      groups = suggestGroups(found.usage.places, tone, (exe) => (phone.on ? phoneAppLabel(exe, apps) : formatAppLabel(exe, apps)));
+      if (groups.length > 0) void markShown();
     } catch (reason) {
       console.error('group suggestion failed:', reason);
     }
   }
-
-  // The card appears once everything about the moment is right, and then stays as it is.
-  $effect(() => {
-    if (!usage || !installedApps || blocked || !atHome || dictation.phase !== 'ready') return;
-    const [places, apps] = [usage.places, installedApps];
-    untrack(() => {
-      usage = null;
-      groups = suggestGroups(places, tone, (exe) => (phone.on ? phoneAppLabel(exe, apps) : formatAppLabel(exe, apps)));
-      if (groups.length > 0) void markShown();
-    });
-  });
 
   async function markShown() {
     try {
@@ -111,7 +127,8 @@
     untrack(() => {
       if (home === wasHome) return;
       wasHome = home;
-      if (home) return void look();
+      if (home) return look();
+      due = false;
       added = null;
       hideNotice();
     });
@@ -119,17 +136,19 @@
 
   onMount(() => {
     followDictation();
-    void look();
-    const visibility = () => { if (!document.hidden && atHome) void look(); };
+    look();
+    const visibility = () => { if (!document.hidden && atHome) look(); };
     document.addEventListener('visibilitychange', visibility);
     let mounted = true;
-    let unlisten: (() => void) | undefined;
-    listen('verenu:history-updated', () => { if (!document.hasFocus() && atHome) void look(); })
-      .then((stop) => { if (mounted) unlisten = stop; else stop(); }).catch(() => {});
+    const stops: (() => void)[] = [];
+    const on = (event: string, heard: () => void) => void listen(event, heard)
+      .then((stop) => { if (mounted) stops.push(stop); else stop(); }).catch(() => {});
+    on('verenu:transcribed', () => { if (groups.length > 0 || (atHome && !document.hasFocus())) look(); });
+    on('verenu:sync-data-changed', () => { if (groups.length > 0) look(); });
     return () => {
       mounted = false;
       seq++;
-      unlisten?.();
+      stops.forEach((stop) => stop());
       document.removeEventListener('visibilitychange', visibility);
       clearTimeout(noticeTimer);
       clearTimeout(retryTimer);
@@ -164,10 +183,14 @@
     error = '';
     try {
       const wanted = groups;
-      const ids = await createSuggestedGroups(wanted);
-      void finish();
-      if (ids === null) keepPlace();
-      else added = { groups: wanted, ids };
+      // Another device may have answered, or the week may be over, while the card was open.
+      const ids = (await eligible()) ? await createSuggestedGroups(wanted) : null;
+      if (ids) void finish();
+      if (ids) added = { groups: wanted, ids };
+      else {
+        keepPlace();
+        say('No groups added. This offer has ended.');
+      }
       groups = [];
       if (ids) await focusCard();
     } catch (reason) {

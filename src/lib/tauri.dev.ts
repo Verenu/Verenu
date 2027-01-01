@@ -924,6 +924,17 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       writeDevList(DEV_CONTEXTS_KEY, [...rows, context]);
       return context as T;
     }
+    case 'add_suggested_groups': {
+      if (readDevContexts().some((context) => !context.is_everywhere)) return null as T;
+      const ids: number[] = [];
+      for (const group of args?.groups as { name: string; icon: string; tone: string; cleanup_intensity: string; custom_instructions: string; apps: { executable: string; name: string }[]; websites: string[] }[]) {
+        const { id } = await devInvoke<DevContext>('create_context', { name: group.name, icon: group.icon, tone: group.tone, cleanupIntensity: group.cleanup_intensity, customInstructions: group.custom_instructions });
+        for (const app of group.apps) await devInvoke('assign_context_target', { contextId: id, executable: app.executable, appName: app.name });
+        for (const domain of group.websites) await devInvoke('assign_context_website', { contextId: id, domain });
+        ids.push(id);
+      }
+      return ids as T;
+    }
     case 'update_context': {
       const id = Number(args?.contextId ?? args?.context_id);
       const name = assertDevText(args?.name, 'Context name').trim();

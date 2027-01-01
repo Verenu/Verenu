@@ -29,7 +29,7 @@ export const CONTEXT_TEMPLATES: ContextTemplate[] = [
   {
     id: 'code', name: 'Code', icon: 'code', tone: 'casual', cleanup: 'light',
     instructions: [
-      'Write spoken file names, paths, commands, flags, and code identifiers in their code form.',
+      'Write spoken code names, file names, paths, commands, and flags in code form, such as getUser for "get user" and useAuth.ts for "use auth dot ts".',
       'Keep technical terms and error messages word for word.',
       'Do not add backticks, code blocks, or code that was not spoken.',
     ].join('\n'),

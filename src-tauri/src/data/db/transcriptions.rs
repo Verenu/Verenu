@@ -398,12 +398,7 @@ pub struct GroupSuggestionUsage {
 /// left out, because that device's apps are not the ones used here.
 pub fn query_group_suggestion_usage(db: &Db) -> Result<GroupSuggestionUsage> {
     let conn = lock_conn(db)?;
-    let had_groups: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM contexts WHERE is_everywhere = 0)
-             OR COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'contexts'), 0) > ?1",
-        params![EVERYWHERE_CONTEXT_ID],
-        |r| r.get(0),
-    )?;
+    let had_groups = had_groups_conn(&conn)?;
     if had_groups {
         return Ok(GroupSuggestionUsage { had_groups, places: Vec::new() });
     }

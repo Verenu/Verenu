@@ -63,6 +63,7 @@
   let heroSettled = false;
   let setupIncomplete = readHeroMemory() === 'setup';
   let readinessKnown = false;
+  let cleanupReady = false;
   let dictationShortcut: ShortcutStatus | undefined;
   $: keyLabels = hotkey.filter(Boolean).map(formatKeyLabel);
   $: shortcutUnavailable = dictationShortcut?.active === null;
@@ -516,7 +517,7 @@
 
 {#snippet notices()}
   <ShortcutRecovery />
-  <DictationReadiness suspended={shortcutUnavailable} onchange={(blocked) => { setupIncomplete = blocked; readinessKnown = true; }} />
+  <DictationReadiness suspended={shortcutUnavailable} onchange={(blocked, incomplete) => { setupIncomplete = blocked; cleanupReady = !incomplete; readinessKnown = true; }} />
   {#if isAndroid}<HiddenPillBanner />{/if}
   {#if appStore.recoveryStorageWarning}
     <GlobalMessageBanner severity="warning" title="Your drive is full" message="Free some space so Verenu can keep working properly." />
@@ -538,7 +539,7 @@
   <!-- By the time there are groups to offer, the lesson has done its job. -->
   {#if showLesson && !suggestingGroups}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
   <GroupSuggestion bind:showing={suggestingGroups} installedApps={installedAppsKnown ? installedApps : null}
-    blocked={!heroSettled || !readinessKnown || setupIncomplete || shortcutUnavailable || Boolean(historyError || failedEntry || cancelledEntry || appStore.recoveryStorageWarning || appStore.globalMessage) || appStore.providerStatusAlerts.length > 0} />
+    blocked={!heroSettled || !readinessKnown || !cleanupReady || shortcutUnavailable || Boolean(historyError || failedEntry || cancelledEntry || appStore.recoveryStorageWarning || appStore.globalMessage) || appStore.providerStatusAlerts.length > 0} />
   {#if phone.on && showHint}<HomeHero {keyLabels} {offerable} onadd={() => (addingDevice = true)} />{/if}
 {/snippet}
 

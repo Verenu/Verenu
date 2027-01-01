@@ -51,9 +51,13 @@ describe('GroupSuggestion', () => {
         case 'get_setting': return settings[args.key as string] ?? null;
         case 'save_setting': settings[args.key as string] = args.value; return null;
         case 'get_contexts': return [...contexts];
-        case 'create_context': { const made = { id: contexts.length + 1, name: args.name as string, is_everywhere: false }; contexts.push(made); return made; }
+        case 'add_suggested_groups': {
+          if (contexts.length > 1) return null;
+          const made = (args.groups as { name: string }[]).map(({ name }, n) => ({ id: n + 2, name, is_everywhere: false }));
+          contexts.push(...made);
+          return made.map(({ id }) => id);
+        }
         case 'delete_context': contexts = contexts.filter(({ id }) => id !== args.contextId); return null;
-        case 'assign_context_target': case 'assign_context_website': return { id: 1, context_id: args.contextId, executable: args.executable ?? '', domain: args.domain ?? '' };
         case 'get_app_icon': case 'get_site_icon': return null;
         default: return [];
       }
@@ -149,17 +153,17 @@ describe('GroupSuggestion', () => {
     usage.places = [];
     await show();
     usage.places = places;
-    listeners.get('verenu:history-updated')!({ payload: {} });
+    listeners.get('verenu:transcribed')!({ payload: {} });
     await settle();
     expect(title()).toBeNull();
     // Another app has the focus, and the backend is still finishing that dictation.
     focused = false;
     usage.dictating = true;
-    listeners.get('verenu:history-updated')!({ payload: {} });
+    listeners.get('verenu:transcribed')!({ payload: {} });
     await settle();
     expect(title()).toBeNull();
     usage.dictating = false;
-    await vi.advanceTimersByTimeAsync(1600);
+    await vi.advanceTimersByTimeAsync(900);
     expect(title()).not.toBeNull();
   });
 
@@ -170,9 +174,43 @@ describe('GroupSuggestion', () => {
     expect(title()).toBeNull();
   });
 
-  it('says what went wrong and adds nothing by halves', async () => {
+  it('checks for a dictation when the card is about to appear, not before', async () => {
+    const view = await show({ blocked: true });
+    // The main window hears nothing about the pill, so only the backend knows.
+    usage.dictating = true;
+    await view.rerender({ blocked: false });
+    await settle();
+    expect(title()).toBeNull();
+    focused = false;
+    usage.dictating = false;
+    await vi.advanceTimersByTimeAsync(900);
+    expect(title()).not.toBeNull();
+  });
+
+  it('leaves when another device answered', async () => {
     await show();
-    failOn = 'assign_context_target';
+    settings.group_suggestion_done = true;
+    listeners.get('verenu:sync-data-changed')!({ payload: { tables: [] } });
+    await settle();
+    expect(title()).toBeNull();
+  });
+
+  it.each([
+    ['another device answered', () => { settings.group_suggestion_done = true; }],
+    ['the week is over', () => { settings.group_suggestion_shown_at = new Date(Date.now() - 8 * 86_400_000).toISOString(); }],
+  ])('adds nothing from an open card once %s', async (_why, change) => {
+    await show();
+    change();
+    await fireEvent.click(button('Add both'));
+    await settle();
+    expect(contexts).toEqual([everywhere]);
+    expect(title()).toBeNull();
+    expect(screen.getByText('No groups added. This offer has ended.')).toBeTruthy();
+  });
+
+  it('says what went wrong and can be tried again', async () => {
+    await show();
+    failOn = 'add_suggested_groups';
     await fireEvent.click(button('Add both'));
     await settle();
     expect(screen.getByRole('alert')).toBeTruthy();

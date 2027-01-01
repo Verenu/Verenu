@@ -86,49 +86,27 @@ describe('offerExpired', () => {
 });
 
 describe('adding the groups', () => {
-  let contexts: { id: number; name: string; is_everywhere: boolean }[];
-  let failOn = '';
   const groups = suggest([site('mail.google.com', 5), app('code.exe', 4)]);
 
   beforeEach(() => {
     vi.stubGlobal('window', new EventTarget());
-    contexts = [{ id: 1, name: 'Everywhere', is_everywhere: true }];
-    failOn = '';
     contextsStore.loaded = false;
-    invoke.mockReset().mockImplementation(async (command: string, args: Record<string, unknown> = {}) => {
-      if (command === failOn) throw new Error('synthetic failure');
-      if (command === 'get_contexts') return [...contexts];
-      if (command === 'create_context') {
-        const made = { id: contexts.length + 1, name: String(args.name), is_everywhere: false };
-        contexts.push(made);
-        return made;
-      }
-      if (command === 'delete_context') contexts = contexts.filter(({ id }) => id !== args.contextId);
-      if (command === 'assign_context_target') return { id: 1, context_id: args.contextId, executable: args.executable };
-      if (command === 'assign_context_website') return { id: 1, context_id: args.contextId, domain: args.domain };
-      return [];
-    });
+    invoke.mockReset().mockImplementation(async (command: string) => (command === 'add_suggested_groups' ? [2, 3] : []));
   });
 
-  it('creates each group with its style and only the places that were used', async () => {
-    const made = await createSuggestedGroups(groups);
-    expect(made).toEqual([2, 3]);
-    expect(invoke).toHaveBeenCalledWith('create_context', expect.objectContaining({ name: 'Email', tone: 'formal', cleanupIntensity: 'medium', customInstructions: groups[0].template.instructions }));
-    expect(invoke).toHaveBeenCalledWith('assign_context_website', { contextId: 2, domain: 'mail.google.com' });
-    expect(invoke).toHaveBeenCalledWith('assign_context_target', { contextId: 3, executable: 'code.exe', appName: 'Visual Studio Code', developer: null });
-    await removeSuggestedGroups(made!);
-    expect(contexts.map(({ name }) => name)).toEqual(['Everywhere']);
+  it('sends each group with its style and only the places that were used, in one call', async () => {
+    expect(await createSuggestedGroups(groups)).toEqual([2, 3]);
+    const [email, code] = groups.map(({ template }) => template);
+    expect(invoke).toHaveBeenCalledWith('add_suggested_groups', { groups: [
+      { name: 'Email', icon: 'pencil', tone: 'formal', cleanup_intensity: 'medium', custom_instructions: email.instructions, apps: [], websites: ['mail.google.com'] },
+      { name: 'Code', icon: 'code', tone: 'casual', cleanup_intensity: 'light', custom_instructions: code.instructions, apps: [{ executable: 'code.exe', name: 'Visual Studio Code' }], websites: [] },
+    ] });
   });
 
-  it('leaves nothing behind when one part fails', async () => {
-    failOn = 'assign_context_target';
-    await expect(createSuggestedGroups(groups)).rejects.toThrow('synthetic failure');
-    expect(contexts.map(({ name }) => name)).toEqual(['Everywhere']);
-  });
-
-  it('adds nothing once there is a group of their own', async () => {
-    contexts.push({ id: 2, name: 'Mine', is_everywhere: false });
-    expect(await createSuggestedGroups(groups)).toBeNull();
-    expect(invoke).not.toHaveBeenCalledWith('create_context', expect.anything());
+  it('keeps what is left to remove when a removal fails', async () => {
+    invoke.mockImplementation(async (command: string, args?: { contextId?: number }) => { if (command === 'delete_context' && args?.contextId === 2) throw new Error('synthetic failure'); return []; });
+    const ids = [2, 3];
+    await expect(removeSuggestedGroups(ids)).rejects.toThrow('synthetic failure');
+    expect(ids).toEqual([2]);
   });
 });
