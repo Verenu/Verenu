@@ -494,6 +494,25 @@ every dictation that somebody deleted, and never below zero.
 
 Dictations deleted before the update stay in the total, because their words are not known.
 
+### News from the internet
+
+Some things only one device has to ask the internet for. It tells the others with the same
+shared values as settings (`news:` in `engine.rs`).
+
+- **Updates.** `news:update:beta` and `news:update:stable` hold a time and the newest
+  version number, about 50 bytes each (`api/update_answers.rs`). While such an answer is
+  less than 6 hours old and names nothing newer than the running version, a device does not
+  ask GitHub by itself. The newest answer wins. One that is more than 10 minutes in the
+  future, or not a plain version number, is ignored.
+- **Only a hint.** There is no address, file, or checksum in it. A device that hears of a
+  newer version asks GitHub itself, and downloads and verifies the update itself. It also
+  asks GitHub itself once a week, so a wrong answer cannot hide updates for long.
+- **Nobody there.** A device that knows nothing recent asks GitHub. After a start, it first
+  gives its paired devices 20 seconds to say what they know. **Check for updates** always
+  asks GitHub.
+- **Older versions.** A device from before data version 5 is told nothing and keeps asking
+  GitHub itself. It gets the latest answer once it is updated.
+
 ### Devices without the link
 
 A device on an older build, or on one with another version of the link format,

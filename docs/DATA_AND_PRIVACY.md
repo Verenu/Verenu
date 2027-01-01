@@ -288,7 +288,7 @@ Privacy > Delete my data** asks the server to delete that record. This is on
 
 ### Update checks and downloads
 
-Verenu reads the public release feed on github.com, the address of the latest release, and the checksum list of a newer release. It asks by itself at most every 6 hours, and when you press **Check for updates**. It keeps the newest version number it found in its settings file, so opening Verenu again does not ask again. If GitHub says that your network asks too often, Verenu tells you when to try again and stops asking by itself until then. On Android it also does this about once a day while the app is closed, if notifications are allowed.
+Verenu reads the public release feed on github.com, the address of the latest release, and the checksum list of a newer release. It asks by itself at most every 6 hours, and when you press **Check for updates**. It keeps the newest version number it found in its settings file, so opening Verenu again does not ask again. Paired devices tell each other the newest version number and when they asked, over the encrypted link, so one request serves all of them. Each device still gets the address, file, and checksum of an update from GitHub itself. If GitHub says that your network asks too often, Verenu tells you when to try again and stops asking by itself until then. On Android it also does this about once a day while the app is closed, if notifications are allowed.
 
 That request does not include your dictated text, history, snippets, or API keys.
 

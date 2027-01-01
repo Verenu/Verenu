@@ -1780,6 +1780,10 @@ impl SyncManager {
         if self.lock_db().and_then(|conn| sync_store::rename_peer(&conn, peer_uuid, &name)).unwrap_or(false) { self.inner.emit_devices_changed(); }
     }
 
+    pub(crate) fn has_peers(&self) -> bool {
+        self.inner.available.load(Ordering::Acquire) && self.lock_db().and_then(|conn| sync_store::list_peers(&conn)).is_ok_and(|peers| !peers.is_empty())
+    }
+
     pub fn mark_dirty(&self) {
         self.inner.dirty.store(true, Ordering::Relaxed);
         self.inner.links.check_soon();
@@ -2724,6 +2728,17 @@ impl SyncHost for ManagerHost {
 
     fn places(&self, device: &str) -> Vec<SocketAddr> {
         self.app.try_state::<SyncManager>().and_then(|manager| manager.addr_candidates_for_peer(device).ok()).unwrap_or_default()
+    }
+
+    fn news(&self) -> Vec<(String, serde_json::Value)> {
+        self.settings.get(store::UPDATE_ANSWERS).map(|saved| crate::api::update_answers::told(&saved)).unwrap_or_default()
+    }
+
+    fn hear_news(&self, key: &str, value: &serde_json::Value) {
+        // Others may not be connected to the device that said it.
+        if crate::commands::hear_about_updates(&self.settings, key, value) {
+            if let Some(manager) = self.app.try_state::<SyncManager>() { manager.mark_dirty(); }
+        }
     }
 
     fn pace(&self, peer: &str, kind: Kind) -> Option<tokio::time::Instant> { Quota::new(&self.limits, peer).spend(kind) }

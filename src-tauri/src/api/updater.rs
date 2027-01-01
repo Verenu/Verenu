@@ -612,7 +612,7 @@ fn is_beta_release_tag(tag: &str) -> bool {
     is_beta_version(tag)
 }
 
-fn release_version(tag: &str) -> Option<String> {
+pub(crate) fn release_version(tag: &str) -> Option<String> {
     let start = tag.find(|c: char| c.is_ascii_digit())?;
     let version_and_suffix = &tag[start..];
     let suffix_start = version_and_suffix

@@ -49,6 +49,8 @@ const NATURAL_KEY_TOMBSTONE_TABLE: &str = "dictionary_natural_key";
 const USER_DELETED_TRANSCRIPTION: &str = word_counts::USER_DELETED;
 /// The data version that says how recent a word counter is.
 const WORD_COUNTS_SINCE: u32 = 4;
+/// The data version that takes news.
+const NEWS_SINCE: u32 = 5;
 const VOCABULARY_POLICY: &str = "vocabulary_expiration_policy";
 const VOCABULARY_TOPOLOGY: &str = "vocabulary_expiration_topology";
 
@@ -211,6 +213,9 @@ pub trait SyncHost: Send + Sync {
     fn badges(&self) -> Option<Arc<Badges>> { None }
     /// Where another paired device was seen, for one that is being linked with it.
     fn places(&self, _device: &str) -> Vec<std::net::SocketAddr> { Vec::new() }
+    /// What this device learned on the internet, so that the others do not have to ask.
+    fn news(&self) -> Vec<(String, serde_json::Value)> { Vec::new() }
+    fn hear_news(&self, _key: &str, _value: &serde_json::Value) {}
     /// Counts a message from `peer`, and tells when the next one may be read.
     fn pace(&self, _peer: &str, _kind: Kind) -> Option<tokio::time::Instant> { None }
     /// Whether this version accepts the value. A newer one may offer more choices.
@@ -3888,6 +3893,12 @@ pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>, vers
     Ok(items)
 }
 
+/// An older version would drop news unread, and would not get the same news again once it is updated.
+pub(super) fn news_items(host: &dyn SyncHost, version: Option<u32>) -> Vec<Item> {
+    if version.is_none_or(|version| version < NEWS_SINCE) { return Vec::new(); }
+    host.news().into_iter().map(|(key, value)| Item { key: format!("news:{key}"), ts_ms: 0, origin: String::new(), value }).collect()
+}
+
 pub(super) fn apply_shared_items(conn: &Connection, host: &dyn SyncHost, peer: &str, items: &[Item]) -> Result<ApplySummary> {
     let mut summary = ApplySummary::default();
     let own = sync_store::self_uuid(conn)?.unwrap_or_default();
@@ -3896,6 +3907,8 @@ pub(super) fn apply_shared_items(conn: &Connection, host: &dyn SyncHost, peer: &
     for item in items {
         if let Some(key) = item.key.strip_prefix("setting:") {
             settings.push(SettingRecord { key: key.into(), value: item.value.clone(), ts_ms: item.ts_ms, origin: item.origin.clone() });
+        } else if let Some(key) = item.key.strip_prefix("news:") {
+            host.hear_news(key, &item.value);
         } else if item.key.starts_with("topology:") {
             topology.push(item.value.clone());
         } else if let Some((kind @ ("count" | "stats"), device)) = item.key.split_once(':') {
