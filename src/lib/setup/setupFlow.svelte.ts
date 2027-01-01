@@ -113,8 +113,8 @@ export class SetupFlow {
   keyCheck = $state<KeyCheck>({ status: 'idle', message: '' });
   private keyChecks = 0;
   private keyRevision = 0;
-  /** What was chosen before they opened the services. Backing out returns to it. */
-  private beforeKey: { engine: Engine | null; keyProvider: KeyProvider; cleanup: CleanupIntensity | null } | null = null;
+  /** What was chosen before they opened the services. It stays chosen until they go on with one of those. */
+  private beforeKey = $state<{ engine: Engine | null; keyProvider: KeyProvider; cleanup: CleanupIntensity | null } | null>(null);
 
   /** The on-device models the person agreed to download. Nothing else is ever fetched. */
   private approved = $state<string[]>([]);
@@ -316,8 +316,9 @@ export class SetupFlow {
       const tested = this.scene === 'try' && this.firstWords !== '';
       const reached: Scene = tested ? 'choices' : this.scene;
       const progress: SetupProgress = { version: SETUP_PROGRESS_VERSION, step: SCENES.indexOf(reached) };
-      if (this.engine) progress.provider = this.engine === 'key' ? this.keyProvider : 'local';
-      if (this.engine === 'device' && this.approved.length) progress.downloading = [...this.approved];
+      const { engine, keyProvider } = this.scene === 'key' && this.beforeKey?.engine ? this.beforeKey : this;
+      if (engine) progress.provider = engine === 'key' ? keyProvider : 'local';
+      if (engine === 'device' && this.approved.length) progress.downloading = [...this.approved];
       if (this.loaded && !this.keepSavedProgress) void saveSetting('setup_progress', progress).catch(() => {});
     });
 
@@ -459,8 +460,22 @@ export class SetupFlow {
     if (on && this.pickedCleanup) this.cancelCleanup();
   }
 
+  private choice() { return { engine: this.engine, keyProvider: this.keyProvider, cleanup: this.cleanup }; }
+
+  /** They left the services without going on with one. */
+  private unchooseKey(before: NonNullable<typeof this.beforeKey>) {
+    this.engine = before.engine;
+    this.cleanup = before.cleanup;
+    if (before.engine !== 'key' || before.keyProvider === this.keyProvider) return;
+    this.keyProvider = before.keyProvider;
+    // What the other service said about its key is not about this one.
+    this.keyError = '';
+    this.keyCheck = { status: 'idle', message: '' };
+    this.keyChecks++;
+  }
+
   chooseKey(provider: KeyProvider) {
-    if (this.scene !== 'key') this.beforeKey = { engine: this.engine, keyProvider: this.keyProvider, cleanup: this.cleanup };
+    if (this.scene !== 'key') this.beforeKey = this.choice();
     if (provider !== this.keyProvider || this.engine !== 'key') {
       this.keyError = '';
       this.keyCheck = { status: 'idle', message: '' };
@@ -620,6 +635,9 @@ export class SetupFlow {
       }
       this.applySnapshot(snapshot);
       this.engine = MODEL_KEYS.some(changed) ? 'saved' : engine;
+      // What they chose there also counts when they then leave the services.
+      if (this.beforeKey && this.engine === 'saved') this.beforeKey = this.choice();
+      else if (this.beforeKey && ['cleanup_intensity', 'cleanup_enabled'].some(changed)) this.beforeKey.cleanup = this.cleanup;
     } catch (err) {
       console.error('Failed to read changed settings:', err);
     }
@@ -710,12 +728,10 @@ export class SetupFlow {
     if (this.scene === 'key') {
       const before = this.beforeKey;
       this.beforeKey = null;
-      if (before && SCENES.indexOf(target) < SCENES.indexOf('key')) {
-        this.engine = before.engine;
-        this.cleanup = before.cleanup;
-        if (before.engine === 'key') this.keyProvider = before.keyProvider;
-      }
-    }
+      const back = SCENES.indexOf(target) < SCENES.indexOf('key');
+      // Someone who finishes later and had nothing before keeps the service they were on, so the last screen can ask for its key.
+      if (before && this.engine === 'key' && (back || (before.engine && result !== 'completed'))) this.unchooseKey(before);
+    } else if (target === 'key') this.beforeKey ??= this.choice();
     if (this.needsTerms) {
       this.scene = target;
       return;

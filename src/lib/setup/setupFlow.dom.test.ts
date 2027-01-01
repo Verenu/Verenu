@@ -792,6 +792,51 @@ describe('services', () => {
     expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
   });
 
+  it('keeps what was chosen for someone who finishes later or quits while looking at services', async () => {
+    const { settings } = backend({ keys: { groq: true }, settings: { setup_progress: { version: 3, step: 5, provider: 'local' } } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.chooseKey(flow.keyProvider);
+    flow.go('key');
+    await waitFor(() => expect(settings.setup_progress).toMatchObject({ step: 2, provider: 'local' }));
+    flow.go('done', 'skipped');
+    await sentence();
+    expect(flow.engine).toBe('device');
+    expect(cleanupDownload.running).toBe(true);
+  });
+
+  it('keeps the models picked in Settings when they then leave the services', async () => {
+    const { settings } = backend({ keys: { groq: true } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.chooseKey('groq');
+    flow.go('key');
+    Object.assign(settings, { transcription_default_model: 'openai/gpt-4o-mini-transcribe', cleanup_default_model: 'openai/gpt-5-mini' });
+    await flow.adoptSettings();
+    flow.chooseKey('groq');
+    flow.go('engine', 'jumped');
+    expect(flow.engine).toBe('saved');
+    await sentence();
+    expect(settings.transcription_default_model).toBe('openai/gpt-4o-mini-transcribe');
+  });
+
+  it('does not blame one service for what another said about its key', async () => {
+    backend({ keys: { groq: true }, validation: 'invalid' });
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    flow.go('try');
+    flow.chooseKey('groq');
+    flow.go('key');
+    flow.chooseKey('openai');
+    expect(await flow.saveKey('sk-placeholder')).toBe(false);
+    flow.go('engine', 'jumped');
+    expect(flow.keyProvider).toBe('groq');
+    expect(flow.keyCheck.status).toBe('idle');
+  });
+
   it('moves the focus to the services it unfolds, and picks none of them', async () => {
     backend();
     const { flow } = await start();
