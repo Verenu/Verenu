@@ -122,8 +122,8 @@ async fn local_app_icon(app: &AppHandle, exe: &str) -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn get_site_icon(app: AppHandle, domain: String) -> Option<String> {
-    crate::system::icons::get_site_icon_data_uri(&app, &domain).await
+pub async fn get_site_icon(app: AppHandle, domain: String, saved_only: Option<bool>) -> Option<String> {
+    crate::system::icons::get_site_icon_data_uri(&app, &domain, saved_only == Some(true)).await
 }
 
 #[tauri::command]

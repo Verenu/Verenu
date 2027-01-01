@@ -78,7 +78,9 @@
 
   /** Whether the offer may still be made, by what is stored right now. */
   async function eligible(): Promise<{ usage: GroupSuggestionUsage; tone: string } | null> {
-    const [usage, settings] = await Promise.all([invoke<GroupSuggestionUsage | null>('get_group_suggestion_usage'), loadSettingsSnapshot(), loadContexts()]);
+    const [settings] = await Promise.all([loadSettingsSnapshot(), loadContexts()]);
+    // Last, because it says whether someone is dictating.
+    const usage = await invoke<GroupSuggestionUsage | null>('get_group_suggestion_usage');
     if (!usage || !settings || usage.had_groups || settings.group_suggestion_done || appStore.legacyFeaturesEnabled) return null;
     if (offerExpired(settings.group_suggestion_shown_at)) {
       void finish();
@@ -255,7 +257,7 @@
 
 {#snippet where(places: SuggestedPlace[], size: number)}
   {#each places.slice(0, PLACES_SHOWN) as place (place.key)}
-    <span class="place">{#if place.kind === 'app'}<AppIcon exe={place.exe} label={place.label} {size} />{:else}<SiteIcon domain={place.domain} {size} />{/if}<span>{place.label}</span></span>
+    <span class="place">{#if place.kind === 'app'}<AppIcon exe={place.exe} label={place.label} {size} />{:else}<SiteIcon domain={place.domain} {size} savedOnly />{/if}<span>{place.label}</span></span>
   {/each}
   {#if places.length > PLACES_SHOWN}<span class="place" title={places.slice(PLACES_SHOWN).map(({ label }) => label).join(', ')}>and {places.length - PLACES_SHOWN} more</span>{/if}
 {/snippet}

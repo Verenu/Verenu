@@ -821,7 +821,8 @@ pub fn normalize_favicon_host(input: &str) -> Option<String> {
     Some(host.to_string())
 }
 
-pub async fn get_site_icon_data_uri(app: &tauri::AppHandle, domain: &str) -> Option<String> {
+/// With `saved_only`, nothing is asked for online.
+pub async fn get_site_icon_data_uri(app: &tauri::AppHandle, domain: &str, saved_only: bool) -> Option<String> {
     let host = normalize_favicon_host(domain)?;
     let cache_path = favicon_cache_path(app, &host)?;
     if let Ok(bytes) = std::fs::read(&cache_path) {
@@ -832,6 +833,9 @@ pub async fn get_site_icon_data_uri(app: &tauri::AppHandle, domain: &str) -> Opt
         };
     }
 
+    if saved_only {
+        return None;
+    }
     let (bytes, definitive) = fetch_favicon(&host).await;
     if let Some(parent) = cache_path.parent() {
         let _ = std::fs::create_dir_all(parent);

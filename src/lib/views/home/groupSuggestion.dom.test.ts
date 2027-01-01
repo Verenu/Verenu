@@ -83,6 +83,13 @@ describe('GroupSuggestion', () => {
     expect(screen.getByText('Email and Code removed.')).toBeTruthy();
   });
 
+  it('asks for no website icon online', async () => {
+    await show();
+    const icons = invoke.mock.calls.filter(([command]) => command === 'get_site_icon');
+    expect(icons.length).toBeGreaterThan(0);
+    expect(icons.every(([, args]) => args.savedOnly === true)).toBe(true);
+  });
+
   it('leaves one out', async () => {
     await show();
     await fireEvent.click(button('Leave out Code'));
