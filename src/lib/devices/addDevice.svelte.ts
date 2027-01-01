@@ -20,6 +20,7 @@ export class AddDevice {
   busy = $state(false);
   starting = $state('');
   error = $state('');
+  private closed = false;
 
   constructor(first: 'start' | 'look' = 'look') { this.step = first; }
 
@@ -73,6 +74,7 @@ export class AddDevice {
     void refreshSyncStatus();
     const hide = announceSyncPage();
     return () => {
+      this.closed = true;
       hide();
       if (this.pairing) void this.cancel();
       syncStore.paired = null;
@@ -108,10 +110,13 @@ export class AddDevice {
     } catch (err) {
       this.error = formatSyncError(err, `Could not start pairing with ${device.name}`);
     } finally {
-      await refreshSyncStatus();
+      await this.started();
       this.starting = '';
     }
   }
+
+  /** Someone can leave before the other device was even asked. Then nobody is there to go on. */
+  started = () => this.closed ? this.cancel() : refreshSyncStatus();
 
   async cancel() {
     await invoke('sync_cancel_pairing').catch(() => {});

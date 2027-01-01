@@ -1468,13 +1468,13 @@ impl SyncManager {
         {
             let conn = self.lock_db()?;
             let tx = conn.unchecked_transaction()?;
-            sync_store::upsert_peer(&tx, &outcome.device_uuid, &names::tidy(&outcome.device_name), &fp)?;
-            sync_store::set_pairing_id(&tx, &outcome.device_uuid, outcome.pairing_id.as_deref())?;
             let keys: Vec<String> = engine::SYNCABLE_SETTINGS
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
-            if is_new && in_setup { sync_store::yield_setting_stamps(&tx, &self.device_uuid(), &keys)?; }
+            if in_setup { sync_store::yield_setting_stamps(&tx, &self.device_uuid(), &keys)?; }
+            sync_store::upsert_peer(&tx, &outcome.device_uuid, &names::tidy(&outcome.device_name), &fp)?;
+            sync_store::set_pairing_id(&tx, &outcome.device_uuid, outcome.pairing_id.as_deref())?;
             sync_store::seed_setting_stamps(&tx, &self.device_uuid(), &keys)?;
             tx.commit()?;
         }

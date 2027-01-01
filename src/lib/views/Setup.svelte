@@ -188,8 +188,9 @@
   }
   const endsOnDone = $derived(allowedTyping || needsTyping || noShortcut || !flow.engineReady);
   function afterDevices() {
-    if (endsOnDone) flow.go('done');
-    else void flow.finish();
+    if (endsOnDone) return flow.go('done');
+    if (syncStore.status?.peers.length) void flow.adoptSettings();
+    void flow.finish();
   }
   function useKey() {
     flow.chooseKey(flow.keyProvider);
@@ -204,9 +205,12 @@
   $effect(() => {
     if (screen !== 'devices') return;
     const close = untrack(() => { add = new AddDevice('start'); return add.open(); });
-    // The device it was paired with brings its settings along.
+    return close;
+  });
+  // The device it was paired with brings its settings along, now or on the last screen.
+  $effect(() => {
     const heard = listenForSyncCompletion(() => void flow.adoptSettings());
-    return () => { close(); void heard.then((stop) => stop()); };
+    return () => void heard.then((stop) => stop());
   });
   $effect(() => { if (screen === 'devices') return add.watch(); });
   $effect(() => add.clearCode());

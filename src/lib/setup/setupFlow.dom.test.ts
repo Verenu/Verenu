@@ -386,6 +386,15 @@ describe('saved settings', () => {
     expect(settings.cleanup_enabled).toBe(false);
   });
 
+  it('finishes with the settings a paired device just brought', async () => {
+    const { settings } = backend({ settings: saved, keys: { groq: true } });
+    const { flow } = await start();
+    settings.default_tone = 'formal';
+    void flow.adoptSettings();
+    expect(await flow.finish()).toBe(true);
+    expect(settings.default_tone).toBe('formal');
+  });
+
   it('refuses to overwrite a change made outside setup', async () => {
     const { settings } = backend({ settings: saved, keys: { groq: true } });
     const { flow } = await start();

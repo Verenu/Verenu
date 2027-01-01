@@ -57,6 +57,28 @@ it('says why pairing failed and lets someone try again', async () => {
   expect(calls('sync_start_pairing')).toEqual([{ deviceUuid: 'p' }]);
 });
 
+it('takes back a request that was still on its way when it was closed', async () => {
+  let asked!: () => void;
+  invoke.mockImplementation(async (command: string) => command === 'sync_get_status' ? structuredClone(status)
+    : command === 'sync_start_pairing' ? new Promise<void>((done) => { asked = done; }) : undefined);
+  const view = render(AddDeviceDialog, { onclose: () => {} });
+  await now({ discovered: [near('p', 'Pixel Fold')] });
+  await heading('Found your phone.');
+  await fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
+  view.unmount();
+  expect(calls('sync_cancel_pairing')).toHaveLength(0);
+  asked();
+  await waitFor(() => expect(calls('sync_cancel_pairing')).toHaveLength(1));
+});
+
+it('offers Tailscale when only other devices are nearby', async () => {
+  render(AddDeviceDialog, { onclose: () => {} });
+  await now({ discovered: [near('tv', 'Living room PC')] });
+  await heading('Found another device.');
+  await fireEvent.click(screen.getByRole('button', { name: 'use Tailscale' }));
+  await heading('On another network.');
+});
+
 it('takes the code of the other device', async () => {
   render(AddDeviceDialog, { onclose: () => {} });
   await now({ pairing: pairing({ kind: 'incoming', phase: 'awaiting_code', code: null }) });

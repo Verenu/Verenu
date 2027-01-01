@@ -76,7 +76,7 @@
     try { localStorage.setItem(HERO_COMPACT_KEY, setupIncomplete ? 'setup' : hasDictated ? '1' : '0'); } catch {}
   }
 
-  $: offerable = heroSettled ? readinessKnown && hasDictated && showHint : showHint;
+  $: offerable = showHint && (heroSettled ? readinessKnown && hasDictated : readHeroMemory() === '1');
   let addingDevice = false;
 
   function refreshShortcut(status = desktopShortcut('dictation')) {

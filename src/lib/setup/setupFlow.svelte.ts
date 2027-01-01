@@ -485,9 +485,10 @@ export class SetupFlow {
     });
   }
 
-  /** Takes over what the person just changed in Settings, which setup can open on top of itself. */
-  async adoptSettings() {
-    await this.pendingSave;
+  /** Takes over what changed outside: in Settings, which can open on top of setup, or on a paired device. In line with the saves, so none of them works from what was there before. */
+  adoptSettings() { return this.pendingSave = this.pendingSave.then(() => this.adopt()); }
+
+  private async adopt() {
     const before = this.baseline;
     if (!this.loaded || !before) return;
     void refreshLocalModels();

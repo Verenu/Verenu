@@ -7,7 +7,7 @@
   import { MOTION_MS, MOTION_PX, listItemCollapse, motionMs, motionPx } from '../motion';
   import { shareText } from '../phone/native';
   import { isAndroid, isMac } from '../platform';
-  import { refreshSyncStatus, syncStore } from '../syncStore.svelte';
+  import { syncStore } from '../syncStore.svelte';
   import type { AddDevice } from './addDevice.svelte';
   import { DOWNLOAD_PAGE, QR_PATH, QR_SIZE } from './download';
 
@@ -42,7 +42,7 @@
       {/each}
     </div>
     {@render failure()}
-    <p class="note">Not the one? <button type="button" class="ui-link" onclick={add.get}>It has no Verenu yet</button></p>
+    <p class="note">Not the one? <button type="button" class="ui-link" onclick={add.get}>It has no Verenu yet</button>, or <button type="button" class="ui-link" onclick={add.tailscale}>use Tailscale</button></p>
     {#if onskip}<div class="acts">{@render skip('Just this one')}</div>{/if}
   {:else if add.view === 'look'}
     <ul>
@@ -71,7 +71,7 @@
       </div>
     {/if}
   {:else if add.view === 'tailscale'}
-    <TailscalePair detectedIp={status?.this_device.tailscale_ips?.[0] ?? ''} port={status?.this_device.port} uuid={status?.this_device.uuid ?? ''} pairing={!!add.peer} onpaired={() => void refreshSyncStatus()} />
+    <TailscalePair detectedIp={status?.this_device.tailscale_ips?.[0] ?? ''} port={status?.this_device.port} uuid={status?.this_device.uuid ?? ''} pairing={!!add.peer} onpaired={() => void add.started()} />
     {#if onskip}<div class="acts">{@render skip('Just this one')}</div>{/if}
   {:else if add.view === 'show'}
     <p>Verenu is asking for it there.</p>

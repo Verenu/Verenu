@@ -2302,6 +2302,17 @@ async fn a_device_paired_during_setup_takes_the_settings_of_the_other_one() {
 }
 
 #[test]
+fn a_second_device_paired_during_setup_does_not_replace_what_the_first_one_brought() {
+    let db = test_db(&uuid("fresh"));
+    let conn = db.lock().expect("lock");
+    sync_store::upsert_peer(&conn, &uuid("first"), "First", "fp").expect("peer");
+    sync_store::set_setting_stamp(&conn, "default_tone", 1_000, &uuid("first")).expect("stamp");
+    sync_store::yield_setting_stamps(&conn, &uuid("fresh"), &["default_tone".to_string()]).expect("yield");
+    let stamp = sync_store::get_setting_stamp(&conn, "default_tone").expect("read").expect("stamp");
+    assert_eq!((stamp.ts_ms, stamp.origin), (1_000, uuid("first")));
+}
+
+#[test]
 fn failed_remote_settings_batch_does_not_record_stamps() {
     let db = test_db(&uuid("failed-batch"));
     let host = TestHost::new(&uuid("failed-batch-host")).with_failing_setting_batch();
