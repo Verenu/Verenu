@@ -317,9 +317,12 @@ const PASTE_VERIFY_RETRY_GROWTH_MS: u64 = 40;
 const PASTE_VERIFY_MAX_RETRY_MS: u64 = 260;
 const PASTE_VERIFY_FULLTEXT_ATTEMPTS: u32 = 2;
 
+const START_RESULTS_MS: u64 = 400;
+
 #[allow(unused_variables)]
 pub(super) async fn inject_text(
     text: &str,
+    search_text: super::SearchText<'_>,
     target: &crate::core::window_geometry::WindowTarget,
     options: &Options<'_>,
     paste_in_chunks: bool,
@@ -335,6 +338,10 @@ pub(super) async fn inject_text(
         GetForegroundWindow, GetGUIThreadInfo, GetShellWindow, GetWindowThreadProcessId,
         SetForegroundWindow, GUITHREADINFO,
     };
+
+    if target.process_name().is_some_and(|process| start_menu::is_start(&process)) {
+        return write_into_start(search_text, target, options, press_enter, quiet).await;
+    }
 
     let target_hwnd = target.id;
     let shell_hwnd = unsafe { GetShellWindow() }.0 as usize;
@@ -398,15 +405,9 @@ pub(super) async fn inject_text(
         },
     };
 
-    let mut injection_probe = if options.contextual_caps || options.auto_spacing || press_enter {
-        crate::core::context_probe::read_injection_context_probe().await
-    } else {
-        unavailable_injection_probe()
-    };
+    let mut injection_probe = crate::core::context_probe::read_injection_context_probe().await;
 
-    if (options.contextual_caps || options.auto_spacing || press_enter)
-        && crate::core::window_context::get_foreground_hwnd() != target_hwnd
-    {
+    if crate::core::window_context::get_foreground_hwnd() != target_hwnd {
         log::debug!(
             "injection: rejecting stale UIA probe target_hwnd={} probe_pid={}",
             target_hwnd,
@@ -419,7 +420,7 @@ pub(super) async fn inject_text(
         &target.process_name().unwrap_or_default(),
         target_hwnd,
     );
-    let plan = insertion::plan(text, options, &place, &injection_probe);
+    let plan = plan_for(text, search_text, options, &place, &injection_probe);
     let adjusted = plan.text.clone();
 
     if paste_in_chunks {
@@ -632,17 +633,120 @@ pub(super) async fn inject_text(
     Ok(InjectionOutcome { enter, ..InjectionOutcome::new(plan, &injection_probe) })
 }
 
-pub(super) fn press_enter() -> Result<(), enter::Withheld> {
+struct StartKeyboard;
+
+impl start_menu::Start for StartKeyboard {
+    fn front(&self) -> Option<usize> {
+        let front = crate::core::window_context::get_foreground_hwnd();
+        crate::core::window_context::get_process_name_for_hwnd(front)
+            .is_some_and(|process| start_menu::is_start(&process))
+            .then_some(front)
+    }
+
+    fn keys_held(&self) -> bool {
+        any_modifier_held()
+    }
+
+    fn release_keys(&mut self) {
+        use ::windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_LMENU, VK_SHIFT,
+        };
+        let release = |vk| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } },
+        };
+        // Ctrl goes last, because a lone Alt or Windows key opens a menu or closes Start.
+        let events = [release(VK_SHIFT), release(VK_LMENU), release(VK_CONTROL)];
+        // SAFETY: `events` is a valid array of correctly sized structures.
+        unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
+    }
+
+    fn type_text(&mut self, text: &str) -> anyhow::Result<()> {
+        use ::windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+        };
+        let key = |unit, up: KEYBD_EVENT_FLAGS| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: unit, dwFlags: KEYEVENTF_UNICODE | up, ..Default::default() } },
+        };
+        let events: Vec<INPUT> =
+            text.encode_utf16().flat_map(|unit| [key(unit, KEYBD_EVENT_FLAGS(0)), key(unit, KEYEVENTF_KEYUP)]).collect();
+        crate::core::hotkey::begin_synthetic_paste_suppression(100);
+        // SAFETY: `events` is a valid array of correctly sized structures.
+        let sent = unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
+        anyhow::ensure!(sent == events.len() as u32, "Windows did not accept the text");
+        Ok(())
+    }
+
+    async fn holds(&self, text: &str) -> Option<bool> {
+        let probe = crate::core::context_probe::read_injection_context_probe().await;
+        if probe.source == ContextProbeSource::EmptyField {
+            return Some(false);
+        }
+        if probe.source != ContextProbeSource::CaretLocal || !probe.left_reliable {
+            return None;
+        }
+        // The box may complete the query behind the caret.
+        let shown = format!("{}{}", probe.context_tail, probe.context_head);
+        Some(start_menu::shows(&shown, text))
+    }
+}
+
+/// Start closes when another window is activated and its box is no classic control, so nothing of the normal paste
+/// applies here. See `start_menu.rs`.
+async fn write_into_start(
+    search_text: super::SearchText<'_>,
+    target: &crate::core::window_geometry::WindowTarget,
+    options: &Options<'_>,
+    press_enter: bool,
+    quiet: &super::Quiet<'_>,
+) -> anyhow::Result<InjectionOutcome> {
+    use start_menu::Start;
+    let _injection_guard = super::injection_lock().lock().await;
+    anyhow::ensure!(StartKeyboard.front().is_some(), "Start closed before the text was written");
+    let mut probe = crate::core::context_probe::read_injection_context_probe().await;
+    probe.search = crate::core::search_field::Evidence::Kind;
+    let place = Place::new(target.id, "start", target.id);
+    let plan = insertion::plan_search(&search_text(), options, &place, &probe);
+    let written = start_menu::write(&mut StartKeyboard, &plan.text, quiet).await;
+    // Start opens empty the next time, so the text before the caret is not worth remembering.
+    insertion::paste_uncertain(&place);
+    let seen = written.inspect_err(|error| log::warn!("inject: Start did not take the text: {error}"))?;
+    log::info!("inject: typed into Start seen={seen}");
+    let mut outcome = InjectionOutcome::new(plan, &probe);
+    if press_enter {
+        outcome.enter = if !seen {
+            Enter::Withheld(enter::Withheld::Unreadable)
+        } else if quiet.check().is_err() {
+            Enter::Withheld(enter::Withheld::KeysInUse)
+        } else {
+            // The results need a moment to follow the text. Enter opens the first one.
+            tokio::time::sleep(std::time::Duration::from_millis(START_RESULTS_MS)).await;
+            match StartKeyboard.front() {
+                None => Enter::Withheld(enter::Withheld::FocusMoved),
+                Some(_) => self::press_enter().map_or_else(Enter::Withheld, |()| Enter::Pressed),
+            }
+        };
+    }
+    Ok(outcome)
+}
+
+/// Shift+Enter, or a letter with Ctrl, would do something else.
+fn any_modifier_held() -> bool {
     use ::windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-        KEYEVENTF_KEYUP, VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
+        GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
-    // Shift+Enter or Ctrl+Enter would do something else.
-    let held = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+    [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
         .iter()
         // SAFETY: a plain query with constant arguments.
-        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0);
-    if held {
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
+}
+
+pub(super) fn press_enter() -> Result<(), enter::Withheld> {
+    use ::windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_RETURN,
+    };
+    if any_modifier_held() {
         return Err(enter::Withheld::KeysInUse);
     }
     let key = |flags| INPUT {

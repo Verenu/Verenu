@@ -198,6 +198,18 @@ pub async fn run_pipeline_fixture(
     )?;
     let injected = injection::inject_text(
         &injected_text,
+        &|| {
+            super::finalize::text_for_search(
+                &injected_text,
+                &raw_text,
+                &db_handle,
+                context_id,
+                &dict_entries,
+                None,
+                &request.config.transcription_language,
+                apply_caps_lock_upper,
+            )
+        },
         &request.target,
         request.config.contextual_formatting_enabled,
         request.config.contextual_formatting_enabled,

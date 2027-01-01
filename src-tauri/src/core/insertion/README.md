@@ -37,6 +37,23 @@ If a paste into an empty field fails and nobody touches anything, the next dicta
 
 A wrong space is easy to overlook. A wrong letter looks like damage. That is why weak evidence may add a space but may not change a letter.
 
+## Search boxes
+
+A search box gets the words alone. Two modules next to this one decide that:
+
+- `core/search_field.rs` decides from what an app reports about a field whether it is a search box. A real signal, such as a search role, `type=search`, or a search landmark around the field, counts everywhere. A name or placeholder such as "Search" counts only when there is nothing better, and never in a code editor or terminal. When in doubt, the field gets normal text.
+- `core/search_text.rs` removes sentence marks, the capital at the start, and line breaks. It is plain code that runs after cleanup, so every model gives the same result.
+
+| Field | Treated as |
+| --- | --- |
+| Address bar, launcher, find in page, filter | Search |
+| Chat, "Search or ask AI", "Ask anything" | Normal text, even with a search role |
+| Replace | Normal text, because it ends up in a document |
+| Code editor, terminal | Normal text, unless the field has a search role |
+| Windows Start | Search. `core/injection/start_menu.rs` types into it, because activating a window closes it |
+
+`plan_search` then only decides the space in front. There is no space behind and no capital.
+
 ## Files
 
 | File | Content |

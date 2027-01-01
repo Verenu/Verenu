@@ -230,7 +230,7 @@ mod chunk_native_tests {
         let sentinel = "Public synthetic clipboard sentinel";
         write_clipboard(sentinel.into(), true).await.unwrap();
         let text = "First public synthetic line about dictation.\nSecond public synthetic line about clipboard insertion.\nThird public synthetic line about preserving formatting.\nFourth public synthetic line about reviewing the prompt.\nFifth public synthetic line completing this fixture. Unicode: 👩🏽‍💻 café 尾.";
-        let result = inject_text(text, &target, &OFF, true, false, &super::super::Quiet(&|| false)).await;
+        let result = inject_text(text, &String::new, &target, &OFF, true, false, &super::super::Quiet(&|| false)).await;
         let preserved = current_clipboard_text().await.as_deref() == Some(sentinel);
         restore_owned_clipboard(Some(original), Some(sentinel)).await;
         assert_eq!(result.unwrap().text, text);
@@ -240,6 +240,7 @@ mod chunk_native_tests {
 
 pub(super) async fn inject_text(
     text: &str,
+    search_text: super::SearchText<'_>,
     target: &crate::core::window_geometry::WindowTarget,
     options: &insertion::Options<'_>,
     paste_in_chunks: bool,
@@ -258,15 +259,11 @@ pub(super) async fn inject_text(
         tokio::time::sleep(REFOCUS_SETTLE).await;
     }
     let place = Place::new(&linux_target.address, &linux_target.class_name, linux_target.pid as usize);
-    let mut probe = if options.contextual_caps || options.auto_spacing || press_enter {
-        crate::core::context_probe::read_linux_injection_context_probe_async(linux_target.pid).await
-    } else {
-        unavailable_injection_probe()
-    };
+    let mut probe = crate::core::context_probe::read_linux_injection_context_probe_async(linux_target.pid).await;
     if probe.target_id != 0 && probe.target_id != linux_target.pid as usize {
         probe = unavailable_injection_probe();
     }
-    let plan = insertion::plan(text, options, &place, &probe);
+    let plan = plan_for(text, search_text, options, &place, &probe);
     log::info!(
         "injection: Linux cursor formatting source={} control={} left_reliable={} right_reliable={} context={} case={}",
         probe.source.as_str(),

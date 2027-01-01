@@ -9,6 +9,8 @@ pub mod hyprland;
 pub mod injection;
 pub mod input_activity;
 pub mod insertion;
+pub mod search_field;
+pub mod search_text;
 pub mod window_context;
 pub mod window_geometry;
 

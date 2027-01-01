@@ -1794,6 +1794,13 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 selected = field.selected(CONTEXT_CHARS),
                 leftReliable = known,
                 rightReliable = known,
+                field = VerenuBridge.FieldNames(
+                    viewId = node.viewIdResourceName?.substringAfterLast('/') ?: "",
+                    webRole = node.extras.getCharSequence("AccessibilityNodeInfo.chromeRole")?.toString() ?: "",
+                    hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() ?: "" else "",
+                    description = node.contentDescription?.toString() ?: "",
+                    multiline = node.isMultiLine,
+                ),
             ),
             timeoutMs = budget.remainingMs.coerceAtMost(500L).toInt(),
         ) ?: dictated

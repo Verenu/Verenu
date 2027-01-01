@@ -1051,7 +1051,7 @@ async fn injection_capture_keeps_provider_requests_live() {
     crate::testing::set_injection_capture_enabled(true);
     assert!(crate::testing::resolve_provider_fixture("cleanup", "groq", "model").is_none());
     let result = crate::core::injection::inject_text(
-        "Public synthetic delivery", &WindowTarget::default(), false, false,
+        "Public synthetic delivery", &String::new, &WindowTarget::default(), false, false,
         "casual", "en", false, false, false, &|| false,
     ).await.unwrap();
     assert_eq!(result.text, "Public synthetic delivery");

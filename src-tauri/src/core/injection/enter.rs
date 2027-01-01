@@ -244,6 +244,7 @@ mod tests {
             control_identity_hash: id.into(),
             control_type: "entry".into(),
             target_id: 1,
+            search: Default::default(),
         }
     }
 

@@ -79,6 +79,7 @@ impl Drop for ClipboardRestoreGuard {
 
 pub(super) async fn inject_text(
     text: &str,
+    search_text: super::SearchText<'_>,
     target: &crate::core::window_geometry::WindowTarget,
     options: &Options<'_>,
     paste_in_chunks: bool,
@@ -103,11 +104,7 @@ pub(super) async fn inject_text(
     let saved = crate::system::mac_app::pasteboard_snapshot();
     let mut restore_guard = ClipboardRestoreGuard::new(saved);
 
-    let mut injection_probe = if options.contextual_caps || options.auto_spacing || press_enter {
-        crate::core::context_probe::read_injection_context_probe().await
-    } else {
-        unavailable_injection_probe()
-    };
+    let mut injection_probe = crate::core::context_probe::read_injection_context_probe().await;
     let target_pid = target_hwnd & 0xFFFF_FFFF;
     if injection_probe.target_id != 0 && injection_probe.target_id != target_pid {
         log::debug!(
@@ -118,7 +115,7 @@ pub(super) async fn inject_text(
         injection_probe = unavailable_injection_probe();
     }
     let place = Place::new(target_hwnd, &target.process_name().unwrap_or_default(), target_pid);
-    let plan = insertion::plan(text, options, &place, &injection_probe);
+    let plan = plan_for(text, search_text, options, &place, &injection_probe);
     let adjusted = plan.text.clone();
 
     if paste_in_chunks {

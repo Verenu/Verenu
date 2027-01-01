@@ -47,6 +47,9 @@ typedef struct VerenuMacosContextProbeResult {
     char tail[512];
     char head[512];
     uint64_t element_hash;
+    char description[160];
+    char placeholder[160];
+    int in_search_area;
 } VerenuMacosContextProbeResult;
 
 static void of_zero_result(VerenuMacosContextProbeResult *out_result) {
@@ -565,6 +568,45 @@ static bool of_try_text_marker_range(
     return true;
 }
 
+/// Whether the field is a search box is read last and only while there is time. The caller waits 120 ms for the whole
+/// probe, and the text around the caret matters more.
+static void of_read_search_signals(
+    AXUIElementRef element,
+    CFAbsoluteTime started,
+    VerenuMacosContextProbeResult *out_result
+) {
+    const CFTimeInterval latest = 0.060;
+    #define OF_LATE (CFAbsoluteTimeGetCurrent() - started > latest)
+    if (strcmp(out_result->subrole, "AXSearchField") == 0 || OF_LATE) {
+        return;
+    }
+    of_copy_string_attribute(element, kAXDescriptionAttribute, out_result->description, sizeof(out_result->description));
+    if (OF_LATE) return;
+    of_copy_string_attribute(element, kAXPlaceholderValueAttribute, out_result->placeholder, sizeof(out_result->placeholder));
+    if (strcmp(out_result->role, "AXTextField") != 0 && strcmp(out_result->role, "AXComboBox") != 0) {
+        return;
+    }
+    AXUIElementRef current = (AXUIElementRef)CFRetain(element);
+    for (int depth = 0; depth < 8 && !OF_LATE; depth++) {
+        AXUIElementRef parent = NULL;
+        if (!of_copy_ax_element_attribute(current, kAXParentAttribute, &parent)) {
+            break;
+        }
+        CFRelease(current);
+        current = parent;
+        of_set_timeout(current);
+        char subrole[64];
+        subrole[0] = '\0';
+        of_copy_string_attribute(current, kAXSubroleAttribute, subrole, sizeof(subrole));
+        if (strcmp(subrole, "AXLandmarkSearch") == 0) {
+            out_result->in_search_area = 1;
+            break;
+        }
+    }
+    CFRelease(current);
+    #undef OF_LATE
+}
+
 int verenu_macos_read_context_probe(
     int lookbehind_chars,
     VerenuMacosContextProbeResult *out_result
@@ -574,6 +616,7 @@ int verenu_macos_read_context_probe(
     }
 
     of_zero_result(out_result);
+    CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
 
     if (!AXIsProcessTrusted()) {
         out_result->source = OF_SOURCE_PERMISSION_MISSING;
@@ -673,6 +716,8 @@ int verenu_macos_read_context_probe(
             of_write_c_string("context_unavailable", out_result->control_type, sizeof(out_result->control_type));
         }
     }
+
+    of_read_search_signals(target_element, started, out_result);
 
     if (editable_ancestor != NULL) {
         CFRelease(editable_ancestor);

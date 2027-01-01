@@ -23,6 +23,7 @@ const COLLECTION: &str = "org.a11y.atspi.Collection";
 const STATE_ACTIVE: u32 = 1;
 const STATE_EDITABLE: u32 = 7;
 const STATE_FOCUSED: u32 = 12;
+const STATE_MULTI_LINE: u32 = 17;
 const STATE_SHOWING: u32 = 25;
 const STATE_MANAGES_DESCENDANTS: u32 = 31;
 const ROLE_PASSWORD_TEXT: u32 = 40;
