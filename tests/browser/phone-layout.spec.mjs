@@ -293,3 +293,33 @@ test('Insights keeps the way back from a context group in sight, even with a sin
     db.close();
   }
 });
+
+test('the GitHub form keeps Cancel beside the box and Connect across the row below', async ({ page, session }) => {
+  await session.invoke('save_setting', { key: 'github_username', value: '' });
+  await page.reload();
+  await tab(page, 'Settings').click();
+  await pane(page).getByRole('button', { name: /^Integrations/ }).click();
+  await page.getByRole('button', { name: 'Set up GitHub', exact: true }).click();
+  const form = page.getByRole('region', { name: 'GitHub integration' }).locator('form');
+  const input = form.getByRole('textbox', { name: 'GitHub username' });
+  const cancel = form.getByRole('button', { name: 'Cancel' });
+  const connect = form.getByRole('button', { name: 'Connect GitHub' });
+  await input.fill('not--valid');
+  // The Fold's cover screen, a common phone, and the Fold unfolded.
+  for (const width of [360, 412, 800]) {
+    await page.setViewportSize({ width, height: 860 });
+    await expect(async () => {
+      const [row, field, out, main] = await Promise.all([form.locator('.int-row'), input, cancel, connect].map(item => item.boundingBox()));
+      expect(Math.abs(out.y - field.y), `Cancel beside the box at ${width}`).toBeLessThan(1);
+      expect(main.y, `Connect below the box at ${width}`).toBeGreaterThan(field.y + field.height);
+      expect(Math.abs(main.width - row.width), `Connect fills the row at ${width}`).toBeLessThan(1);
+    }).toPass();
+  }
+  await input.focus();
+  await page.keyboard.press('Tab');
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(connect).toBeFocused();
+  await input.press('Enter');
+  await expect(form.page().getByRole('alert')).toContainText('GitHub username');
+});
