@@ -238,20 +238,20 @@ fn handoff_to_mute_lease(
 impl SyncManager {
     /// The user wants to hear something here, for the rest of the dictations that silenced this
     /// device when they clicked. The others are not told: they would only show it as a refusal.
-    pub(crate) fn overrule_mutes(&self, before: u64) {
-        let ended = self.inner.holders().overrule(before);
+    pub(crate) fn overrule_mutes(&self, clicked: Instant) {
+        // At once: a connection that breaks off now has to find it when it comes back.
+        let ended = self.inner.holders().overrule(clicked);
         if ended.is_empty() {
             return;
         }
-        crate::pipeline::show_unmuted_pill(&self.inner.app);
-        for id in ended {
-            crate::media::sound::release_remote_mute(id);
-        }
-    }
-
-    /// What a click at this moment is about, for `overrule_mutes`.
-    pub(crate) fn next_mute(&self) -> u64 {
-        self.inner.holders().next()
+        let app = self.inner.app.clone();
+        // Reaches the sound system and the window, which can take a moment.
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::pipeline::show_unmuted_pill(&app);
+            for id in ended {
+                crate::media::sound::release_remote_mute(id);
+            }
+        });
     }
 
     /// Who keeps this device silent. A phone's pill asks for it instead of being told.

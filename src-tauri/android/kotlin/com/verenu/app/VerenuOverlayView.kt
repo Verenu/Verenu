@@ -43,8 +43,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     interface Listener {
         fun onPillTap()
-        /** Someone wants to hear something, although another device asked for silence. */
-        fun onPillUnmute()
+        /** Someone wants to hear something, although another device asked for silence. They tapped at [uptimeMs]. */
+        fun onPillUnmute(uptimeMs: Long)
         fun onPillCancel()
         fun onPillHoldStart()
         fun onPillHoldEnd()
@@ -257,7 +257,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         }
         if (next != null) {
             val most = resources.displayMetrics.widthPixels * 0.75f - size * 1.5f
-            label = TextUtils.ellipsize("Muted by ${next.who}", words, most, TextUtils.TruncateAt.END).toString()
+            // In the middle, because the end tells two devices with the same name apart.
+            label = TextUtils.ellipsize("Muted by ${next.who}", words, most, TextUtils.TruncateAt.MIDDLE).toString()
         }
         aim(jump = p[SHOWN] < 0.05f)
     }
@@ -267,8 +268,11 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         aim()
     }
 
+    /** When the finger that is pressing a button left the screen. A screen reader presses without one. */
+    private var releasedAtMs: Long? = null
+
     private fun unmute() {
-        if (speaking()?.heard == false) listener?.onPillUnmute()
+        if (speaking()?.heard == false) listener?.onPillUnmute(releasedAtMs ?: SystemClock.uptimeMillis())
     }
 
     private fun speaking() = muted.takeIf { state == State.IDLE }
@@ -522,7 +526,9 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
                 removeCallbacks(longPress)
                 press(false)
                 val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                releasedAtMs = event.eventTime
                 gesture.up(cancelled).forEach { dispatch(it, cancelled) }
+                releasedAtMs = null
                 speed?.recycle()
                 speed = null
             }

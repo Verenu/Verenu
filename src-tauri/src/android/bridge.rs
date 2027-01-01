@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone)]
@@ -542,8 +542,6 @@ fn state_payload(state: &BridgeState) -> Value {
         "lifecycle": lifecycle,
         "dictationActive": dictation_active,
         "audioMuteRequested": crate::system::volume::android_mute_requested(),
-        // Read before the name, so a tap never speaks for someone it did not name.
-        "nextMute": state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).map(|sync| sync.next_mute()),
         "mutedBy": state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).and_then(|sync| sync.muted_by()),
         // The service looks more often while another device may ask for silence at any moment.
         "syncMutingEnabled": may_be_muted,
@@ -703,6 +701,24 @@ pub(crate) fn take_audio_envelope() -> Vec<f32> {
 
 pub(crate) fn last_audio_level() -> f32 {
     f32::from_bits(audio_level_cell().load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// The clock behind Android's `SystemClock.uptimeMillis()`.
+#[cfg(unix)]
+fn uptime() -> Duration {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
+
+#[cfg(not(unix))]
+fn uptime() -> Duration {
+    Duration::ZERO
+}
+
+/// When the uptime was `then`, given that it is `uptime` at `now`.
+fn at_uptime(then: Duration, now: Instant, uptime: Duration) -> Instant {
+    now.checked_sub(uptime.saturating_sub(then)).unwrap_or(now)
 }
 
 async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
@@ -902,15 +918,12 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(sync) = state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).map(|sync| sync.inner().clone()) else {
                 return err(503, "Service Unavailable", "backend not ready");
             };
-            // The tap can have waited behind other requests, so it says what it was about.
-            let Some(tapped) = serde_json::from_slice::<Value>(&req.body).ok().and_then(|body| body["nextMute"].as_u64()) else {
-                return err(400, "Bad Request", "nextMute is missing");
+            // The tap can have waited behind other requests, so it says when it was.
+            let Some(tapped) = serde_json::from_slice::<Value>(&req.body).ok().and_then(|body| body["uptimeMs"].as_u64()) else {
+                return err(400, "Bad Request", "uptimeMs is missing");
             };
-            // What played is asked to go on, which can take a moment.
-            match tokio::task::spawn_blocking(move || sync.overrule_mutes(tapped)).await {
-                Ok(()) => ok(json!({})),
-                Err(_) => err(500, "Internal Server Error", "could not turn the sound back on"),
-            }
+            sync.overrule_mutes(at_uptime(Duration::from_millis(tapped), Instant::now(), uptime()));
+            ok(json!({}))
         }
         ("POST", "/v1/pill/position") => {
             let value = str_field("value");
@@ -1488,6 +1501,31 @@ mod tests {
         assert_eq!(roundtrip(addr, &authed(&token, "POST", "/v1/unmute", "")).await.0, 503);
         assert_eq!(body["ok"], true);
         assert!(body["pendingInsertion"].is_null());
+    }
+
+    #[test]
+    fn a_tap_keeps_its_time_however_long_the_request_takes() {
+        let start = Instant::now();
+        let at = |micros: u64| start + Duration::from_micros(micros);
+        // The uptime is 100 ms at the start. Android rounds a tap 0.1 ms later down to 100 ms.
+        let tapped = Duration::from_millis(100);
+        for handled in [100, 900, 20_900, 3_000_000] {
+            let counted = at_uptime(tapped, at(handled), tapped + Duration::from_micros(handled));
+            assert_eq!(counted, start);
+            assert!(counted < at(500), "a device that joined after the tap is not part of it");
+        }
+        assert_eq!(at_uptime(tapped, start, Duration::from_millis(99)), start, "never in the future");
+    }
+
+    // macOS keeps `Instant` on another clock.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn the_uptime_runs_with_the_clock_of_the_mutes() {
+        let (before, uptime_before) = (Instant::now(), uptime());
+        std::thread::sleep(Duration::from_millis(20));
+        let (uptime_after, after) = (uptime(), Instant::now());
+        let passed = uptime_after - uptime_before;
+        assert!(passed >= Duration::from_millis(20) && passed <= after - before);
     }
 
     #[tokio::test]
