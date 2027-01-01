@@ -12,6 +12,7 @@
   let { flow }: { flow: SetupFlow } = $props();
 
   const model = $derived(flow.cleanupOffer);
+  const missingMb = $derived(model ? cleanupDownload.missingMb(model) : 0);
   const planned = $derived(cleanupDownload.planned !== null);
   const description = $derived.by(() => {
     if (flow.localCleanupReady) return `Rewrites on this ${computerWord}.`;
@@ -29,7 +30,7 @@
     {#if cleanupDownload.running}<span class="state">{Math.floor(cleanupDownload.progress * 100)}%</span>{/if}
     <button class="btn-ghost btn-compact" aria-label="Cancel the AI clean-up download" onclick={() => flow.cancelCleanup()}>Cancel</button>
   {:else if model}
-    <button class="btn-ghost btn-compact" onclick={() => flow.downloadCleanup()}>Download, {sizeLabel(cleanupDownload.missingMb(model))}</button>
+    <button class="btn-ghost btn-compact" onclick={() => flow.downloadCleanup()}>{missingMb ? `Download, ${sizeLabel(missingMb)}` : 'Use it'}</button>
   {:else}
     <button class="btn-ghost btn-compact" onclick={() => openSetupSettings('models')}>Use a cloud service</button>
   {/if}

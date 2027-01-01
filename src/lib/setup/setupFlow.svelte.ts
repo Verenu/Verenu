@@ -282,6 +282,12 @@ export class SetupFlow {
     });
 
     $effect(() => {
+      // They went on with a service that does the writing too. While they are still looking at services, the download goes on.
+      if (!this.loaded || !this.pickedCleanup || this.engine !== 'key' || this.wantsLocalCleanup || !this.hasKey) return;
+      if (this.scene !== 'engine' && this.scene !== 'key') untrack(() => this.cancelCleanup());
+    });
+
+    $effect(() => {
       // Another language can bring a larger speech model. Then the row offers what fits next to that one.
       if (!this.loaded || !this.pickedCleanup || !this.wantsLocalCleanup || this.cleanupOffer === undefined || !this.hardware) return;
       if (!cleanupModelFits(this.pickedCleanup, { hardware: this.hardware, models: localLlmStore.models, speechMb: this.speechMb })) untrack(() => this.cancelCleanup());
@@ -459,8 +465,6 @@ export class SetupFlow {
     this.keyProvider = provider;
     this.engine = 'key';
     this.cleanup = this.cleanup === 'none' ? 'none' : null;
-    // The service does the writing too, so the download has no use any more.
-    if (this.pickedCleanup && !this.wantsLocalCleanup) this.cancelCleanup();
   }
 
   readonly failedDownload = $derived.by(() => {

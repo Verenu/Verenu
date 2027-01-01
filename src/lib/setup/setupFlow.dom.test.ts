@@ -25,6 +25,7 @@ import { localSttStore } from '../localSttStore.svelte';
 import { cancelLocalLlmRuntimeDownload, localLlmStore, startLocalLlmListeners } from '../localLlmStore.svelte';
 import { cleanupDownload, resumeCleanupDownload } from './cleanupDownload.svelte';
 import Key from './scenes/Key.svelte';
+import Extras from './scenes/Extras.svelte';
 import { SETUP_PROGRESS_VERSION } from './setupProgress';
 
 const model = (id: string, size_mb: number) => ({ id, name: id, size_mb, is_downloaded: false, is_downloading: false, install_kind: 'managed' });
@@ -713,6 +714,16 @@ describe('on-device AI clean-up', () => {
   });
 });
 
+it('shows the send phrase a paired device brings', async () => {
+  const { settings } = backend();
+  const view = render(Extras);
+  await waitFor(() => expect(view.getByRole('button', { name: 'Turn it on' })).toBeTruthy());
+  Object.assign(settings, { send_phrase: 'over and out', send_phrase_enabled: true });
+  for (const heard of listeners.get('verenu:sync-data-changed') ?? []) heard({ payload: null });
+  await waitFor(() => expect(view.getByTestId('setup-extras').textContent).toContain('End with "over and out"'));
+  expect(view.getByTestId('setup-extras').textContent).toContain('It is on.');
+});
+
 describe('services', () => {
   it('asks a service that only hears for speech and never sends the writing to another one', async () => {
     const { settings } = backend({ keys: { groq: true } });
@@ -732,11 +743,33 @@ describe('services', () => {
     const { flow } = await start();
     flow.chooseDevice();
     flow.downloadCleanup();
+    flow.go('key');
     flow.chooseKey('xai');
-    expect(cleanupDownload.planned).toBeNull();
+    await sentence();
+    expect(cleanupDownload.planned).not.toBeNull(); // only looking
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
+    expect(await flow.saveKey('xai-placeholder')).toBe(true);
+    flow.go('try');
+    await waitFor(() => expect(cleanupDownload.planned).toBeNull());
     expect(flow.cleanupLevel).toBe('medium');
     await sentence();
     expect(localLlmStore.state.is_downloading).toBe(false);
+  });
+
+  it('keeps the cleanup download for someone who looks at services and stays on the device', async () => {
+    backend({ settings: { setup_progress: { version: 3, step: 5, provider: 'local' } } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.go('key');
+    flow.chooseKey('groq');
+    await sentence();
+    flow.chooseDevice();
+    flow.go('try');
+    await sentence();
+    expect(cleanupDownload.running).toBe(true);
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
   });
 
   it('moves the focus to the services it unfolds, and picks none of them', async () => {
