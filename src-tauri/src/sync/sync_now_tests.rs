@@ -19,7 +19,8 @@ fn sessions<'a>(a: &'a Device, b: &'a Device, line: bool) -> (Session<'a>, Sessi
 fn press(session: &mut Session) -> oneshot::Receiver<()> {
     let (done, finished) = oneshot::channel();
     session.look = true;
-    session.asks.push(Ask { number: u64::MAX, question: None, here: false, done });
+    let had = session.has_now().unwrap();
+    session.asks.push(Ask { number: u64::MAX, had, question: None, here: false, incomplete: false, done });
     finished
 }
 
@@ -121,6 +122,72 @@ fn someone_who_keeps_dictating_does_not_hold_up_the_answer() {
     }
 }
 
+/// The other device answers, and what it needs again whole is still on its way to it.
+#[test]
+fn the_answer_waits_until_the_other_device_has_rows_that_are_sent_again() {
+    for line in [false, true] {
+        let (a, b) = (Device::new(A), Device::new(B));
+        a.pair(&b);
+        let context = db::insert_context_returning(&a.db, "Mail", None, None, None, Some("Keep the greeting and the closing."), false).unwrap().id;
+        let (mut left, mut right) = sessions(&a, &b, line);
+        b.db.lock().unwrap().execute("DELETE FROM sync_shapes", []).unwrap();
+        db::update_context(&a.db, context, "Work mail").unwrap();
+        let mut answer = press(&mut left);
+        // The edit and the question arrive before the other device says that it needs the row.
+        while pass(&mut left, &mut right) {}
+        let answered = (0..50).any(|_| {
+            while pass(&mut right, &mut left) {}
+            left.answer_asks();
+            let answered = answer.try_recv().is_ok();
+            if !answered { pass(&mut left, &mut right); }
+            answered
+        });
+        assert!(answered, "line {line}: no answer");
+        assert_eq!(b.count("SELECT COUNT(*) FROM contexts WHERE name='Work mail'"), 1, "line {line}");
+    }
+}
+
+/// More arrives on this device than one message holds, before every message.
+#[test]
+fn someone_who_keeps_adding_here_does_not_hold_up_the_question() {
+    for line in [false, true] {
+        let (a, b) = (Device::new(A), Device::new(B));
+        a.pair(&b);
+        let (mut left, mut right) = sessions(&a, &b, line);
+        b.word("There");
+        dictations(&a, 4);
+        let mut answer = press(&mut left);
+        let done = (0..40).any(|_| {
+            dictations(&a, 4);
+            left.look = true;
+            pass(&mut left, &mut right);
+            while pass(&mut right, &mut left) {}
+            left.answer_asks();
+            answer.try_recv().is_ok()
+        });
+        assert!(done, "line {line}: no answer");
+        assert!(left.look && b.count(DICTATIONS) >= 4, "line {line}: the queue has to stay full");
+        assert_eq!(a.count("SELECT COUNT(*) FROM dictionary WHERE term='There'"), 1, "line {line}");
+    }
+}
+
+/// Only the newest version of a row is sent, and that one comes after what was asked for.
+#[test]
+fn the_answer_waits_for_a_row_that_changed_again_before_it_was_sent() {
+    for line in [false, true] {
+        let (a, b) = (Device::new(A), Device::new(B));
+        a.pair(&b);
+        let (mut left, mut right) = sessions(&a, &b, line);
+        let context = db::insert_context_returning(&b.db, "Mail", None, None, None, None, false).unwrap().id;
+        let answer = press(&mut left);
+        while pass(&mut left, &mut right) {}
+        dictations(&b, 12);
+        db::update_context(&b.db, context, "Work mail").unwrap();
+        let sent = until_answered(&mut left, &mut right, answer, || {});
+        assert_eq!(a.count("SELECT COUNT(*) FROM contexts WHERE name='Work mail'"), 1, "line {line}: done after {sent} messages");
+    }
+}
+
 /// A version that does not know the question must not get it. It answers as it always did.
 #[test]
 fn an_older_device_is_not_asked() {
@@ -183,6 +250,8 @@ async fn a_device_that_says_nothing_any_more_ends_the_wait() {
     let (left, _right) = sessions(&a, &b, false);
     let (handle, control) = control(Box::new(|| None), Setup::default());
     let (_changes, changed) = watch::channel(0);
+    let synced = || a.db.lock().unwrap().query_row("SELECT last_sync_at FROM sync_peers", [], |r| r.get::<_, Option<String>>(0)).unwrap();
+    a.db.lock().unwrap().execute("UPDATE sync_peers SET last_sync_at='2020-01-01 00:00:00'", []).unwrap();
     // An idle hour before that does not count.
     let press = async { tokio::time::sleep(Duration::from_secs(3600)).await; let at = Instant::now(); (tokio::time::timeout(STUCK * 5, handle.flush()).await.expect("it waits forever"), at.elapsed()) };
     let (result, took) = tokio::select! {
@@ -191,6 +260,7 @@ async fn a_device_that_says_nothing_any_more_ends_the_wait() {
     };
     assert_eq!(Reason::of(&result.unwrap_err()), Reason::Interrupted);
     assert!(took >= STUCK && took < STUCK + CHORES * 2, "{took:?}");
+    assert_eq!(synced().as_deref(), Some("2020-01-01 00:00:00"), "nothing was synced");
 }
 
 /// A request and its answer, and nothing afterwards.
