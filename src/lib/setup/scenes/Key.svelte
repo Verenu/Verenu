@@ -51,6 +51,7 @@
     if (!draft.trim()) return;
     // Never hand a key to a service it cannot be from. OpenAI and OpenRouter are the two here that use "sk-".
     if (isAnthropicKey(draft)) {
+      unfolded = true; // that is where the way to Settings is
       flow.keyError = 'That key is from Anthropic. Connect it in Settings, below.';
       return;
     }
