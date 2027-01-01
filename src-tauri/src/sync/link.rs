@@ -548,8 +548,9 @@ struct Ask {
 }
 
 /// The part of the log that somebody waits for. `looked` once this device has looked for changes
-/// since. Rows that changed `again` before they were sent come after that part.
-struct Had { up_to: i64, looked: bool, again: Vec<(String, String)> }
+/// since. Rows that changed `again` before they were sent come after that part. Once history has
+/// ended, the `rest` comes as new changes.
+struct Had { up_to: i64, looked: bool, again: Vec<(String, String)>, rest: bool }
 
 #[derive(Clone, Copy)]
 struct Line { trouble: bool, window: usize, round_trip: Option<Duration> }
@@ -990,7 +991,7 @@ impl<'a> Session<'a> {
         Ok(Some(Frame { want_ack: self.line.is_none(), ..Frame::default() }))
     }
 
-    fn has_now(&self) -> Result<Had> { Ok(Had { up_to: ledger::log_head(&*self.conn()?)?, looked: false, again: Vec::new() }) }
+    fn has_now(&self) -> Result<Had> { Ok(Had { up_to: ledger::log_head(&*self.conn()?)?, looked: false, again: Vec::new(), rest: false }) }
 
     /// Later changes do not count, except to rows that were not sent before they changed again.
     fn has_sent(&self, had: &Had) -> bool {
@@ -1130,7 +1131,9 @@ impl<'a> Session<'a> {
         let items = ledger::new_items(&conn, &self.peer, items)?;
         frame.items = items.into_iter().filter(|item| !self.unanswered.iter().any(|sent| sent.items.contains(item))).collect();
         for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) { had.looked = true; }
-        if self.their.is_some() && self.backfill.is_none() && self.fell_behind(&conn)? { self.start_backfill(ledger::log_head(&conn)?); }
+        // More history would move the end of what somebody waits for, again and again.
+        let rest = self.their_asks.iter().chain(self.asks.iter().map(|ask| &ask.had)).any(|had| had.rest && (self.live < had.up_to || !had.again.is_empty()));
+        if self.their.is_some() && self.backfill.is_none() && !rest && self.fell_behind(&conn)? { self.start_backfill(ledger::log_head(&conn)?); }
         if self.unopened { return Ok(()); }
         let (mut ops, to) = ledger::changes(&conn, &self.peer, self.live, limit)?;
         if self.their.is_some() && !self.wanted.is_empty() {
@@ -1188,7 +1191,7 @@ impl<'a> Session<'a> {
             if place.done() {
                 // History leaves out rows that changed again meanwhile. Their new versions are among the new changes.
                 let head = ledger::log_head(&conn)?;
-                for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) { (had.up_to, self.look) = (head, true); }
+                for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) { (had.up_to, had.rest, self.look) = (head, true, true); }
             }
             self.shaped(&conn, ops)?
         };

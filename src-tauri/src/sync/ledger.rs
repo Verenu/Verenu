@@ -170,7 +170,10 @@ pub fn changed_again(conn: &Connection, peer: &str, from: i64, up_to: i64, sent:
     }
     let again = again.replace("?1", "entry.table_name").replace("?2", "entry.row_uuid");
     let mut statement = conn.prepare_cached(&format!("SELECT DISTINCT table_name, row_uuid FROM sync_log AS entry WHERE seq > ?1 AND seq <= ?2 AND table_name NOT IN {CACHE} AND {again}"))?;
-    rows.extend(statement.query_map(params![from, up_to.min(sent), sent, tag(peer)], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?);
+    for row in statement.query_map(params![from, up_to.min(sent), sent, tag(peer)], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        let row = row?;
+        if !rows.contains(&row) { rows.push(row); }
+    }
     Ok(rows)
 }
 

@@ -122,17 +122,18 @@ fn someone_who_keeps_dictating_does_not_hold_up_the_answer() {
     }
 }
 
-/// New changes fill every message, so history never has one to itself.
+/// New changes fill every message, so history never has one to itself. Or there are always so
+/// many more that they would be history themselves.
 #[test]
 fn new_changes_in_every_message_do_not_hold_up_history() {
-    for line in [false, true] {
+    for (line, count) in [(false, 4), (true, 4), (false, 20), (true, 20)] {
         let (a, b) = (Device::new(A), Device::new(B));
         a.pair(&b);
         let (mut left, mut right) = sessions(&a, &b, line);
         words(&b, 300);
         let answer = press(&mut left);
-        until_answered(&mut left, &mut right, answer, || dictations(&b, 4));
-        assert_eq!(a.count("SELECT COUNT(*) FROM dictionary"), 300, "line {line}");
+        until_answered(&mut left, &mut right, answer, || dictations(&b, count));
+        assert_eq!(a.count("SELECT COUNT(*) FROM dictionary"), 300, "line {line}, {count} at a time");
     }
 }
 
