@@ -82,10 +82,15 @@ for (const phone of [false, true]) {
       await dictated(page, session, async () => {
         await expect(card(page)).toBeVisible();
         // While the offer is open, the next start does not show the other one first.
+        if (phone) {
+          await page.locator('.mobile-nav').getByRole('button', { name: 'Insights', exact: true }).click();
+          await expect(card(page)).toBeHidden();
+        }
         await page.addInitScript(() => {
           new MutationObserver(() => { if (document.querySelector('.devices-card')) window.__sawDevices = true; }).observe(document, { childList: true, subtree: true });
         });
         await page.reload();
+        if (phone) await page.locator('.mobile-nav').getByRole('button', { name: 'Home', exact: true }).click();
         await expect(card(page)).toBeVisible();
         expect(await page.evaluate(() => window.__sawDevices ?? false)).toBe(false);
         await card(page).getByRole('button', { name: 'No thanks', exact: true }).click();

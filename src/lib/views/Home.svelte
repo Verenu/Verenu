@@ -55,7 +55,7 @@
   import ShortcutRecovery from '../components/ShortcutRecovery.svelte';
   import DictationReadiness from './home/DictationReadiness.svelte';
   import type { InstalledApp } from '../appMappings';
-  import { phone } from '../phone/phone.svelte';
+  import { currentTab, phone } from '../phone/phone.svelte';
   import PhoneHome from '../phone/PhoneHome.svelte';
 
   // Remember whether someone has dictated, so a returning user's first paint has no teaching
@@ -130,7 +130,8 @@
     if (showing) groupsOffered = offeredGroups = true;
     try {
       if (showing) localStorage.setItem(GROUPS_OFFER_KEY, 'open');
-      else localStorage.removeItem(GROUPS_OFFER_KEY);
+      // On another tab of the phone the card is only out of sight.
+      else if (currentTab() === 'home') localStorage.removeItem(GROUPS_OFFER_KEY);
     } catch { /* As above. */ }
   }
   /** The search and app the rows on screen answer. Empty for the whole history. */
