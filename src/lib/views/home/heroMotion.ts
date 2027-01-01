@@ -14,9 +14,15 @@ export function come(node: HTMLElement) {
 /** What the card says goes first. Then its surface clears, in the same shape as the banner underneath. */
 export function clear(node: HTMLElement) {
   from = node.offsetHeight;
-  node.inert = true;
-  node.classList.add('leaving');
-  return { duration: motionMs(300), css: (t: number) => `opacity:${Math.min(1, t * 1.6)}` };
+  let again = false;
+  // Svelte keeps what this returns for a card that came back, and calls the inner part each time it leaves.
+  return () => {
+    if (again) from = node.offsetHeight;
+    again = true;
+    node.inert = true;
+    node.classList.add('leaving');
+    return { duration: motionMs(300), css: (t: number) => `opacity:${Math.min(1, t * 1.6)}` };
+  };
 }
 
 /** The card's shape turns dark and closes around the shortcut. */

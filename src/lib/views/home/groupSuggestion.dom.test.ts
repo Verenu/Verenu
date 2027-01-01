@@ -138,6 +138,9 @@ describe('GroupSuggestion', () => {
     expect(document.querySelector('.suggestion')).toBe(card);
     expect(card.classList.contains('leaving')).toBe(false);
     expect(card.inert).toBe(false);
+    await fireEvent.click(button('No thanks'));
+    await settle();
+    expect(card.classList.contains('leaving')).toBe(true);
   });
 
   it.each([
