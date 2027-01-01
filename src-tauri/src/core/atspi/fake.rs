@@ -19,6 +19,8 @@ pub struct Node {
     text: Option<String>,
     caret: i32,
     display: Option<&'static str>,
+    name: &'static str,
+    attributes: Vec<(&'static str, &'static str)>,
     children: Vec<Node>,
     /// The children stand in the text as embedded objects.
     embeds: bool,
@@ -61,6 +63,17 @@ impl Node {
     }
     pub fn display(mut self, display: &'static str) -> Self {
         self.display = Some(display);
+        self
+    }
+    pub fn several_lines(self) -> Self {
+        self.state(STATE_MULTI_LINE)
+    }
+    pub fn name(mut self, name: &'static str) -> Self {
+        self.name = name;
+        self
+    }
+    pub fn attribute(mut self, key: &'static str, value: &'static str) -> Self {
+        self.attributes.push((key, value));
         self
     }
     pub fn child(mut self, child: Node) -> Self {
@@ -170,7 +183,8 @@ async fn answer(app: &zbus::Connection, tree: &Tree, call: &zbus::Message) {
         "GetRoleName" => app.reply(&header, &node.role_name).await,
         "GetAttributes" => {
             let display = node.display.map(|d| ("display".to_string(), d.to_string()));
-            let all: HashMap<String, String> = display.into_iter().collect();
+            let others = node.attributes.iter().map(|(key, value)| (key.to_string(), value.to_string()));
+            let all: HashMap<String, String> = display.into_iter().chain(others).collect();
             app.reply(&header, &all).await
         }
         "GetExtents" => app.reply(&header, &(10i32, 10i32, 600i32, 60i32)).await,
@@ -203,6 +217,7 @@ async fn answer(app: &zbus::Connection, tree: &Tree, call: &zbus::Message) {
                     app.reply(&header, &Variant::from(chars().count() as i32)).await
                 }
                 ("CaretOffset", Some(_)) => app.reply(&header, &Variant::from(node.caret)).await,
+                ("Name", _) => app.reply(&header, &Variant::from(node.name)).await,
                 ("Parent", _) => {
                     app.reply(&header, &Variant::from(reference(&placed.parent))).await
                 }

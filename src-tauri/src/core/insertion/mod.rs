@@ -49,7 +49,15 @@ impl Place {
             surface: surface::of(app, target_id),
         }
     }
+
+    /// Does the text go into a search box?
+    pub fn is_search(&self, probe: &InjectionContextProbe) -> bool {
+        probe.search.is_search(self.surface)
+    }
 }
+
+/// `Plan::case_decision` for a text that was written as a search.
+pub const SEARCH_BOX: &str = "search_box";
 
 pub struct Plan {
     pub text: String,
@@ -69,6 +77,44 @@ static MEMORY: LazyLock<Mutex<Memory>> = LazyLock::new(|| {
         seen_at: SystemTime::now(),
     })
 });
+
+/// The language that `text` is in. `setting` is the dictation language and breaks ties.
+pub fn language_of(text: &str, setting: &str) -> &'static str {
+    lang::detect(setting, [start_of(text), ""], words::is_english).code
+}
+
+fn start_of(text: &str) -> &str {
+    text.char_indices()
+        .nth(160)
+        .map_or(text, |(at, _)| &text[..at])
+}
+
+/// Writes `text` without the capital that only marks the start of a sentence. Names and acronyms keep theirs, and so
+/// does a word that could be one.
+pub fn without_sentence_capital(text: &str, language: &str) -> String {
+    let Some(head) = words::head(text) else {
+        return text.to_string();
+    };
+    let lang = lang::detect(language, [start_of(text), ""], words::is_english);
+    let word = words::lower_simple(head.word);
+    // On its own, "Apple" or "Lisbonne" has no neighbours that could say what it is.
+    if head.rest.trim().is_empty() && !words::only_a_word(head.word) && !lang::has(lang.closed, &word) {
+        return text.to_string();
+    }
+    let around = words::Around {
+        lang,
+        prev: String::new(),
+        comma: false,
+        left: "",
+        replaces_small: false,
+        compound_right: false,
+    };
+    if words::lower_in_sentence(&head, &around) {
+        words::recase(text, &head, lang, false)
+    } else {
+        text.to_string()
+    }
+}
 
 /// How `text` is to be pasted at the caret that `probe` describes.
 pub fn plan(text: &str, options: &Options, place: &Place, probe: &InjectionContextProbe) -> Plan {
@@ -104,6 +150,39 @@ pub fn plan(text: &str, options: &Options, place: &Place, probe: &InjectionConte
     let saw = memory.engine.saw;
     drop(memory);
     allowed(text, written, options, saw)
+}
+
+/// Like `plan`, for a search box. `query` comes from `search_text`. Only the space in front of it is decided here,
+/// and the one behind it when more text follows.
+#[cfg_attr(not(any(desktop, test)), allow(dead_code))]
+pub fn plan_search(query: &str, options: &Options, place: &Place, probe: &InjectionContextProbe) -> Plan {
+    let plan = plan(query, &without_case(options), place, probe);
+    Plan {
+        text: end_of_query(plan.text, probe),
+        case_decision: SEARCH_BOX,
+        ..plan
+    }
+}
+
+fn without_case<'a>(options: &Options<'a>) -> Options<'a> {
+    Options {
+        contextual_caps: false,
+        ..*options
+    }
+}
+
+fn end_of_query(text: String, probe: &InjectionContextProbe) -> String {
+    if probe.right_reliable && !probe.context_head.trim().is_empty() {
+        text
+    } else {
+        text.trim_end().to_string()
+    }
+}
+
+/// `plan_search` for a platform without memory.
+#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+pub fn plan_search_once(query: &str, options: &Options, place: &Place, probe: &InjectionContextProbe) -> String {
+    end_of_query(plan_once(query, &without_case(options), place, probe), probe)
 }
 
 /// Like `plan`, for a platform that reads the field at the moment of the paste and keeps no memory.
@@ -227,5 +306,72 @@ fn allowed(text: &str, written: String, options: &Options, left_seen: bool) -> P
         text: final_text,
         context_state: if left_seen { "seen" } else { "remembered" },
         case_decision,
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    use crate::core::search_field::Evidence;
+
+    fn field(left: &str, right: &str) -> InjectionContextProbe {
+        InjectionContextProbe {
+            source: if left.is_empty() && right.is_empty() {
+                ContextProbeSource::EmptyField
+            } else {
+                ContextProbeSource::CaretLocal
+            },
+            context_tail: left.into(),
+            context_head: right.into(),
+            left_reliable: true,
+            right_reliable: true,
+            selection_state: SelectionState::CollapsedCaret,
+            search: Evidence::Kind,
+            ..InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "entry")
+        }
+    }
+
+    const ON: Options<'static> = Options {
+        contextual_caps: true,
+        auto_spacing: true,
+        very_casual: false,
+        language: "en",
+        protected_initial_case: false,
+    };
+
+    #[test]
+    fn a_query_gets_no_capital_and_no_space_behind_it() {
+        let place = Place::new("search test", "firefox", 0);
+        let write = |query, left, right| plan_search_once(query, &ON, &place, &field(left, right));
+        assert_eq!(write("weather in Paris", "", ""), "weather in Paris");
+        assert_eq!(write("in Paris", "weather", ""), " in Paris");
+        assert_eq!(write("in Paris", "weather ", ""), "in Paris");
+        assert_eq!(write("cheap", "", "hotels"), "cheap ");
+        // With the setting off, the text goes in as it is.
+        let off = Options { contextual_caps: false, auto_spacing: false, ..ON };
+        assert_eq!(plan_search_once("in Paris", &off, &place, &field("weather", "")), "in Paris");
+        let plan = plan_search("weather in Paris", &ON, &place, &field("", ""));
+        assert_eq!((plan.text.as_str(), plan.case_decision), ("weather in Paris", SEARCH_BOX));
+    }
+
+    #[test]
+    fn a_label_does_not_make_a_code_editor_a_search_box() {
+        let labelled = InjectionContextProbe { search: Evidence::Label, ..field("", "") };
+        assert!(Place::new("a", "firefox", 0).is_search(&labelled));
+        assert!(!Place::new("b", "code", 0).is_search(&labelled));
+        assert!(Place::new("b", "code", 0).is_search(&field("", "")));
+        assert!(!Place::new("a", "firefox", 0).is_search(&InjectionContextProbe { search: Evidence::None, ..labelled }));
+    }
+
+    #[test]
+    fn the_sentence_capital_goes_and_names_keep_theirs() {
+        for (text, wanted) in [
+            ("Open settings", "open settings"),
+            ("Apple", "Apple"),
+            ("NASA launch", "NASA launch"),
+            ("GitHub", "GitHub"),
+        ] {
+            assert_eq!(without_sentence_capital(text, "en"), wanted);
+        }
     }
 }

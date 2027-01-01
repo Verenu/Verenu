@@ -58,6 +58,8 @@ pub struct InjectionContextProbe {
     pub control_identity_hash: String,
     pub control_type: String,
     pub target_id: usize,
+    /// Whether this is a search box. Says nothing about what is in it.
+    pub search: crate::core::search_field::Evidence,
 }
 
 impl InjectionContextProbe {
@@ -73,6 +75,7 @@ impl InjectionContextProbe {
             control_identity_hash: source.as_str().to_string(),
             control_type: control_type.into(),
             target_id: 0,
+            search: crate::core::search_field::Evidence::None,
         }
     }
 }
@@ -315,5 +318,6 @@ pub(crate) fn read_linux_injection_context_probe(pid: u32) -> InjectionContextPr
         control_identity_hash: caret.identity,
         control_type: caret.control_type,
         target_id: pid as usize,
+        search: caret.search,
     }
 }

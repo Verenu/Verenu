@@ -6,6 +6,7 @@ use crate::core::context_probe::{
     stable_metadata_hash, ContextProbeSource, InjectionContextProbe,
     SelectionState,
 };
+use crate::core::search_field;
 
 /// At most 480 bytes of UTF-8, which fits the 512-byte buffers.
 const LOOKBEHIND_CHARS: i32 = 160;
@@ -38,6 +39,9 @@ struct MacosContextProbeResult {
     head: [c_char; 512],
     /// The same for every reference to one element, and different for two elements that look alike.
     element_hash: u64,
+    description: [c_char; 160],
+    placeholder: [c_char; 160],
+    in_search_area: i32,
 }
 
 #[link(name = "verenu_macos_ax_text_marker", kind = "static")]
@@ -108,6 +112,9 @@ pub fn read_injection_context_probe_sync() -> InjectionContextProbe {
         tail: [0; 512],
         head: [0; 512],
         element_hash: 0,
+        description: [0; 160],
+        placeholder: [0; 160],
+        in_search_area: 0,
     };
 
     let ok = unsafe { verenu_macos_read_context_probe(LOOKBEHIND_CHARS, &mut raw) };
@@ -145,6 +152,19 @@ pub fn read_injection_context_probe_sync() -> InjectionContextProbe {
         element.as_str(),
     ]);
 
+    let (title, description, placeholder) = (
+        c_buf_to_string(&raw.title, false),
+        c_buf_to_string(&raw.description, false),
+        c_buf_to_string(&raw.placeholder, false),
+    );
+    let search = search_field::look(&search_field::Signals {
+        kinds: &[&subrole, &identifier],
+        labels: &[&title, &description, &placeholder],
+        multiline: role == "AXTextArea",
+        combobox: role == "AXComboBox",
+    })
+    .unwrap_or_else(|| search_field::inside_search_area(raw.in_search_area != 0));
+
     InjectionContextProbe {
         source,
         context_tail: tail,
@@ -160,5 +180,6 @@ pub fn read_injection_context_probe_sync() -> InjectionContextProbe {
             control_type
         },
         target_id: raw.pid as usize,
+        search,
     }
 }

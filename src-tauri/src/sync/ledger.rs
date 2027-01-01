@@ -160,6 +160,23 @@ pub fn waiting_for(conn: &Connection, peer: &str, from: i64, most: usize) -> Res
     Ok(entries(conn, peer, &format!("table_name NOT IN {CACHE}"), "seq", from, i64::MAX, most)?.len())
 }
 
+/// Rows that changed again after `sent`, of those in `before` and those with an entry after `from`
+/// and up to both `up_to` and `sent`.
+pub fn changed_again(conn: &Connection, peer: &str, from: i64, up_to: i64, sent: i64, before: &[(String, String)]) -> Result<Vec<(String, String)>> {
+    let again = "EXISTS(SELECT 1 FROM sync_log AS newer WHERE newer.table_name = ?1 AND newer.row_uuid = ?2 AND newer.seq > ?3 AND (newer.known_by IS NULL OR instr(newer.known_by, ?4) = 0))";
+    let mut rows = Vec::new();
+    for (table, row) in before {
+        if conn.query_row_cached(&format!("SELECT {again}"), params![table, row, sent, tag(peer)], |r| r.get(0))? { rows.push((table.clone(), row.clone())); }
+    }
+    let again = again.replace("?1", "entry.table_name").replace("?2", "entry.row_uuid");
+    let mut statement = conn.prepare_cached(&format!("SELECT DISTINCT table_name, row_uuid FROM sync_log AS entry WHERE seq > ?1 AND seq <= ?2 AND table_name NOT IN {CACHE} AND {again}"))?;
+    for row in statement.query_map(params![from, up_to.min(sent), sent, tag(peer)], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        let row = row?;
+        if !rows.contains(&row) { rows.push(row); }
+    }
+    Ok(rows)
+}
+
 /// The next changes in the order they were made, and the position they reach.
 pub fn changes(conn: &Connection, peer: &str, from: i64, limit: usize) -> Result<(Vec<SyncOp>, i64)> {
     let _reuse = db::StatementReuse::new(conn);

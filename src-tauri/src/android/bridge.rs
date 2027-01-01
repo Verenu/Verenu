@@ -7,6 +7,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone)]
 pub struct InsertionFormat {
+    /// The text as it should look in a search box.
+    pub search_text: String,
     pub contextual_caps: bool,
     pub auto_spacing: bool,
     pub profile: String,
@@ -64,6 +66,32 @@ pub(crate) struct CaretText {
     pub selected: String,
     pub left_reliable: bool,
     pub right_reliable: bool,
+    /// What the field is called. Used to recognise a search box and never kept.
+    pub field: FieldNames,
+}
+
+#[derive(Default)]
+pub(crate) struct FieldNames {
+    /// The view's ID without its package, and the role that a web page gives the field.
+    pub view_id: String,
+    pub web_role: String,
+    pub hint: String,
+    pub description: String,
+    pub multiline: bool,
+}
+
+impl FieldNames {
+    fn search(&self) -> crate::core::search_field::Evidence {
+        use crate::core::search_field::{inside_search_area, look, Signals};
+        look(&Signals {
+            kinds: &[&self.view_id, &self.web_role],
+            // Apps name their own views "search_edit_text" and the like.
+            labels: &[&self.hint, &self.description, &self.view_id],
+            multiline: self.multiline,
+            combobox: false,
+        })
+        .unwrap_or_else(|| inside_search_area(false))
+    }
 }
 
 pub(crate) fn format_pending_insertion(seq: u64, caret: CaretText) -> Option<String> {
@@ -94,10 +122,15 @@ pub(crate) fn format_pending_insertion(seq: u64, caret: CaretText) -> Option<Str
             SelectionState::NonCollapsedSelection
         },
         selected: Some(caret.selected).filter(|text| !text.is_empty()),
+        search: caret.field.search(),
         ..InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "android_edit_text")
     };
     let place = Place::new("android", &dictation_package().unwrap_or_default(), 0);
-    Some(insertion::plan_once(&entry.text, &options, &place, &probe))
+    Some(if place.is_search(&probe) {
+        insertion::plan_search_once(&format.search_text, &options, &place, &probe)
+    } else {
+        insertion::plan_once(&entry.text, &options, &place, &probe)
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -860,6 +893,13 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                     selected: str_field("selected"),
                     left_reliable: bool_field("leftReliable"),
                     right_reliable: bool_field("rightReliable"),
+                    field: FieldNames {
+                        view_id: str_field("viewId"),
+                        web_role: str_field("webRole"),
+                        hint: str_field("hint"),
+                        description: str_field("description"),
+                        multiline: bool_field("multiline"),
+                    },
                 },
             ) {
                 Some(text) => ok(json!({ "text": text })),
@@ -1163,6 +1203,27 @@ mod tests {
     use super::*;
     use crate::data::store::SettingsSnapshot;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn an_app_field_is_recognised_as_a_search_box_by_what_it_is_called() {
+        use crate::core::insertion::Surface;
+        let is_search = |field: FieldNames| field.search().is_search(Surface::Unknown);
+        let named = |view_id: &str, hint: &str| FieldNames {
+            view_id: view_id.into(),
+            hint: hint.into(),
+            ..FieldNames::default()
+        };
+        // Android's own search widget, Chrome's address bar, a web page, and apps that only name their view or hint.
+        assert!(is_search(named("search_src_text", "")));
+        assert!(is_search(named("url_bar", "Ask Google or type URL")));
+        assert!(is_search(FieldNames { web_role: "searchBox".into(), ..FieldNames::default() }));
+        assert!(is_search(named("search_edit_text", "")));
+        assert!(is_search(named("edit_text", "Search messages")));
+        for (view_id, hint) in [("entry", "Message"), ("", ""), ("title_field", "Title"), ("input", "Search or ask AI")] {
+            assert!(!is_search(named(view_id, hint)), "{view_id} {hint}");
+        }
+        assert!(!is_search(FieldNames { multiline: true, ..named("", "Search") }));
+    }
 
     #[test]
     fn offline_pill_policy_tracks_active_model_chains_and_override() {

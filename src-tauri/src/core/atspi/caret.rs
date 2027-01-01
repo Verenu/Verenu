@@ -7,6 +7,7 @@
 //! from the focused editor down to the caret and puts the pieces back together.
 
 use super::*;
+use crate::core::search_field::{inside_search_area, look, Evidence, Signals};
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
@@ -40,6 +41,7 @@ pub struct CaretText {
     pub selected: Option<String>,
     pub control_type: String,
     pub identity: String,
+    pub search: Evidence,
 }
 
 #[derive(Debug)]
@@ -180,6 +182,8 @@ fn read_object(conn: &Connection, obj: &ObjRef, limit: usize, deadline: Duration
             selected,
             control_type: control_type.clone(),
             identity: identity.clone(),
+            // Last, so that it never delays what is read above.
+            search: search_evidence(conn, obj, s, &control_type),
         })
     };
     if reader.inside(obj).is_none() {
@@ -205,6 +209,52 @@ fn read_object(conn: &Connection, obj: &ObjRef, limit: usize, deadline: Duration
         return CaretProbe::Hidden("not_empty");
     }
     text(left, right, selected)
+}
+
+/// Whether the app calls this field a search box. Only reads what the field is called, not what is in it.
+fn search_evidence(conn: &Connection, obj: &ObjRef, states: u64, role: &str) -> Evidence {
+    const MOST_PARENTS: usize = 8;
+    const BUDGET: Duration = Duration::from_millis(40);
+    let attributes = |obj: &ObjRef| -> HashMap<String, String> {
+        call(conn, obj, ACCESSIBLE, "GetAttributes", &()).unwrap_or_default()
+    };
+    let own = attributes(obj);
+    let of = |key: &str| own.get(key).map(String::as_str).unwrap_or_default();
+    let name = get_property::<String>(conn, obj, ACCESSIBLE, "Name").unwrap_or_default();
+    let input_type = format!("input-type:{}", of("text-input-type"));
+    let kinds: Vec<&str> = of("xml-roles")
+        .split_whitespace()
+        .chain([of("class"), of("id"), of("html-id"), &input_type])
+        .collect();
+    let combobox = role == "combo box" || kinds.contains(&"combobox");
+    let signals = Signals {
+        kinds: &kinds,
+        labels: &[&name, of("placeholder-text"), of("placeholder")],
+        multiline: has(states, STATE_MULTI_LINE),
+        combobox,
+    };
+    if let Some(evidence) = look(&signals) {
+        return evidence;
+    }
+    // Only web pages mark their search area, and they say which element a field is.
+    if of("tag").is_empty() {
+        return inside_search_area(false);
+    }
+    let started = Instant::now();
+    let mut current = obj.clone();
+    for _ in 0..MOST_PARENTS {
+        if started.elapsed() > BUDGET {
+            break;
+        }
+        let Some((bus, path)) = get_property::<(String, OwnedObjectPath)>(conn, &current, ACCESSIBLE, "Parent") else {
+            break;
+        };
+        current = ObjRef { bus, path };
+        if attributes(&current).get("xml-roles").is_some_and(|roles| roles.split_whitespace().any(|r| r == "search")) {
+            return inside_search_area(true);
+        }
+    }
+    inside_search_area(false)
 }
 
 fn blank(text: &str) -> bool {
@@ -760,6 +810,39 @@ mod tests {
         };
         assert_eq!(field("Two."), "One.\nTwo.");
         assert_eq!(field("\n"), "One.\n");
+    }
+
+    #[test]
+    fn a_search_box_is_told_apart_from_other_fields() {
+        let field = || fake::node("entry").editable().focused().text("").caret(0);
+        let evidence = |field: Node, around: &'static str| {
+            let form = fake::node("landmark").attribute("xml-roles", around).child(fake::node("section").child(field));
+            match probe(&[app([window(form).active()])]) {
+                CaretProbe::Text(text) => text.search,
+                other => panic!("expected text, got {other:?}"),
+            }
+        };
+        // <input type="search">, as Chromium and Firefox report it.
+        let input = field().attribute("tag", "input").attribute("text-input-type", "search");
+        assert_eq!(evidence(input, ""), Evidence::Kind);
+        assert_eq!(evidence(field().attribute("xml-roles", "searchbox"), ""), Evidence::Kind);
+        // Google's box: a text area with suggestions, inside the search part of the page.
+        let area = || field().several_lines().attribute("tag", "textarea").attribute("xml-roles", "combobox").name("Suche");
+        assert_eq!(evidence(area(), "search"), Evidence::Kind);
+        assert_eq!(evidence(area(), "main"), Evidence::None);
+        // The address bars of Chromium and Firefox.
+        assert_eq!(evidence(field().attribute("class", "OmniboxViewViews"), ""), Evidence::Kind);
+        assert_eq!(evidence(field().attribute("id", "urlbar-input"), ""), Evidence::Kind);
+        assert_eq!(evidence(field().name("Search files"), ""), Evidence::Label);
+        for normal in [
+            field(),
+            field().name("Subject"),
+            field().several_lines().name("Message"),
+            field().attribute("tag", "input").attribute("text-input-type", "text").name("Full name"),
+            area().name("Ask anything"),
+        ] {
+            assert_eq!(evidence(normal, "main"), Evidence::None);
+        }
     }
 
     #[test]

@@ -790,8 +790,68 @@ impl FocusedTextReader {
                 selection_state,
                 control_identity_hash,
                 target_id,
+                // Last, so that it never delays what is read above.
+                search: self.search_evidence(&element, &automation_id, &class_name),
             }
         }
+    }
+
+    /// Whether the app calls this field a search box. Only reads what the field is called, not what is in it.
+    unsafe fn search_evidence(
+        &self,
+        element: &windows::Win32::UI::Accessibility::IUIAutomationElement,
+        automation_id: &str,
+        class_name: &str,
+    ) -> crate::core::search_field::Evidence {
+        use crate::core::search_field::{inside_search_area, look, Signals};
+        use windows::core::Interface;
+        use windows::Win32::UI::Accessibility::{
+            IUIAutomationElement5, UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId, UIA_SearchLandmarkTypeId,
+        };
+        const MOST_PARENTS: usize = 8;
+        const BUDGET: std::time::Duration = std::time::Duration::from_millis(40);
+
+        let text = |value: windows::core::Result<windows::core::BSTR>| value.map(|v| v.to_string()).unwrap_or_default();
+        let role = text(element.CurrentAriaRole());
+        let name = text(element.CurrentName());
+        let control = element.CurrentControlType().unwrap_or_default();
+        // A Windows search box is a box with suggestions around a plain "TextBox", and only the outer one has a name.
+        let outer_id = if automation_id == "TextBox" {
+            text(self.automation.ControlViewWalker()
+                .and_then(|walker| walker.GetParentElement(element))
+                .and_then(|parent| parent.CurrentAutomationId()))
+        } else {
+            String::new()
+        };
+        let signals = Signals {
+            kinds: &[&role, automation_id, class_name, &outer_id],
+            labels: &[&name],
+            multiline: control == UIA_DocumentControlTypeId
+                || text(element.CurrentAriaProperties()).contains("multiline=true"),
+            combobox: role == "combobox" || control == UIA_ComboBoxControlTypeId,
+        };
+        if let Some(evidence) = look(&signals) {
+            return evidence;
+        }
+        // Only web pages mark their search area.
+        if !matches!(text(element.CurrentFrameworkId()).as_str(), "Chrome" | "Gecko") {
+            return inside_search_area(false);
+        }
+        let started = std::time::Instant::now();
+        let Ok(walker) = self.automation.ControlViewWalker() else { return inside_search_area(false) };
+        let mut current = element.clone();
+        for _ in 0..MOST_PARENTS {
+            if started.elapsed() > BUDGET {
+                break;
+            }
+            let Ok(parent) = walker.GetParentElement(&current) else { break };
+            let landmark = parent.cast::<IUIAutomationElement5>().and_then(|parent| parent.CurrentLandmarkType());
+            if landmark.is_ok_and(|landmark| landmark == UIA_SearchLandmarkTypeId) {
+                return inside_search_area(true);
+            }
+            current = parent;
+        }
+        inside_search_area(false)
     }
 }
 
