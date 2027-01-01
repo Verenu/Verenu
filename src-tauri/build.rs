@@ -139,6 +139,15 @@ fn link_windows_manifest() {
         "cargo:rustc-link-arg=/MANIFESTINPUT:{}",
         manifest_path.display()
     );
+    // Lets Windows find the Windows App SDK classes in the DLLs beside the executable. Without it
+    // they only work on a PC where Microsoft's runtime is installed.
+    println!(
+        "cargo:rustc-link-arg=/MANIFESTINPUT:{}",
+        manifest_path
+            .with_file_name("windows-titlebar")
+            .join("WindowsAppSDK.manifest")
+            .display()
+    );
 }
 
 #[cfg(target_os = "windows")]
@@ -220,11 +229,7 @@ fn build_windows_titlebar() {
         }
     }
 
-    for name in [
-        "Verenu.WindowsChrome.dll",
-        "Verenu.WindowsChrome.pri",
-        "Microsoft.WindowsAppRuntime.Bootstrap.dll",
-    ] {
+    for name in ["Verenu.WindowsChrome.dll", "Verenu.WindowsChrome.pri"] {
         let source = native_out.join(name);
         if source.exists() {
             copy_changed(&source, &stage.join(name));
@@ -237,15 +242,19 @@ fn build_windows_titlebar() {
             PathBuf::from(env::var_os("USERPROFILE").expect("USERPROFILE is set"))
                 .join(".nuget/packages")
         });
-    for (package, version) in [
-        ("microsoft.windowsappsdk.foundation", "1.8.260505001"),
-        (
-            "microsoft.windowsappsdk.interactiveexperiences",
-            "1.8.260708001",
-        ),
+    let project = fs::read_to_string(native.join("Verenu.WindowsChrome.vcxproj"))
+        .expect("read the Windows title bar project");
+    for package in [
+        "Microsoft.WindowsAppSDK.Foundation",
+        "Microsoft.WindowsAppSDK.InteractiveExperiences",
     ] {
+        let version = project
+            .split_once(&format!("Include=\"{package}\" Version=\""))
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .unwrap_or_else(|| panic!("{package} has no version in the title bar project"))
+            .0;
         let payload = packages
-            .join(package)
+            .join(package.to_ascii_lowercase())
             .join(version)
             .join("runtimes-framework")
             .join(format!("win-{}", arch.to_ascii_lowercase()))

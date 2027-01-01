@@ -240,26 +240,23 @@ fn build(app: &AppHandle) -> Result<WebviewWindow, String> {
         restore(&window, frame);
     }
     let owner = window.clone();
-    app.run_on_main_thread(move || {
-        if let Err(error) = configure(&owner) {
-            log::error!("could not set up the main window: {error}");
-        }
-    })
-    .map_err(|error| error.to_string())?;
+    app.run_on_main_thread(move || configure(&owner)).map_err(|error| error.to_string())?;
     Ok(window)
 }
 
-/// Everything a new main window needs besides its page. Runs on the main thread.
-pub(crate) fn configure(window: &WebviewWindow) -> Result<(), String> {
+/// Everything a new main window needs besides its page. Runs on the main thread. A window
+/// with a plainer title bar still works, so nothing here can fail.
+pub(crate) fn configure(window: &WebviewWindow) {
     #[cfg(target_os = "linux")]
     {
         crate::system::linux_webview::configure_window(window);
-        crate::system::linux_titlebar::enable(window)?;
+        if let Err(error) = crate::system::linux_titlebar::enable(window) {
+            log::error!("could not set up the title bar: {error}");
+        }
     }
     #[cfg(target_os = "windows")]
-    crate::system::windows_titlebar::enable(window, window.theme().ok())?;
+    crate::system::windows_titlebar::enable(window, window.theme().ok());
     crate::apply_runtime_icons(window.app_handle(), window.theme().ok());
-    Ok(())
 }
 
 fn frame(window: &WebviewWindow) -> Option<Frame> {

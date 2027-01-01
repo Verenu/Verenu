@@ -588,6 +588,12 @@ try {
     report.checks.push({ name: 'Native Linux pill content fit, error growth, control input and stale state rejection', status: 'passed' });
     report.checks.push({ name: 'Main and pill each have their own WebKit renderer', status: 'passed' });
   }
+  if (process.platform === 'win32') {
+    // The window opens without it too, so nothing else here notices a runtime that does not start.
+    const titleBar = await invoke('get_native_titlebar_metrics');
+    assert.equal(titleBar.extendsContent, true, 'Verenu fell back to the standard Windows title bar: the Windows App SDK files it ships did not work');
+    report.checks.push({ name: 'Title bar works with the shipped Windows App SDK files', status: 'passed' });
+  }
   const created = await invoke('create_context', { name: 'Synthetic native', contextualFormattingDisabled: false });
   report.checks.push({ name: 'Native IPC remains reachable after pill window cycles', status: 'passed' });
   try {

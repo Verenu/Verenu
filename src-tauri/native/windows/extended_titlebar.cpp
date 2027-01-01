@@ -2,10 +2,6 @@
 
 #include <windows.h>
 #include <roapi.h>
-#include <mutex>
-
-#include <WindowsAppSDK-VersionInfo.h>
-#include <MddBootstrap.h>
 
 #include <winrt/Microsoft.UI.Interop.h>
 #include <winrt/Microsoft.UI.Windowing.h>
@@ -17,8 +13,6 @@ STDAPI WindowsAppRuntime_EnsureIsLoaded();
 
 namespace {
 
-constexpr char kWindowsAppSdkBridgeVersion[] = "1.8.260710003";
-
 using winrt::Microsoft::UI::Windowing::AppWindow;
 using winrt::Microsoft::UI::Windowing::AppWindowTitleBar;
 using winrt::Windows::Foundation::IReference;
@@ -29,18 +23,6 @@ HRESULT ensure_winrt_apartment() noexcept {
     if (result == RPC_E_CHANGED_MODE) {
         return S_OK;
     }
-    return result;
-}
-
-HRESULT ensure_windows_app_sdk() noexcept {
-    static std::once_flag once;
-    static HRESULT result = E_UNEXPECTED;
-    std::call_once(once, [] {
-        result = ::MddBootstrapInitialize(
-            WINDOWSAPPSDK_RELEASE_MAJORMINOR,
-            WINDOWSAPPSDK_RELEASE_VERSION_TAG_W,
-            PACKAGE_VERSION{WINDOWSAPPSDK_RUNTIME_VERSION_UINT64});
-    });
     return result;
 }
 
@@ -134,12 +116,10 @@ HRESULT reveal_native_caption_controls(HWND hwnd) noexcept {
 }
 
 HRESULT configure(HWND hwnd, bool dark, bool enable, VerenuTitleBarMetrics* metrics) {
-    (void)kWindowsAppSdkBridgeVersion;
     if (!IsWindow(hwnd)) {
         return E_HANDLE;
     }
 
-    winrt::check_hresult(ensure_windows_app_sdk());
     winrt::check_hresult(WindowsAppRuntime_EnsureIsLoaded());
     winrt::check_hresult(ensure_winrt_apartment());
     const AppWindow app_window = app_window_for(hwnd);
@@ -152,12 +132,21 @@ HRESULT configure(HWND hwnd, bool dark, bool enable, VerenuTitleBarMetrics* metr
         return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
 
-    if (enable) {
-        titlebar.ExtendsContentIntoTitleBar(true);
+    try {
+        if (enable) {
+            titlebar.ExtendsContentIntoTitleBar(true);
+        }
+        apply_theme(titlebar, dark);
+        winrt::check_hresult(reveal_native_caption_controls(hwnd));
+        winrt::check_hresult(read_metrics(hwnd, titlebar, metrics));
+    } catch (...) {
+        // Half a title bar is worse than the one Windows draws.
+        if (enable) {
+            titlebar.ResetToDefault();
+        }
+        throw;
     }
-    apply_theme(titlebar, dark);
-    winrt::check_hresult(reveal_native_caption_controls(hwnd));
-    return read_metrics(hwnd, titlebar, metrics);
+    return S_OK;
 }
 
 template <typename Callback>
@@ -198,7 +187,6 @@ int32_t verenu_get_extended_titlebar_metrics(
         if (!IsWindow(reinterpret_cast<HWND>(hwnd))) {
             return E_HANDLE;
         }
-        winrt::check_hresult(ensure_windows_app_sdk());
         winrt::check_hresult(WindowsAppRuntime_EnsureIsLoaded());
         winrt::check_hresult(ensure_winrt_apartment());
         const AppWindow app_window = app_window_for(reinterpret_cast<HWND>(hwnd));
@@ -221,7 +209,6 @@ int32_t verenu_set_runtime_icons(
         if (!IsWindow(native_hwnd) || !native_taskbar_icon || !native_titlebar_icon || !taskbar_icon_path) {
             return E_INVALIDARG;
         }
-        winrt::check_hresult(ensure_windows_app_sdk());
         winrt::check_hresult(WindowsAppRuntime_EnsureIsLoaded());
         winrt::check_hresult(ensure_winrt_apartment());
         const AppWindow app_window = app_window_for(native_hwnd);

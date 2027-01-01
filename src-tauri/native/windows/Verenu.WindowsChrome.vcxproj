@@ -54,7 +54,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebugDLL</RuntimeLibrary>
-      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreadedDLL</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
     </ClCompile>
     <Link>
       <AdditionalDependencies>runtimeobject.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -66,11 +66,19 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.CppWinRT" Version="3.0.260715.1" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260710003" />
+    <!-- The two parts of Windows App SDK 1.8.260710003 that the title bar needs. build.rs reads
+         their versions here and ships exactly these. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="1.8.260709000" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="1.8.260708001" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <!-- Windows App SDK's stock audit assumes every self-contained class library is
        independently deployed. Verenu deploys this bridge and its payload as one
        unit with the Tauri host, which is the supported self-contained layout. -->
   <Target Name="WindowsAppSDKSelfContainedAudit" />
+  <!-- Windows looks up the runtime's classes in the manifest of the executable, so build.rs
+       links this list into Verenu.exe. -->
+  <Target Name="VerenuStageClassList" AfterTargets="CreateWinRTRegistration">
+    <Copy SourceFiles="$(WindowsAppSDKAppManifest)" DestinationFolder="$(OutDir)" />
+  </Target>
 </Project>

@@ -1,14 +1,20 @@
 use serde::Serialize;
 use std::{
     os::windows::ffi::OsStrExt,
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
 };
 use tauri::{AppHandle, Emitter, Manager, Theme, WebviewWindow};
 use windows::{
     core::PCSTR,
     Win32::{
         Foundation::HMODULE,
-        System::LibraryLoader::{GetProcAddress, LoadLibraryW},
+        System::{
+            Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS},
+            LibraryLoader::{GetProcAddress, LoadLibraryW},
+        },
     },
 };
 
@@ -172,11 +178,37 @@ fn resolved_dark(window: &WebviewWindow, theme: Option<Theme>) -> bool {
     )
 }
 
-pub fn enable(window: &WebviewWindow, theme: Option<Theme>) -> Result<TitleBarMetrics, String> {
+/// Whether Verenu's title bar is on. If not, Windows draws its own and the page starts below it.
+static EXTENDED: AtomicBool = AtomicBool::new(false);
+
+pub fn is_extended() -> bool {
+    EXTENDED.load(Ordering::Acquire)
+}
+
+/// Gives a new window Verenu's title bar, or leaves it the one Windows draws if that fails.
+pub fn enable(window: &WebviewWindow, theme: Option<Theme>) {
+    let result = extend(window, theme);
+    EXTENDED.store(result.is_ok(), Ordering::Release);
+    let native = result.unwrap_or_else(|error| {
+        log::error!("Using the standard Windows title bar, because Verenu's own failed: {error}");
+        standard(window)
+    });
+    if let Ok(mut guard) = LAST_EMITTED.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some(native);
+    }
+    let _ = window.emit("verenu:native-titlebar-metrics", convert(native));
+}
+
+fn extend(window: &WebviewWindow, theme: Option<Theme>) -> Result<NativeMetrics, String> {
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     let mut native = NativeMetrics::default();
-    let hr =
-        unsafe { (bridge()?.enable)(hwnd, i32::from(resolved_dark(window, theme)), &mut native) };
+    let dark = i32::from(resolved_dark(window, theme));
+    // A damaged DLL is an error for the log, not a message box that holds up the start. Windows
+    // loads DLLs on its own threads too, so this has to be the mode of the whole process.
+    let previous = unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
+    let result = bridge().map(|bridge| unsafe { (bridge.enable)(hwnd, dark, &mut native) });
+    unsafe { SetErrorMode(previous) };
+    let hr = result?;
     if hr < 0 {
         return Err(format!(
             "AppWindowTitleBar initialization failed with HRESULT 0x{:08X}",
@@ -185,13 +217,16 @@ pub fn enable(window: &WebviewWindow, theme: Option<Theme>) -> Result<TitleBarMe
     }
     let metrics = convert(native);
     log::info!("Windows extended title bar enabled: hwnd=0x{hwnd:X}, window={:?}, client={:?}, client_origin={:?}, height={}px, insets=({}, {}), scale={}, maximized={}", metrics.window_rect, metrics.client_rect, metrics.client_origin, metrics.height, metrics.left_inset, metrics.right_inset, metrics.scale_factor, metrics.is_maximized);
-    if let Ok(mut guard) = LAST_EMITTED.get_or_init(|| Mutex::new(None)).lock() {
-        *guard = Some(native);
+    Ok(native)
+}
+
+/// Nothing of the standard title bar lies over the page, so the page keeps nothing free.
+fn standard(window: &WebviewWindow) -> NativeMetrics {
+    NativeMetrics {
+        dpi: (window.scale_factor().unwrap_or(1.0) * 96.0).round() as u32,
+        is_maximized: i32::from(window.is_maximized().unwrap_or(false)),
+        ..Default::default()
     }
-    window
-        .emit("verenu:native-titlebar-metrics", &metrics)
-        .map_err(|e| e.to_string())?;
-    Ok(metrics)
 }
 
 pub fn refresh(window: &WebviewWindow, theme: Option<Theme>) {
@@ -199,6 +234,9 @@ pub fn refresh(window: &WebviewWindow, theme: Option<Theme>) {
 }
 
 fn refresh_with_dark(window: &WebviewWindow, dark: bool) {
+    if !is_extended() {
+        return;
+    }
     let Ok(hwnd) = window.hwnd() else { return };
     let mut native = NativeMetrics::default();
     if let Ok(bridge) = bridge() {
@@ -237,6 +275,10 @@ pub fn set_runtime_icons(
     titlebar_icon: isize,
     taskbar_icon_path: &std::path::Path,
 ) -> Result<(), String> {
+    // The standard title bar takes its icon from WM_SETICON, which the caller has sent.
+    if !is_extended() {
+        return Ok(());
+    }
     let path: Vec<u16> = taskbar_icon_path
         .as_os_str()
         .encode_wide()
@@ -256,6 +298,9 @@ pub fn set_runtime_icons(
 
 #[tauri::command]
 pub fn get_native_titlebar_metrics(window: WebviewWindow) -> Result<TitleBarMetrics, String> {
+    if !is_extended() {
+        return Ok(convert(standard(&window)));
+    }
     let hwnd = window.hwnd().map_err(|e| e.to_string())?;
     let mut native = NativeMetrics::default();
     let hr = unsafe { (bridge()?.metrics)(hwnd.0 as isize, &mut native) };
@@ -271,7 +316,7 @@ pub fn get_native_titlebar_metrics(window: WebviewWindow) -> Result<TitleBarMetr
 
 #[cfg(test)]
 mod tests {
-    use super::{dark, NativeMetrics};
+    use super::{convert, dark, NativeMetrics};
 
     #[test]
     fn explicit_appearance_overrides_system_theme() {
@@ -291,6 +336,14 @@ mod tests {
         assert!(!dark(Some(tauri::Theme::Light), Some("system"), None));
         assert!(dark(Some(tauri::Theme::Dark), Some("system"), None));
         assert!(dark(None, None, None));
+    }
+
+    #[test]
+    fn the_page_keeps_nothing_free_for_the_standard_title_bar() {
+        let page = convert(NativeMetrics { dpi: 144, ..Default::default() });
+        assert!(!page.extends_content);
+        assert_eq!((page.height, page.left_inset, page.right_inset), (0.0, 0.0, 0.0));
+        assert_eq!(page.scale_factor, 1.5);
     }
 
     fn metrics() -> NativeMetrics {
