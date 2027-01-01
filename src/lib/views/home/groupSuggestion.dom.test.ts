@@ -140,6 +140,14 @@ describe('GroupSuggestion', () => {
     expect(settings.group_suggestion_done).toBe(true);
   });
 
+  it('leaves on time when the card stays open', async () => {
+    await show();
+    expect(title()).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(7 * 86_400_000);
+    expect(title()).toBeNull();
+    expect(settings.group_suggestion_done).toBe(true);
+  });
+
   it('waits for messages, app names, and the end of a dictation', async () => {
     dictation.phase = 'listening';
     const view = await show({ blocked: true, installedApps: null });

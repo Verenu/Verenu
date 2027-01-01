@@ -3,7 +3,7 @@
   import type { InstalledApp } from '../../appMappings';
   import { formatIpcError } from '../../errors';
   import {
-    addLabel, createSuggestedGroups, groupExample, groupNames, hasOwnGroups, offerExpired, offerTitle, removeSuggestedGroups, startsIn, suggestGroups,
+    addLabel, createSuggestedGroups, groupExample, groupNames, hasOwnGroups, OFFER_MS, offerExpired, offerTitle, removeSuggestedGroups, startsIn, suggestGroups,
     type GroupSuggestionUsage, type SuggestedGroup, type SuggestedPlace,
   } from '../../groupSuggestion';
   import { contextsStore, loadContexts } from '../../contextsStore.svelte';
@@ -47,6 +47,8 @@
   let card = $state<HTMLElement | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let endTimer: ReturnType<typeof setTimeout> | undefined;
+  let gone = false;
   let seq = 0;
 
   const atHome = $derived(currentTab() === 'home');
@@ -121,9 +123,15 @@
 
   async function markShown() {
     try {
-      if (!(await invoke('get_setting', { key: 'group_suggestion_shown_at' }))) {
-        await invoke('save_setting', { key: 'group_suggestion_shown_at', value: new Date().toISOString() });
+      let shown = await invoke<string | null>('get_setting', { key: 'group_suggestion_shown_at' });
+      if (!shown) {
+        shown = new Date().toISOString();
+        await invoke('save_setting', { key: 'group_suggestion_shown_at', value: shown });
       }
+      if (gone) return;
+      // A card that stays open leaves on time too.
+      clearTimeout(endTimer);
+      endTimer = setTimeout(look, Date.parse(shown) + OFFER_MS - Date.now());
     } catch { /* The next visit tries again. */ }
   }
 
@@ -157,11 +165,13 @@
     on('verenu:sync-data-changed', () => { if (groups.length > 0) look(); });
     return () => {
       mounted = false;
+      gone = true;
       seq++;
       stops.forEach((stop) => stop());
       document.removeEventListener('visibilitychange', visibility);
       clearTimeout(noticeTimer);
       clearTimeout(retryTimer);
+      clearTimeout(endTimer);
     };
   });
 

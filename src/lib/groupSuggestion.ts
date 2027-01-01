@@ -18,7 +18,7 @@ export type SuggestedGroup = { template: ContextTemplate; places: SuggestedPlace
 const MIN_DICTATIONS = 5;
 const MIN_OF_A_KIND = 3;
 /** An offer nobody answers ends by itself. */
-const OFFER_MS = 7 * 24 * 60 * 60 * 1000;
+export const OFFER_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Websites that are clearly for one of the templates, by what people call them. */
 const SITES = new Map(Object.entries({
