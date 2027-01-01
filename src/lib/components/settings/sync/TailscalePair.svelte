@@ -89,7 +89,7 @@
   .field { display: flex; gap: 8px; }
   .hint { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; margin: 6px 0 14px; overflow-wrap: anywhere; }
   .hint.error { color: var(--danger); }
-  .own { align-items: center; border-top: 1px solid var(--line-soft); display: flex; gap: 12px; justify-content: space-between; padding-top: 12px; }
+  .own { align-items: center; border-top: 1px solid var(--line-soft); display: flex; font-size: var(--fs-small); gap: 12px; justify-content: space-between; padding-top: 12px; }
   .own > div { min-width: 0; }
   .own-label { color: var(--ink-strong); display: block; font-size: var(--fs-small); font-weight: 500; }
   .own-address { color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; user-select: text; }

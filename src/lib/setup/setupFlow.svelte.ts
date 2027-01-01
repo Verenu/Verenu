@@ -572,9 +572,9 @@ export class SetupFlow {
     return true;
   }
 
-  /** The step names analytics already knows. Typing is the second half of `permissions`, so it sends none of its own. */
+  /** The step names analytics already knows. Typing is the second half of `permissions`, so it sends none of its own. Neither does `devices`, which has no name there. */
   readonly analyticsName: Record<Scene, string | null> = {
-    welcome: 'intro', engine: 'provider', key: 'api_key', microphone: 'permissions', try: 'try_it', choices: 'writing_style', typing: null, done: 'done',
+    welcome: 'intro', engine: 'provider', key: 'api_key', microphone: 'permissions', try: 'try_it', choices: 'writing_style', typing: null, devices: null, done: 'done',
   };
 
   enter() {

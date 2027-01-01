@@ -27,7 +27,8 @@
   import { HISTORY_PAGE_SIZE, type Entry, type Stats } from './home/helpers';
   import { forgetInsights } from './insights/session.svelte';
   import { applyHistoryPage, HISTORY_MAX_RETAINED } from './home/historyCache';
-  import DictateBanner from './home/DictateBanner.svelte';
+  import HomeHero from './home/HomeHero.svelte';
+  import AddDeviceDialog from '../devices/AddDeviceDialog.svelte';
   import FirstDictation from './home/FirstDictation.svelte';
   import UpdateBanner from './home/UpdateBanner.svelte';
   import HiddenPillBanner from './home/HiddenPillBanner.svelte';
@@ -74,6 +75,9 @@
   $: if (heroSettled && readinessKnown) {
     try { localStorage.setItem(HERO_COMPACT_KEY, setupIncomplete ? 'setup' : hasDictated ? '1' : '0'); } catch {}
   }
+
+  $: offerable = heroSettled ? readinessKnown && hasDictated && showHint : showHint;
+  let addingDevice = false;
 
   function refreshShortcut(status = desktopShortcut('dictation')) {
     dictationShortcut = status;
@@ -528,6 +532,7 @@
     />
   {/if}
   {#if showLesson}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
+  {#if phone.on && showHint}<HomeHero {keyLabels} {offerable} onadd={() => (addingDevice = true)} />{/if}
 {/snippet}
 
 {#if phone.on}
@@ -547,7 +552,7 @@
     {/if}
   </header>
 
-  {#if showHint}<DictateBanner {keyLabels} android={isAndroid} />{/if}
+  {#if showHint}<HomeHero {keyLabels} {offerable} onadd={() => (addingDevice = true)} />{/if}
 
   <!-- What stops dictation comes first, then news. -->
   <div class="home-notices">{@render notices()}</div>
@@ -596,6 +601,8 @@
   />
 {/if}
 
+{#if addingDevice}<AddDeviceDialog onclose={() => (addingDevice = false)} />{/if}
+
 {#if benchmarkCase}
   <BenchmarkCaseDialog candidate={benchmarkCase} onclose={() => (benchmarkCase = null)} onsaved={() => (benchmarkCase = null)} />
 {/if}
@@ -614,7 +621,7 @@
   .stat-stack.pending { opacity: 0; }
 
   /* Over the padding of the sticky heading below, which reaches up to here. */
-  .home-head, .content-inner > :global(.dictate-banner), .home-notices { position: relative; z-index: 7; }
+  .home-head, .content-inner > :global(.home-hero), .home-notices { position: relative; z-index: 7; }
 
   .home-notices { display: flex; flex-direction: column; gap: 8px; }
   .home-notices:global(:has(> *)) { margin-bottom: 24px; }

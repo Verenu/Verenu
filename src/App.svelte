@@ -825,12 +825,12 @@
   {#if cleanupPromptEditor.open}
     <DeferredView view={cleanupModal} />
   {/if}
-  {#if syncStore.status?.pairing?.kind === 'incoming' && syncStore.status.pairing.phase !== 'failed'}
+  {#if !syncStore.adding && syncStore.status?.pairing?.kind === 'incoming' && syncStore.status.pairing.phase !== 'failed'}
     <DeferredView view={syncModal} />
   {:else if syncStore.status?.introductions?.some((device) => device.state === 'asks')}
     <DeferredView view={syncLinkModal} />
   {/if}
-  {#if syncStore.paired}
+  {#if syncStore.paired && !syncStore.adding}
     <DeferredView view={pairedDialog} />
   {/if}
   {#if contextsStore.subAppSheet}

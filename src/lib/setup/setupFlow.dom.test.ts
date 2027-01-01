@@ -441,7 +441,7 @@ describe('after a restart', () => {
     flow.chooseKey('groq');
     flow.go('try');
     flow.firstWords = 'Hello there.';
-    await waitFor(() => expect(settings.setup_progress).toEqual({ version: 2, step: 5, provider: 'groq' }));
+    await waitFor(() => expect(settings.setup_progress).toEqual({ version: 3, step: 5, provider: 'groq' }));
   });
 });
 

@@ -1463,6 +1463,8 @@ impl SyncManager {
         }
         let fp = identity::fingerprint_of(&outcome.cert_der);
         let is_new = sync_store::get_peer(&*self.lock_db()?, &outcome.device_uuid)?.is_none();
+        let in_setup = store::settings_handle(&self.inner.app)
+            .is_ok_and(|settings| settings.get(store::SETUP_COMPLETE).and_then(|done| done.as_bool()) != Some(true));
         {
             let conn = self.lock_db()?;
             let tx = conn.unchecked_transaction()?;
@@ -1472,6 +1474,7 @@ impl SyncManager {
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
+            if is_new && in_setup { sync_store::yield_setting_stamps(&tx, &self.device_uuid(), &keys)?; }
             sync_store::seed_setting_stamps(&tx, &self.device_uuid(), &keys)?;
             tx.commit()?;
         }

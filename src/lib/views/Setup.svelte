@@ -26,6 +26,11 @@
   import Done from '../setup/scenes/Done.svelte';
   import Choices from '../setup/scenes/Choices.svelte';
   import Sample from '../setup/stage/Sample.svelte';
+  import PairCode from '../components/settings/sync/PairCode.svelte';
+  import AddDeviceSteps from '../devices/AddDeviceSteps.svelte';
+  import { AddDevice, type AddView } from '../devices/addDevice.svelte';
+  import DevicePicture from '../devices/DevicePicture.svelte';
+  import { listenForSyncCompletion, syncStore } from '../syncStore.svelte';
 
   type Screen = Scene | 'terms';
 
@@ -34,6 +39,9 @@
   const mark = new LivingMark();
   /** The terms wait right behind the first screen, or come first after a restart. */
   const screen = $derived<Screen>(flow.scene !== 'welcome' && flow.needsTerms ? 'terms' : flow.scene);
+  /** Adding a device has steps of its own, and each is set down like a screen. */
+  let add = $state.raw(new AddDevice('start'));
+  const place = $derived(screen === 'devices' ? `devices-${add.view}` : screen);
   let microphones = $state<number | null>(null);
   const noMicrophone = $derived(microphones === 0);
 
@@ -55,10 +63,11 @@
   const narrow = $derived(vw < 760);
   const FLOOR: Record<Screen, [wide: number, short: number, narrow: number]> = {
     welcome: [0.6, 0.58, 0.6], terms: [0.27, 0.21, 0.15], engine: [0.35, 0.25, 0.22], key: [0.27, 0.21, 0.14], microphone: [0.54, 0.5, 0.46],
-    try: [0.5, 0.47, 0.46], choices: [0.31, 0.3, 0.26], typing: [0.5, 0.42, 0.34], done: [0.5, 0.46, 0.38],
+    try: [0.5, 0.47, 0.46], choices: [0.31, 0.3, 0.26], typing: [0.5, 0.42, 0.34], done: [0.5, 0.46, 0.38], devices: [0.42, 0.38, 0.32],
   };
-  const REACHED: Record<Screen, number> = { welcome: 0.05, terms: 0.12, engine: 0.28, key: 0.4, microphone: 0.5, try: 0.62, choices: 0.8, typing: 0.9, done: 1 };
-  const floorOf = (which: Screen) => Math.round(vh * FLOOR[which][narrow ? 2 : vh < 700 ? 1 : 0]);
+  const DEVICE_FLOOR: Partial<Record<AddView, [wide: number, short: number, narrow: number]>> = { start: [0.47, 0.44, 0.4], tailscale: [0.24, 0.21, 0.16], type: [0.4, 0.36, 0.3] };
+  const REACHED: Record<Screen, number> = { welcome: 0.05, terms: 0.12, engine: 0.28, key: 0.4, microphone: 0.5, try: 0.62, choices: 0.8, typing: 0.88, devices: 0.94, done: 1 };
+  const floorOf = (which: Screen) => Math.round(vh * ((which === 'devices' && DEVICE_FLOOR[add.view]) || FLOOR[which])[narrow ? 2 : vh < 700 ? 1 : 0]);
   const floor = $derived(floorOf(screen));
   const room = $derived(floor - 72);
   const size = $derived(Math.min(room * 0.8, 230, vw * 0.46));
@@ -96,13 +105,18 @@
     settingsWereOpen = appStore.settingsOpen;
   });
   $effect(() => {
-    void [screen, size, beside, recorder.phase, flow.keyCheck.status, vw, vh, wordsWritten, flow.firstWords];
+    void [place, size, beside, recorder.phase, flow.keyCheck.status, add.busy, vw, vh, wordsWritten, flow.firstWords];
     mark.progress = awaited ? pace.progress : flow.engineReady ? 1 : 0;
     untrack(pose);
   });
 
   function pose() {
     if (screen === 'welcome') return; // the demo leads there
+    if (screen === 'devices') {
+      if (add.view === 'show' || add.view === 'type') mark.set({ kind: add.view === 'show' || add.busy ? 'think' : 'mark', h: 30 });
+      else if (add.view === 'tailscale') mark.set({ kind: 'mark', h: Math.min(room * 0.72, 90) });
+      return; // everywhere else the picture leads
+    }
     if (screen === 'try') {
       if (recorder.phase === 'listening') return mark.set({ kind: 'listen', h: beside });
       if (recorder.phase === 'working') return mark.set({ kind: 'think', h: beside });
@@ -121,14 +135,15 @@
   let arriving = $state(true);
   let first = true;
   $effect(() => {
-    void screen;
+    void place;
     shownAt = performance.now();
     arriving = true;
     const settled = setTimeout(() => (arriving = false), 1000);
     untrack(() => { recorder.visit(screen === 'try'); recorderReset(); });
     if (first) { first = false; return () => clearTimeout(settled); }
     void tick().then(() => {
-      const section = document.querySelector<HTMLElement>(`[data-screen="${screen}"]`);
+      const section = document.querySelector<HTMLElement>(`[data-place="${place}"]`);
+      if (place === 'devices-type') return document.getElementById('add-code')?.focus({ preventScroll: true });
       (section?.querySelector<HTMLElement>('[data-first]') ?? section?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
     });
     return () => clearTimeout(settled);
@@ -158,9 +173,22 @@
   const noShortcut = $derived(!isAndroid && desktopShortcut('dictation')?.active === null);
   const afterEngine = () => flow.go(needsMicrophone ? 'microphone' : 'try');
   const afterTry = () => flow.go('choices');
+  /** Skipped where sync does not run, and by someone who has another device already. */
+  const offersDevices = $derived(!!syncStore.status?.listener_active && !syncStore.status.peers.length);
   function afterChoices() {
     if (needsTyping) flow.go('typing');
-    else if (noShortcut || !flow.engineReady) flow.go('done'); // it says what is still missing
+    else if (offersDevices) flow.go('devices');
+    else afterDevices();
+  }
+  /** The last screen says how to start a dictation. It matters to someone who just allowed the typing. */
+  let allowedTyping = $state(false);
+  function afterTyping(result: 'completed' | 'skipped' = 'completed') {
+    allowedTyping = true;
+    flow.go(offersDevices ? 'devices' : 'done', result);
+  }
+  const endsOnDone = $derived(allowedTyping || needsTyping || noShortcut || !flow.engineReady);
+  function afterDevices() {
+    if (endsOnDone) flow.go('done');
     else void flow.finish();
   }
   function useKey() {
@@ -171,13 +199,25 @@
     flow.chooseDevice();
     afterEngine();
   }
-  const back = $derived(({ terms: 'welcome', engine: 'welcome', key: 'engine', microphone: 'engine', try: flow.firstWords ? undefined : 'engine', choices: 'try' } as Partial<Record<Screen, Scene>>)[screen]);
+  const back = $derived(({ terms: 'welcome', engine: 'welcome', key: 'engine', microphone: 'engine', try: flow.firstWords ? undefined : 'engine', choices: 'try', devices: 'choices' } as Partial<Record<Screen, Scene>>)[screen]);
+
+  $effect(() => {
+    if (screen !== 'devices') return;
+    const close = untrack(() => { add = new AddDevice('start'); return add.open(); });
+    // The device it was paired with brings its settings along.
+    const heard = listenForSyncCompletion(() => void flow.adoptSettings());
+    return () => { close(); void heard.then((stop) => stop()); };
+  });
+  $effect(() => { if (screen === 'devices') return add.watch(); });
+  $effect(() => add.clearCode());
+  /** Back leaves a side step first, and then the screen. */
+  const goBack = () => { if (screen === 'devices' && add.canGoBack) add.look(); else if (back) flow.go(back, 'jumped'); };
 
   $effect(() => {
     // Permission screens move on by themselves, whether the answer came from a prompt or from settings.
     if (!flow.loaded || !permissions.known) return;
     if (screen === 'microphone' && permissions.microphoneGranted) untrack(() => flow.go('try'));
-    if (screen === 'typing' && permissions.granted && !isAndroid) untrack(() => flow.go('done'));
+    if (screen === 'typing' && permissions.granted && !isAndroid) untrack(() => afterTyping());
   });
 
   /** What stops this person right now, reported once it has lasted a moment. Typing is the second half of `permissions`. */
@@ -246,7 +286,7 @@
   </div>
   {#if flow.loaded}
     <header>
-      {#if back}<button class="btn-quiet" data-back onclick={() => flow.go(back, 'jumped')}>Back</button>{/if}
+      {#if back && (screen !== 'devices' || !['show', 'type', 'paired'].includes(add.view))}<button class="btn-quiet" data-back onclick={goBack}>Back</button>{/if}
       {#if ['engine', 'key', 'microphone', 'try', 'typing'].includes(screen) && !flow.firstWords && !flow.deviceBlocked}
         <button class="btn-quiet later" onclick={() => flow.go('done', 'skipped')}>Finish later</button>
       {/if}
@@ -268,6 +308,19 @@
       <div class="fill chat" style:height="{own}px" style:padding-bottom="{Math.min((own - 72) * 0.42, 84) + 18}px" in:swapIn out:swapOut>
         <Sample {mark} {flow} onwriting={() => (wordsWritten = false)} onwritten={() => (wordsWritten = true)} />
       </div>
+    {:else if screen === 'devices'}
+      {#key add.view}
+        {@const own = floorOf('devices')}
+        {@const view = add.view}
+        <div class="fill devices" class:coded={view === 'show' || view === 'type'} style:height="{own}px" in:swapIn out:swapOut>
+          {#if view === 'show'}<PairCode code={(add.peer?.code ?? '').slice(0, 6)} label="Pairing code" />
+          {:else if view === 'type'}<PairCode id="add-code" label="Code shown on {add.peerName}" code={add.code} disabled={add.busy} invalid={!!add.codeError} describedby="add-code-note" oncode={(code) => add.type(code)} onsubmit={() => void add.answer(true)} />
+          {:else if view !== 'tailscale'}
+            <DevicePicture {mark} {narrow} other={add.other} plus={view === 'get'} size={Math.min(own - (narrow ? 84 : 104), narrow ? 170 : 210)}
+              scene={view === 'start' ? 'talk' : view === 'paired' ? 'linked' : view === 'found' ? 'pair' : 'seek'} />
+          {/if}
+        </div>
+      {/key}
     {/if}
   </div>
 
@@ -276,8 +329,8 @@
   </div>
 
   {#if flow.loaded}
-    {#key screen}
-      <section class="scroll-styled" class:arriving class:with-keys={screen === 'try' && !isAndroid} data-screen={screen} style:top="{floor + 2}px" out:swapOut>
+    {#key place}
+      <section class="scroll-styled" class:arriving class:with-keys={screen === 'try' && !isAndroid} data-screen={screen} data-place={place} style:top="{floor + 2}px" out:swapOut>
         {#if screen === 'welcome'}
           <h1 tabindex="-1">You talk.<br />Verenu types.</h1>
           <div>
@@ -294,9 +347,13 @@
             onkey={useKey} onengine={() => flow.go('engine', 'jumped')} onnext={afterTry} />
           {#if flow.saveError && flow.firstWords}<p class="note bad" role="alert">{flow.saveError}</p>{/if}
         {:else if screen === 'choices'}
-          <Choices {flow} next={needsTyping || noShortcut || !flow.engineReady ? 'Continue' : 'Open Verenu'} onnext={afterChoices} onkey={useKey} />
+          <Choices {flow} next={offersDevices || endsOnDone ? 'Continue' : 'Open Verenu'} onnext={afterChoices} onkey={useKey} />
         {:else if screen === 'typing'}
-          <Permission {permissions} kind="typing" onlater={() => flow.go('done', 'skipped')} onnext={() => flow.go('done')} />
+          <Permission {permissions} kind="typing" onlater={() => afterTyping('skipped')} onnext={() => afterTyping()} />
+        {:else if screen === 'devices'}
+          <h1 tabindex="-1">{add.heading}</h1>
+          <AddDeviceSteps {add} finish={endsOnDone ? 'Continue' : 'Open Verenu'} onfinish={afterDevices} onskip={afterDevices} />
+          {#if flow.saveError}<p class="note bad" role="alert">{flow.saveError}</p>{/if}
         {:else}<Done {flow} {permissions} {pace} {noMicrophone} />
         {/if}
       </section>
@@ -327,6 +384,11 @@
   .stage { position: absolute; inset: 0 0 auto; }
   .fill { position: absolute; inset: 0 0 auto; }
   .chat { display: flex; flex-direction: column; justify-content: center; padding: 72px var(--side) 0; box-sizing: border-box; }
+  .devices { display: flex; align-items: flex-end; justify-content: center; }
+  .coded { box-sizing: border-box; padding: 0 var(--side) 62px; }
+  .coded :global(.code) { width: min(100%, 540px); }
+  .coded :global(.digit) { height: clamp(56px, 13vh, 96px); font-size: clamp(28px, 6.4vh, 50px); border-radius: 14px; }
+  .narrow .coded :global(.digit) { height: clamp(52px, 9vh, 68px); font-size: 30px; border-radius: 12px; }
   .progress { position: absolute; z-index: 3; top: calc(24px + var(--safe-top)); left: 25%; width: 50%; height: 6px; overflow: hidden; border-radius: var(--r-full); background: var(--line); pointer-events: none; }
   .progress div { height: 100%; border-radius: inherit; background: var(--ink); transition: transform 700ms var(--ui-ease-out); }
   .bars { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
@@ -373,6 +435,8 @@
   section :global(.acts) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 22px; }
   section :global(.main) { min-height: 48px; padding: 10px 22px; font-size: 15px; border-radius: 10px; }
   section :global(.btn-quiet.main) { padding-inline: 14px; }
+  /* On its own, its words start where the text above does. */
+  .setup:not(.narrow) section :global(.acts > .btn-quiet.main:only-child) { margin-left: -14px; }
 
   @media (max-height: 699px) {
     section { padding-top: 20px; }

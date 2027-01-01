@@ -101,6 +101,8 @@ export const syncStore = $state({
   paired: null as NewPair | null,
   loaded: false,
   status: null as SyncStatus | null,
+  /** The steps for adding a device are on screen. They show the code and the result themselves. */
+  adding: false,
 });
 
 export async function refreshSyncStatus(): Promise<void> {
