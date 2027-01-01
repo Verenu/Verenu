@@ -17,6 +17,12 @@ const STARTER = 'moonshine-small';
   const at = (step, provider = 'local', more = {}) => ({ setup_progress: { version: 2, step, provider, ...more } });
   const askToTalk = page => expect(heading(page, /^Hold .* and answer/)).toBeVisible({ timeout: 10_000 });
 
+  /** Sync as a desktop app reports it. A browser on its own has none. */
+  const syncStatus = (page, more) => page.evaluate(async (status) => {
+    localStorage.setItem('verenu:dev-sync-status', JSON.stringify(status));
+    await (await import('/src/lib/syncStore.svelte.ts')).refreshSyncStatus();
+  }, { this_device: { uuid: 'me', name: 'Studio PC', port: 48211 }, listener_active: true, pairing: null, discovered: [], peers: [], last_error_hint: null, ...more });
+
   const cases = {
     async 'Home stays hidden while setup is still loading'() {
       const page = await open();
@@ -272,6 +278,61 @@ const STARTER = 'moonshine-small';
       await press(page, 'Open Verenu');
       await expect(setup(page)).toHaveCount(0);
       assert.equal((await savedSettings(page)).transcription_default_model, 'groq/whisper-large-v3');
+      return page;
+    },
+    async 'one device is one click past the devices step'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });
+      await syncStatus(page, {});
+      await press(page, 'Continue');
+      await expect(heading(page, 'Talk on one. The others go quiet.')).toBeVisible();
+      await press(page, 'Just this one');
+      await expect(setup(page)).toHaveCount(0);
+      assert.equal((await savedSettings(page)).setup_complete, true);
+      return page;
+    },
+    async 'choices that were not saved yet are saved before pairing'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });
+      await expect.poll(async () => (await savedSettings(page)).mute_audio).toBe(false);
+      // Without a working speech model nothing is saved on the way.
+      await page.evaluate(async () => { await (await import('/src/lib/tauri.ts')).invoke('save_setting', { key: '__provider_connected', value: {} }); window.dispatchEvent(new Event('verenu:api-key-deleted')); });
+      await page.waitForTimeout(300);
+      await page.getByTestId('setup-choices').getByRole('radio', { name: 'Speakers', exact: true }).click();
+      await syncStatus(page, {});
+      await press(page, 'Continue');
+      await press(page, 'Add a device');
+      assert.equal((await savedSettings(page)).mute_audio, false);
+      await syncStatus(page, { pairing: { kind: 'outgoing', phase: 'waiting_for_code', peer_uuid: 'p', peer_name: 'Pixel Fold', code: '481920', error: null } });
+      await expect(heading(page, 'Type this on Pixel Fold.')).toBeVisible();
+      await expect.poll(async () => (await savedSettings(page)).mute_audio).toBe(true);
+      return page;
+    },
+    async 'another device is paired without leaving setup'() {
+      const near = { uuid: 'p', name: 'Pixel Fold', addresses: [], port: 1, paired: false, last_seen_ms: 0 };
+      const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });
+      await syncStatus(page, {});
+      await press(page, 'Continue');
+      await press(page, 'Add a device');
+      await press(page, 'It has no Verenu yet');
+      await expect(setup(page).getByRole('img', { name: /QR code/ })).toBeVisible();
+      await syncStatus(page, { discovered: [near] });
+      await expect(heading(page, 'Found your phone.')).toBeVisible();
+      await syncStatus(page, { discovered: [near], pairing: { kind: 'incoming', phase: 'awaiting_code', peer_uuid: 'p', peer_name: 'Pixel Fold', code: null, error: null } });
+      await expect(heading(page, 'Type the code from Pixel Fold.')).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page.locator('#add-code')).toBeFocused();
+      await page.keyboard.type('481920');
+      await expect(button(page, 'Pair')).toBeEnabled();
+      await syncStatus(page, { peers: [{ uuid: 'p', name: 'Pixel Fold', added_at: null, last_sync_at: null, state: 'synced', error: null, online: true }] });
+      await emit(page, 'verenu:sync-pair-result', { uuid: 'p', ok: true, message: '', name: 'Pixel Fold', new: true, muting: true });
+      await expect(heading(page, 'Paired with Pixel Fold.')).toBeVisible();
+      // The computer that was set up before sends its settings, and setup keeps them.
+      await page.evaluate(async () => { const { invoke } = await import('/src/lib/tauri.ts'); await invoke('save_setting', { key: 'default_tone', value: 'formal' }); });
+      await emit(page, 'verenu:sync-data-changed', { tables: ['settings'] });
+      await page.waitForTimeout(300);
+      await press(page, 'Open Verenu');
+      await expect(setup(page)).toHaveCount(0);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      assert.equal((await savedSettings(page)).default_tone, 'formal');
       return page;
     },
     async 'the logo ends up in the sidebar'() {

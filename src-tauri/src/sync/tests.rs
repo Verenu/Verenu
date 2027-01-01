@@ -2276,6 +2276,42 @@ fn newer_remote_settings_are_applied_in_one_batch() {
     );
 }
 
+#[tokio::test]
+async fn a_device_paired_during_setup_takes_the_settings_of_the_other_one() {
+    let (a, b) = (test_db(&uuid("settled")), test_db(&uuid("fresh")));
+    let (host_a, host_b) = (TestHost::new(&uuid("settled")), TestHost::new(&uuid("fresh")));
+    host_a.settings.lock().expect("s").insert("default_tone".into(), json!("formal"));
+    host_b.settings.lock().expect("s").insert("default_tone".into(), json!("casual"));
+    {
+        // Setup on the new device answered last, long after the other one.
+        let conn = a.lock().expect("lock");
+        sync_store::set_setting_stamp(&conn, "default_tone", 1_000, &uuid("settled")).expect("stamp");
+        host_a.stamps.lock().expect("s").insert("default_tone".into(), (1_000, uuid("settled")));
+        let conn = b.lock().expect("lock");
+        let keys = ["default_tone".to_string()];
+        sync_store::set_setting_stamp(&conn, "default_tone", sync_store::now_ms(), &uuid("fresh")).expect("stamp");
+        sync_store::yield_setting_stamps(&conn, &uuid("fresh"), &keys).expect("yield");
+        sync_store::seed_setting_stamps(&conn, &uuid("fresh"), &keys).expect("seed");
+        let stamp = sync_store::get_setting_stamp(&conn, "default_tone").expect("read").expect("stamp");
+        host_b.stamps.lock().expect("s").insert("default_tone".into(), (stamp.ts_ms, stamp.origin));
+    }
+    run_two_sessions(&a, &b, &host_a, &host_b).await;
+    for host in [&host_a, &host_b] {
+        assert_eq!(host.settings.lock().expect("s").get("default_tone"), Some(&json!("formal")));
+    }
+}
+
+#[test]
+fn a_second_device_paired_during_setup_does_not_replace_what_the_first_one_brought() {
+    let db = test_db(&uuid("fresh"));
+    let conn = db.lock().expect("lock");
+    sync_store::upsert_peer(&conn, &uuid("first"), "First", "fp").expect("peer");
+    sync_store::set_setting_stamp(&conn, "default_tone", 1_000, &uuid("first")).expect("stamp");
+    sync_store::yield_setting_stamps(&conn, &uuid("fresh"), &["default_tone".to_string()]).expect("yield");
+    let stamp = sync_store::get_setting_stamp(&conn, "default_tone").expect("read").expect("stamp");
+    assert_eq!((stamp.ts_ms, stamp.origin), (1_000, uuid("first")));
+}
+
 #[test]
 fn failed_remote_settings_batch_does_not_record_stamps() {
     let db = test_db(&uuid("failed-batch"));

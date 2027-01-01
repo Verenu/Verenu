@@ -504,7 +504,7 @@ fn is_model_picker(value: &serde_json::Value) -> bool {
 
 const SETUP_PROGRESS_MAX_STEP: u64 = 12;
 /// Steps without a version were saved by the longer setup before it.
-const SETUP_PROGRESS_VERSION: u64 = 2;
+const SETUP_PROGRESS_VERSIONS: std::ops::RangeInclusive<u64> = 2..=3;
 
 fn is_setup_progress(value: &serde_json::Value) -> bool {
     if value.is_null() {
@@ -518,7 +518,7 @@ fn is_setup_progress(value: &serde_json::Value) -> bool {
             .as_u64()
             .is_some_and(|step| step <= SETUP_PROGRESS_MAX_STEP),
         "provider" => value.as_str().is_some_and(|v| store::PROVIDERS.contains(&v)),
-        "version" => value.as_u64() == Some(SETUP_PROGRESS_VERSION),
+        "version" => value.as_u64().is_some_and(|version| SETUP_PROGRESS_VERSIONS.contains(&version)),
         // The names of the speech models the user agreed to. Older setups saved only whether there was one.
         "downloading" => value.is_boolean() || value.as_array().is_some_and(|models| {
             models.len() <= 16 && models.iter().all(|model| model.as_str().is_some_and(|id| id.len() <= 64))
@@ -680,6 +680,7 @@ mod setting_key_tests {
             serde_json::json!({"step": 4, "provider": "groq"}),
             serde_json::json!({"step": 12, "provider": "local"}),
             serde_json::json!({"version": 2, "step": 3, "provider": "groq"}),
+            serde_json::json!({"version": 3, "step": 7, "provider": "groq"}),
             serde_json::json!({"version": 2, "step": 4, "provider": "local", "downloading": true}),
             serde_json::json!({"version": 2, "step": 4, "provider": "local", "downloading": ["parakeet-v3"]}),
         ] {
@@ -689,7 +690,7 @@ mod setting_key_tests {
             serde_json::json!({}),
             serde_json::json!({"provider": "groq"}),
             serde_json::json!({"step": 13}),
-            serde_json::json!({"version": 3, "step": 1}),
+            serde_json::json!({"version": 4, "step": 1}),
             serde_json::json!({"version": 2, "step": 1, "downloading": "yes"}),
             serde_json::json!({"version": 2, "step": 1, "downloading": [3]}),
             serde_json::json!({"version": 2, "step": 1, "downloading": ["x".repeat(65)]}),
