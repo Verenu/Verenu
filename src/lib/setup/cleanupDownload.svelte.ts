@@ -4,6 +4,7 @@ import {
   cancelPending, cancelLocalLlmModelDownload, cancelLocalLlmRuntimeDownload, downloadLocalLlmModel, droppedByUser, localLlmStore,
   refreshLocalLlmModels, refreshLocalLlmRuntimeInfo, refreshLocalLlmState,
 } from '../localLlmStore.svelte';
+import { appStore } from '../stores';
 import { fitsHardware, type Hardware } from '../components/settings/modelPresets';
 
 /** Best first. The smallest one is for computers that cannot hold the others next to a speech model. */
@@ -150,7 +151,7 @@ class CleanupDownload {
   /** Call from an effect: once the model is here, there is nothing left to fetch. */
   settle(): void {
     const id = this.planned;
-    if (id && this.error && !this.modelBusy && !localLlmStore.runtime.is_downloading && this.retry) {
+    if (id && this.error && !this.modelBusy && !localLlmStore.runtime.is_downloading && appStore.isOnline && this.retry) {
       this.retry = false;
       untrack(() => void this.start(id));
       return;

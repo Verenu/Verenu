@@ -440,6 +440,10 @@ describe('on-device AI clean-up', () => {
     await waitFor(() => expect(cleanupDownload.running).toBe(true));
     await ai.end('engine', 'no space left on device');
     expect(localLlmStore.state.is_downloading).toBe(true);
+    expect(row.container.textContent).toContain('Basic clean-up runs');
+    flow.cleanup = 'none';
+    await waitFor(() => expect(row.container.textContent).not.toContain('Basic clean-up runs'));
+    flow.cleanup = 'medium';
     await fireEvent.click(row.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(cleanupDownload.running).toBe(true));
     expect(row.queryByRole('button', { name: 'Try again' })).toBeNull();
@@ -638,8 +642,12 @@ describe('on-device AI clean-up', () => {
     cleanupDownload.settle();
     expect(asked()).toHaveLength(1);
     expect(cleanupDownload.error).toBeTruthy();
+    appStore.isOnline = false; // gone again, so a try now would be wasted
     await ai.end('model');
     cleanupDownload.settle();
+    await sentence();
+    expect(asked()).toHaveLength(1);
+    appStore.isOnline = true;
     await waitFor(() => expect(asked()).toHaveLength(2));
     await waitFor(() => expect(cleanupDownload.running).toBe(true));
     await ai.end('engine', 'connection lost');

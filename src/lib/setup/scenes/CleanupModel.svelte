@@ -17,7 +17,7 @@
   const description = $derived.by(() => {
     if (flow.localCleanupReady) return `Rewrites on this ${computerWord}.`;
     if (planned && !appStore.isOnline) return 'You are offline. It continues by itself.';
-    if (planned) return flow.language === 'en' ? 'Basic clean-up runs until it is here.' : 'You can carry on meanwhile.';
+    if (planned) return flow.language === 'en' && flow.cleanupLevel !== 'none' ? 'Basic clean-up runs until it is here.' : 'You can carry on meanwhile.';
     if (model) return `Rewrites on this ${computerWord}. Free, no key.`;
     return flow.localSupported ? `This ${computerWord} has too little memory for it.` : `It can't run on this ${computerWord}.`;
   });
