@@ -673,10 +673,7 @@ pub fn run() {
             app_tray::setup_tray(app)?;
             #[cfg(desktop)]
             if let Some(window) = app.get_webview_window("main") {
-                main_window::configure(&window).map_err(|error| {
-                    let source: Box<dyn std::error::Error> = Box::new(std::io::Error::other(error));
-                    tauri::Error::Setup(source.into())
-                })?;
+                main_window::configure(&window);
             }
             app_hotkey::setup_hotkey(app, shared.clone());
             media::mic_mute_trigger::setup(app, shared.clone());
