@@ -4,6 +4,11 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Setup can now set up everything on your device. With on-device speech, it also offers the AI model that cleans up your text, shows its size, and picks one that fits your memory. You can use Verenu while it downloads, skip it, or stop it. If the download fails, setup says why, and a restart continues it.
+- Setup offers every built-in service: xAI, OpenRouter, and AssemblyAI are now there next to Groq, Gemini, and OpenAI. Paste a key, and setup finds the service it belongs to when the key says so.
+- Setup shows the rule behind each cleanup level, word for word as the AI gets it.
+- Setup ends with how to start a dictation. On a computer, it also lets you turn on "okay, send it" and points to **Settings → Integrations**.
+- If your on-device cleanup model is missing, for example while it downloads, English dictation now gets the built-in basic cleanup. Before, only some filler words were removed.
 - Setup can now add your other devices. Near the end, it shows what a second device is for, finds one nearby, or helps you get Verenu there with a QR code, and pairs the two without leaving setup. **Just this one** skips it in one click. Other devices can find this one while that step is open, just as with **Settings > Sync**.
 - If you use Verenu on one device, Home offers to add another in place of the shortcut banner. Closing the card or pairing a device removes it for good.
 - A device you pair while setting it up takes the language, cleanup, and tone of the device you already use. Before, the first answers in setup were newer and replaced them there too.

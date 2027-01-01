@@ -1,8 +1,11 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import Icon from '../../components/Icon.svelte';
   import { openExternal } from '../../openExternal';
   import { computerWord } from '../words';
-  import { providerGuides } from '../setupData';
+  import { FIRST_PROVIDERS, MORE_PROVIDERS, setupProvider } from '../setupData';
+  import { providerOfKey } from '../../components/settings/desktopModels/providerKeyPatterns';
+  import { openSetupSettings } from '../../settingsNavigation';
   import { nextDownload, sizeLabel } from '../speechPlan';
   import { localSttStore } from '../../localSttStore.svelte';
   import type { KeyProvider, SetupFlow } from '../setupFlow.svelte';
@@ -11,17 +14,17 @@
 
   let { flow, onnext, ondevice }: { flow: SetupFlow; onnext: () => void; ondevice: () => void } = $props();
 
-  const providers: { id: KeyProvider; name: string; cost: string; prefix: string }[] = [
-    { id: 'groq', name: 'Groq', cost: 'Generous free quota', prefix: 'gsk_' },
-    { id: 'google', name: 'Google Gemini', cost: 'Free, with a daily limit', prefix: 'AIza' },
-    { id: 'openai', name: 'OpenAI', cost: 'Paid, billed by OpenAI', prefix: 'sk-' },
-  ];
+  const first = FIRST_PROVIDERS.map(setupProvider);
+  const more = MORE_PROVIDERS.map(setupProvider);
+  let unfolded = $state(false);
   let draft = $state('');
   let shown = $state(false);
   let guide = $state(false);
   let field = $state<HTMLInputElement>();
 
-  const chosen = $derived(providers.find((provider) => provider.id === flow.keyProvider)!);
+  const chosen = $derived(setupProvider(flow.keyProvider));
+  /** Nobody has to look for the one that is picked. */
+  const showsMore = $derived(unfolded || MORE_PROVIDERS.includes(flow.keyProvider));
   const checking = $derived(flow.keySaving || flow.keyCheck.status === 'checking');
   const refused = $derived(flow.keyCheck.status === 'invalid');
   const saved = $derived(flow.hasKey && !refused && !draft.trim());
@@ -29,8 +32,13 @@
 
   function typed() {
     // The first letters of a key say whose it is.
-    const match = providers.find((provider) => draft.trim().startsWith(provider.prefix));
-    if (match && match.id !== flow.keyProvider) flow.chooseKey(match.id);
+    const match = providerOfKey(draft) ?? (/^sk-(?!or-|ant-)/.test(draft.trim()) ? 'openai' : null);
+    if (match && match !== flow.keyProvider) choose(match);
+  }
+
+  function choose(id: KeyProvider) {
+    if (MORE_PROVIDERS.includes(id)) unfolded = true; // and it stays open, so the list does not jump
+    flow.chooseKey(id);
   }
 
   let gone = false;
@@ -49,7 +57,7 @@
   }
 
   function getKey() {
-    void openExternal(`https://${providerGuides[flow.keyProvider].url}`);
+    void openExternal(chosen.keyUrl);
     field?.focus();
   }
 </script>
@@ -57,14 +65,12 @@
 <h1 tabindex="-1">Paste your key.</h1>
 <form onsubmit={submit}>
   <div class="providers" role="radiogroup" aria-label="Who the key is from">
-    {#each providers as provider (provider.id)}
-      <label>
-        <input type="radio" name="provider" value={provider.id} checked={flow.keyProvider === provider.id} disabled={checking} onchange={() => flow.chooseKey(provider.id)} />
-        <span class="name">{provider.name}</span>
-        {#if provider.id === 'groq'}<span class="ui-badge ui-badge--voice">Recommended</span>{/if}
-        <span class="cost">{flow.keys[provider.id] ? 'Key saved' : provider.cost}</span>
-      </label>
-    {/each}
+    {#each first as provider (provider.id)}{@render row(provider)}{/each}
+    {#if showsMore}
+      {#each more as provider (provider.id)}{@render row(provider)}{/each}
+    {:else}
+      <button type="button" class="others" aria-expanded="false" disabled={checking} onclick={() => (unfolded = true)}>{more.map((provider) => provider.name).join(', ')}<Icon name="chevronDown" size={16} /></button>
+    {/if}
   </div>
   <div class="field">
     <input
@@ -90,10 +96,20 @@
   {#if flow.plan}
     <p class="note">No key? <button type="button" class="ui-link" onclick={ondevice}>{download ? `Download the free speech model, ${sizeLabel(download.sizeMb)}` : 'Use the free speech model'}</button></p>
   {/if}
+  {#if showsMore}<p class="note">Another service? <button type="button" class="ui-link" onclick={() => openSetupSettings('models')}>Connect it in Settings</button></p>{/if}
   <LanguagePick {flow} />
 </form>
 
-{#if guide}<KeyGuide provider={flow.keyProvider} name={chosen.name} onopen={() => { guide = false; getKey(); }} onclose={() => (guide = false)} />{/if}
+{#snippet row(provider: ReturnType<typeof setupProvider>)}
+  <label>
+    <input type="radio" name="provider" value={provider.id} checked={flow.keyProvider === provider.id} disabled={checking} onchange={() => choose(provider.id)} />
+    <span class="name">{provider.name}</span>
+    {#if provider.id === 'groq'}<span class="ui-badge ui-badge--voice">Recommended</span>{/if}
+    <span class="cost">{flow.keys[provider.id] ? 'Key saved' : provider.cost}</span>
+  </label>
+{/snippet}
+
+{#if guide}<KeyGuide provider={chosen} onopen={() => { guide = false; getKey(); }} onclose={() => (guide = false)} />{/if}
 
 <style>
   .providers { margin-bottom: 14px; }
@@ -101,8 +117,13 @@
   .providers input { appearance: none; -webkit-appearance: none; flex: none; width: 16px; height: 16px; margin: 0; border: 1.5px solid var(--ink-faint); border-radius: 50%; }
   .providers input:checked { border: 5px solid var(--accent); }
   .providers input:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+  .others {
+    display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 46px; padding: 0 0 0 28px; border: 0; border-bottom: 1px solid var(--line);
+    background: none; color: var(--ink-soft); font: inherit; font-size: 15px; text-align: left; cursor: pointer;
+  }
+  .others:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .name { color: var(--ink); font-weight: 500; font-size: 15px; }
-  .cost { margin-left: auto; color: var(--ink-mute); font-size: 14px; }
+  .cost { margin-left: auto; text-align: right; color: var(--ink-mute); font-size: 14px; }
   .field { position: relative; }
   .key-input {
     width: 100%; height: 48px; box-sizing: border-box; padding: 0 76px 0 14px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);

@@ -1,16 +1,18 @@
 <script lang="ts">
   import Dialog from '../../components/Dialog.svelte';
-  import { providerGuides } from '../setupData';
-  import type { KeyProvider } from '../setupFlow.svelte';
+  import { providerGuides, type setupProvider } from '../setupData';
 
-  let { provider, name, onopen, onclose }: { provider: KeyProvider; name: string; onopen: () => void; onclose: () => void } = $props();
+  let { provider, onopen, onclose }: { provider: ReturnType<typeof setupProvider>; onopen: () => void; onclose: () => void } = $props();
 
   const shots = import.meta.glob('/src/assets/setup/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
-  const shot = (step: number) => Object.entries(shots).find(([path]) => path.includes(`/${provider}-${step}-`))?.[1];
-  const steps = $derived(providerGuides[provider].steps);
+  const shot = (step: number) => Object.entries(shots).find(([path]) => path.includes(`/${provider.id}-${step}-`))?.[1];
+  const name = $derived(provider.name);
+  const steps = $derived(provider.id in providerGuides
+    ? providerGuides[provider.id as keyof typeof providerGuides].steps
+    : provider.steps.map((caption) => ({ caption, alt: '' })));
 </script>
 
-<Dialog layer={110} title="Get a key from {name}" description="About a minute. You need a {name} account{provider === 'openai' ? ' with billing' : ', which is free'}." width={620} class="key-guide" {onclose}>
+<Dialog layer={110} title="Get a key from {name}" description="About a minute. {provider.billing === 'paid' ? `${name} needs a payment method.` : 'The account is free.'}" width={620} class="key-guide" {onclose}>
   <ol>
     {#each steps as step, i (step.caption)}
       <li>

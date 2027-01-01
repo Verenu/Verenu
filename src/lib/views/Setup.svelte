@@ -170,7 +170,6 @@
 
   const needsMicrophone = $derived(flow.asksPermission && !permissions.microphoneGranted);
   const needsTyping = $derived(flow.asksPermission && !permissions.granted);
-  const noShortcut = $derived(!isAndroid && desktopShortcut('dictation')?.active === null);
   const afterEngine = () => flow.go(needsMicrophone ? 'microphone' : 'try');
   const afterTry = () => flow.go('choices');
   /** Skipped where sync does not run, and by someone who has another device already. */
@@ -180,17 +179,12 @@
     else if (offersDevices) flow.go('devices');
     else afterDevices();
   }
-  /** The last screen says how to start a dictation. It matters to someone who just allowed the typing. */
-  let allowedTyping = $state(false);
   function afterTyping(result: 'completed' | 'skipped' = 'completed') {
-    allowedTyping = true;
     flow.go(offersDevices ? 'devices' : 'done', result);
   }
-  const endsOnDone = $derived(allowedTyping || needsTyping || noShortcut || !flow.engineReady);
   function afterDevices() {
-    if (endsOnDone) return flow.go('done');
     if (syncStore.status?.peers.length) void flow.adoptSettings();
-    void flow.finish();
+    flow.go('done');
   }
   function useKey() {
     flow.chooseKey(flow.keyProvider);
@@ -353,12 +347,12 @@
             onkey={useKey} onengine={() => flow.go('engine', 'jumped')} onnext={afterTry} />
           {#if flow.saveError && flow.firstWords}<p class="note bad" role="alert">{flow.saveError}</p>{/if}
         {:else if screen === 'choices'}
-          <Choices {flow} next={offersDevices || endsOnDone ? 'Continue' : 'Open Verenu'} onnext={afterChoices} onkey={useKey} />
+          <Choices {flow} onnext={afterChoices} onkey={useKey} />
         {:else if screen === 'typing'}
           <Permission {permissions} kind="typing" onlater={() => afterTyping('skipped')} onnext={() => afterTyping()} />
         {:else if screen === 'devices'}
           <h1 tabindex="-1">{add.heading}</h1>
-          <AddDeviceSteps {add} finish={endsOnDone ? 'Continue' : 'Open Verenu'} onfinish={afterDevices} onskip={afterDevices} />
+          <AddDeviceSteps {add} finish="Continue" onfinish={afterDevices} onskip={afterDevices} />
           {#if flow.saveError}<p class="note bad" role="alert">{flow.saveError}</p>{/if}
         {:else}<Done {flow} {permissions} {pace} {noMicrophone} />
         {/if}

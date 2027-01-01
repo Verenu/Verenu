@@ -51,7 +51,7 @@
     </div>
     <div class="way">
       <h2>On this {computerWord}</h2>
-      <p>Free, no account, and what you say stays here. Less accurate, with simpler clean-up.</p>
+      <p>Free, no account, and what you say stays here. Less accurate{flow.cleanupOffer ? '. AI clean-up is a download of its own' : ', with simpler clean-up'}.</p>
       <div class="acts">
         <button class="btn-ghost main" disabled={!plan} onclick={useDevice}>
           {!plan ? 'One moment' : next ? `Download, ${sizeLabel(next.sizeMb)}` : 'Continue'}

@@ -1,0 +1,42 @@
+<script lang="ts">
+  import { invoke } from '../../tauri';
+  import type { CleanupIntensity } from '../../settings';
+
+  /** What the AI is told at this level, word for word: the person's own instructions, or the ones built into the app. */
+  let { level }: { level: Exclude<CleanupIntensity, 'none' | 'rules'> } = $props();
+
+  let rule = $state('');
+  let open = $state(false);
+  let cut = $state(false);
+  let text = $state<HTMLElement>();
+
+  $effect(() => {
+    const intensity = level;
+    let current = true;
+    void Promise.all([
+      invoke<Partial<Record<string, string>> | null>('get_setting', { key: 'style_prompt_instructions' }),
+      invoke<string>('get_default_cleanup_prompt', { intensity }),
+    ]).then(([own, builtIn]) => { if (current) rule = own?.[intensity]?.trim() || builtIn || ''; }).catch(() => { if (current) rule = ''; });
+    return () => { current = false; };
+  });
+
+  $effect(() => {
+    if (!text || !rule || open) return;
+    const measure = new ResizeObserver(() => { cut = !!text && text.scrollHeight > text.clientHeight + 1; });
+    measure.observe(text);
+    return () => measure.disconnect();
+  });
+</script>
+
+{#if rule}
+  <div class="rule-text">
+    <p class="rule" class:open bind:this={text} data-testid="setup-rule">{rule}</p>
+    {#if cut || open}<button type="button" class="ui-link" aria-expanded={open} onclick={() => (open = !open)}>{open ? 'Show less' : 'Show the whole rule'}</button>{/if}
+  </div>
+{/if}
+
+<style>
+  .rule-text { font-size: 12.5px; line-height: 1.5; }
+  .rule { max-width: none; margin: 0; color: var(--ink-mute); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+  .rule:not(.open) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+</style>

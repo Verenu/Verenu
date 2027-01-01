@@ -4,6 +4,7 @@
   import { openSetupSettings } from '../../settingsNavigation';
   import { localSttStore } from '../../localSttStore.svelte';
   import { nextDownload, sizeLabel } from '../speechPlan';
+  import Extras from './Extras.svelte';
   import Chord from './Chord.svelte';
   import type { DownloadPace } from '../downloadPace.svelte';
   import type { SetupFlow } from '../setupFlow.svelte';
@@ -69,6 +70,7 @@
       {#if flow.engineReady}<button class="btn-quiet main" onclick={() => flow.go('choices', 'jumped')}>Change my choices</button>{/if}
     </div>
     {@render problem()}
+    {#if !isAndroid}<Extras />{/if}
   </div>
 {/if}
 

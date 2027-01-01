@@ -10,14 +10,15 @@ Verenu does not require an account or subscription. Cloud providers use API keys
 | **Groq** (recommended) | `whisper-large-v3-turbo` | `qwen/qwen3.8-27b` | Free tier with generous limits and fast inference |
 | **OpenAI** | `gpt-transcribe` | `gpt-6-luna` | Cloud transcription and cleanup |
 | **Gemini (Google)** | `gemini-3.5-transcribe` | `gemini-3.5-flash-lite` | Dedicated transcription plus cloud cleanup |
-| **AssemblyAI** | `universal-3-6-pro` | Not available | Transcription only. Added in Settings. |
-| **OpenRouter** | `openai/whisper-large-v3` | `openai/gpt-6-luna` | Added in Settings. |
-| **xAI** | `grok-voice-transcribe-2.0` | `grok-4.3` | Added in Settings. |
+| **AssemblyAI** | `universal-3-6-pro` | Not available | Transcription only. Offered in setup under the first three. |
+| **OpenRouter** | `openai/whisper-large-v3` | `openai/gpt-6-luna` | Offered in setup under the first three. |
+| **xAI** | `grok-voice-transcribe-2.0` | `grok-4.3` | Offered in setup under the first three. |
 
 These are the defaults on `master`. In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI. The OpenAI transcription default is `gpt-4o-transcribe`.
 
-Setup offers Groq, Gemini, OpenAI, and the on-device option. Add the other
-providers in **Settings -> Models & providers**. [Model lists refresh](MODEL_DISCOVERY.md)
+Setup offers all six and the on-device option. Groq, Gemini, and OpenAI come first,
+and the others unfold below them. You can also add them later in
+**Settings -> Models & providers**. [Model lists refresh](MODEL_DISCOVERY.md)
 from most providers. Open a provider to add any other model it offers, or type a
 model ID under **Advanced options** (**More options** on a phone). Eligible Macs on
 macOS 26 or newer can also use Apple Intelligence for cleanup. For other
@@ -69,7 +70,7 @@ With Universal-3.6 Pro (Sync), Verenu switches to `assemblyai-stt-3-7` by itself
 
 ## Where to enter it
 
-- **First run**: setup lets you choose a cloud provider and paste its key, or choose a local model path.
+- **First run**: setup lets you choose a cloud provider and paste its key, or download models that run on your device.
 - **Later**: open **Settings -> Models & providers**, choose **Add provider**, and paste a key. If the key says which provider it is from, Verenu checks it there and saves it. Otherwise it asks you which provider the key is from before sending it anywhere. The list below the field opens the page where each provider gives you a key. On a phone, choose **Connect** beside a service. Saved keys are never shown again. Open the provider to replace or remove its key.
 
 ## How keys are stored

@@ -632,7 +632,7 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
     let rules_active = cfg.cleanup_enabled && cfg.cleanup_intensity != "none"
         && super::text_rules::explicit_english(&cfg.transcription_language);
     let commands_active = rules_active && cfg.voice_commands_enabled;
-    let basic_active = rules_active && cfg.cleanup_intensity == "rules";
+    let basic_active = rules_active && effective_intensity(cfg) == "rules";
     let terms = dictionary::protected_spellings(&dict_entries);
     let expanded = pure_expansion.clone().unwrap_or_else(|| {
         if basic_active || commands_active {

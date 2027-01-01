@@ -351,17 +351,32 @@ pub(super) fn has_cleanup_key_in_chain(cfg: &store::PipelineConfig) -> bool {
             return false;
         }
         if provider == store::LOCAL {
-            crate::local_llm::model::manifest_by_id(model)
-                .map(|manifest| {
-                    manifest.is_downloaded(&crate::local_llm::LocalLlmManager::models_root())
-                })
-                .unwrap_or(false)
+            // The model cannot run without its engine, and the two arrive separately.
+            crate::local_llm::model::manifest_by_id(model).is_some_and(|manifest| {
+                manifest.is_downloaded(&crate::local_llm::LocalLlmManager::models_root())
+                    && crate::local_llm::binary::is_runtime_installed(&crate::local_llm::binary::runtime_root())
+            })
         } else if provider == store::APPLE_INTELLIGENCE {
             crate::api::apple_intelligence::availability().available
         } else {
             cfg.provider_has_auth(provider)
         }
     })
+}
+
+/// The level this dictation can get. While the chosen on-device model is missing, for example because it is still
+/// downloading, the built-in rules do what they can. They only know English.
+pub(super) fn effective_intensity(cfg: &store::PipelineConfig) -> &str {
+    if cfg.cleanup_enabled
+        && !matches!(cfg.cleanup_intensity.as_str(), "none" | "rules")
+        && super::text_rules::explicit_english(&cfg.transcription_language)
+        && cleanup_model_chain(cfg).first().is_some_and(|(provider, _)| provider == store::LOCAL)
+        && !has_cleanup_key_in_chain(cfg)
+    {
+        "rules"
+    } else {
+        &cfg.cleanup_intensity
+    }
 }
 
 pub(super) fn trim_err(s: &str) -> String {

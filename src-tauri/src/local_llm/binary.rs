@@ -141,7 +141,7 @@ fn nvidia_gpu_present() -> bool {
         .unwrap_or(false)
 }
 
-fn runtime_binary_name() -> &'static str {
+pub(crate) fn runtime_binary_name() -> &'static str {
     #[cfg(windows)]
     {
         "llama-server.exe"

@@ -10,16 +10,18 @@ import { getTranscriptionLanguageLabel, transcriptionLanguages, type Transcripti
 import { isAndroid, isMac } from '../platform';
 import { loadHotkey } from '../hotkey.svelte';
 import { downloadLocalModel, localSttStore, refreshLocalModels, refreshLocalState } from '../localSttStore.svelte';
-import { localLlmStore, refreshLocalLlmModels } from '../localLlmStore.svelte';
+import { localLlmStore } from '../localLlmStore.svelte';
+import { cleanupDownload, cleanupModelFor, refreshCleanupModels } from './cleanupDownload.svelte';
 import { setAppearanceMode } from '../appearanceActions';
 import { migrateSpeechPicks, splitModelId } from '../components/settings/models';
 import { getHardware, type Hardware } from '../components/settings/modelPresets';
+import { BUILTIN_PROVIDERS, type BuiltinProviderId } from '../components/settings/builtinProviders';
 import { customProviderStore } from '../customProviders.svelte';
 import { appleIntelligence, refreshAppleIntelligence } from '../appleIntelligence.svelte';
 import { APPLE_CLEANUP_MODEL, appleCleanupReadiness } from './appleCleanup';
 import { credentialStatusWithin } from './credentialStatus';
 import { parseSetupProgress, resumeScene, SCENES, SETUP_PROGRESS_VERSION, type Scene, type SetupProgress } from './setupProgress';
-import { SETUP_APPEARANCE_MODE, setupDefaultModels } from './setupData';
+import { SETUP_APPEARANCE_MODE, setupDefaultModels, setupProvider } from './setupData';
 import { nextDownload, speechPlan, systemLanguage, type SpeechPlan } from './speechPlan';
 import { planSpeechUpgrade } from './speechUpgrade.svelte';
 import { tryItReadiness } from './tryItReadiness';
@@ -27,8 +29,7 @@ import type { SetupBlockReason } from './setupBlock';
 
 /** Where speech becomes text: a model on this device, the person's own key, or whatever is already saved. */
 export type Engine = 'device' | 'key' | 'saved';
-export type KeyProvider = 'groq' | 'google' | 'openai';
-export const KEY_PROVIDERS: KeyProvider[] = ['groq', 'google', 'openai'];
+export type KeyProvider = BuiltinProviderId;
 type KeyCheck = { status: 'idle' | 'checking' | 'valid' | 'invalid' | 'unknown'; message: string };
 
 const RECONCILE_FLAG = 'verenu-setup-reconcile';
@@ -101,6 +102,8 @@ export class SetupFlow {
   tone = $state<ToneId>('casual');
   usesHeadphones = $state(true);
   appleCleanup = $state(false);
+  /** The on-device cleanup model they agreed to. It is used from here on, and the built-in rules stand in until it arrives. */
+  private pickedCleanup = $state<string | null>(cleanupDownload.planned);
 
   keys = $state<Partial<Record<ProviderId, boolean>>>({ local: true });
   keySaving = $state(false);
@@ -112,6 +115,7 @@ export class SetupFlow {
   /** The on-device models the person agreed to download. Nothing else is ever fetched. */
   private approved = $state<string[]>([]);
   modelsLoaded = $state(false);
+  private cleanupModelsLoaded = $state(false);
   localSupported = $state<boolean | null>(null);
   localUnsupportedReason = $state('');
   private fetching = $state(false);
@@ -178,14 +182,36 @@ export class SetupFlow {
       : this.engine === 'device' && this.plan?.starter ? [`local/${this.plan.starter.id}`] : [],
   );
   readonly speechProvider = $derived((this.speechModel && splitModelId(this.speechModel)?.provider) || null);
-  private readonly cleanupModel = $derived(
-    this.engine === 'saved' ? this.savedModels.cleanup
-      : this.appleCleanup ? APPLE_CLEANUP_MODEL
-      : setupDefaultModels(this.engine === 'key' ? this.keyProvider : 'local').cleanupDefaultModel,
-  );
-  /** On-device speech has no AI cleanup model, so it starts with the built-in rules. */
+  /** The speech on its own rewrites nothing: it runs here, or at a service that only hears. */
+  readonly wantsLocalCleanup = $derived.by(() => {
+    if (this.appleCleanup) return false;
+    if (this.engine === 'saved') return splitModelId(this.savedModels.cleanup)?.provider === 'local';
+    return this.engine === 'device' || (this.engine === 'key' && !setupProvider(this.keyProvider).cleans);
+  });
+  /** The AI cleanup this machine can run. Undefined while unknown, null when it cannot run any. */
+  readonly cleanupOffer = $derived.by(() => {
+    if (this.localSupported === null || !this.hardware || !this.cleanupModelsLoaded) return undefined;
+    if (!this.localSupported) return null;
+    const speech = this.speechModel ? splitModelId(this.speechModel) : null;
+    const speechMb = this.engine === null ? this.plan?.main.sizeMb
+      : speech?.provider === 'local' ? localSttStore.models.find((model) => model.id === speech.model)?.size_mb : 0;
+    return cleanupModelFor({ hardware: this.hardware, models: localLlmStore.models, speechMb: speechMb ?? 0 });
+  });
+  private readonly cleanupModel = $derived.by(() => {
+    if (this.wantsLocalCleanup && this.pickedCleanup) return `local/${this.pickedCleanup}`;
+    if (this.engine === 'saved') return this.savedModels.cleanup;
+    if (this.appleCleanup) return APPLE_CLEANUP_MODEL;
+    if (this.wantsLocalCleanup && this.cleanupOffer) return `local/${this.cleanupOffer.id}`;
+    return setupDefaultModels(this.engine === 'key' ? this.keyProvider : 'local').cleanupDefaultModel;
+  });
+  /** The chosen on-device cleanup model and its engine are both here. */
+  readonly localCleanupReady = $derived.by(() => {
+    const model = splitModelId(this.cleanupModel);
+    return model?.provider === 'local' && cleanupDownload.ready(model.model);
+  });
+  /** Without AI cleanup, it starts with the built-in rules. */
   readonly cleanupLevel = $derived<CleanupIntensity>(
-    this.cleanup ?? (this.engine === 'device' && !this.appleCleanup ? 'rules' : 'medium'),
+    this.cleanup ?? (this.wantsLocalCleanup && !this.pickedCleanup && !this.localCleanupReady ? 'rules' : 'medium'),
   );
 
   readonly hasKey = $derived(this.keys[this.keyProvider] === true);
@@ -229,6 +255,19 @@ export class SetupFlow {
     });
 
     $effect(() => {
+      // They agreed to the cleanup model, here or before a restart. What failed waits for them or the connection.
+      if (!this.loaded || !this.wantsLocalCleanup || !appStore.isOnline || !this.cleanupModelsLoaded) return;
+      const id = cleanupDownload.planned;
+      if (!id || cleanupDownload.running || cleanupDownload.error || cleanupDownload.ready(id)) return;
+      untrack(() => void cleanupDownload.start(id));
+    });
+
+    $effect(() => {
+      if (!appStore.isOnline) return;
+      untrack(() => { if (cleanupDownload.error && this.wantsLocalCleanup) this.downloadCleanup(); });
+    });
+
+    $effect(() => {
       // Recording reads saved settings, so any change to them needs a save before the next test.
       if (!this.loaded || !this.baseline || this.scene === 'welcome') return;
       void [this.speechModel, this.speechFallbacks, this.language, this.cleanupLevel, this.tone, this.usesHeadphones, this.cleanupModel];
@@ -266,6 +305,7 @@ export class SetupFlow {
       refreshLocalState(),
       getHardware().then((hardware) => { this.hardware = hardware; }),
       this.loadLocalSupport(),
+      refreshCleanupModels().finally(() => { this.cleanupModelsLoaded = true; }),
     ]);
     try {
       const keyRequest = this.refreshKeys();
@@ -276,7 +316,7 @@ export class SetupFlow {
         credentialStatusWithin(local, 4000),
       ]);
       this.applySnapshot(snapshot as Record<string, unknown>);
-      const saved = parseSetupProgress(progress, [...KEY_PROVIDERS, 'local']);
+      const saved = parseSetupProgress(progress, [...BUILTIN_PROVIDERS.map((provider) => provider.id), 'local']);
       if (saved?.provider && this.engine !== 'saved') {
         this.engine = saved.provider === 'local' ? 'device' : 'key';
         if (this.engine === 'key') this.keyProvider = saved.provider as KeyProvider;
@@ -354,6 +394,21 @@ export class SetupFlow {
     if (this.failedDownload) this.retryDownload();
   }
 
+  /** Agrees to the cleanup model, or tries it again. It asks for AI, so a level without it makes way. */
+  downloadCleanup() {
+    const id = this.pickedCleanup ?? this.cleanupOffer?.id;
+    if (!id) return;
+    if (!this.pickedCleanup && (this.cleanupLevel === 'none' || this.cleanupLevel === 'rules')) this.cleanup = 'medium';
+    this.pickedCleanup = id;
+    void cleanupDownload.start(id);
+  }
+
+  cancelCleanup() {
+    this.pickedCleanup = null;
+    if (this.cleanup !== 'none') this.cleanup = null;
+    void cleanupDownload.cancel();
+  }
+
   chooseKey(provider: KeyProvider) {
     if (provider !== this.keyProvider || this.engine !== 'key') {
       this.keyError = '';
@@ -363,6 +418,8 @@ export class SetupFlow {
     this.keyProvider = provider;
     this.engine = 'key';
     this.cleanup = this.cleanup === 'none' ? 'none' : null;
+    // The service does the writing too, so the download has no use any more.
+    if (this.pickedCleanup && !this.wantsLocalCleanup) this.cancelCleanup();
   }
 
   readonly failedDownload = $derived.by(() => {
@@ -448,6 +505,13 @@ export class SetupFlow {
       'auto_spacing_enabled', 'caps_lock_uppercase_enabled', 'auto_learn_enabled']) values[key] = baseline[key] ?? true;
     // Without a speech model of their own choice, whatever was saved stays. Setup never picks a service for them.
     if (this.engine === 'saved' || !speech) for (const key of MODEL_KEYS) values[key] = baseline[key];
+    if (this.engine === 'saved' && this.wantsLocalCleanup && this.pickedCleanup) {
+      // The one thing about the saved models they changed here.
+      Object.assign(values, {
+        cleanup_provider: 'local', cleanup_model: cleanup, cleanup_default_model: cleanup,
+        cleanup_models_by_provider: withModels((baseline.cleanup_models_by_provider as ProviderModelMap | null) ?? CLEANUP_MODELS, [cleanup]),
+      });
+    }
     if (this.keepDisabledIntensity && this.cleanupLevel === 'none') values.cleanup_intensity = baseline.cleanup_intensity;
     return values;
   }
@@ -469,13 +533,12 @@ export class SetupFlow {
     if (version === appStore.cleanupChangeVersion) appStore.cleanupEnabled = saved ?? true;
   }
 
-  /** Rewriting needs a language model. On-device speech alone brings none. */
+  /** Rewriting needs a language model. One that is still downloading can be planned for already. */
   readonly canRewrite = $derived.by(() => {
     if (this.appleCleanup) return true;
-    if (this.engine === 'device') return false;
-    const model = splitModelId(this.cleanupModel);
-    if (model?.provider !== 'local') return !!model && (this.keys[model.provider as ProviderId] === true || model.provider === 'apple-intelligence' || model.provider.startsWith('custom'));
-    return localLlmStore.models.some((known) => known.id === model.model && known.is_downloaded);
+    if (this.wantsLocalCleanup) return !!this.pickedCleanup || this.localCleanupReady;
+    const provider = splitModelId(this.cleanupModel)?.provider;
+    return !!provider && (this.keys[provider as ProviderId] === true || provider === 'apple-intelligence' || provider.startsWith('custom'));
   });
 
   /** Changes the look right away, in line with the other saves so neither mistakes the other for an outside change. */
@@ -492,12 +555,17 @@ export class SetupFlow {
     const before = this.baseline;
     if (!this.loaded || !before) return;
     void refreshLocalModels();
-    void refreshLocalLlmModels();
+    void refreshCleanupModels();
     try {
       const snapshot = await loadSettingsSnapshot() as Record<string, unknown>;
       const changed = (key: string) => JSON.stringify(snapshot[key] ?? null) !== JSON.stringify(before[key] ?? null);
       if (!SETUP_KEYS.some(changed)) return;
       const engine = this.engine;
+      // Another cleanup model was chosen there, so this one has no use any more.
+      if (this.pickedCleanup && changed('cleanup_default_model') && snapshot.cleanup_default_model !== `local/${this.pickedCleanup}`) {
+        this.pickedCleanup = null;
+        void cleanupDownload.cancel();
+      }
       this.applySnapshot(snapshot);
       this.engine = MODEL_KEYS.some(changed) ? 'saved' : engine;
     } catch (err) {

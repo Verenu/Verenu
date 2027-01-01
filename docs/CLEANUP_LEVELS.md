@@ -13,9 +13,11 @@ After transcription, Verenu can run the raw text through an LLM cleanup step bef
 
 Use **Off** when you need the raw model output. **Light** is useful when wording and structure should remain close to what you said. **Medium** is the default for everyday dictation. **Strong** is for concise output when the important details still need to remain intact.
 
+On-device speech starts with a fifth level, **Basic**. It uses no AI. It removes words like "um" and fixes spacing, and it only works when your dictation language is set to English. If you picked an on-device cleanup model for another level and that model is not there, for example because it is still downloading, Basic fills in.
+
 ## Changing it
 
-- **During setup**: choose the default cleanup level in the first-run setup.
+- **During setup**: choose the default cleanup level in the first-run setup. Under the level, it shows the rule Verenu gives the AI, word for word. With on-device speech, setup also offers the cleanup model and shows its size.
 - **Later**: change the global setting under **Settings -> Style**. **Settings -> Text** turns cleanup on or off.
 - **Per app or website**: configure a Context with its own cleanup intensity. See [Contexts](CONTEXTS.md).
 
