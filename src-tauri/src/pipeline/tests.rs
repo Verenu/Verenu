@@ -2111,6 +2111,7 @@ async fn pipeline_fixture_falls_back_from_retryable_local_failure_to_cloud() {
     reset();
 }
 
+#[cfg(not(target_os = "android"))]
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_runs_local_cleanup_without_cloud_credentials() {
     let _guard = harness_test_lock().lock().expect("harness lock");

@@ -740,6 +740,9 @@ describe('own key', () => {
     await fireEvent.click(view.getByRole('radio', { name: /OpenAI/ }));
     await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
     expect(view.getByRole('alert').textContent).toContain('not a key from OpenAI');
+    await fireEvent.input(view.getByLabelText('OpenAI API key'), { target: { value: 'sk-ant-placeholder' } });
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    expect(view.getByRole('alert').textContent).toContain('from Anthropic');
     expect(calls('save_api_key')).toHaveLength(1);
   });
 

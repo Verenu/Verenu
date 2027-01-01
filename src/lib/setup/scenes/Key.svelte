@@ -4,7 +4,7 @@
   import { openExternal } from '../../openExternal';
   import { computerWord } from '../words';
   import { FIRST_PROVIDERS, MORE_PROVIDERS, setupProvider } from '../setupData';
-  import { providerOfKey } from '../../components/settings/desktopModels/providerKeyPatterns';
+  import { isAnthropicKey, providerOfKey } from '../../components/settings/desktopModels/providerKeyPatterns';
   import { openSetupSettings } from '../../settingsNavigation';
   import { nextDownload, sizeLabel } from '../speechPlan';
   import { localSttStore } from '../../localSttStore.svelte';
@@ -30,11 +30,9 @@
   const saved = $derived(flow.hasKey && !refused && !draft.trim());
   const download = $derived(flow.plan ? nextDownload(flow.plan, localSttStore.models) : null);
 
-  /** The first letters of a key say whose it is. A bare "sk-" does not: several services use it. */
-  const owner = () => providerOfKey(draft) ?? (/^sk-(proj|svcacct)-/.test(draft.trim()) ? 'openai' : null);
-
   function typed() {
-    const match = owner();
+    // The first letters of a key say whose it is. A bare "sk-" does not: several services use it.
+    const match = providerOfKey(draft);
     if (match && match !== flow.keyProvider) choose(match);
   }
 
@@ -52,7 +50,11 @@
     if (saved) { flow.chooseKey(flow.keyProvider); onnext(); return; }
     if (!draft.trim()) return;
     // Never hand a key to a service it cannot be from. OpenAI and OpenRouter are the two here that use "sk-".
-    const from = owner();
+    if (isAnthropicKey(draft)) {
+      flow.keyError = 'That key is from Anthropic. Connect it in Settings, below.';
+      return;
+    }
+    const from = providerOfKey(draft);
     if (from ? from !== flow.keyProvider : /^sk-/.test(draft.trim()) && !['openai', 'openrouter'].includes(flow.keyProvider)) {
       flow.keyError = `That is not a key from ${chosen.name}. Pick who it is from.`;
       return;
