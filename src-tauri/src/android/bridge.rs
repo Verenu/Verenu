@@ -703,6 +703,24 @@ pub(crate) fn last_audio_level() -> f32 {
     f32::from_bits(audio_level_cell().load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// Android's `SystemClock.uptimeMillis()`.
+#[cfg(unix)]
+fn uptime_ms() -> u64 {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
+    time.tv_sec as u64 * 1000 + time.tv_nsec as u64 / 1_000_000
+}
+
+#[cfg(not(unix))]
+fn uptime_ms() -> u64 {
+    0
+}
+
+fn at_uptime(ms: u64) -> Instant {
+    let now = Instant::now();
+    now.checked_sub(Duration::from_millis(uptime_ms().saturating_sub(ms))).unwrap_or(now)
+}
+
 async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
     if !req.authorized {
         return err(401, "Unauthorized", "unauthorized");
@@ -900,12 +918,11 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(sync) = state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).map(|sync| sync.inner().clone()) else {
                 return err(503, "Service Unavailable", "backend not ready");
             };
-            // The tap can have waited behind other requests, so it says how long ago it was.
-            let Some(ago) = serde_json::from_slice::<Value>(&req.body).ok().and_then(|body| body["agoMs"].as_u64()) else {
-                return err(400, "Bad Request", "agoMs is missing");
+            // The tap can have waited behind other requests, so it says when it was.
+            let Some(tapped) = serde_json::from_slice::<Value>(&req.body).ok().and_then(|body| body["uptimeMs"].as_u64()) else {
+                return err(400, "Bad Request", "uptimeMs is missing");
             };
-            let now = Instant::now();
-            sync.overrule_mutes(now.checked_sub(Duration::from_millis(ago)).unwrap_or(now));
+            sync.overrule_mutes(at_uptime(tapped));
             ok(json!({}))
         }
         ("POST", "/v1/pill/position") => {
@@ -1484,6 +1501,18 @@ mod tests {
         assert_eq!(roundtrip(addr, &authed(&token, "POST", "/v1/unmute", "")).await.0, 503);
         assert_eq!(body["ok"], true);
         assert!(body["pendingInsertion"].is_null());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tap_keeps_its_time_however_long_the_request_takes() {
+        let tapped = uptime_ms();
+        std::thread::sleep(Duration::from_millis(20));
+        let joined = Instant::now();
+        std::thread::sleep(Duration::from_millis(20));
+        let counted = at_uptime(tapped);
+        assert!(counted < joined, "a device that joined after the tap is not part of it");
+        assert!(joined - counted < Duration::from_secs(5));
     }
 
     #[tokio::test]

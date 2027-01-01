@@ -198,8 +198,8 @@ class VerenuBridge(appContext: Context) {
                 .put("supportsSetText", supportsSetText),
         )
 
-    /** Turns the sound back on for the rest of the dictations that kept this device silent [agoMs] ago. */
-    fun unmute(agoMs: Long): Boolean = request("POST", "/v1/unmute", JSONObject().put("agoMs", agoMs))?.optBoolean("ok") == true
+    /** Turns the sound back on for the rest of the dictations that kept this device silent at [uptimeMs]. */
+    fun unmute(uptimeMs: Long): Boolean = request("POST", "/v1/unmute", JSONObject().put("uptimeMs", uptimeMs))?.optBoolean("ok") == true
 
     fun reportServiceFailure(): JSONObject? = request("POST", "/v1/recording/service-failed")
 
