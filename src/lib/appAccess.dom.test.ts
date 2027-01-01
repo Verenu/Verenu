@@ -377,13 +377,13 @@ describe('Verenu for Browsers', () => {
     ['no browser is set up', [extension], false, [access()], 'Not connected'],
     ['only another browser app has access', [extension], true, [grant()], 'Added, not connected yet'],
     ['a program took its name', [extension], true, [access({ kind: 'app' })], 'Added, not connected yet'],
-    ['it has access', [extension], true, [access()], 'Connected'],
+    ['it has access', [extension], true, [access({ id: 'new', last_used_at: null }), access()], 'Has access'],
   ])('says so when %s', async (_, apps, registered, grants, text) => {
     replies.browser_apps_status = { apps, browsers: [browser(registered)] };
     replies.access_list = grants;
     render(IntegrationsSection);
     await waitFor(() => expect(row().getByText(text)).toBeTruthy());
-    expect(!!row().queryByText(/^Used /)).toBe(text === 'Connected');
+    expect(!!row().queryByText(/^Used /)).toBe(text === 'Has access');
   });
 
   it('follows the rows below it, and claims nothing when access is unknown', async () => {
@@ -398,10 +398,10 @@ describe('Verenu for Browsers', () => {
     await waitFor(() => expect(row().getByText('Added, not connected yet')).toBeTruthy());
     replies.access_list = [access()];
     listeners.get('verenu:access-changed')?.();
-    await waitFor(() => expect(row().getByText('Connected')).toBeTruthy());
+    await waitFor(() => expect(row().getByText('Has access')).toBeTruthy());
     replies.access_list = new Error('database is locked');
     listeners.get('verenu:access-changed')?.();
-    await waitFor(() => expect(row().queryByText('Connected')).toBeNull());
+    await waitFor(() => expect(row().queryByText('Has access')).toBeNull());
   });
 });
 

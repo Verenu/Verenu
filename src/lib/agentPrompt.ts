@@ -5,8 +5,8 @@
  */
 export const AGENT_PROMPT = `Set up Verenu on this computer. It is a free, open source dictation app.
 
-1. Skip this step if Verenu is installed and has an agent-skill folder. Otherwise get the newest release from https://github.com/Verenu/Verenu/releases/latest and check it against SHA256SUMS.txt. Install it and open it.
-2. If the setup in the app is not finished, I go through it and tell you when I am done. I type API keys there, never here.
+1. If Verenu is not installed, or has no agent-skill folder, get the newest release from https://github.com/Verenu/Verenu/releases/latest, check it against SHA256SUMS.txt and install it.
+2. Open Verenu. If its setup is not finished, I go through it and tell you when I am done. I type API keys there, never here.
 3. Verenu comes with a skill for agents, in its agent-skill folder. Use it for step 4, and ask me if you should keep it for later.
 4. Look at which apps I use. Suggest context groups for them, like casual in chats and tidy in mail, and set up the ones I pick.
 

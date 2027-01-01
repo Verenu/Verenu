@@ -26,10 +26,11 @@ const EXTENSION_ID = 'dljgkicopabbnkkpdlfchhcoaafimjfc';
 const EXTENSION_GRANT = 'Mic buttons in your browser';
 
 /** What Verenu knows about its own extension. Access does not record an ID, so its name has to do. */
-export function extensionAccess({ apps, browsers }: BrowserApps, grants: readonly AccessGrant[]): { added: boolean; grant: AccessGrant | null } {
+export function extensionAccess({ apps, browsers }: BrowserApps, grants: readonly AccessGrant[]): { added: boolean; allowed: boolean; lastUsedAt: number | null } {
   const added = apps.includes(EXTENSION_ID) && browsers.some((browser) => browser.registered);
-  const grant = grants.find(({ kind, name }) => kind === 'browser_app' && name === EXTENSION_GRANT);
-  return { added, grant: (added && grant) || null };
+  // Every browser profile has access of its own.
+  const own = grants.filter(({ kind, name }) => kind === 'browser_app' && name === EXTENSION_GRANT);
+  return { added, allowed: added && own.length > 0, lastUsedAt: Math.max(...own.map((grant) => grant.last_used_at ?? 0), 0) || null };
 }
 
 export const ACCESS_PERMISSIONS = [
