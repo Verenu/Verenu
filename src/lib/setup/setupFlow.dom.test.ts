@@ -627,6 +627,28 @@ describe('on-device AI clean-up', () => {
     stop();
   });
 
+  it('tries a failed engine once more after a reconnect, when the model is done too', async () => {
+    const { flow, ai, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    appStore.isOnline = false;
+    await ai.end('engine', 'connection lost');
+    appStore.isOnline = true;
+    await sentence();
+    cleanupDownload.settle();
+    expect(asked()).toHaveLength(1);
+    expect(cleanupDownload.error).toBeTruthy();
+    await ai.end('model');
+    cleanupDownload.settle();
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await ai.end('engine', 'connection lost');
+    cleanupDownload.settle();
+    await sentence();
+    expect(asked()).toHaveLength(2);
+    stop();
+  });
+
   it('drops the download after a restart when another model was chosen in between', async () => {
     const { flow, settings, stop } = await open();
     flow.downloadCleanup();

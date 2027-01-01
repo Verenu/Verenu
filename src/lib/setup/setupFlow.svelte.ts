@@ -273,10 +273,7 @@ export class SetupFlow {
 
     $effect(() => {
       if (!appStore.isOnline) return;
-      untrack(() => {
-        cleanupDownload.reconnected();
-        if (cleanupDownload.error && this.wantsLocalCleanup) this.downloadCleanup();
-      });
+      untrack(() => void cleanupDownload.reconnected());
     });
 
     $effect(() => {

@@ -137,8 +137,15 @@ class CleanupDownload {
     await downloadLocalLlmModel(id, { quiet: true });
   }
 
-  /** The connection is back. A download that has not noticed the loss yet gets its next try when it does. */
-  reconnected(): void { if (this.running || this.modelBusy) this.retry = true; }
+  /**
+   * The connection is back, so what failed gets one more try. That waits for a part that still runs: it may not have
+   * noticed the loss yet. `settle` does it then.
+   */
+  async reconnected(): Promise<void> {
+    if (!this.planned) return;
+    this.retry = this.starting || this.modelBusy || localLlmStore.runtime.is_downloading;
+    if (!this.retry && this.error) await this.start(this.planned);
+  }
 
   /** Call from an effect: once the model is here, there is nothing left to fetch. */
   settle(): void {
@@ -215,9 +222,8 @@ export async function resumeCleanupDownload(reconnected: boolean): Promise<void>
     const chosen = await invoke<string | null>('get_setting', { key: 'cleanup_default_model' }).catch(() => undefined);
     if (chosen === undefined || cleanupDownload.planned !== id) return;
     if (cleanupDownload.ready(id) || chosen !== `local/${id}`) return cleanupDownload.forget();
-    if (cleanupDownload.error && !reconnected) return;
-    if (reconnected) cleanupDownload.reconnected();
-    if (!cleanupDownload.running) await cleanupDownload.start(id);
+    if (reconnected && (cleanupDownload.error || cleanupDownload.running)) await cleanupDownload.reconnected();
+    else if (!cleanupDownload.error && !cleanupDownload.running) await cleanupDownload.start(id);
   } finally {
     resuming = false;
   }
