@@ -2,6 +2,8 @@ use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
+use super::github_access::{self, Site};
+
 pub const HISTORY_DAYS: i64 = 90;
 const MAX_PAGES: usize = 10;
 const MAX_PROFILE_BYTES: usize = 8 * 1024 * 1024;
@@ -103,7 +105,6 @@ fn count_page(
 
 fn status_error(status: u16) -> String {
     match status {
-        403 | 429 => "GitHub's request limit was reached. Try again in a few minutes.",
         404 | 422 => "GitHub could not find that username. Check the spelling and try again.",
         _ => "GitHub is unavailable right now. Try again later.",
     }
@@ -113,7 +114,7 @@ fn status_error(status: u16) -> String {
 async fn request(path: &str) -> Result<reqwest::Response, String> {
     let _consent = crate::legal_consent::network_permit().await.map_err(|e| e.to_string())?;
     let response = super::client::hardened()
-        .get(format!("https://api.github.com/{path}"))
+        .get(format!("{}/{path}", Site::Api.address().map_err(|e| e.to_string())?))
         .header("User-Agent", "Verenu")
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
@@ -121,10 +122,20 @@ async fn request(path: &str) -> Result<reqwest::Response, String> {
         .send()
         .await
         .map_err(|_| "Could not reach GitHub. Check your connection and try again.".to_owned())?;
+    if let Some(limited) = github_access::refused(&response) { return Err(limited.to_string()); }
     if !response.status().is_success() {
         return Err(status_error(response.status().as_u16()));
     }
     Ok(response)
+}
+
+/// Why there is no contribution calendar.
+#[derive(Debug)]
+enum Problem {
+    /// GitHub did not send it. The API would not help, and has far fewer requests to give.
+    Refused(String),
+    /// GitHub sent something else than expected. The public commit search may still work.
+    Unreadable(String),
 }
 
 pub async fn fetch_commits(username: &str) -> Result<CommitSnapshot, String> {
@@ -143,7 +154,7 @@ pub async fn fetch_commits(username: &str) -> Result<CommitSnapshot, String> {
 }
 
 async fn fetch_public_if_unavailable<F, Fut>(
-    profile: Result<CommitSnapshot, String>,
+    profile: Result<CommitSnapshot, Problem>,
     fetch_public: F,
 ) -> Result<CommitSnapshot, String>
 where
@@ -152,7 +163,11 @@ where
 {
     match profile {
         Ok(snapshot) => Ok(snapshot),
-        Err(_) => fetch_public().await.map(mark_public_fallback),
+        Err(Problem::Refused(error)) => Err(error),
+        Err(Problem::Unreadable(error)) => {
+            log::warn!("GitHub: {error}");
+            fetch_public().await.map(mark_public_fallback)
+        }
     }
 }
 
@@ -169,12 +184,11 @@ async fn fetch_profile_html(
     username: &str,
     start: NaiveDate,
     end: NaiveDate,
-) -> Result<String, String> {
-    let _consent = crate::legal_consent::network_permit().await.map_err(|e| e.to_string())?;
-    let mut url = reqwest::Url::parse(&format!(
-        "https://github.com/users/{username}/contributions"
-    ))
-    .map_err(|_| "GitHub's contribution calendar is unavailable.".to_owned())?;
+) -> Result<String, Problem> {
+    let refused = |error: anyhow::Error| Problem::Refused(error.to_string());
+    let _consent = crate::legal_consent::network_permit().await.map_err(refused)?;
+    let mut url = reqwest::Url::parse(&format!("{}/users/{username}/contributions", Site::Web.address().map_err(refused)?))
+        .map_err(|_| Problem::Refused("GitHub's contribution calendar is unavailable.".to_owned()))?;
     url.query_pairs_mut()
         .append_pair("from", &start.to_string())
         .append_pair("to", &end.to_string());
@@ -186,29 +200,30 @@ async fn fetch_profile_html(
         .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
-        .map_err(|_| "Could not reach GitHub's contribution calendar.".to_owned())?;
+        .map_err(|_| Problem::Refused("Could not reach GitHub. Check your connection and try again.".to_owned()))?;
+    if let Some(limited) = github_access::refused(&response) { return Err(Problem::Refused(limited.to_string())); }
     if !response.status().is_success() {
-        return Err(status_error(response.status().as_u16()));
+        return Err(Problem::Refused(status_error(response.status().as_u16())));
     }
     if response
         .content_length()
         .is_some_and(|length| length > MAX_PROFILE_BYTES as u64)
     {
-        return Err("GitHub's contribution calendar response was too large.".to_owned());
+        return Err(Problem::Unreadable("GitHub's contribution calendar response was too large.".to_owned()));
     }
     let mut body = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| "GitHub returned an unreadable contribution calendar.".to_owned())?
+        .map_err(|_| Problem::Refused("Could not reach GitHub. Check your connection and try again.".to_owned()))?
     {
         if body.len().saturating_add(chunk.len()) > MAX_PROFILE_BYTES {
-            return Err("GitHub's contribution calendar response was too large.".to_owned());
+            return Err(Problem::Unreadable("GitHub's contribution calendar response was too large.".to_owned()));
         }
         body.extend_from_slice(&chunk);
     }
     String::from_utf8(body)
-        .map_err(|_| "GitHub returned an unreadable contribution calendar.".to_owned())
+        .map_err(|_| Problem::Unreadable("GitHub returned an unreadable contribution calendar.".to_owned()))
 }
 
 fn tooltip_day_matches(text: &str, day: NaiveDate) -> bool {
@@ -371,7 +386,7 @@ async fn fetch_contributions(
     start: NaiveDate,
     end: NaiveDate,
     utc_offset: i32,
-) -> Result<CommitSnapshot, String> {
+) -> Result<CommitSnapshot, Problem> {
     let fetched_at = chrono::Utc::now().timestamp();
     let mut daily = Vec::new();
     for (segment_start, segment_end) in calendar_segments(start, end) {
@@ -383,13 +398,12 @@ async fn fetch_contributions(
             segment_end,
             fetched_at,
             utc_offset,
-        )?;
+        )
+        .map_err(Problem::Unreadable)?;
         daily.extend(segment.daily);
     }
     if daily.len() as i64 != (end - start).num_days() + 1 {
-        return Err(
-            "GitHub's contribution calendar does not cover the requested dates.".to_owned(),
-        );
+        return Err(Problem::Unreadable("GitHub's contribution calendar does not cover the requested dates.".to_owned()));
     }
     Ok(CommitSnapshot {
         source: ActivitySource::Contributions,
@@ -638,13 +652,26 @@ mod tests {
     #[tokio::test]
     async fn unsupported_profile_data_uses_labeled_public_search() {
         let public = minimal_snapshot(ActivitySource::PublicCommits);
-        let result = fetch_public_if_unavailable(Err("unsupported markup".to_owned()), || {
+        let result = fetch_public_if_unavailable(Err(Problem::Unreadable("unsupported markup".to_owned())), || {
             std::future::ready(Ok(public))
         })
         .await
         .unwrap();
         assert_eq!(result.source, ActivitySource::PublicCommits);
         assert!(result.warning.unwrap().contains("public commits"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_profile_does_not_use_up_the_api_too() {
+        let searched = std::cell::Cell::new(false);
+        let error = fetch_public_if_unavailable(Err(Problem::Refused("Try again in 40 minutes.".to_owned())), || {
+            searched.set(true);
+            std::future::ready(Ok(minimal_snapshot(ActivitySource::PublicCommits)))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error, "Try again in 40 minutes.");
+        assert!(!searched.get());
     }
 
     fn minimal_snapshot(source: ActivitySource) -> CommitSnapshot {

@@ -3,6 +3,8 @@ import path from 'node:path';
 const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
 
 test('About source opens the organization repository', async ({ page }) => {
+  // Opens a stand-in, because no test may ask the real GitHub.
+  await page.context().route('https://github.com/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Stand-in</title>' }));
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.about"]:visible, button.settings-tab:visible').filter({ hasText: 'About' }).click();
   const source = page.locator('[data-setting-target="about-source"]').getByRole('button', { name: 'github.com/Verenu/Verenu', exact: true });
@@ -23,9 +25,17 @@ test('About update check uses real backend and reports failures honestly', async
     await Promise.all(element.getAnimations({ subtree: true }).filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
   });
   await page.screenshot({ path: path.join(directory, `updater-after-${test.info().project.name}.png`) });
+  // A test session answers at once that GitHub is unavailable, so the request has to wait here.
+  let letThrough;
+  const seen = new Promise(resolve => { letThrough = resolve; });
+  await page.route('**/__verenu_dev/invoke', async route => {
+    if (route.request().postDataJSON()?.command === 'check_for_update') await seen;
+    await route.fallback();
+  });
   await row.getByRole('button', { name: 'Check for updates', exact: true }).click();
   const checking = row.getByRole('button', { name: 'Checking…', exact: true });
   await expect(checking).toBeVisible({ timeout: 10_000 });
+  letThrough();
   await expect(checking).toHaveCount(0, { timeout: 30_000 });
   const status = row.locator('[role="status"]');
   await expect(status).toHaveText(/\S/, { timeout: 30_000 });

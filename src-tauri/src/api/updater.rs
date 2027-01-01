@@ -1,26 +1,19 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use super::client::GzipJsonError;
-use super::fetch::Copy;
-use serde::{Deserialize, Serialize};
+use super::github_access::{self, Site};
+use serde::Serialize;
 
 const UNREADABLE_UPDATE_DATA: &str =
     "GitHub returned update data Verenu could not read. Try again later.";
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug)]
 struct GhRelease {
     tag_name: String,
-    #[serde(default)]
     name: Option<String>,
-    #[serde(default)]
-    target_commitish: String,
-    #[serde(default)]
-    draft: bool,
-    #[serde(default)]
     prerelease: bool,
-    #[serde(default)]
-    body: Option<String>,
     assets: Vec<GhAsset>,
 }
 
@@ -31,12 +24,12 @@ pub struct ReleaseHighlights {
     url: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug)]
 struct GhAsset {
     name: String,
     browser_download_url: String,
-    #[serde(default)]
-    digest: Option<String>,
+    /// From the release's own `SHA256SUMS.txt`.
+    sha256: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -90,16 +83,14 @@ pub enum UpdateChannel {
     Beta,
 }
 
-impl UpdateChannel {
-    fn target_branch(self) -> &'static str {
-        "master"
-    }
-}
-
 const RELEASE_REPO: &str = "Verenu/Verenu";
 
-pub(crate) fn request_error(error: reqwest::Error) -> anyhow::Error {
-    anyhow::anyhow!(request_error_message(&error))
+/// What people read when a request failed. A limit has its own text.
+fn in_words(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<reqwest::Error>() {
+        Some(request) => anyhow::anyhow!(request_error_message(request)),
+        None => error,
+    }
 }
 
 pub(crate) fn request_error_message(error: &reqwest::Error) -> String {
@@ -179,12 +170,19 @@ pub fn is_authorized_release_asset_url(url: &str) -> bool {
     !is_suspicious(tag) && !is_suspicious(asset)
 }
 
-pub async fn check(channel: UpdateChannel) -> anyhow::Result<Option<UpdateInfo>> {
-    check_repo(RELEASE_REPO, channel, true).await
+/// The newest release of a channel, whatever it can be installed on, and what this device can
+/// get from it.
+#[derive(Debug)]
+pub struct Look {
+    pub newest: Option<String>,
+    pub update: Option<UpdateInfo>,
 }
 
+/// Looks for something newer than this version.
+pub async fn check(channel: UpdateChannel) -> anyhow::Result<Look> { look(channel, true).await }
+
 pub async fn latest_installable(channel: UpdateChannel) -> anyhow::Result<Option<UpdateInfo>> {
-    check_repo(RELEASE_REPO, channel, false).await
+    Ok(look(channel, false).await?.update)
 }
 
 /// Whether the stable channel has a build for this device. Desktop always does.
@@ -194,42 +192,31 @@ pub async fn stable_available() -> anyhow::Result<bool> {
     if !is_android(target) {
         return Ok(true);
     }
-    let has_stable = |releases: &[GhRelease]| select_compatible_release(releases, UpdateChannel::Stable, target).is_some();
-    Ok(has_stable(&fetch_releases(RELEASE_REPO, UpdateChannel::Stable, has_stable).await?))
+    let _consent = crate::legal_consent::network_permit().await?;
+    let stable = async { Source::open()?.stable(target, &|_| true, false).await };
+    Ok(in_time(stable).await?.offer.is_some())
 }
 
 fn is_android(target: UpdateTarget) -> bool {
     matches!(target, UpdateTarget::AndroidArm64 | UpdateTarget::AndroidX86_64)
 }
 
-/// Keeps Android on beta until the first stable APK is published. From then on,
-/// installed builds follow the user's choice without needing an update first.
-fn effective_channel(
-    releases: &[GhRelease],
-    channel: UpdateChannel,
-    target: UpdateTarget,
-) -> UpdateChannel {
-    if is_android(target) && select_compatible_release(releases, channel, target).is_none() {
-        return UpdateChannel::Beta;
+async fn in_time<T>(work: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    match tokio::time::timeout(Duration::from_secs(120), work).await {
+        Ok(result) => result.map_err(in_words),
+        Err(_) => Err(anyhow::anyhow!(update_status_error_message(408))),
     }
-    channel
 }
 
-async fn check_repo(
-    repo: &str,
-    channel: UpdateChannel,
-    require_newer: bool,
-) -> anyhow::Result<Option<UpdateInfo>> {
+async fn look(channel: UpdateChannel, require_newer: bool) -> anyhow::Result<Look> {
     let target = tokio::task::spawn_blocking(current_update_target).await?;
-    let releases = fetch_releases(repo, channel, has_installer(channel, target)).await?;
-    let channel = effective_channel(&releases, channel, target);
-    let Some((_, asset, install_mode)) = select_compatible_release(&releases, channel, target)
-    else {
-        if is_android(target) {
-            return Ok(None);
-        }
-        return Err(anyhow::anyhow!("No compatible Verenu installer is published for this device on the selected update channel. Try again later or check the release page."));
+    let current = current_package_version();
+    let found = {
+        let _consent = crate::legal_consent::network_permit().await?;
+        let wanted = |version: &str| !require_newer || may_be_newer(version, &current);
+        in_time(async { Source::open()?.find(channel, target, &wanted, false).await }).await?
     };
+    let Some((asset, install_mode)) = found.offer else { return Ok(Look { newest: found.newest, update: None }) };
     let display_version = installer_version(&asset.name).expect("selected installer version");
     #[cfg(target_os = "macos")]
     let install_mode = if tokio::task::spawn_blocking(crate::system::mac_updater::can_replace_app).await? {
@@ -237,8 +224,8 @@ async fn check_repo(
     } else {
         install_mode
     };
-    if !should_offer_release(&display_version, &current_package_version(), require_newer) {
-        return Ok(None);
+    if !should_offer_release(&display_version, &current, require_newer) {
+        return Ok(Look { newest: found.newest, update: None });
     }
     let install_hint = match target {
         UpdateTarget::LinuxArch => Some("Verenu will check the download, ask for your password to install the package, then restart by itself.".into()),
@@ -250,66 +237,225 @@ async fn check_repo(
         UpdateTarget::AndroidArm64 | UpdateTarget::AndroidX86_64 => Some("Verenu will download and verify the APK. Android will ask you to approve installation. If prompted, allow updates from Verenu, then tap Update Verenu again.".into()),
         _ => None,
     };
-    Ok(Some(UpdateInfo {
+    Ok(Look { newest: found.newest, update: Some(UpdateInfo {
         version: display_version,
-        download_url: asset.browser_download_url.clone(),
-        asset_name: asset.name.clone(),
+        download_url: asset.browser_download_url,
+        asset_name: asset.name,
         install_mode,
         install_hint,
-    }))
+    }) })
 }
 
-/// Release lists stay in memory only. Installing trusts the checksums in them.
-static LISTS: Mutex<BTreeMap<String, Copy>> = Mutex::new(BTreeMap::new());
+/// One release in GitHub's feed. A tag that was never released is listed as well, and looks the
+/// same except that it has no files.
+#[derive(Debug)]
+struct Entry { tag: String, title: String, notes: String }
 
-/// `None` means that GitHub has no such page.
-async fn fetch_release_data<T: serde::de::DeserializeOwned>(url: &str) -> anyhow::Result<Option<T>> {
-    let lists = || LISTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let known = lists().get(url).cloned();
-    let request = tokio::time::timeout(std::time::Duration::from_secs(120), super::fetch::newest(url, known));
-    let Ok(answer) = request.await else { anyhow::bail!(update_status_error_message(408)) };
-    match answer.and_then(|copy| Ok((copy.json()?, copy))) {
-        Ok((data, copy)) => {
-            lists().insert(url.to_owned(), copy);
-            Ok(Some(data))
-        }
-        Err(GzipJsonError::Request(error)) if error.status() == Some(reqwest::StatusCode::NOT_FOUND) => Ok(None),
-        Err(GzipJsonError::Request(error)) => Err(request_error(error)),
-        Err(GzipJsonError::Decode(_)) => Err(anyhow::anyhow!(UNREADABLE_UPDATE_DATA)),
+#[derive(Debug, Default)]
+struct Found { newest: Option<String>, offer: Option<(GhAsset, InstallMode)> }
+
+impl Found {
+    fn saw(&mut self, version: String) {
+        if self.newest.as_ref().is_none_or(|newest| compare_versions(&version, newest).is_gt()) { self.newest = Some(version); }
+    }
+
+    fn offered(&self) -> Option<String> { installer_version(&self.offer.as_ref()?.0.name) }
+
+    fn add(&mut self, release: &GhRelease, channel: UpdateChannel, target: UpdateTarget) {
+        release.assets.iter().filter_map(|asset| installer_version(&asset.name)).for_each(|version| self.saw(version));
+        let Some((_, asset, mode)) = select_compatible_release(std::slice::from_ref(release), channel, target) else { return };
+        let version = installer_version(&asset.name).unwrap_or_default();
+        if self.offered().is_none_or(|offered| compare_versions(&version, &offered).is_gt()) { self.offer = Some((asset.clone(), mode)); }
     }
 }
 
-/// The newest releases. Ten of them nearly always hold the answer in a fifth of the bytes, so
-/// the long list is only fetched when `enough` says no.
-async fn fetch_releases(repo: &str, channel: UpdateChannel, enough: impl Fn(&[GhRelease]) -> bool) -> anyhow::Result<Vec<GhRelease>> {
-    let _consent = crate::legal_consent::network_permit().await?;
-    fetch_releases_from(&format!("https://api.github.com/repos/{repo}/releases"), channel, enough).await
-}
+/// Where releases are read from. Neither the feed nor the release files count towards the hourly
+/// limit of GitHub's API (see `github_access`).
+struct Source { base: String, folder: Option<PathBuf> }
 
-async fn fetch_releases_from(url: &str, channel: UpdateChannel, enough: impl Fn(&[GhRelease]) -> bool) -> anyhow::Result<Vec<GhRelease>> {
-    let mut count = 10;
-    loop {
-        let list: Option<Vec<GhRelease>> = fetch_release_data(&format!("{url}?per_page={count}")).await?;
-        let mut releases = list.ok_or_else(|| anyhow::anyhow!("The Verenu release repository is unavailable. Try again later."))?;
-        let whole = count == 100 || releases.len() < count;
-        if channel == UpdateChannel::Stable && needs_latest_stable_fallback(&releases) {
-            if let Some(latest) = fetch_release_data(&format!("{url}/latest")).await? { releases.insert(0, latest); }
+/// The feed has ten entries a page. A device that is further behind gets a newer version anyway.
+const FEED_PAGES: usize = 3;
+const MOST_CHECKSUMS: usize = 128 * 1024;
+
+/// The files of a release, by the address of its checksums. Files can be added to a release later,
+/// so this only saves asking twice in a row. Installing always reads them again.
+type Known = BTreeMap<String, (Instant, Vec<GhAsset>)>;
+static RELEASES: Mutex<Known> = Mutex::new(BTreeMap::new());
+const KNOWN_FOR: Duration = Duration::from_secs(3600);
+
+impl Source {
+    fn open() -> anyhow::Result<Self> {
+        Ok(Self { base: format!("{}/{RELEASE_REPO}", Site::Web.address()?), folder: Some(crate::app_data_dir().join("lists")) })
+    }
+
+    /// The best release for this device among those that are `wanted` by version. `fresh` reads
+    /// the checksums again.
+    async fn find(&self, channel: UpdateChannel, target: UpdateTarget, wanted: &(dyn Fn(&str) -> bool + Sync), fresh: bool) -> anyhow::Result<Found> {
+        if channel == UpdateChannel::Beta { return self.beta(target, wanted, fresh).await; }
+        if !is_android(target) { return self.stable(target, wanted, fresh).await; }
+        // Keeps Android on beta until the first stable APK is published. From then on,
+        // installed builds follow the user's choice without needing an update first.
+        let stable = self.stable(target, &|_| true, fresh).await?;
+        if stable.offer.is_some() { Ok(stable) } else { self.beta(target, wanted, fresh).await }
+    }
+
+    /// GitHub's "latest" is never a draft or a prerelease.
+    async fn stable(&self, target: UpdateTarget, wanted: &(dyn Fn(&str) -> bool + Sync), fresh: bool) -> anyhow::Result<Found> {
+        let Some(tag) = self.latest_tag().await? else { return Ok(Found::default()) };
+        let mut found = Found::default();
+        let Some(version) = release_version(&tag) else { return Ok(found) };
+        if !wanted(&version) { found.saw(version); return Ok(found); }
+        if let Some(release) = self.release(&tag, None, fresh).await? { found.add(&release, UpdateChannel::Stable, target); }
+        Ok(found)
+    }
+
+    async fn beta(&self, target: UpdateTarget, wanted: &(dyn Fn(&str) -> bool + Sync), fresh: bool) -> anyhow::Result<Found> {
+        let mut found = Found::default();
+        let mut after = None;
+        for _ in 0..FEED_PAGES {
+            let entries = self.feed(after.as_deref()).await?;
+            let mut versions: Vec<_> = entries.iter().filter(|entry| is_beta_release_tag(&entry.tag) || release_name_indicates_beta(&entry.title))
+                .filter_map(|entry| Some((release_version(&entry.tag)?, entry))).collect();
+            versions.sort_by(|(left, _), (right, _)| compare_versions(right, left));
+            let mut up_to_date = false;
+            for (version, entry) in versions {
+                if !wanted(&version) { found.saw(version); up_to_date = true; continue; }
+                // The files may be of an earlier version than the tag says, never of a later one.
+                if found.offered().is_some_and(|offered| compare_versions(&offered, &version).is_ge()) { break; }
+                if let Some(release) = self.release(&entry.tag, Some(&entry.title), fresh).await? { found.add(&release, UpdateChannel::Beta, target); }
+            }
+            match entries.last() {
+                Some(last) if entries.len() >= 10 && !up_to_date && found.offer.is_none() => after = Some(last.tag.clone()),
+                _ => break,
+            }
         }
-        if whole || enough(&releases) { return Ok(releases); }
-        count = 100;
+        Ok(found)
+    }
+
+    async fn latest_tag(&self) -> anyhow::Result<Option<String>> {
+        // The answer is a redirect, and its address says enough.
+        let response = super::client::hardened().get(format!("{}/releases/latest", self.base)).header("User-Agent", "Verenu").send().await?;
+        if let Some(limited) = github_access::refused(&response) { return Err(limited.into()); }
+        if response.status() == reqwest::StatusCode::NOT_FOUND { return Ok(None); }
+        let response = response.error_for_status()?;
+        let to = response.headers().get(reqwest::header::LOCATION).and_then(|value| value.to_str().ok()).ok_or_else(|| anyhow::anyhow!(UNREADABLE_UPDATE_DATA))?;
+        Ok(tag_in(to))
+    }
+
+    async fn feed(&self, after: Option<&str>) -> anyhow::Result<Vec<Entry>> {
+        let mut url = format!("{}/releases.atom", self.base);
+        if let Some(after) = after { url = format!("{url}?after={after}"); }
+        let folder = self.folder.as_deref().filter(|_| after.is_none());
+        let page = super::fetch::github_page(&url, folder).await?.ok_or_else(|| anyhow::anyhow!("The Verenu release repository is unavailable. Try again later."))?;
+        page.text().and_then(read_feed).ok_or_else(|| anyhow::anyhow!(UNREADABLE_UPDATE_DATA))
+    }
+
+    /// A release with the files that its `SHA256SUMS.txt` lists. `None` without that file, so a
+    /// release that cannot be checked is never offered.
+    async fn release(&self, tag: &str, title: Option<&str>, fresh: bool) -> anyhow::Result<Option<GhRelease>> {
+        let url = format!("{}/releases/download/{tag}/SHA256SUMS.txt", self.base);
+        let known = RELEASES.lock().unwrap_or_else(PoisonError::into_inner).get(&url)
+            .filter(|(at, _)| !fresh && at.elapsed() < KNOWN_FOR).map(|(_, assets)| assets.clone());
+        let assets = match known {
+            Some(assets) => assets,
+            None => {
+                let Some(sums) = checksums(&url).await? else { return Ok(None) };
+                let assets = listed_assets(tag, &sums);
+                RELEASES.lock().unwrap_or_else(PoisonError::into_inner).insert(url, (Instant::now(), assets.clone()));
+                assets
+            }
+        };
+        let prerelease = assets.iter().filter_map(|asset| installer_version(&asset.name)).any(|version| version.contains('-'));
+        Ok(Some(GhRelease { tag_name: tag.into(), name: title.map(str::to_owned), prerelease, assets }))
+    }
+
+    /// The first changes of the release that `current` came with.
+    async fn highlights(&self, current: &str) -> anyhow::Result<Option<ReleaseHighlights>> {
+        let mut after = None;
+        for _ in 0..FEED_PAGES {
+            let entries = self.feed(after.as_deref()).await?;
+            for entry in &entries {
+                let Some(version) = release_version(&entry.tag) else { continue };
+                // A tag may leave out the end of the version, such as `v0.21.0` for 0.21.0-beta.1.
+                let is_current = same_version(&version, current) || !version.contains('-') && normalize_version(&version) == normalize_version(current)
+                    && self.release(&entry.tag, Some(&entry.title), false).await?.is_some_and(|release| release.assets.iter().filter_map(|asset| installer_version(&asset.name)).any(|version| same_version(&version, current)));
+                if is_current {
+                    return Ok(Some(ReleaseHighlights { items: highlights(&notes_as_text(&entry.notes)), url: format!("https://github.com/{RELEASE_REPO}/releases/tag/{}", entry.tag) }));
+                }
+            }
+            match entries.last() { Some(last) if entries.len() >= 10 => after = Some(last.tag.clone()), _ => break }
+        }
+        Ok(None)
     }
 }
 
-/// Whether the list holds an installer for this device.
-fn has_installer(channel: UpdateChannel, target: UpdateTarget) -> impl Fn(&[GhRelease]) -> bool {
-    move |releases| select_compatible_release(releases, effective_channel(releases, channel, target), target).is_some()
+/// The tag at the end of a release's address. Only plain ones, because it becomes part of others.
+fn tag_in(url: &str) -> Option<String> {
+    let tag = url.split_once("/releases/tag/")?.1;
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+');
+    (!tag.is_empty() && tag.len() <= 100 && !tag.contains("..") && tag.bytes().all(plain)).then(|| tag.to_owned())
 }
 
-fn needs_latest_stable_fallback(releases: &[GhRelease]) -> bool {
-    releases
-        .first()
-        .map(|release| release.draft || !release_matches_channel(release, UpdateChannel::Stable))
-        .unwrap_or(true)
+/// The feed is XML. The HTML parser reads it as well, because GitHub writes every element that
+/// matters here with an end tag.
+fn read_feed(xml: &str) -> Option<Vec<Entry>> {
+    use scraper::{Html, Selector};
+    let select = |selector| Selector::parse(selector).expect("valid feed selector");
+    let document = Html::parse_document(xml);
+    document.select(&select("feed")).next()?;
+    let (link, title, notes) = (select("link[rel=alternate]"), select("title"), select("content"));
+    Some(document.select(&select("entry")).filter_map(|entry| {
+        let text = |selector| entry.select(selector).next().map(|element| element.text().collect::<String>()).unwrap_or_default();
+        Some(Entry { tag: tag_in(entry.select(&link).next()?.attr("href")?)?, title: text(&title), notes: text(&notes) })
+    }).collect())
+}
+
+/// Release notes as the lines that `highlights` reads.
+fn notes_as_text(html: &str) -> String {
+    use scraper::{Html, Node, Selector};
+    let document = Html::parse_fragment(html);
+    let lines = Selector::parse("h2, li").expect("valid notes selector");
+    document.select(&lines).map(|element| {
+        let text = element.text().collect::<String>();
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ").replace('’', "'");
+        if element.value().name() == "h2" { return format!("## {text}\n"); }
+        // A line that starts in bold has a headline.
+        let first = element.children().find(|child| !matches!(child.value(), Node::Text(text) if text.trim().is_empty()));
+        let headline = first.and_then(scraper::ElementRef::wrap).filter(|first| first.value().name() == "strong").map(|first| first.text().collect::<String>());
+        match headline.as_deref().map(str::trim).and_then(|headline| Some((headline, text.strip_prefix(headline)?))) {
+            Some((headline, rest)) => format!("- **{headline}**{rest}\n"),
+            None => format!("- {text}\n"),
+        }
+    }).collect()
+}
+
+async fn checksums(url: &str) -> anyhow::Result<Option<String>> {
+    let mut response = super::client::get().get(url).header("User-Agent", "Verenu").send().await?;
+    if let Some(limited) = github_access::refused(&response) { return Err(limited.into()); }
+    if response.status() == reqwest::StatusCode::NOT_FOUND { return Ok(None); }
+    response = response.error_for_status()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        anyhow::ensure!(bytes.len() + chunk.len() <= MOST_CHECKSUMS, "Release checksum file is too large");
+        bytes.extend_from_slice(&chunk);
+    }
+    String::from_utf8(bytes).map(Some).map_err(|_| anyhow::anyhow!(UNREADABLE_UPDATE_DATA))
+}
+
+/// The files with exactly one valid checksum, at their official address.
+fn listed_assets(tag: &str, sums: &str) -> Vec<GhAsset> {
+    sums.lines().filter_map(|line| {
+        let name = line.split_once(char::is_whitespace)?.1.trim_start();
+        let name = name.strip_prefix('*').unwrap_or(name);
+        let browser_download_url = format!("https://github.com/{RELEASE_REPO}/releases/download/{tag}/{name}");
+        if !is_authorized_release_asset_url(&browser_download_url) { return None; }
+        Some(GhAsset { name: name.into(), browser_download_url, sha256: checksum_for_asset(sums, name)? })
+    }).collect()
+}
+
+/// Whether a release may hold something newer than `current`, going by its tag. Its files decide.
+pub(crate) fn may_be_newer(version: &str, current: &str) -> bool {
+    is_newer(version, current) || compare_versions(version, current) == std::cmp::Ordering::Greater
 }
 
 fn select_compatible_release(
@@ -320,7 +466,7 @@ fn select_compatible_release(
     releases
         .iter()
         .enumerate()
-        .filter(|(_, release)| !release.draft && release_matches_channel(release, channel))
+        .filter(|(_, release)| release_matches_channel(release, channel))
         .filter_map(|(index, release)| {
             let (asset, mode) = select_release_asset_for_target(&release.assets, target)?;
             let version = installer_version(&asset.name)?;
@@ -336,64 +482,28 @@ fn select_compatible_release(
 #[cfg(target_os = "linux")]
 pub use resolve_verified_download as resolve_linux_download;
 
+/// The file name and checksum of an offered update, read from GitHub again right before it is
+/// installed.
 pub async fn resolve_verified_download(
     url: &str,
     channel: UpdateChannel,
 ) -> anyhow::Result<(String, String)> {
     let target = tokio::task::spawn_blocking(current_update_target).await?;
-    let releases = fetch_releases(RELEASE_REPO, channel, has_installer(channel, target)).await?;
-    let channel = effective_channel(&releases, channel, target);
-    let (release, asset, _) =
-        select_compatible_release(&releases, channel, target).ok_or_else(|| {
-            anyhow::anyhow!("No compatible release is available. Check for updates again.")
-        })?;
+    // The files themselves are always at their official address, also with a stand-in for GitHub.
+    anyhow::ensure!(Site::Web.is_real(), "Updates cannot be installed in test sessions.");
+    let _consent = crate::legal_consent::network_permit().await?;
+    in_time(async { verified(&Source::open()?, url, channel, target).await }).await
+}
+
+async fn verified(source: &Source, url: &str, channel: UpdateChannel, target: UpdateTarget) -> anyhow::Result<(String, String)> {
+    let (asset, _) = source.find(channel, target, &|_| true, true).await?.offer.ok_or_else(|| {
+        anyhow::anyhow!("No compatible release is available. Check for updates again.")
+    })?;
     anyhow::ensure!(
         asset.browser_download_url == url,
         "The update offer changed. Check for updates again before installing."
     );
-    if let Some(digest) = asset.digest.as_deref() {
-        let hash = digest
-            .strip_prefix("sha256:")
-            .filter(|hash| valid_sha256(hash))
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "The release has an invalid SHA256 digest. Installation was blocked."
-                )
-            })?;
-        return Ok((asset.name.clone(), hash.to_ascii_lowercase()));
-    }
-    let sums = release
-        .assets
-        .iter()
-        .find(|asset| asset.name == "SHA256SUMS.txt")
-        .filter(|asset| is_authorized_release_asset_url(&asset.browser_download_url))
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "This release has no SHA256 verification metadata. Installation was blocked."
-            )
-        })?;
-    let _consent = crate::legal_consent::network_permit().await?;
-    let mut response = super::client::get()
-        .get(&sums.browser_download_url)
-        .send()
-        .await
-        .map_err(request_error)?
-        .error_for_status()
-        .map_err(request_error)?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
-        anyhow::ensure!(
-            bytes.len() + chunk.len() <= 128 * 1024,
-            "Release checksum file is too large"
-        );
-        bytes.extend_from_slice(&chunk);
-    }
-    let hash = checksum_for_asset(std::str::from_utf8(&bytes)?, &asset.name).ok_or_else(|| {
-        anyhow::anyhow!(
-            "The release checksum file does not contain one valid checksum for this installer."
-        )
-    })?;
-    Ok((asset.name.clone(), hash))
+    Ok((asset.name, asset.sha256))
 }
 
 fn valid_sha256(hash: &str) -> bool {
@@ -423,7 +533,7 @@ fn select_release(releases: &[GhRelease], channel: UpdateChannel) -> Option<&GhR
     releases
         .iter()
         .enumerate()
-        .filter(|(_, release)| !release.draft && release_matches_channel(release, channel))
+        .filter(|(_, release)| release_matches_channel(release, channel))
         .filter_map(|(index, release)| {
             release_installer_version(release).map(|version| (index, release, version))
         })
@@ -472,25 +582,10 @@ pub(crate) fn installer_version(asset_name: &str) -> Option<String> {
 }
 
 fn release_matches_channel(release: &GhRelease, channel: UpdateChannel) -> bool {
-    let target_is_branch = release
-        .target_commitish
-        .eq_ignore_ascii_case(channel.target_branch());
-    let target_is_sha = is_commit_sha(&release.target_commitish);
-    let beta_tag = is_beta_release_tag(&release.tag_name);
     let beta_name = release_is_explicitly_beta(release);
-    let legacy_beta_branch = release.target_commitish.eq_ignore_ascii_case("dev");
-
     match channel {
-        UpdateChannel::Beta => {
-            (release.prerelease || beta_tag || beta_name)
-                && (target_is_branch || target_is_sha || legacy_beta_branch)
-        }
-        UpdateChannel::Stable => {
-            !release.prerelease
-                && !beta_name
-                && !legacy_beta_branch
-                && (target_is_branch || target_is_sha)
-        }
+        UpdateChannel::Beta => release.prerelease || is_beta_release_tag(&release.tag_name) || beta_name,
+        UpdateChannel::Stable => !release.prerelease && !beta_name,
     }
 }
 
@@ -515,10 +610,6 @@ pub fn is_beta_version(version: &str) -> bool {
 
 fn is_beta_release_tag(tag: &str) -> bool {
     is_beta_version(tag)
-}
-
-fn is_commit_sha(value: &str) -> bool {
-    value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn release_version(tag: &str) -> Option<String> {
@@ -668,16 +759,8 @@ const HIGHLIGHTS: usize = 4;
 
 /// The first changes of the running version's own release.
 pub async fn current_highlights() -> anyhow::Result<Option<ReleaseHighlights>> {
-    let current = current_package_version();
-    let is_current = |release: &&GhRelease| !release.draft && release.assets.iter().filter_map(|asset| installer_version(&asset.name)).any(|version| same_version(&version, &current));
-    let releases = fetch_releases(RELEASE_REPO, UpdateChannel::Beta, |releases| releases.iter().any(|release| is_current(&release))).await?;
-    Ok(releases
-        .iter()
-        .find(is_current)
-        .map(|release| ReleaseHighlights {
-            items: highlights(release.body.as_deref().unwrap_or_default()),
-            url: format!("https://github.com/{RELEASE_REPO}/releases/tag/{}", release.tag_name),
-        }))
+    let _consent = crate::legal_consent::network_permit().await?;
+    in_time(async { Source::open()?.highlights(&current_package_version()).await }).await
 }
 
 /// Reads both kinds of notes: headed lists such as "**Voice commands** - Added…"
@@ -899,55 +982,173 @@ mod tests {
     use super::{highlights, is_older_release, same_version};
     use super::{checksum_for_asset, select_compatible_release, update_status_error_message};
     use super::{
-        effective_channel, find_asset_with_suffix, installer_version,
+        find_asset_with_suffix, installer_version,
         is_authorized_release_asset_url, is_beta_version, is_newer, normalize_version,
         parse_prerelease_parts, release_version, select_release, select_release_asset_for_target,
         should_offer_release, GhAsset, GhRelease, InstallMode, UpdateChannel, UpdateTarget,
         VersionPart,
     };
 
-    #[tokio::test]
-    async fn corrupt_gzip_release_list_reports_unreadable_data() {
-        use crate::api::client::test_server::serve_once;
-        let (url, _request) = serve_once(Some("gzip"), b"not gzip".to_vec()).await;
+    /// A GitHub on this computer. A release is its tag, its title, and the names of its files.
+    /// One without files is a tag that was never released.
+    type Releases = Vec<(String, String, Vec<String>)>;
 
-        let error = super::fetch_release_data::<Vec<GhRelease>>(&url).await.err().unwrap();
+    async fn github(latest: Option<&str>, releases: Releases) -> (super::Source, impl Fn() -> Vec<String>) {
+        use crate::api::fetch::tests::{answer, server};
+        let latest = latest.map(str::to_owned);
+        let page = |releases: &[(String, String, Vec<String>)]| {
+            let entries: String = releases.iter().map(|(tag, title, _)| format!("<entry><id>x</id><media:thumbnail height=\"1\" url=\"https://example.com\"/>\
+                <link rel=\"alternate\" type=\"text/html\" href=\"https://github.com/Verenu/Verenu/releases/tag/{tag}\"/><title>{title}</title>\
+                <content type=\"html\">&lt;h2&gt;What&#39;s New&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Notes of {tag}&lt;/li&gt;&lt;/ul&gt;</content></entry>\n")).collect();
+            format!("<?xml version=\"1.0\"?><feed><link rel=\"alternate\" href=\"https://github.com/Verenu/Verenu/releases\"/><title>Releases</title>{entries}</feed>")
+        };
+        let (url, heads) = server(move |head| {
+            // The test server turns what it was asked into small letters.
+            let path = head.split_whitespace().nth(1).unwrap().strip_prefix("/file").unwrap();
+            let ok = |body: String| answer("200 OK", "", body.len(), body.as_bytes());
+            if path == "/releases/latest" {
+                let Some(tag) = &latest else { return answer("404 Not Found", "", 0, b"") };
+                return answer("302 Found", &format!("Location: https://github.com/Verenu/Verenu/releases/tag/{tag}\r\n"), 0, b"");
+            }
+            if let Some(after) = path.strip_prefix("/releases.atom") {
+                let start = after.strip_prefix("?after=").map_or(0, |tag| releases.iter().position(|release| release.0.eq_ignore_ascii_case(tag)).unwrap() + 1);
+                return ok(page(&releases[start..releases.len().min(start + 10)]));
+            }
+            let tag = path.strip_prefix("/releases/download/").and_then(|rest| rest.strip_suffix("/sha256sums.txt")).expect("only the checksums are read");
+            match releases.iter().find(|release| release.0.eq_ignore_ascii_case(tag)) {
+                Some((_, _, files)) if !files.is_empty() => ok(files.iter().map(|file| format!("{}  {file}\n", hash(file))).collect()),
+                _ => answer("404 Not Found", "", 0, b""),
+            }
+        }).await;
+        let asked = move || heads.lock().unwrap().drain(..).map(|head| head.split_whitespace().nth(1).unwrap()["/file/releases".len()..].to_owned()).collect();
+        (super::Source { base: url, folder: None }, asked)
+    }
 
-        assert_eq!(error.to_string(), super::UNREADABLE_UPDATE_DATA);
+    fn hash(file: &str) -> String { format!("{:064x}", file.len()) }
+
+    fn nightly(day: u32, files: &[&str]) -> (String, String, Vec<String>) {
+        let version = format!("0.21.0-nightly.{day}");
+        (format!("Verenu-{version}"), format!("Verenu {version}"), files.iter().map(|end| format!("Verenu_{version}{end}")).collect())
+    }
+
+    const APPIMAGE: &str = "_amd64.AppImage";
+    const APK: &str = "_android_arm64-v8a.apk";
+
+    async fn offer(source: &super::Source, channel: UpdateChannel, target: UpdateTarget, current: &str) -> (Option<String>, Option<String>) {
+        let found = source.find(channel, target, &|version| super::may_be_newer(version, current), false).await.unwrap();
+        (found.newest, found.offer.map(|(asset, _)| asset.name))
     }
 
     #[tokio::test]
-    async fn an_update_check_reads_a_short_list_and_only_once() {
-        use crate::api::client::test_server::gzip;
-        use crate::api::fetch::tests::{answer, server};
-        let (url, heads) = server(|head| {
-            let count = if head.contains("per_page=100") { 60 } else { 10 };
-            let nightly = |index| format!(r#"{{"tag_name":"n{index}","name":"nightly","prerelease":true,"target_commitish":"master","assets":[]}}"#);
-            let stable = r#"{"tag_name":"v1.2.3","target_commitish":"master","assets":[]}"#;
-            let body = if head.contains("/latest") { stable.into() } else { format!("[{}]", (0..count).map(nightly).collect::<Vec<_>>().join(",")) };
-            if head.contains("if-none-match: \"same\"") { return answer("304 Not Modified", "", 0, b""); }
-            let body = gzip(body.as_bytes());
-            answer("200 OK", "ETag: \"same\"\r\nContent-Encoding: gzip\r\n", body.len(), &body)
-        }).await;
-        let asked = || heads.lock().unwrap().drain(..).map(|head| head.lines().next().unwrap().to_owned() + if head.contains("if-none-match") { " again" } else { "" }).collect::<Vec<_>>();
-        let fetch = |channel, wanted: usize| super::fetch_releases_from(&url, channel, move |releases| releases.len() >= wanted);
+    async fn a_check_costs_one_request_when_there_is_nothing_new() {
+        let (source, asked) = github(Some("v0.20.0"), vec![nightly(20261231, &[APPIMAGE]), nightly(20261230, &[APPIMAGE])]).await;
+        let (newest, update) = offer(&source, UpdateChannel::Beta, UpdateTarget::LinuxAppImage, "0.21.0-nightly.20261231").await;
+        assert_eq!((newest.as_deref(), update), (Some("0.21.0-nightly.20261231"), None));
+        assert_eq!(asked(), [".atom"]);
+        let (newest, update) = offer(&source, UpdateChannel::Stable, UpdateTarget::LinuxAppImage, "0.20.0").await;
+        assert_eq!((newest.as_deref(), update), (Some("0.20.0"), None));
+        assert_eq!(asked(), ["/latest"]);
+    }
 
-        assert_eq!(fetch(UpdateChannel::Beta, 1).await.unwrap().len(), 10);
-        assert_eq!(asked(), ["get /file?per_page=10 http/1.1"]);
-        assert_eq!(fetch(UpdateChannel::Beta, 1).await.unwrap().len(), 10);
-        assert_eq!(asked(), ["get /file?per_page=10 http/1.1 again"]);
-        assert_eq!(fetch(UpdateChannel::Beta, 50).await.unwrap().len(), 60, "the long list when the short one is not enough");
-        assert_eq!(asked().len(), 2);
-        let stable = fetch(UpdateChannel::Stable, 1).await.unwrap();
-        assert_eq!((stable[0].tag_name.as_str(), stable.len()), ("v1.2.3", 11));
-        assert_eq!(asked(), ["get /file?per_page=10 http/1.1 again", "get /file/latest http/1.1"]);
+    #[tokio::test]
+    async fn the_beta_channel_finds_the_newest_release_with_a_file_for_this_device() {
+        let many = (0..9).map(|index| nightly(20261220 - index, &[]));
+        let releases = [nightly(20261231, &[]), nightly(20261230, &[APK]), nightly(20261229, &[APPIMAGE, APK])].into_iter().chain(many).chain([nightly(20261201, &["_x64-setup.exe"])]).collect();
+        let (source, asked) = github(None, releases).await;
+        let current = "0.21.0-nightly.20261101";
+        let (newest, update) = offer(&source, UpdateChannel::Beta, UpdateTarget::LinuxAppImage, current).await;
+        // The tag without a release does not count.
+        assert_eq!((newest.as_deref(), update.as_deref()), (Some("0.21.0-nightly.20261230"), Some("Verenu_0.21.0-nightly.20261229_amd64.AppImage")));
+        assert_eq!(asked().len(), 4);
+        let (_, update) = offer(&source, UpdateChannel::Beta, UpdateTarget::AndroidArm64, current).await;
+        assert_eq!(update.as_deref(), Some("Verenu_0.21.0-nightly.20261230_android_arm64-v8a.apk"));
+        let (_, update) = offer(&source, UpdateChannel::Beta, UpdateTarget::Windows, current).await;
+        assert_eq!(update.as_deref(), Some("Verenu_0.21.0-nightly.20261201_x64-setup.exe"), "from the second page");
+    }
+
+    #[tokio::test]
+    async fn a_release_counts_by_the_version_of_its_files() {
+        // As v0.21.0 was: its tag looks stable, its title and its files say beta.
+        let beta = ("v0.21.0".to_owned(), "Verenu 0.21.0-beta".to_owned(), vec!["Verenu_0.21.0-beta.1_amd64.AppImage".to_owned()]);
+        let (source, _) = github(Some("v0.21.0"), vec![beta, nightly(20261231, &[APPIMAGE])]).await;
+        assert_eq!(offer(&source, UpdateChannel::Stable, UpdateTarget::LinuxAppImage, "0.20.0").await.1, None);
+        let newest = "0.21.0-nightly.20261231".to_owned();
+        assert_eq!(offer(&source, UpdateChannel::Beta, UpdateTarget::LinuxAppImage, "0.21.0-nightly.20261230").await, (Some(newest.clone()), Some(format!("Verenu_{newest}{APPIMAGE}"))));
+    }
+
+    #[tokio::test]
+    async fn android_stays_on_beta_until_a_stable_apk_exists() {
+        let stable = |file: &str| ("Verenu-0.21.0".to_owned(), "Verenu 0.21.0".to_owned(), vec![format!("Verenu_0.21.0{file}")]);
+        let beta = nightly(20261228, &[APK]);
+        for (file, expected) in [(APPIMAGE, "Verenu_0.21.0-nightly.20261228_android_arm64-v8a.apk"), (APK, "Verenu_0.21.0_android_arm64-v8a.apk")] {
+            let (source, _) = github(Some("Verenu-0.21.0"), vec![stable(file), beta.clone()]).await;
+            assert_eq!(offer(&source, UpdateChannel::Stable, UpdateTarget::AndroidArm64, "0.21.0-nightly.20261227").await.1.as_deref(), Some(expected));
+        }
+        assert!(is_newer("0.21.0", "0.21.0-nightly.20261228"), "a nightly is offered the stable build of its version");
+    }
+
+    #[tokio::test]
+    async fn an_install_reads_the_checksum_again_and_only_takes_the_current_offer() {
+        let (source, asked) = github(None, vec![nightly(20261231, &[APPIMAGE]), nightly(20261230, &[APPIMAGE])]).await;
+        let url = |day: u32| format!("https://github.com/Verenu/Verenu/releases/download/Verenu-0.21.0-nightly.{day}/Verenu_0.21.0-nightly.{day}_amd64.AppImage");
+        let install = |url: String| { let source = &source; async move { super::verified(source, &url, UpdateChannel::Beta, UpdateTarget::LinuxAppImage).await } };
+        offer(&source, UpdateChannel::Beta, UpdateTarget::LinuxAppImage, "0.20.0").await;
+        asked();
+        let name = "Verenu_0.21.0-nightly.20261231_amd64.AppImage";
+        assert_eq!(install(url(20261231)).await.unwrap(), (name.to_owned(), hash(name)));
+        assert_eq!(asked(), [".atom", "/download/verenu-0.21.0-nightly.20261231/sha256sums.txt"]);
+        for other in [url(20261230), url(20261231).replace("Verenu/Verenu", "other/Verenu"), "http://192.168.1.2/Verenu.AppImage".to_owned()] {
+            assert!(install(other).await.unwrap_err().to_string().starts_with("The update offer changed."));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_limit_says_when_to_try_again() {
+        use crate::api::fetch::tests::{answer, server};
+        for status in ["429 Too Many Requests", "403 Forbidden"] {
+            let (base, _) = server(move |_| answer(status, "Retry-After: 2400\r\n", 0, b"")).await;
+            let source = super::Source { base, folder: None };
+            for channel in [UpdateChannel::Beta, UpdateChannel::Stable] {
+                let error = source.find(channel, UpdateTarget::LinuxAppImage, &|_| true, false).await.unwrap_err();
+                let text = "Your network has asked GitHub too often. Try again in 40 minutes.";
+                assert_eq!(crate::api::user_facing_error(&super::in_words(error)), text);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_notes_of_this_version_come_from_the_feed() {
+        let (source, _) = github(None, vec![nightly(20261231, &[APPIMAGE]), nightly(20261230, &[APPIMAGE])]).await;
+        let notes = source.highlights("0.21.0-nightly.20261230").await.unwrap().unwrap();
+        assert_eq!(notes.items, ["Notes of Verenu-0.21.0-nightly.20261230"]);
+        assert!(notes.url.ends_with("/releases/tag/Verenu-0.21.0-nightly.20261230"));
+        assert!(source.highlights("0.21.0-nightly.20261229").await.unwrap().is_none());
+    }
+
+    #[test]
+    fn notes_read_the_same_from_the_feed() {
+        let notes = "<h1>Verenu</h1><ul><li>not this</li></ul><h2>What’s new in 1.2.0</h2><ul><li><strong>Voice commands</strong> - Added commands</li>\
+            <li><a href=\"x\"><tt>f060bd8</tt></a> Make the <code>verenu</code> package start (<a href=\"x\">#701</a>)</li><li>Keep <strong>this</strong> line</li></ul>";
+        assert_eq!(highlights(&super::notes_as_text(notes)), ["Voice commands", "Make the verenu package start", "Keep this line"]);
+    }
+
+    #[test]
+    fn only_plain_tags_and_files_become_addresses() {
+        let tag = |tag: &str| super::tag_in(&format!("https://github.com/Verenu/Verenu/releases/tag/{tag}"));
+        assert_eq!(tag("v0.21.0").as_deref(), Some("v0.21.0"));
+        for bad in ["", "..", "a/../b", "a%2f", "a?b", "a#b", "a b"] { assert_eq!(tag(bad), None, "{bad}"); }
+        let sum = "a".repeat(64);
+        let sums = format!("{sum}  Verenu_1.0.0_amd64.AppImage\n{sum} *good.exe\n{sum}  ../bad.exe\nshort  bad.exe\n{sum}  twice.exe\n{sum}  twice.exe\n");
+        let files = super::listed_assets("v1.0.0", &sums);
+        assert_eq!(files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["Verenu_1.0.0_amd64.AppImage", "good.exe"]);
+        assert!(files.iter().all(|file| is_authorized_release_asset_url(&file.browser_download_url) && file.sha256 == sum));
     }
 
     fn asset(name: &str) -> GhAsset {
         GhAsset {
             name: name.to_string(),
             browser_download_url: format!("https://example.invalid/{name}"),
-            digest: None,
+            sha256: String::new(),
         }
     }
 
@@ -978,7 +1179,7 @@ mod tests {
 
     #[test]
     fn an_msi_install_is_offered_the_msi() {
-        let asset = |name: &str| GhAsset { name: name.into(), browser_download_url: String::new(), digest: None };
+        let asset = |name: &str| GhAsset { name: name.into(), browser_download_url: String::new(), sha256: String::new() };
         let assets = [asset("Verenu_1.0.0_x64-setup.exe"), asset("Verenu_1.0.0_x64_en-US.msi")];
         let (chosen, mode) = select_release_asset_for_target(&assets, UpdateTarget::WindowsMsi).unwrap();
         assert!(chosen.name.ends_with(".msi") && mode == InstallMode::Download);
@@ -1009,9 +1210,8 @@ mod tests {
     #[test]
     fn android_ignores_desktop_only_releases_and_obeys_channels() {
         let make_release = |prerelease, name: &str| GhRelease {
-            body: None,
             tag_name: if prerelease { "v0.21.0-nightly.20261006" } else { "v0.21.0" }.into(),
-            name: None, target_commitish: "master".into(), draft: false,
+            name: None,
             prerelease, assets: vec![official_asset(name)],
         };
         let desktop = [make_release(false, "Verenu_9.0.0_x64-setup.exe")];
@@ -1022,33 +1222,6 @@ mod tests {
         ];
         assert_eq!(select_compatible_release(&releases, UpdateChannel::Beta, UpdateTarget::AndroidArm64).unwrap().1.name, releases[0].assets[0].name);
         assert_eq!(select_compatible_release(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).unwrap().1.name, releases[1].assets[0].name);
-    }
-
-    #[test]
-    fn android_stays_on_beta_until_a_stable_apk_exists() {
-        let release = |version: &str, prerelease, name: &str| GhRelease {
-            tag_name: format!("Verenu-{version}"),
-            name: Some(format!("Verenu {version}")), target_commitish: "a".repeat(40), draft: false,
-            prerelease, body: None,
-            assets: vec![official_asset(name)],
-        };
-        let nightly = "Verenu_0.21.0-nightly.20261228_android_arm64-v8a.apk";
-        let stable = "Verenu_0.21.0_android_arm64-v8a.apk";
-        let mut releases = vec![
-            release("0.21.0-nightly.20261228", true, nightly),
-            release("0.20.0", false, "Verenu_0.20.0_x64-setup.exe"),
-        ];
-        let picked = |releases: &[GhRelease], wanted, target| {
-            let channel = effective_channel(releases, wanted, target);
-            select_compatible_release(releases, channel, target).map(|(_, asset, _)| asset.name.clone())
-        };
-        assert_eq!(picked(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).as_deref(), Some(nightly));
-        assert_eq!(effective_channel(&releases, UpdateChannel::Stable, UpdateTarget::LinuxAppImage), UpdateChannel::Stable);
-
-        releases.insert(0, release("0.21.0", false, stable));
-        assert_eq!(picked(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).as_deref(), Some(stable));
-        assert_eq!(picked(&releases, UpdateChannel::Beta, UpdateTarget::AndroidArm64).as_deref(), Some(nightly));
-        assert!(is_newer("0.21.0", "0.21.0-nightly.20261228"), "a nightly is offered the stable build of its version");
     }
 
     #[test]
@@ -1107,11 +1280,11 @@ mod tests {
 
     #[test]
     fn compatible_release_ignores_incomplete_newer_and_unsafe_releases() {
-        let mut newest = release("Verenu-0.99.0", "master");
+        let mut newest = release("Verenu-0.99.0");
         newest.assets = vec![official_asset("Verenu_0.99.0_x64-setup.exe")];
-        let mut linux = release("Verenu-0.20.1", "master");
+        let mut linux = release("Verenu-0.20.1");
         linux.assets = vec![official_asset("Verenu_0.20.1_amd64.AppImage")];
-        let mut unsafe_release = release("Verenu-9.0.0", "master");
+        let mut unsafe_release = release("Verenu-9.0.0");
         unsafe_release.assets = vec![asset("Verenu_9.0.0_amd64.AppImage")];
         let releases = [newest, linux, unsafe_release];
         let (_, selected, _) = select_compatible_release(
@@ -1131,9 +1304,9 @@ mod tests {
 
     #[test]
     fn compatible_release_prefers_latest_endpoint_on_equal_installer_versions() {
-        let mut latest = release("Verenu-0.20.0", "master");
+        let mut latest = release("Verenu-0.20.0");
         latest.assets = vec![official_asset("verenu-0.20.0-2-x86_64.pkg.tar.zst")];
-        let mut older_page_entry = release("Verenu-0.20.0", "master");
+        let mut older_page_entry = release("Verenu-0.20.0");
         older_page_entry.assets = vec![official_asset("verenu-0.20.0-1-x86_64.pkg.tar.zst")];
         let releases = [latest, older_page_entry];
 
@@ -1188,28 +1361,18 @@ mod tests {
         assert!(checksum_for_asset(&format!("invalid  {name}\n"), name).is_none());
     }
 
-    fn release(tag_name: &str, target_commitish: &str) -> GhRelease {
-        release_with_prerelease(
-            tag_name,
-            target_commitish,
-            target_commitish.eq_ignore_ascii_case("dev"),
-        )
-    }
+    fn release(tag_name: &str) -> GhRelease { release_with_prerelease(tag_name, false) }
 
     fn release_with_prerelease(
         tag_name: &str,
-        target_commitish: &str,
         prerelease: bool,
     ) -> GhRelease {
         let assets = release_version(tag_name)
             .map(|version| vec![asset(&format!("Verenu_{version}_x64-setup.exe"))])
             .unwrap_or_default();
         GhRelease {
-            body: None,
             tag_name: tag_name.to_string(),
             name: Some(tag_name.to_string()),
-            target_commitish: target_commitish.to_string(),
-            draft: false,
             prerelease,
             assets,
         }
@@ -1218,36 +1381,18 @@ mod tests {
     fn release_with_name(
         tag_name: &str,
         name: &str,
-        target_commitish: &str,
         prerelease: bool,
     ) -> GhRelease {
-        let mut release = release_with_prerelease(tag_name, target_commitish, prerelease);
+        let mut release = release_with_prerelease(tag_name, prerelease);
         release.name = Some(name.to_string());
         release
     }
 
     #[test]
-    fn stable_channel_checks_latest_endpoint_when_prereleases_lead_the_page() {
-        let nightly = release_with_prerelease("Verenu-0.21.0-nightly.20261005", "master", true);
-        let older_stable = release("Verenu-0.20.0", "master");
-
-        assert!(super::needs_latest_stable_fallback(&[
-            nightly,
-            older_stable
-        ]));
-        assert!(!super::needs_latest_stable_fallback(&[
-            release("Verenu-0.20.0", "master"),
-            release_with_prerelease("Verenu-0.21.0-nightly.20261005", "master", true),
-        ]));
-        assert!(super::needs_latest_stable_fallback(&[]));
-    }
-
-    #[test]
-    fn release_channels_map_to_the_expected_branches() {
+    fn release_channels_follow_the_prerelease_mark() {
         let releases = [
-            release("Verenu-0.15.0", "master"),
-            release_with_prerelease("Verenu-0.15.1-beta", "master", true),
-            release("Verenu-0.99.0", "feature/testing"),
+            release("Verenu-0.15.0"),
+            release_with_prerelease("Verenu-0.15.1-beta", true),
         ];
 
         assert_eq!(
@@ -1265,11 +1410,11 @@ mod tests {
     }
 
     #[test]
-    fn release_channel_picks_the_highest_version_on_that_branch() {
+    fn release_channel_picks_the_highest_version() {
         let releases = [
-            release_with_prerelease("Verenu-0.15.1-beta", "master", true),
-            release_with_prerelease("Verenu-0.16.0-beta", "master", true),
-            release("Verenu-9.0.0", "master"),
+            release_with_prerelease("Verenu-0.15.1-beta", true),
+            release_with_prerelease("Verenu-0.16.0-beta", true),
+            release("Verenu-9.0.0"),
         ];
 
         assert_eq!(
@@ -1282,7 +1427,7 @@ mod tests {
 
     #[test]
     fn non_prerelease_beta_tags_are_selected_for_beta_channel() {
-        let release = release_with_prerelease("Verenu-0.16.2-beta", "master", false);
+        let release = release_with_prerelease("Verenu-0.16.2-beta", false);
         assert_eq!(
             select_release(&[release], UpdateChannel::Beta)
                 .expect("beta tag release")
@@ -1294,8 +1439,8 @@ mod tests {
     #[test]
     fn beta_suffixes_are_not_selected_for_stable_channel() {
         let releases = [
-            release_with_prerelease("Verenu-0.99.0-beta", "master", false),
-            release_with_prerelease("Verenu-0.16.0", "master", false),
+            release_with_prerelease("Verenu-0.99.0-beta", false),
+            release_with_prerelease("Verenu-0.16.0", false),
         ];
         assert_eq!(
             select_release(&releases, UpdateChannel::Stable)
@@ -1310,7 +1455,6 @@ mod tests {
         let release = release_with_name(
             "Verenu-0.18.0-beta",
             "Verenu 0.18.0 - Colors!",
-            "master",
             false,
         );
 
@@ -1324,7 +1468,6 @@ mod tests {
         let release = release_with_name(
             "Verenu-0.18.0-beta",
             "Verenu 0.18.0 - Colors!",
-            "master",
             false,
         );
         assert_eq!(
@@ -1338,14 +1481,14 @@ mod tests {
     #[test]
     fn explicitly_named_beta_releases_stay_out_of_stable_channel() {
         let release =
-            release_with_name("Verenu-0.15.0-beta", "Verenu 0.15.0 beta", "master", false);
+            release_with_name("Verenu-0.15.0-beta", "Verenu 0.15.0 beta", false);
 
         assert!(select_release(&[release], UpdateChannel::Stable).is_none());
     }
 
     #[test]
     fn explicitly_named_beta_releases_are_selected_for_beta_channel() {
-        let release = release_with_name("Verenu-0.15.0", "Verenu 0.15.0 beta", "master", false);
+        let release = release_with_name("Verenu-0.15.0", "Verenu 0.15.0 beta", false);
 
         assert_eq!(
             select_release(&[release], UpdateChannel::Beta)
@@ -1360,7 +1503,6 @@ mod tests {
         let release = release_with_name(
             "Verenu-0.18.0-beta",
             "Verenu 0.18.0 - Colors!",
-            "master",
             false,
         );
         let installer = "Verenu_0.18.0_x64-setup.exe";
@@ -1382,9 +1524,9 @@ mod tests {
 
     #[test]
     fn release_selection_uses_installer_version_over_release_tag() {
-        let mut current_release = release("Verenu-0.17.0", "master");
+        let mut current_release = release("Verenu-0.17.0");
         current_release.assets = vec![asset("Verenu_0.18.0_x64-setup.exe")];
-        let other = release("Verenu-0.19.0", "feature/testing");
+        let other = release("Verenu-0.17.5");
 
         assert_eq!(
             select_release(&[current_release, other], UpdateChannel::Stable)
@@ -1395,49 +1537,10 @@ mod tests {
     }
 
     #[test]
-    fn commit_sha_targets_use_github_prerelease_metadata_for_channels() {
-        let target = "0123456789abcdef0123456789abcdef01234567";
-        let releases = [
-            release_with_prerelease("Verenu-0.15.0", target, false),
-            release_with_prerelease("Verenu-0.15.1-beta", target, true),
-        ];
-
-        assert_eq!(
-            select_release(&releases, UpdateChannel::Stable)
-                .expect("stable SHA-targeted release")
-                .tag_name,
-            "Verenu-0.15.0"
-        );
-        assert_eq!(
-            select_release(&releases, UpdateChannel::Beta)
-                .expect("beta SHA-targeted release")
-                .tag_name,
-            "Verenu-0.15.1-beta"
-        );
-    }
-
-    #[test]
-    fn draft_releases_are_not_selected() {
-        let mut draft = release_with_prerelease("Verenu-9.0.0-beta", "master", true);
-        draft.draft = true;
-        let releases = [
-            draft,
-            release_with_prerelease("Verenu-0.15.1-beta", "master", true),
-        ];
-
-        assert_eq!(
-            select_release(&releases, UpdateChannel::Beta)
-                .expect("published beta release")
-                .tag_name,
-            "Verenu-0.15.1-beta"
-        );
-    }
-
-    #[test]
     fn malformed_release_tags_are_not_selected() {
         let releases = [
-            release("Verenu-013.0", "master"),
-            release("Verenu-0.12.1", "master"),
+            release("Verenu-013.0"),
+            release("Verenu-0.12.1"),
         ];
 
         assert_eq!(
@@ -1482,8 +1585,8 @@ mod tests {
     #[test]
     fn equal_normalized_versions_keep_the_newest_release_first() {
         let releases = [
-            release_with_prerelease("Verenu-0.15.1-beta.2", "master", true),
-            release_with_prerelease("Verenu-0.15.1-beta.1", "master", true),
+            release_with_prerelease("Verenu-0.15.1-beta.2", true),
+            release_with_prerelease("Verenu-0.15.1-beta.1", true),
         ];
 
         assert_eq!(

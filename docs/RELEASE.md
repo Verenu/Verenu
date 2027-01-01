@@ -106,8 +106,8 @@ retain `<image>.previous` for manual rollback. The folder must be writable and
 support hard links. Verenu restarts by itself after either installation succeeds,
 once no dictation is running and nothing typed in Verenu is unsaved. Download,
 checksum, backup, or authorization failures keep the running app open and allow
-another attempt. Releases without a GitHub SHA256 digest or a matching checksum
-entry cannot be installed automatically. Other Linux installs offer a download.
+another attempt. The updater only sees releases with a `SHA256SUMS.txt`, and only the
+files with exactly one valid entry in it. Other Linux installs offer a download.
 
 The release folder should contain:
 
@@ -176,8 +176,11 @@ The updater only accepts these exact names, on a release from `master`:
 - `Verenu_<version>_android_x86_64.apk` for x86_64 devices. Not published.
 - `Verenu_<version>_android_universal.apk` as a fallback for both. Not published.
 
-The version must match the app's version. The release needs GitHub's `sha256:`
-asset digest or an entry in `SHA256SUMS.txt`.
+The version must match the app's version. The APK needs an entry in
+`SHA256SUMS.txt`. The updater does not ask GitHub's API, which allows a whole
+network only 60 requests an hour. It reads `releases.atom`, the redirect of
+`releases/latest`, and `SHA256SUMS.txt`. Upload that file with the release, and
+replace it when you replace or add a file.
 
 ### Add Android to stable releases
 

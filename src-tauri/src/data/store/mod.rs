@@ -632,6 +632,8 @@ pub const UPDATE_DISMISSED_VERSION: &str = "update_dismissed_version";
 /// The version whose changes the user has already been shown.
 pub const LAST_SEEN_VERSION: &str = "last_seen_version";
 pub const UPDATE_NOTIFIED_VERSION: &str = "update_notified_version";
+/// The newest version of each channel and when that was looked up.
+pub(crate) const UPDATE_ANSWERS: &str = "update_answers";
 pub const BETA_UPDATES_ENABLED: &str = "beta_updates_enabled";
 pub const VERENU_SERVICE_CHECKS_ENABLED: &str = "verenu_service_checks_enabled";
 /// Fetches model capability labels from models.dev. Defaults on.

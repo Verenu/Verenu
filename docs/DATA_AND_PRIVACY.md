@@ -288,11 +288,11 @@ Privacy > Delete my data** asks the server to delete that record. This is on
 
 ### Update checks and downloads
 
-Verenu checks GitHub release metadata for updates. On Android it also does this about once a day while the app is closed, if notifications are allowed.
+Verenu reads the public release feed on github.com, the address of the latest release, and the checksum list of a newer release. It asks by itself at most every 6 hours, and when you press **Check for updates**. It keeps the newest version number it found in its settings file, so opening Verenu again does not ask again. If GitHub says that your network asks too often, Verenu tells you when to try again and stops asking by itself until then. On Android it also does this about once a day while the app is closed, if notifications are allowed.
 
 That request does not include your dictated text, history, snippets, or API keys.
 
-The public model lists from OpenRouter, models.dev, and GitHub are kept in a `lists/` folder in the app data directory. When Verenu asks for one again, it sends the version mark that came with its copy, so the service can answer that nothing changed.
+The release feed and the public model lists from OpenRouter, models.dev, and GitHub are kept in a `lists/` folder in the app data directory. When Verenu asks for one again, it sends the version mark that came with its copy, so the service can answer that nothing changed.
 
 Verenu installs an update only after you press **Update Verenu** and only when the download matches the SHA256 checksum of the official release. On Windows it runs the setup program from a new folder of its own, and checks it again right before that. On macOS it replaces the app only when the new one meets the signing requirement of the one that is running. In all other cases it opens the published GitHub asset for you to install.
 
@@ -370,8 +370,8 @@ names. No dictated text or local Context information is sent. Verenu stores the
 username and up to 90 days of daily counts locally; commit messages and
 repository names are neither stored nor returned to the UI.
 
-If the profile calendar cannot be read or does not cover the requested dates,
-Insights falls back to GitHub's public commit-search API. That source can miss
+If GitHub sends a profile calendar that Verenu cannot read or that does not
+cover the requested dates, Insights falls back to GitHub's public commit-search API. That source can miss
 activity outside GitHub's public index and is limited to 1,000 results. Partial
 search results preserve returned counts as incomplete values and leave days
 without indexed results unknown. The UI labels this source **Public commits**.
@@ -491,7 +491,7 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Context vocabulary and snippets | SQLite | vocabulary words to OpenAI when it transcribes with `gpt-transcribe` and to AssemblyAI when it transcribes, and cleanup context to the selected cleanup provider |
 | Context website check | current app state stays local | the typed domain, via a plain DNS lookup, when you attach a website to a context group |
 | Auto-learn | local monitoring data and promoted entries | nothing by default |
-| Update check | current app state stays local | GitHub release metadata request |
+| Update check | newest known version | request for the public release feed and checksums on github.com |
 | Connectivity check | current app state stays local | native OS network-state check; a short active probe only after a real request fails |
 | Provider status check | current app state stays local | optional periodic GET to `api.verenu.com/v1/provider-status` (every 30 to 35 min, skipped while idle in the tray, plus an immediate recheck after a provider-side pipeline failure) |
 | API health check | current app state stays local | on-demand GET to `api.verenu.com/v1/health`; no automatic polling |

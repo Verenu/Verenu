@@ -24,15 +24,16 @@ pub struct ReinstallResult {
 #[tauri::command]
 pub async fn check_for_update(
     app: AppHandle,
+    automatic: Option<bool>,
 ) -> Result<Option<crate::api::updater::UpdateInfo>, String> {
     crate::legal_consent::require_network().map_err(|e| e.to_string())?;
-    let channel = selected_update_channel(&app)?;
+    let settings = store::settings_handle(&app)?;
     #[cfg(desktop)]
     crate::background_checks::looked_for_updates();
 
-    match crate::api::updater::check(channel).await {
-        Ok(update) => {
-            if let Some(update) = &update {
+    match look_for_update(&settings, automatic == Some(true)).await {
+        Ok(Found { update, asked }) => {
+            if let Some(update) = update.as_ref().filter(|_| asked) {
                 crate::analytics::with(&app, |analytics| {
                     analytics.updater_event(
                         "update_available",
@@ -62,6 +63,62 @@ pub async fn check_for_update(
     }
 }
 
+/// How long an answer about the newest version counts.
+const ANSWER_LASTS: i64 = 6 * 60 * 60;
+
+/// Which version was the newest of a channel, and when somebody asked GitHub. Kept in the
+/// settings file, so opening Verenu again does not ask again.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+struct Answer { at: i64, version: String }
+
+/// The last look of this process, with what this device can install.
+#[derive(Clone)]
+struct Look { at: i64, channel: crate::api::updater::UpdateChannel, newest: Option<String>, update: Option<crate::api::updater::UpdateInfo> }
+
+static LAST_LOOK: std::sync::Mutex<Option<Look>> = std::sync::Mutex::new(None);
+
+struct Found { update: Option<crate::api::updater::UpdateInfo>, asked: bool }
+
+fn answer_key(channel: crate::api::updater::UpdateChannel) -> &'static str {
+    match channel { crate::api::updater::UpdateChannel::Beta => "beta", crate::api::updater::UpdateChannel::Stable => "stable" }
+}
+
+fn is_recent(at: i64, now: i64) -> bool { (0..ANSWER_LASTS).contains(&(now - at)) }
+
+/// What a check that nobody asked for can tell without GitHub. `None` means it has to ask.
+fn known_already(answer: Option<&Answer>, look: Option<&Look>, current: &str, now: i64) -> Option<Option<crate::api::updater::UpdateInfo>> {
+    use crate::api::updater::may_be_newer;
+    let answer = answer.filter(|answer| is_recent(answer.at, now));
+    if answer.is_some_and(|answer| !may_be_newer(&answer.version, current)) { return Some(None); }
+    let look = look.filter(|look| is_recent(look.at, now))?;
+    let told_more = answer.is_some_and(|answer| look.newest.as_deref().is_none_or(|newest| may_be_newer(&answer.version, newest)));
+    (!told_more).then(|| look.update.clone())
+}
+
+/// The update for this device. An automatic check asks GitHub only when nothing recent is known,
+/// and not while GitHub refuses this network. A button press always asks.
+async fn look_for_update(settings: &store::SettingsHandle, automatic: bool) -> anyhow::Result<Found> {
+    use crate::api::github_access;
+    let channel = channel_from_settings(settings);
+    if automatic {
+        if !github_access::may_ask_unprompted() { return Ok(Found { update: None, asked: false }); }
+        let answer = settings.get(store::UPDATE_ANSWERS).and_then(|answers| serde_json::from_value(answers.get(answer_key(channel))?.clone()).ok());
+        let look = LAST_LOOK.lock().unwrap_or_else(|error| error.into_inner()).clone().filter(|look| look.channel == channel);
+        let current = crate::api::updater::current_package_version();
+        if let Some(update) = known_already(answer.as_ref(), look.as_ref(), &current, chrono::Utc::now().timestamp()) { return Ok(Found { update, asked: false }); }
+        if let Some(limited) = github_access::must_wait() { return Err(limited.into()); }
+    }
+    let crate::api::updater::Look { newest, update } = crate::api::updater::check(channel).await?;
+    let at = chrono::Utc::now().timestamp();
+    if let Some(version) = &newest {
+        let mut answers = settings.get(store::UPDATE_ANSWERS).filter(|answers| answers.is_object()).unwrap_or_else(|| serde_json::json!({}));
+        answers[answer_key(channel)] = serde_json::json!(Answer { at, version: version.clone() });
+        if let Err(error) = settings.save_value(store::UPDATE_ANSWERS, answers) { log::warn!("could not remember the newest version: {error}"); }
+    }
+    *LAST_LOOK.lock().unwrap_or_else(|error| error.into_inner()) = Some(Look { at, channel, newest, update: update.clone() });
+    Ok(Found { update, asked: true })
+}
+
 #[tauri::command]
 pub async fn stable_updates_available() -> Result<bool, String> {
     crate::api::updater::stable_available()
@@ -75,7 +132,7 @@ pub async fn stable_updates_available() -> Result<bool, String> {
 pub(crate) async fn update_to_announce(
     settings: &store::SettingsHandle,
 ) -> anyhow::Result<Option<String>> {
-    let Some(update) = crate::api::updater::check(channel_from_settings(settings)).await? else {
+    let Some(update) = look_for_update(settings, true).await?.update else {
         return Ok(None);
     };
     let saved = |key| settings.get(key).and_then(|value| value.as_str().map(str::to_owned));
@@ -634,6 +691,28 @@ mod tests {
             }).unwrap(),
             serde_json::json!({ "version": "0.21.0", "outcome": "downloadOpened" })
         );
+    }
+
+    #[test]
+    fn an_automatic_check_asks_github_only_when_nothing_recent_is_known() {
+        use super::{known_already, Answer, Look, ANSWER_LASTS};
+        use crate::api::updater::{InstallMode, UpdateChannel, UpdateInfo};
+        let now = 1_800_000_000;
+        let answer = |ago: i64, version: &str| Answer { at: now - ago, version: version.into() };
+        let update = || UpdateInfo { version: "0.22.0".into(), download_url: String::new(), asset_name: String::new(), install_mode: InstallMode::Install, install_hint: None };
+        let look = |ago: i64, newest: &str, update| Look { at: now - ago, channel: UpdateChannel::Beta, newest: Some(newest.into()), update };
+        let known = |answer: Option<Answer>, look: Option<Look>| known_already(answer.as_ref(), look.as_ref(), "0.21.0", now).map(|update| update.map(|update| update.version));
+
+        assert_eq!(known(None, None), None);
+        assert_eq!(known(Some(answer(60, "0.21.0")), None), Some(None), "opened again");
+        assert_eq!(known(Some(answer(ANSWER_LASTS, "0.21.0")), None), None, "too old");
+        assert_eq!(known(Some(answer(-60, "0.21.0")), None), None, "the clock was turned back");
+        assert_eq!(known(Some(answer(60, "0.22.0")), None), None, "something newer needs its own look");
+        let offered = Some("0.22.0".to_owned());
+        assert_eq!(known(Some(answer(60, "0.22.0")), Some(look(60, "0.22.0", Some(update())))), Some(offered));
+        assert_eq!(known(Some(answer(60, "0.22.0")), Some(look(60, "0.22.0", None))), Some(None), "nothing for this device");
+        assert_eq!(known(Some(answer(60, "0.23.0")), Some(look(90, "0.22.0", Some(update())))), None);
+        assert_eq!(known(None, Some(look(ANSWER_LASTS, "0.22.0", Some(update())))), None);
     }
 
     #[test]

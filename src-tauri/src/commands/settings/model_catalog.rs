@@ -222,7 +222,11 @@ pub async fn get_provider_model_catalog(
             None
         }
     };
-    let (public, remote) = tokio::join!(metadata_fetch, public_json(EXCEPTIONS_URL));
+    let (public, remote) = tokio::join!(metadata_fetch, async {
+        // This copy is on GitHub too. Test sessions use the one that Verenu brings along.
+        if !crate::api::github_access::Site::Web.is_real() { return Err("GitHub is unavailable in test sessions.".to_owned()); }
+        public_json(EXCEPTIONS_URL).await
+    });
     let mut warning = match &public {
         Some(Err(error)) => Some(error.clone()),
         _ => None,

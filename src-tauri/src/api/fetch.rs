@@ -133,7 +133,37 @@ impl Copy {
         };
         serde_json::from_slice(json).map_err(|error| GzipJsonError::Decode(error.into()))
     }
+
+    /// The body of an answer that was not packed.
+    pub fn text(&self) -> Option<&str> { if self.gzip { None } else { std::str::from_utf8(&self.body).ok() } }
 }
+
+/// A page of GitHub, or `None` if there is no such page. With `folder` a copy stays on disk, and
+/// GitHub only sends the page again when it changed.
+pub(crate) async fn github_page(url: &str, folder: Option<&Path>) -> anyhow::Result<Option<Copy>> {
+    let path = folder.map(|folder| folder.join(file_name(url)));
+    let known = path.as_deref().and_then(saved).map(|(copy, _)| copy).filter(|copy| copy.text().is_some());
+    let mut request = client::download().get(url);
+    if let Some(etag) = known.as_ref().and_then(|copy| copy.etag.as_ref()) { request = request.header(IF_NONE_MATCH, etag); }
+    let mut response = request.timeout(Duration::from_secs(120)).send().await?;
+    if let Some(limited) = super::github_access::refused(&response) { return Err(limited.into()); }
+    match response.status() {
+        StatusCode::NOT_FOUND => return Ok(None),
+        StatusCode::NOT_MODIFIED if known.is_some() => return Ok(known),
+        _ => {}
+    }
+    response = response.error_for_status()?;
+    let etag = response.headers().get(ETAG).and_then(|value| value.to_str().ok()).map(str::to_owned);
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        anyhow::ensure!(body.len() + chunk.len() <= MOST_OF_A_PAGE, "GitHub sent a page that is too large.");
+        body.extend_from_slice(&chunk);
+    }
+    let copy = Copy { etag, gzip: false, body: body.into() };
+    if let Some(Err(error)) = path.map(|path| save(&path, &copy)) { log::warn!("lists: could not keep a page: {error}"); }
+    Ok(Some(copy))
+}
+const MOST_OF_A_PAGE: usize = 4 * 1024 * 1024;
 
 /// Asks for a list. A server that still has the known copy answers with a few bytes.
 pub(crate) async fn newest(url: &str, known: Option<Copy>) -> Result<Copy, GzipJsonError> {

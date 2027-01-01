@@ -1089,8 +1089,10 @@ pub async fn check_connectivity() -> bool {
         return true;
     }
 
+    // A test session asks nobody, and counts as online.
+    let Ok(github) = crate::api::github_access::Site::Web.address() else { return true };
     let online = crate::api::client::get()
-        .head("https://github.com")
+        .head(github)
         .header("User-Agent", "verenu")
         // On a very weak signal the greeting alone takes five seconds.
         .timeout(std::time::Duration::from_secs(10))

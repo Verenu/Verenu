@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Listener};
 
-const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Most of these do not ask GitHub, see `look_for_update` in `commands/updater.rs`.
+const UPDATE_EVERY: Duration = Duration::from_secs(30 * 60);
 const SERVICE_EVERY: Duration = Duration::from_secs(30 * 60);
 const TICK: Duration = Duration::from_secs(60);
 
@@ -95,7 +96,7 @@ pub(crate) fn start(app: &AppHandle) {
 async fn look_for_update(app: &AppHandle) {
     // The next page should ask again, because this answer does not reach it.
     crate::main_window::keep_page_memory("updates".into(), serde_json::Value::Null);
-    let Ok(Some(update)) = crate::commands::check_for_update(app.clone()).await else { return };
+    let Ok(Some(update)) = crate::commands::check_for_update(app.clone(), Some(true)).await else { return };
     let Ok(settings) = store::settings_handle(app) else { return };
     let is_set_to = |key: &str| settings.get(key).is_some_and(|value| value.as_str() == Some(&update.version));
     if is_set_to(store::UPDATE_DISMISSED_VERSION) || is_set_to(store::UPDATE_NOTIFIED_VERSION) {
