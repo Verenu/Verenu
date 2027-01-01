@@ -186,8 +186,10 @@
     const after = peers.find((peer) => peer.uuid === device.uuid);
     if (!failure) return;
     const view = after && describeDevice(after, now);
-    if (view?.note) say(view.note);
-    else if (!view?.problem) say(formatSyncError(failure, `Could not sync with ${device.name}`), true);
+    // While all devices sync, the next one must not replace what was said about the last.
+    const earlier = syncingAll && message?.failed ? `${message.text.replace(/\.?$/, '.')} ` : '';
+    if (view?.note) { if (!earlier) say(view.note); }
+    else if (!view?.problem) say(earlier + formatSyncError(failure, `Could not sync with ${device.name}`), true);
   }
 
   /** The ones worth asking right now. A device that is off catches up on its own. */
@@ -196,6 +198,7 @@
   async function syncAll() {
     if (syncingAll || syncingUuid) return;
     syncingAll = true;
+    message = null;
     for (const device of reachable) await syncNow(device);
     syncingAll = false;
   }

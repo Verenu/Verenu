@@ -434,7 +434,17 @@ entries that a newer one replaces.
 
 A commit hook notices local changes. A check every 750 ms remains as a safety
 net. History retention remains device-local. Manual **Sync now** waits until both
-devices have everything and reports offline devices or errors.
+devices have saved everything that the other one had when it was pressed, and reports
+offline devices or errors. Changes made after that do not count, and neither does the
+cleanup cache.
+
+For that, the device asks the other one to say when all of it is on its way, and the answer
+comes after the last of those changes, whether they are new ones, history, or settings. If a
+row has to be sent again whole, it asks once more. The question and the answer are a few bytes
+each, and nobody sends them unless somebody pressed the button. If the link ends first, or
+nothing at all comes back for two minutes, **Sync now** fails. A device from before data
+version 7 is not asked. With it, **Sync now** waits only for what this device sends and for
+history that has started to arrive.
 
 ### Names and icons of apps
 

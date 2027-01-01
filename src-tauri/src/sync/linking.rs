@@ -455,12 +455,12 @@ impl SyncManager {
                 .map_err(|_| Failure::new(Reason::Interrupted, "the connection ended"))??;
         }
         if finish {
-            if let Some(handle) = self.inner.links.handle(peer) {
-                let silence = async { while !self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(100)).await; } };
-                tokio::select! {
-                    result = handle.flush() => result?,
-                    () = silence => return Err(Failure::new(Reason::NoAnswer, "The other device does not answer. Changes will sync once it does").into()),
-                }
+            // The link may have ended right after the greeting.
+            let handle = self.inner.links.handle(peer).ok_or_else(|| Failure::new(Reason::Interrupted, "the connection ended"))?;
+            let silence = async { while !self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(100)).await; } };
+            tokio::select! {
+                result = handle.flush() => result?,
+                () = silence => return Err(Failure::new(Reason::NoAnswer, "The other device does not answer. Changes will sync once it does").into()),
             }
         }
         Ok(())
