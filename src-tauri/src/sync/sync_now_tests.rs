@@ -136,9 +136,31 @@ fn new_changes_in_every_message_do_not_hold_up_history() {
     }
 }
 
+/// A first sync, where cleaning up the log does not look at what the other device still needs.
+#[test]
+fn the_answer_waits_for_history_that_changed_again() {
+    for line in [false, true] {
+        let (a, b) = (Device::new(A), Device::new(B));
+        a.pair(&b);
+        let (mut left, mut right) = sessions(&a, &b, line);
+        words(&b, 100);
+        let answer = press(&mut left);
+        while pass(&mut left, &mut right) {}
+        right.look = true;
+        pass(&mut right, &mut left);
+        assert!(right.backfill.is_some(), "line {line}: it has to be history");
+        dictations(&b, 12);
+        b.db.lock().unwrap().execute("UPDATE sync_peers SET needs_snapshot=1", []).unwrap();
+        b.db.lock().unwrap().execute("UPDATE dictionary SET term='Changed' WHERE term='Word99'", []).unwrap();
+        sync_store::compact_log(&b.db.lock().unwrap()).unwrap();
+        let sent = until_answered(&mut left, &mut right, answer, || {});
+        assert_eq!(a.count("SELECT COUNT(*) FROM dictionary WHERE term='Changed'"), 1, "line {line}: done after {sent} messages");
+    }
+}
+
 /// The other device confirmed the question and went silent before its answer.
 #[test]
-fn giving_up_does_not_count_as_in_sync_until_something_is_heard() {
+fn giving_up_does_not_count_as_in_sync_until_the_answer() {
     let (a, b) = (Device::new(A), Device::new(B));
     a.pair(&b);
     let (mut left, mut right) = sessions(&a, &b, true);
@@ -150,7 +172,11 @@ fn giving_up_does_not_count_as_in_sync_until_something_is_heard() {
     left.answer_asks();
     left.report(&mut |event| settled.push(matches!(event, Event::Settled))).unwrap();
     assert!(left.asks.is_empty() && !settled.contains(&true), "{settled:?}");
+    // It is back and confirms something. What it still has comes before its answer.
     left.hear();
+    left.report(&mut |event| settled.push(matches!(event, Event::Settled))).unwrap();
+    assert!(!settled.contains(&true), "{settled:?}");
+    while pass(&mut right, &mut left) {}
     left.report(&mut |event| settled.push(matches!(event, Event::Settled))).unwrap();
     assert_eq!(settled.last(), Some(&true));
 }

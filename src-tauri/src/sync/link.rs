@@ -642,7 +642,7 @@ struct Session<'a> {
     asked_all: u64,
     answered_all: u64,
     their_asks: VecDeque<Had>,
-    /// Somebody stopped waiting, and nothing was heard since.
+    /// Somebody stopped waiting, and the other device has not answered since.
     gave_up: bool,
     heard: Instant,
     settled: bool,
@@ -997,15 +997,6 @@ impl<'a> Session<'a> {
         had.looked && had.again.is_empty() && self.their.is_some() && self.backfill.is_none() && !self.wants && self.wanted.is_empty() && self.live >= had.up_to
     }
 
-    /// Notes which rows after `from` were left out because they changed again after `to`. The
-    /// older entry may be gone once the other device confirms what comes after it.
-    fn note_again(&mut self, conn: &rusqlite::Connection, from: i64, to: i64) -> Result<()> {
-        for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) {
-            had.again = ledger::changed_again(conn, &self.peer, from, had.up_to, to, &had.again)?;
-        }
-        Ok(())
-    }
-
     /// Both devices have to know how.
     fn can_say_all_sent(&self) -> bool { self.their.is_some_and(|their| their.data.0.min(self.host.data_versions().0) >= SAYS_ALL_SENT) }
 
@@ -1151,9 +1142,11 @@ impl<'a> Session<'a> {
         self.look = to < ledger::log_head(&conn)?;
         // With nothing for this device in between, the next batch still continues the last one.
         if !ops.is_empty() { frame.live = Some(Batch { from: self.live_from.take(), to, ops }); self.told = to; }
-        let from = self.backfill.map_or(self.live, |backfill| backfill.low);
+        for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) {
+            had.again = ledger::changed_again(&conn, &self.peer, self.live, had.up_to, to, &had.again)?;
+        }
         self.live = to;
-        self.note_again(&conn, from, to)
+        Ok(())
     }
 
     /// After a long dead spot, the newest dictation should not wait for all the others.
@@ -1192,7 +1185,11 @@ impl<'a> Session<'a> {
                 if limit == 1 || ops.iter().map(text_bytes).sum::<usize>() <= HOLD_BYTES { break ops; }
                 (place, limit) = (start, limit / 2);
             };
-            if place.done() { self.note_again(&conn, place.low, self.live)?; }
+            if place.done() {
+                // History leaves out rows that changed again meanwhile. Their new versions are among the new changes.
+                let head = ledger::log_head(&conn)?;
+                for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) { had.up_to = head; }
+            }
             self.shaped(&conn, ops)?
         };
         self.backfill = (!place.done()).then_some(place);
@@ -1549,12 +1546,16 @@ impl<'a> Session<'a> {
     /// The other device has sent everything that it had when it was asked.
     fn hear_all_sent(&mut self) {
         self.answered_all += 1;
+        self.gave_up &= self.answered_all < self.asked_all;
         for ask in self.asks.iter_mut().filter(|ask| ask.question.is_some_and(|question| question <= self.answered_all)) {
             if ask.incomplete { ask.number = u64::MAX; } else { ask.here = true; }
         }
     }
 
-    fn hear(&mut self) { (self.heard, self.gave_up) = (Instant::now(), false); }
+    fn hear(&mut self) {
+        self.heard = Instant::now();
+        self.gave_up &= self.can_say_all_sent() && self.answered_all < self.asked_all;
+    }
 
     /// Lets those go who wait for both devices to have everything.
     fn answer_asks(&mut self) {
