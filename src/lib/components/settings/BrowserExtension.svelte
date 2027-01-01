@@ -18,7 +18,7 @@
   const status = $derived.by((): IntegrationState | null => {
     if (!browserApps || !grants) return null;
     const { added, allowed, lastUsedAt } = extensionAccess(browserApps, grants);
-    if (allowed) return { tone: 'ok', text: 'Has access', meta: [lastUsedText(lastUsedAt, now)] };
+    if (allowed) return { tone: added ? 'ok' : 'warn', text: added ? 'Has access' : 'Has access, but is not set up in a browser', meta: [lastUsedText(lastUsedAt, now)] };
     return { tone: 'off', text: added ? 'Added, not connected yet' : 'Not connected' };
   });
 </script>

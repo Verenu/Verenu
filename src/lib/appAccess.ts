@@ -30,7 +30,7 @@ export function extensionAccess({ apps, browsers }: BrowserApps, grants: readonl
   const added = apps.includes(EXTENSION_ID) && browsers.some((browser) => browser.registered);
   // Every browser profile has access of its own.
   const own = grants.filter(({ kind, name }) => kind === 'browser_app' && name === EXTENSION_GRANT);
-  return { added, allowed: added && own.length > 0, lastUsedAt: Math.max(...own.map((grant) => grant.last_used_at ?? 0), 0) || null };
+  return { added, allowed: own.length > 0, lastUsedAt: Math.max(...own.map((grant) => grant.last_used_at ?? 0), 0) || null };
 }
 
 export const ACCESS_PERMISSIONS = [

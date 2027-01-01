@@ -373,8 +373,8 @@ describe('Verenu for Browsers', () => {
 
   it.each([
     ['nothing is set up', [], false, [], 'Not connected'],
-    ['its ID is missing', ['a'.repeat(32)], true, [access()], 'Not connected'],
-    ['no browser is set up', [extension], false, [access()], 'Not connected'],
+    ['its ID is missing', ['a'.repeat(32)], true, [access()], 'Has access, but is not set up in a browser'],
+    ['no browser is set up', [extension], false, [access()], 'Has access, but is not set up in a browser'],
     ['only another browser app has access', [extension], true, [grant()], 'Added, not connected yet'],
     ['a program took its name', [extension], true, [access({ kind: 'app' })], 'Added, not connected yet'],
     ['it has access', [extension], true, [access({ id: 'new', last_used_at: null }), access()], 'Has access'],
@@ -383,7 +383,7 @@ describe('Verenu for Browsers', () => {
     replies.access_list = grants;
     render(IntegrationsSection);
     await waitFor(() => expect(row().getByText(text)).toBeTruthy());
-    expect(!!row().queryByText(/^Used /)).toBe(text === 'Has access');
+    expect(!!row().queryByText(/^Used /)).toBe(text.startsWith('Has access'));
   });
 
   it('follows the rows below it, and claims nothing when access is unknown', async () => {
