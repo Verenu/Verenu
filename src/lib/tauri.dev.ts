@@ -1388,6 +1388,13 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return devInsightsPricing() as T;
     case 'get_github_commits':
       return devPreview<T>('github') as T;
+    // There is no sign-in without the native app. A preview can show one of its states.
+    case 'github_sign_in_state':
+    case 'github_sign_in_start':
+    case 'github_sign_out':
+      return (devPreview<T>('github-sign-in') ?? { available: false, signedIn: false, login: null, code: null, notice: null, manageUrl: null }) as T;
+    case 'github_sign_in_close':
+      return null as T;
     case 'get_github_username_suggestion':
       return devPreview<T>('github-suggestion') as T;
     case 'get_memory_mb':

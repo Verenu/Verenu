@@ -50,6 +50,32 @@ pub mod permissions_plugin {
     }
 }
 
+/// The GitHub login is only for Rust. Tauri hands a page's command on to Kotlin when nothing in
+/// Rust takes it, so these are refused before that. The plugin's permissions leave them out too.
+#[cfg(any(target_os = "android", test))]
+fn is_for_rust_only(command: &str) -> bool {
+    command.replace(['_', '-'], "").to_ascii_lowercase().contains("githublogin")
+}
+
+#[cfg(test)]
+#[test]
+fn a_page_cannot_reach_the_github_login_on_android() {
+    let kotlin = include_str!("../../android/kotlin/com/verenu/app/VerenuSecurityPlugin.kt");
+    for command in ["readGithubLogin", "saveGithubLogin", "deleteGithubLogin"] {
+        assert!(kotlin.contains(&format!("fun {command}(")) && is_for_rust_only(command), "{command}");
+    }
+    assert!(is_for_rust_only("read_github_login") && !is_for_rust_only("getCredentialStatus") && !is_for_rust_only("saveCredential"));
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("permissions/verenu-security");
+    for file in std::fs::read_dir(directory).unwrap() {
+        assert!(!std::fs::read_to_string(file.unwrap().path()).unwrap().to_lowercase().contains("github"));
+    }
+    // The bridge for other parts of Android, and everything that hands out keys, know nothing of it.
+    let keystore = include_str!("../../android/kotlin/com/verenu/app/VerenuKeystore.kt");
+    let providers = keystore.split("KNOWN_PROVIDERS = listOf(").nth(1).unwrap().split(')').next().unwrap();
+    assert!(!providers.contains("github"));
+    assert!(!include_str!("bridge.rs").to_lowercase().contains("github") && !include_str!("../../android/kotlin/com/verenu/app/VerenuBridge.kt").to_lowercase().contains("github"));
+}
+
 #[cfg(target_os = "android")]
 pub mod security_plugin {
     use tauri::{plugin::PluginHandle, AppHandle, Manager, Runtime};
@@ -67,6 +93,11 @@ pub mod security_plugin {
 
     pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         tauri::plugin::Builder::new("verenu-security")
+            .invoke_handler(|invoke| {
+                let refused = super::is_for_rust_only(invoke.message.command());
+                if refused { invoke.resolver.reject("Not available"); }
+                refused
+            })
             .setup(|app, api| {
                 let handle = api.register_android_plugin(PLUGIN_IDENTIFIER, PLUGIN_CLASS)?;
                 app.manage(SecurityHandle(handle));
@@ -95,6 +126,28 @@ pub mod security_plugin {
             .run_mobile_plugin_async("deleteLegalIdentity", serde_json::json!({}))
             .await.map_err(|error| error.to_string())?;
         Ok(())
+    }
+
+    /// The GitHub login in the Android Keystore. These block, and go to Kotlin without passing
+    /// through the page or the local bridge. Errors carry no details.
+    pub(crate) fn save_github_login(app: &AppHandle, name: &str, value: &str) -> Result<(), ()> {
+        app.state::<SecurityHandle<tauri::Wry>>().0
+            .run_mobile_plugin::<serde_json::Value>("saveGithubLogin", serde_json::json!({ "name": name, "value": value }))
+            .map(|_| ()).map_err(|_| ())
+    }
+
+    pub(crate) fn read_github_login(app: &AppHandle, name: &str) -> Result<Option<crate::github_login::Secret>, ()> {
+        #[derive(serde::Deserialize)]
+        struct Answer { value: Option<crate::github_login::Secret> }
+        app.state::<SecurityHandle<tauri::Wry>>().0
+            .run_mobile_plugin::<Answer>("readGithubLogin", serde_json::json!({ "name": name }))
+            .map(|answer| answer.value).map_err(|_| ())
+    }
+
+    pub(crate) fn delete_github_login(app: &AppHandle, name: &str) -> Result<(), ()> {
+        app.state::<SecurityHandle<tauri::Wry>>().0
+            .run_mobile_plugin::<serde_json::Value>("deleteGithubLogin", serde_json::json!({ "name": name }))
+            .map(|_| ()).map_err(|_| ())
     }
 
     pub async fn restart_for_deletion<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {

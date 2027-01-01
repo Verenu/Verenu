@@ -407,6 +407,8 @@ impl Log for SessionLogger {
             "[{}] {:<5} [{}] {}", timestamp, record.level(), record.target(), redacted
         );
         super::log_files::append(&line);
+        #[cfg(test)]
+        if let Some(heard) = HEARD.lock().unwrap_or_else(|error| error.into_inner()).as_mut() { heard.push(line.clone()); }
         let origin = record.file_static().zip(record.line());
         let structured = crate::system::diagnostics::record_log(
             record.level().as_str(),
@@ -455,6 +457,10 @@ impl Log for SessionLogger {
         super::log_files::flush();
     }
 }
+
+/// Every line that is written while a test listens, which is from `Some` until it is taken.
+#[cfg(test)]
+pub(crate) static HEARD: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 #[cfg(test)]
 pub(crate) fn register_for_test() {

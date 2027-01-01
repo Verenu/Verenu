@@ -28,6 +28,14 @@ class VerenuKeystore(appContext: Context) {
 
         val KNOWN_PROVIDERS = listOf("groq", "openai", "google", "assemblyai")
 
+        private const val GITHUB_LOGIN = "github_login"
+
+        /**
+         * The names the GitHub login may use. It is no provider: it is not in [KNOWN_PROVIDERS],
+         * so [readAll] and [pushAll] never hand it on.
+         */
+        fun isGithubLoginName(name: String): Boolean = name == GITHUB_LOGIN || name == "${GITHUB_LOGIN}_check"
+
         fun keyFor(provider: String): String =
             "api_key_" + provider.trim().lowercase(Locale.ROOT)
     }
@@ -100,6 +108,23 @@ class VerenuKeystore(appContext: Context) {
         val store = KeyStore.getInstance("AndroidKeyStore")
         store.load(null)
         store.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+    }
+
+    /** Only for Rust, through [VerenuSecurityPlugin]. Null means that nothing is saved. */
+    fun readGithubLogin(name: String): String? {
+        check(isGithubLoginName(name)) { "Unknown name" }
+        return prefs.getString(name, null)
+    }
+
+    fun saveGithubLogin(name: String, value: String) {
+        check(isGithubLoginName(name)) { "Unknown name" }
+        check(value.length <= MAX_CREDENTIAL_BYTES) { "Too large" }
+        check(prefs.edit().putString(name, value).commit()) { "Could not save" }
+    }
+
+    fun deleteGithubLogin(name: String) {
+        check(isGithubLoginName(name)) { "Unknown name" }
+        check(prefs.edit().remove(name).commit()) { "Could not remove" }
     }
 
     fun readAll(): Map<String, String> =

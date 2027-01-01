@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { githubState, refreshGithub, setGithubUsername, startGithubRefresh } from './githubStore.svelte';
+import { githubState, loadGithubSignIn, refreshGithub, setGithubUsername, startGithubRefresh } from './githubStore.svelte';
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), save: vi.fn() }));
-vi.mock('./tauri', () => ({ invoke: mocks.invoke }));
+vi.mock('./tauri', () => ({ invoke: mocks.invoke, listen: async () => () => {} }));
 vi.mock('./settings', () => ({ saveSetting: mocks.save }));
 
 function deferred<T>() {
@@ -195,5 +195,22 @@ describe('GitHub background refresh', () => {
     expect(githubState.username).toBe('fixture-user');
     expect(githubState.snapshot).toEqual(snapshot);
     expect(githubState.loading).toBe(false);
+  });
+
+  it('drops the counts of before when somebody signs in or out', async () => {
+    username = 'fixture-user';
+    const signIn = { available: true, signedIn: false, login: null as string | null, code: null, notice: null, manageUrl: null };
+    const open = { ...snapshot, source: 'contributions' };
+    const own = { ...snapshot, source: 'signed_in' };
+    mocks.invoke.mockImplementation(async command => command === 'get_setting' ? username : command === 'github_sign_in_state' ? { ...signIn } : signIn.signedIn ? own : open);
+    await loadGithubSignIn();
+    await refreshGithub();
+    expect(githubState.snapshot).toEqual(open);
+    for (const [signedIn, expected] of [[true, own], [false, open]] as const) {
+      Object.assign(signIn, { signedIn, login: signedIn ? 'fixture-user' : null });
+      await loadGithubSignIn();
+      expect(githubState.snapshot).toBeNull();
+      await vi.waitFor(() => expect(githubState.snapshot).toEqual(expected));
+    }
   });
 });

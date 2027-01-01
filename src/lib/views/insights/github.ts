@@ -1,7 +1,8 @@
 import type { InsightsDay } from './types';
 
 export interface GithubSnapshot {
-  source: 'contributions' | 'public_commits';
+  /** `signed_in` includes private contributions, and only exists on a device where somebody signed in. */
+  source: 'contributions' | 'signed_in' | 'public_commits';
   username: string;
   fetched_at: number;
   start_day: string;

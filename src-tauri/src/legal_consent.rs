@@ -279,6 +279,11 @@ pub(crate) async fn delete_my_data(app: AppHandle) -> Result<ConsentState, Strin
     let id = get_install_id(app.clone()).await?;
     let secret = legal_secret(&app).await?;
     if secret.len() != 64 { return Err("The installation secret is unavailable".into()); }
+    {
+        // Needs the network to cancel the login at GitHub. What is left is removed below.
+        use tauri::Manager;
+        if let Some(desk) = app.try_state::<std::sync::Arc<crate::github_login::Desk>>() { desk.leave().await; }
+    }
     let _sync_guard = SYNC_LOCK.lock().await;
     skip_legal_locked(app.clone()).await?;
     let _network_stop = stop_network(&app).await?;

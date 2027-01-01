@@ -1,11 +1,27 @@
-import { invoke } from './tauri';
+import { invoke, listen } from './tauri';
 import { saveSetting } from './settings';
 import { formatIpcError } from './errors';
 import { startPolling } from './polling';
 import type { GithubSnapshot } from './views/insights/github';
 
+/** All the page knows about the sign-in. The login itself never gets here. */
+export interface GithubSignIn {
+  /** Whether this version of Verenu offers it at all. */
+  available: boolean;
+  signedIn: boolean;
+  login: string | null;
+  /** To be entered at GitHub, only while somebody signs in. */
+  code: string | null;
+  notice: { text: string; problem: boolean; manage: boolean } | null;
+  /** GitHub's page for removing Verenu. */
+  manageUrl: string | null;
+}
+/** The one page where a code may be entered. Verenu stops if GitHub names another. */
+export const GITHUB_DEVICE_PAGE = 'https://github.com/login/device';
+const NO_SIGN_IN: GithubSignIn = { available: false, signedIn: false, login: null, code: null, notice: null, manageUrl: null };
+
 export const githubState = $state({
-  username: '', snapshot: null as GithubSnapshot | null, loading: false, ready: false, error: '',
+  username: '', snapshot: null as GithubSnapshot | null, loading: false, ready: false, error: '', signIn: NO_SIGN_IN,
 });
 let generation = 0;
 let inFlight: { generation: number; promise: Promise<void> } | null = null;
@@ -72,7 +88,49 @@ export async function setGithubUsername(username: string): Promise<void> {
   if (username) await refreshGithub();
 }
 
+/** Takes over who is signed in. Counts of anybody else are dropped and read again. */
+function takeSignIn(next: GithubSignIn | null): void {
+  const before = githubState.signIn;
+  githubState.signIn = next ?? NO_SIGN_IN;
+  if (before.signedIn === githubState.signIn.signedIn && before.login === githubState.signIn.login) return;
+  generation++;
+  githubState.snapshot = null;
+  githubState.error = '';
+  githubState.loading = false;
+  void refreshGithub();
+}
+
+export async function loadGithubSignIn(): Promise<void> {
+  // Without an answer nobody is offered to sign in, and the username works as always.
+  try { takeSignIn(await invoke<GithubSignIn>('github_sign_in_state')); } catch { /* keep what is known */ }
+}
+
+/** Asks GitHub for a code. It shows up in `githubState.signIn.code`. */
+export async function startGithubSignIn(): Promise<void> { takeSignIn(await invoke<GithubSignIn>('github_sign_in_start')); }
+
+/** Stops waiting for a code, and puts the last message away. */
+export async function closeGithubSignIn(): Promise<void> {
+  githubState.signIn = { ...githubState.signIn, code: null, notice: null };
+  await invoke('github_sign_in_close');
+  await loadGithubSignIn();
+}
+
+export async function signOutOfGithub(): Promise<void> {
+  try { takeSignIn(await invoke<GithubSignIn>('github_sign_out')); }
+  finally { await loadGithubSignIn(); }
+}
+
+/** Follows the sign-in while it changes in the background. */
+export function watchGithubSignIn(): () => void {
+  let stopped = false;
+  let stop: (() => void) | null = null;
+  void listen('verenu:github-sign-in', () => void loadGithubSignIn()).then((unlisten) => { if (stopped) unlisten(); else stop = unlisten; }).catch(() => {});
+  void loadGithubSignIn();
+  return () => { stopped = true; stop?.(); };
+}
+
 export function startGithubRefresh(): () => void {
   const poll = startPolling(() => refreshGithub(), 60_000, { hiddenIntervalMs: 15 * 60_000 });
-  return poll.stop;
+  const stopWatching = watchGithubSignIn();
+  return () => { poll.stop(); stopWatching(); };
 }

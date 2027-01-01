@@ -656,6 +656,9 @@ pub(crate) const KEY_T3_INTEGRATION_ALTERNATE: &str = "key_t3_integration_altern
 /// Changed only by `browser_apps_set`, never through `save_setting` or by an agent.
 pub(crate) const BROWSER_APPS: &str = "browser_apps";
 pub(crate) const GITHUB_COMMIT_CACHE: &str = "github_commit_cache";
+/// Whether the secret store has a GitHub login, for whom, and why the last one ended. Never the
+/// login itself. Only `github_login` writes it.
+pub(crate) const GITHUB_SIGN_IN: &str = "github_sign_in";
 pub const AUTOSTART_ENABLED: &str = "autostart_enabled";
 pub const CAPS_LOCK_UPPERCASE: &str = "caps_lock_uppercase_enabled";
 pub const DEFAULT_CLIPBOARD_PHRASE: &str = "paste clipboard here";
