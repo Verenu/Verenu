@@ -114,7 +114,8 @@
 
   @container settings-panel (max-width: 440px) {
     .head:has(.menu) { grid-template-areas: 'mark main menu' '. action action'; grid-template-columns: 40px minmax(0, 1fr) auto; }
-    .head:has(.menu) .action { min-height: 0; padding-top: 8px; }
+    .head:not(:has(.menu)) { grid-template-areas: 'mark main' '. action'; grid-template-columns: 40px minmax(0, 1fr); }
+    .action { min-height: 0; padding-top: 8px; }
     .menu :global(.icon-btn) { height: 44px; width: 44px; }
     .menu { margin-right: -10px; }
     .body:has(:global(.int-form)) { margin-left: 0; }

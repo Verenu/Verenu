@@ -9,6 +9,9 @@
   import Icon from '../Icon.svelte';
   import IntegrationConfirmDialog from './IntegrationConfirmDialog.svelte';
 
+  /** The list as it is now, or null while nobody knows it. */
+  let { known = $bindable(null) }: { known?: AccessGrant[] | null } = $props();
+
   let grants = $state<AccessGrant[] | null>(null);
   let loadError = $state('');
   let removing = $state<AccessGrant | null>(null);
@@ -17,6 +20,7 @@
   let now = $state(Date.now());
   let list = $state<HTMLElement | null>(null);
   let latest = 0;
+  $effect(() => { known = loadError ? null : grants; });
 
   async function load() {
     const request = ++latest;

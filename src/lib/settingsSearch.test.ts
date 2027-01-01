@@ -28,7 +28,11 @@ describe('settings search', () => {
     const targets = (query: string) => searchSettings(query, ['integrations']).map((entry) => entry.target);
     expect(targets('remove access')).toContain('app-access');
     expect(targets('browser apps')[0]).toBe('browser-apps');
+    expect(targets('browser extension')[0]).toBe('browser-extension');
+    expect(targets('agent prompt')[0]).toBe('agent-setup');
     platform.android = true;
+    expect(targets('browser extension')).not.toContain('browser-extension');
+    expect(targets('agent prompt')).not.toContain('agent-setup');
     expect(targets('remove access')).toContain('app-access');
     expect(targets('browser apps')).not.toContain('browser-apps');
   });
