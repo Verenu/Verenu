@@ -478,8 +478,12 @@ describe('on-device AI clean-up', () => {
     flow.downloadCleanup();
     expect(flow.cleanupLevel).toBe('medium');
     await waitFor(() => expect(cleanupDownload.running).toBe(true));
-    flow.cancelCleanup();
-    expect(flow.cleanupLevel).toBe('none');
+    await waitFor(() => expect(flow.save).toBe('saved'));
+    cleanup();
+    const again = (await start()).flow;
+    expect(again.cleanupLevel).toBe('medium');
+    again.cancelCleanup();
+    expect(again.cleanupLevel).toBe('none');
     await sentence();
     stop();
   });
@@ -651,6 +655,15 @@ describe('on-device AI clean-up', () => {
     stop();
   });
 
+  it('does not use a model that is here but too large', async () => {
+    backend({ ramMb: 3400, cleanupHere: 'qwen2.5-3b-instruct', engineHere: true, settings: READY });
+    const { flow } = await start();
+    flow.chooseDevice();
+    expect(flow.cleanupOffer).toBeNull();
+    expect(flow.localCleanupReady).toBe(false);
+    expect(flow.cleanupLevel).toBe('rules');
+  });
+
   it('uses a model that is here already without a download', async () => {
     backend({ cleanupHere: 'qwen2.5-1.5b-instruct', engineHere: true, settings: READY });
     const { flow } = await start();
@@ -719,6 +732,17 @@ describe('services', () => {
     expect(flow.cleanupLevel).toBe('medium');
     await sentence();
     expect(localLlmStore.state.is_downloading).toBe(false);
+  });
+
+  it('moves the focus to the services it unfolds, and picks none of them', async () => {
+    backend();
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    await fireEvent.click(view.getByRole('button', { name: /AssemblyAI, xAI/ }));
+    await waitFor(() => expect(document.activeElement).toBe(view.getByRole('radio', { name: /AssemblyAI/ })));
+    expect(flow.keyProvider).toBe('groq');
   });
 
   it('keeps three in view, unfolds the rest, and finds the one a key belongs to', async () => {

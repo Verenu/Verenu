@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import { openExternal } from '../../openExternal';
   import { computerWord } from '../words';
@@ -21,6 +21,7 @@
   let shown = $state(false);
   let guide = $state(false);
   let field = $state<HTMLInputElement>();
+  let list = $state<HTMLElement>();
 
   const chosen = $derived(setupProvider(flow.keyProvider));
   /** Nobody has to look for the one that is picked. */
@@ -39,6 +40,12 @@
   function choose(id: KeyProvider) {
     if (MORE_PROVIDERS.includes(id)) unfolded = true; // and it stays open, so the list does not jump
     flow.chooseKey(id);
+  }
+
+  async function unfold() {
+    unfolded = true;
+    await tick(); // the button is gone, so its focus goes to what it opened
+    list?.querySelector<HTMLInputElement>(`input[value="${MORE_PROVIDERS[0]}"]`)?.focus();
   }
 
   let gone = false;
@@ -78,12 +85,12 @@
 
 <h1 tabindex="-1">Paste your key.</h1>
 <form onsubmit={submit}>
-  <div class="providers" role="radiogroup" aria-label="Who the key is from">
+  <div class="providers" role="radiogroup" bind:this={list} aria-label="Who the key is from">
     {#each first as provider (provider.id)}{@render row(provider)}{/each}
     {#if showsMore}
       {#each more as provider (provider.id)}{@render row(provider)}{/each}
     {:else}
-      <button type="button" class="others" aria-expanded="false" disabled={checking} onclick={() => (unfolded = true)}>{more.map((provider) => provider.name).join(', ')}<Icon name="chevronDown" size={16} /></button>
+      <button type="button" class="others" aria-expanded="false" disabled={checking} onclick={unfold}>{more.map((provider) => provider.name).join(', ')}<Icon name="chevronDown" size={16} /></button>
     {/if}
   </div>
   <div class="field">

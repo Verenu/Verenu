@@ -104,8 +104,6 @@ export class SetupFlow {
   tone = $state<ToneId>('casual');
   usesHeadphones = $state(true);
   appleCleanup = $state(false);
-  /** What they had before the download raised it, to go back to when they cancel. */
-  private levelBefore: CleanupIntensity | null = null;
   /** The on-device cleanup model they agreed to. It is used from here on, and the built-in rules stand in until it arrives. */
   private pickedCleanup = $state<string | null>(cleanupDownload.planned);
 
@@ -211,10 +209,10 @@ export class SetupFlow {
     if (this.wantsLocalCleanup && this.cleanupOffer) return `local/${this.cleanupOffer.id}`;
     return setupDefaultModels(this.engine === 'key' ? this.keyProvider : 'local').cleanupDefaultModel;
   });
-  /** The chosen on-device cleanup model and its engine are both here. */
+  /** The chosen on-device cleanup model and its engine are both here. Setup never picks one that does not fit, even if it is. */
   readonly localCleanupReady = $derived.by(() => {
     const model = splitModelId(this.cleanupModel);
-    return model?.provider === 'local' && cleanupDownload.ready(model.model);
+    return model?.provider === 'local' && (this.engine === 'saved' || !!this.cleanupOffer) && cleanupDownload.ready(model.model);
   });
   /** Without AI cleanup, it starts with the built-in rules. */
   readonly cleanupLevel = $derived<CleanupIntensity>(
@@ -434,7 +432,7 @@ export class SetupFlow {
     const id = this.pickedCleanup ?? this.cleanupOffer?.id;
     if (!id) return;
     if (!this.pickedCleanup && (this.cleanupLevel === 'none' || this.cleanupLevel === 'rules')) {
-      this.levelBefore = this.cleanup;
+      if (this.cleanup === 'none') cleanupDownload.rememberOff();
       this.cleanup = 'medium';
     }
     this.pickedCleanup = id;
@@ -443,8 +441,7 @@ export class SetupFlow {
 
   cancelCleanup() {
     this.pickedCleanup = null;
-    if (this.cleanup !== 'none') this.cleanup = this.levelBefore === 'none' ? 'none' : null;
-    this.levelBefore = null;
+    if (this.cleanup !== 'none') this.cleanup = cleanupDownload.wasOff ? 'none' : null;
     void cleanupDownload.cancel();
   }
 

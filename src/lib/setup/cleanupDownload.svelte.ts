@@ -30,6 +30,8 @@ const FLAG = 'verenu-cleanup-download';
 const LEVEL_FLAG = 'verenu-cleanup-level';
 /** The cleanup model that was saved last, to see after a restart whether someone chose another one since. */
 const BEFORE_FLAG = 'verenu-cleanup-before';
+/** They had no clean-up at all before this download. Cancelling goes back to that. */
+const OFF_FLAG = 'verenu-cleanup-was-off';
 
 function read(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -64,6 +66,9 @@ class CleanupDownload {
   /** The level to come back to after a restart. It outlives the download: speech can take longer, and only then is it saved. */
   get level(): string | null { return read(LEVEL_FLAG); }
   rememberLevel(level: string | null): void { if (level) write(LEVEL_FLAG, level); else remove(LEVEL_FLAG); }
+
+  get wasOff(): boolean { return read(OFF_FLAG) !== null; }
+  rememberOff(): void { write(OFF_FLAG, '1'); }
 
   rememberSaved(model: string): void { if (this.planned) write(BEFORE_FLAG, model); }
   /** Settings hold another choice than the one this download was for, or that was there before it. */
@@ -146,6 +151,7 @@ class CleanupDownload {
     this.retry = false;
     remove(FLAG);
     remove(BEFORE_FLAG);
+    remove(OFF_FLAG);
     this.ours = { model: false, engine: false };
   }
 
@@ -154,6 +160,7 @@ class CleanupDownload {
     this.retry = false;
     remove(FLAG);
     remove(BEFORE_FLAG);
+    remove(OFF_FLAG);
     remove(LEVEL_FLAG);
   }
 
@@ -208,8 +215,8 @@ export async function resumeCleanupDownload(reconnected: boolean): Promise<void>
     if (chosen === undefined || cleanupDownload.planned !== id) return;
     if (cleanupDownload.ready(id) || chosen !== `local/${id}`) return cleanupDownload.forget();
     if (cleanupDownload.error && !reconnected) return;
-    if (cleanupDownload.running) cleanupDownload.reconnected();
-    else await cleanupDownload.start(id);
+    if (!cleanupDownload.running) await cleanupDownload.start(id);
+    else if (reconnected) cleanupDownload.reconnected();
   } finally {
     resuming = false;
   }

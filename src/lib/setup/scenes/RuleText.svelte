@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '../../tauri';
+  import { appStore } from '../../stores';
   import { listenForSyncCompletion } from '../../syncStore.svelte';
   import type { CleanupIntensity } from '../../settings';
 
@@ -27,7 +28,7 @@
   });
 
   $effect(() => {
-    void edits;
+    void [edits, appStore.settingsOpen];
     const intensity = level;
     let current = true;
     void Promise.all([
