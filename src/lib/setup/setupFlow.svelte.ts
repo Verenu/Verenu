@@ -292,6 +292,10 @@ export class SetupFlow {
     });
 
     $effect(() => {
+      if (this.loaded && this.pickedCleanup) cleanupDownload.rememberSaved(String(this.baseline?.cleanup_default_model ?? ''));
+    });
+
+    $effect(() => {
       // Recording reads saved settings, so any change to them needs a save before the next test.
       if (!this.loaded || !this.baseline || this.scene === 'welcome') return;
       void [this.speechModel, this.speechFallbacks, this.language, this.cleanupLevel, this.tone, this.usesHeadphones, this.cleanupModel];
@@ -340,6 +344,10 @@ export class SetupFlow {
         credentialStatusWithin(local, 4000),
       ]);
       this.applySnapshot(snapshot as Record<string, unknown>);
+      if (this.pickedCleanup && cleanupDownload.overruled(String(this.baseline?.cleanup_default_model ?? ''))) {
+        this.pickedCleanup = null;
+        cleanupDownload.forget();
+      }
       if (isLevel(cleanupDownload.level)) this.cleanup = cleanupDownload.level;
       const saved = parseSetupProgress(progress, [...BUILTIN_PROVIDERS.map((provider) => provider.id), 'local']);
       if (saved?.provider && this.engine !== 'saved') {

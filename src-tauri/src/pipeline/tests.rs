@@ -737,6 +737,7 @@ async fn pipeline_basic_never_calls_cleanup_and_preserves_raw_history() {
     reset();
 }
 
+#[cfg(not(target_os = "android"))]
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_uses_basic_rules_while_the_local_cleanup_model_is_missing() {
     let _guard = harness_test_lock().lock().expect("harness lock");
@@ -774,6 +775,7 @@ async fn pipeline_uses_basic_rules_while_the_local_cleanup_model_is_missing() {
     reset();
 }
 
+#[cfg(not(target_os = "android"))]
 #[test]
 fn local_cleanup_runs_with_an_engine_from_somewhere_else() {
     let _guard = harness_test_lock().lock().expect("harness lock");
@@ -1202,10 +1204,13 @@ fn install_local_cleanup_models(downloaded_model_ids: &[&str]) -> LocalModelsTes
         std::env::set_var("VERENU_APP_DATA_DIR_OVERRIDE", &root);
     }
 
-    // A model only counts together with the engine that runs it.
-    let engine = crate::local_llm::binary::runtime_root();
-    std::fs::create_dir_all(&engine).expect("create engine folder");
-    std::fs::write(engine.join(crate::local_llm::binary::runtime_binary_name()), b"fixture-engine").expect("write engine");
+    // A model only counts together with the engine that runs it. Android brings its own.
+    #[cfg(not(target_os = "android"))]
+    {
+        let engine = crate::local_llm::binary::runtime_root();
+        std::fs::create_dir_all(&engine).expect("create engine folder");
+        std::fs::write(engine.join(crate::local_llm::binary::runtime_binary_name()), b"fixture-engine").expect("write engine");
+    }
 
     let models_root = crate::local_llm::LocalLlmManager::models_root();
     for model_id in downloaded_model_ids {

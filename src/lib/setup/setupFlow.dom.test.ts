@@ -572,6 +572,21 @@ describe('on-device AI clean-up', () => {
     stop();
   });
 
+  it('drops the download after a restart when another model was chosen in between', async () => {
+    const { flow, settings, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(settings.cleanup_default_model).toBe('local/qwen2.5-3b-instruct'));
+    await waitFor(() => expect(flow.save).toBe('saved'));
+    cleanup();
+    settings.cleanup_default_model = 'local/qwen2.5-0.5b-instruct';
+    const again = await start();
+    expect(cleanupDownload.planned).toBeNull();
+    again.flow.go('choices');
+    await sentence();
+    expect(settings.cleanup_default_model).toBe('local/qwen2.5-0.5b-instruct');
+    stop();
+  });
+
   it('continues after a restart, with the saved models left alone', async () => {
     cleanupDownload.planned = 'qwen2.5-1.5b-instruct';
     const { settings } = backend({ settings: {
@@ -721,6 +736,11 @@ describe('own key', () => {
     await fireEvent.click(view.getByRole('radio', { name: /OpenAI/ }));
     await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
     await waitFor(() => expect(calls('save_api_key')).toEqual([{ provider: 'openai', key: 'sk-placeholder' }]));
+    await fireEvent.input(view.getByLabelText('OpenAI API key'), { target: { value: 'sk-or-v1-placeholder' } });
+    await fireEvent.click(view.getByRole('radio', { name: /OpenAI/ }));
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    expect(view.getByRole('alert').textContent).toContain('not a key from OpenAI');
+    expect(calls('save_api_key')).toHaveLength(1);
   });
 
   it('unlocks dictation once the key is saved', async () => {

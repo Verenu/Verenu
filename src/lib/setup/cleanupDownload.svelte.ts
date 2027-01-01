@@ -28,6 +28,8 @@ export const cleanupModelFits = (id: string, { hardware, models, speechMb }: { h
 const FLAG = 'verenu-cleanup-download';
 /** The level they want with it. Settings only learn it once dictation works, which can take longer than the app stays open. */
 const LEVEL_FLAG = 'verenu-cleanup-level';
+/** The cleanup model that was saved last, to see after a restart whether someone chose another one since. */
+const BEFORE_FLAG = 'verenu-cleanup-before';
 
 function read(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -62,6 +64,13 @@ class CleanupDownload {
   /** The level to come back to after a restart. It outlives the download: speech can take longer, and only then is it saved. */
   get level(): string | null { return read(LEVEL_FLAG); }
   rememberLevel(level: string | null): void { if (level) write(LEVEL_FLAG, level); else remove(LEVEL_FLAG); }
+
+  rememberSaved(model: string): void { if (this.planned) write(BEFORE_FLAG, model); }
+  /** Settings hold another choice than the one this download was for, or that was there before it. */
+  overruled(saved: string): boolean {
+    const before = read(BEFORE_FLAG);
+    return before !== null && saved !== before && saved !== `local/${this.planned}`;
+  }
 
   ready(id: string): boolean {
     return localLlmStore.runtime.installed && localLlmStore.models.some((model) => model.id === id && model.is_downloaded);
@@ -136,6 +145,7 @@ class CleanupDownload {
     this.planned = null;
     this.retry = false;
     remove(FLAG);
+    remove(BEFORE_FLAG);
     this.ours = { model: false, engine: false };
   }
 
@@ -143,6 +153,7 @@ class CleanupDownload {
     this.planned = null;
     this.retry = false;
     remove(FLAG);
+    remove(BEFORE_FLAG);
     remove(LEVEL_FLAG);
   }
 

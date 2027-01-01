@@ -30,9 +30,11 @@
   const saved = $derived(flow.hasKey && !refused && !draft.trim());
   const download = $derived(flow.plan ? nextDownload(flow.plan, localSttStore.models) : null);
 
+  /** The first letters of a key say whose it is. A bare "sk-" does not: several services use it. */
+  const owner = () => providerOfKey(draft) ?? (/^sk-(proj|svcacct)-/.test(draft.trim()) ? 'openai' : null);
+
   function typed() {
-    // The first letters of a key say whose it is. A bare "sk-" does not: several services use it.
-    const match = providerOfKey(draft) ?? (/^sk-(proj|svcacct)-/.test(draft.trim()) ? 'openai' : null);
+    const match = owner();
     if (match && match !== flow.keyProvider) choose(match);
   }
 
@@ -50,7 +52,8 @@
     if (saved) { flow.chooseKey(flow.keyProvider); onnext(); return; }
     if (!draft.trim()) return;
     // Never hand a key to a service it cannot be from. OpenAI and OpenRouter are the two here that use "sk-".
-    if (/^sk-/.test(draft.trim()) && !['openai', 'openrouter'].includes(flow.keyProvider)) {
+    const from = owner();
+    if (from ? from !== flow.keyProvider : /^sk-/.test(draft.trim()) && !['openai', 'openrouter'].includes(flow.keyProvider)) {
       flow.keyError = `That is not a key from ${chosen.name}. Pick who it is from.`;
       return;
     }
