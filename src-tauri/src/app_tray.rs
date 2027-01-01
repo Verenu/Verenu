@@ -385,10 +385,13 @@ fn apply_native_main_window_chrome(app: &AppHandle, theme_hint: Option<Theme>) {
 
 #[cfg(target_os = "windows")]
 fn apply_native_main_window_chrome(app: &AppHandle, theme_hint: Option<Theme>) {
-    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::Foundation::{COLORREF, LPARAM, WPARAM};
     use windows::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_NCACTIVATE};
 
     if let Some(w) = app.get_webview_window("main") {
         let icon_theme = resolve_icon_theme(app, theme_hint);
@@ -397,8 +400,22 @@ fn apply_native_main_window_chrome(app: &AppHandle, theme_hint: Option<Theme>) {
             IconTheme::Dark => colorref(20, 17, 14),
             IconTheme::Light => colorref(249, 247, 243),
         };
+        // Verenu's own title bar hides the window's name. The standard one shows it, and its
+        // buttons have to stand out from the color below.
+        let standard = !crate::system::windows_titlebar::is_extended();
+        let [r, g, b, _] = foreground;
+        let text = if standard { colorref(r, g, b) } else { bg };
         if let Ok(hwnd) = w.hwnd() {
             unsafe {
+                if standard {
+                    let dark = i32::from(icon_theme == IconTheme::Dark);
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        &dark as *const _ as *const _,
+                        std::mem::size_of::<i32>() as u32,
+                    );
+                }
                 let _ = DwmSetWindowAttribute(
                     hwnd,
                     DWMWA_CAPTION_COLOR,
@@ -408,10 +425,17 @@ fn apply_native_main_window_chrome(app: &AppHandle, theme_hint: Option<Theme>) {
                 let _ = DwmSetWindowAttribute(
                     hwnd,
                     DWMWA_TEXT_COLOR,
-                    &bg as *const _ as *const _,
+                    &text as *const _ as *const _,
                     std::mem::size_of::<COLORREF>() as u32,
                 );
                 replace_taskbar_icons(hwnd, icon_theme, foreground);
+                if standard {
+                    // Windows 10 paints the new colors only when the window changes focus.
+                    let active = GetActiveWindow() == hwnd;
+                    for focus in [!active, active] {
+                        DefWindowProcW(hwnd, WM_NCACTIVATE, WPARAM(focus.into()), LPARAM(0));
+                    }
+                }
             }
         }
     }

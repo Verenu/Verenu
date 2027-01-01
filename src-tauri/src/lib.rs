@@ -508,6 +508,12 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main").filter(|_| is_dev_session()) {
                 crate::system::linux_webview::configure_window(&window);
             }
+            // A dev session leaves setup before the main window gets its title bar. The native
+            // WebView test checks it there.
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("main").filter(|_| is_dev_session()) {
+                crate::system::windows_titlebar::enable(&window, window.theme().ok());
+            }
             #[cfg(desktop)]
             main_window::watch(app.handle());
             #[cfg(desktop)]
@@ -673,10 +679,7 @@ pub fn run() {
             app_tray::setup_tray(app)?;
             #[cfg(desktop)]
             if let Some(window) = app.get_webview_window("main") {
-                main_window::configure(&window).map_err(|error| {
-                    let source: Box<dyn std::error::Error> = Box::new(std::io::Error::other(error));
-                    tauri::Error::Setup(source.into())
-                })?;
+                main_window::configure(&window);
             }
             app_hotkey::setup_hotkey(app, shared.clone());
             media::mic_mute_trigger::setup(app, shared.clone());

@@ -470,12 +470,13 @@
     window.addEventListener('unhandledrejection', onUnhandledRejection);
 
     if ((isWindows || isLinuxDesktop) && isTauriRuntime()) {
-      invoke<NativeTitleBarMetrics>('get_native_titlebar_metrics')
-        .then(applyNativeTitleBarMetrics)
-        .catch((error) => console.error('Failed to read native title bar metrics:', error));
+      // A reopened window may get its title bar while the page starts, so listen before asking.
       listen<NativeTitleBarMetrics>('verenu:native-titlebar-metrics', (event) => applyNativeTitleBarMetrics(event.payload))
         .then((unlisten) => { stopTitleBarMetricsListener = unlisten; })
-        .catch((error) => console.error('Failed to listen for native title bar metrics:', error));
+        .catch((error) => console.error('Failed to listen for native title bar metrics:', error))
+        .then(() => invoke<NativeTitleBarMetrics>('get_native_titlebar_metrics'))
+        .then(applyNativeTitleBarMetrics)
+        .catch((error) => console.error('Failed to read native title bar metrics:', error));
     }
 
     if (isMac && isTauriRuntime()) {
@@ -924,7 +925,8 @@
   }
 
   .app.app-windows {
-    --page-pad-y: calc(var(--native-titlebar-height, 32px) + 10px);
+    /* The height is 0 below the standard Windows title bar. */
+    --page-pad-y: max(20px, calc(var(--native-titlebar-height, 32px) + 10px));
   }
 
   .app.app-linux {
