@@ -32,7 +32,7 @@
 
 <ul data-testid="setup-extras">
   {#if sends}<li>End with "{phrase}" and Verenu presses Enter once it sees your text arrive. {#if on}It is on.{:else}<button class="ui-link" onclick={turnOn}>Turn it on</button>{/if}</li>{/if}
-  <li>Verenu's agent skill and browser extension connect through <button class="ui-link" onclick={() => openSetupSettings('integrations')}>Integrations</button>.</li>
+  <li>Set up your AI agent or the browser extension in <button class="ui-link" onclick={() => openSetupSettings('integrations')}>Integrations</button>.</li>
 </ul>
 {#if error}<p class="note bad" role="alert">{error}</p>{/if}
 
