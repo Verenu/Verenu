@@ -31,6 +31,7 @@ pub struct SnapshotProgress {
 
 pub const SYNCABLE_SETTINGS: &[&str] = &[
     store::TRANSCRIPTION_LANGUAGE,
+    store::GITHUB_USERNAME,
     store::CLEANUP_ENABLED,
     store::VOICE_COMMANDS_ENABLED,
     store::SEND_PHRASE_ENABLED,
@@ -42,7 +43,6 @@ pub const SYNCABLE_SETTINGS: &[&str] = &[
     store::CONTEXTUAL_FORMATTING,
     store::CLEANUP_PROMPT_OVERRIDE,
     store::VERENU_SERVICE_CHECKS_ENABLED,
-    store::GITHUB_USERNAME,
 ];
 
 /// The settings that count as chosen when two devices pair. The GitHub username does not, or an
