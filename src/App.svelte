@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { appStore } from './lib/stores';
   import { cleanupPromptEditor } from './lib/stores.svelte';
@@ -300,7 +300,7 @@
   });
   $effect(() => {
     // The same for the cleanup model.
-    if (appStore.setupComplete && appStore.isOnline) void resumeCleanupDownload();
+    if (appStore.setupComplete && appStore.isOnline) untrack(() => void resumeCleanupDownload());
   });
   $effect(() => cleanupDownload.settle());
 

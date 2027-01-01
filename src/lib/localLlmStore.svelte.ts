@@ -42,8 +42,8 @@ export const localLlmStore = $state({
 // The backend reports a cancelled download through the same failure event.
 const cancelledDownloads = new Set<string>();
 let runtimeCancelled = false;
-/** Told when someone stops a download or removes a model, so nothing fetches it again behind their back. */
-export const droppedByUser = new Set<(modelId: string) => void>();
+/** Told when someone stops a download or removes a model, so nothing fetches it again behind their back. Null is the engine. */
+export const droppedByUser = new Set<(modelId: string | null) => void>();
 const STOPPED = 'The download stopped before it finished.';
 
 function setDownloadError(modelId: string, error: string | undefined) {
@@ -88,6 +88,7 @@ export async function downloadLocalLlmRuntime() {
 
 export async function cancelLocalLlmRuntimeDownload() {
   runtimeCancelled = true;
+  droppedByUser.forEach((tell) => tell(null));
   try {
     await invoke('cancel_local_llm_runtime_download');
     await refreshLocalLlmRuntimeInfo();
@@ -100,6 +101,7 @@ export async function cancelLocalLlmRuntimeDownload() {
 }
 
 export async function deleteLocalLlmRuntime() {
+  droppedByUser.forEach((tell) => tell(null));
   try {
     await invoke('delete_local_llm_runtime');
     await refreshLocalLlmRuntimeInfo();

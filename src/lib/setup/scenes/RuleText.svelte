@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { invoke } from '../../tauri';
+  import { listenForSyncCompletion } from '../../syncStore.svelte';
   import type { CleanupIntensity } from '../../settings';
 
   /** What the AI is told at this level, word for word: the person's own instructions, or the ones built into the app. */
@@ -9,8 +11,21 @@
   let open = $state(false);
   let cut = $state(false);
   let text = $state<HTMLElement>();
+  /** Goes up when the rule may have changed: in Settings, which can open on top of setup, or on a paired device. */
+  let edits = $state(0);
+
+  onMount(() => {
+    const again = () => { edits++; };
+    window.addEventListener('verenu:setting-saved', again);
+    const heard = listenForSyncCompletion(again);
+    return () => {
+      window.removeEventListener('verenu:setting-saved', again);
+      void heard.then((stop) => stop());
+    };
+  });
 
   $effect(() => {
+    void edits;
     const intensity = level;
     let current = true;
     void Promise.all([

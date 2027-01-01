@@ -76,6 +76,8 @@ function withModels(base: ProviderModelMap, ids: string[]): ProviderModelMap {
   return map;
 }
 
+const isLevel = (value: unknown): value is CleanupIntensity => ['none', 'rules', 'light', 'medium', 'high'].includes(value as string);
+
 const firstModel = (values: unknown[], fallback: string) =>
   values.find((value): value is string => typeof value === 'string' && splitModelId(value) !== null) ?? fallback;
 
@@ -268,6 +270,10 @@ export class SetupFlow {
     });
 
     $effect(() => {
+      if (this.loaded && this.pickedCleanup) cleanupDownload.rememberLevel(this.cleanupLevel);
+    });
+
+    $effect(() => {
       // Recording reads saved settings, so any change to them needs a save before the next test.
       if (!this.loaded || !this.baseline || this.scene === 'welcome') return;
       void [this.speechModel, this.speechFallbacks, this.language, this.cleanupLevel, this.tone, this.usesHeadphones, this.cleanupModel];
@@ -316,6 +322,7 @@ export class SetupFlow {
         credentialStatusWithin(local, 4000),
       ]);
       this.applySnapshot(snapshot as Record<string, unknown>);
+      if (isLevel(cleanupDownload.level)) this.cleanup = cleanupDownload.level;
       const saved = parseSetupProgress(progress, [...BUILTIN_PROVIDERS.map((provider) => provider.id), 'local']);
       if (saved?.provider && this.engine !== 'saved') {
         this.engine = saved.provider === 'local' ? 'device' : 'key';
@@ -342,7 +349,7 @@ export class SetupFlow {
     if (reconcile || MODEL_KEYS.some((key) => key !== 'transcription_provider' && snapshot[key] != null)) this.engine = 'saved';
     const { transcription_language: language, cleanup_intensity: intensity, default_tone: tone } = snapshot;
     this.language = transcriptionLanguages.find((known) => known.code === language)?.code ?? systemLanguage();
-    if (['none', 'rules', 'light', 'medium', 'high'].includes(intensity as string)) this.cleanup = intensity as CleanupIntensity;
+    if (isLevel(intensity)) this.cleanup = intensity;
     if (snapshot.cleanup_enabled === false) {
       this.cleanup = 'none';
       this.keepDisabledIntensity = true;

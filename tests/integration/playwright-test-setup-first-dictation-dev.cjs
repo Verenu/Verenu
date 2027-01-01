@@ -95,7 +95,7 @@ const STARTER = 'moonshine-small';
       const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });
       await press(page, 'Continue');
       const extras = page.getByTestId('setup-extras');
-      await expect(extras).toContainText('End with "okay, send it" and Verenu presses Enter.');
+      await expect(extras).toContainText('End with "okay, send it" and Verenu presses Enter once it sees your text arrive.');
       await press(page, 'Turn it on');
       await expect(extras).toContainText('It is on.');
       assert.equal((await savedSettings(page)).send_phrase_enabled, true);

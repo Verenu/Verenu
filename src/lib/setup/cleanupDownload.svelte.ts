@@ -19,9 +19,15 @@ export function cleanupModelFor({ hardware, models, speechMb }: { hardware: Hard
 
 /** The model someone agreed to download. Per device, like the models, and dropped as soon as it is here. */
 const FLAG = 'verenu-cleanup-download';
+/** The level they want with it. Settings only learn it once dictation works, which can take longer than the app stays open. */
+const LEVEL_FLAG = 'verenu-cleanup-level';
 
-function read(): string | null {
-  try { return localStorage.getItem(FLAG); } catch { return null; }
+function read(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function write(key: string, value: string): void {
+  try { localStorage.setItem(key, value); } catch { /* It still holds for this session. */ }
 }
 
 /**
@@ -30,11 +36,19 @@ function read(): string | null {
  */
 class CleanupDownload {
   /** The model they agreed to, until it is here. */
-  planned = $state<string | null>(read());
-  private starting = $state(false);
+  planned = $state<string | null>(read(FLAG));
+  private starts = $state(0);
+  private readonly starting = $derived(this.starts > 0);
+  private stopping = false;
   /** What was missing when this began, so the progress starts at nothing. */
   private engineMb = $state(0);
   private ours = { model: false, engine: false };
+  /** Starting and stopping wait for each other: the backend can only stop what it knows about. */
+  private turn: Promise<unknown> = Promise.resolve();
+
+  /** The level to come back to after a restart. */
+  get level(): string | null { return this.planned ? read(LEVEL_FLAG) : null; }
+  rememberLevel(level: string): void { if (this.planned) write(LEVEL_FLAG, level); }
 
   ready(id: string): boolean {
     return localLlmStore.runtime.installed && localLlmStore.models.some((model) => model.id === id && model.is_downloaded);
@@ -74,55 +88,81 @@ class CleanupDownload {
 
   /** Remembered before anything starts, so quitting right away loses nothing. */
   async start(id: string): Promise<void> {
-    if (this.starting) return;
+    if (this.starting && this.planned === id) return;
     this.planned = id;
-    try { localStorage.setItem(FLAG, id); } catch { /* The download still runs in this session. */ }
-    this.starting = true;
+    write(FLAG, id);
+    this.starts++;
+    const turn = this.turn.then(() => this.fetch(id)).finally(() => { this.starts--; });
+    this.turn = turn.catch(() => {});
+    await turn;
+  }
+
+  private async fetch(id: string): Promise<void> {
+    if (this.planned !== id) return;
     this.engineMb = this.missingEngineMb;
     // Settings may be fetching one of the two already. Stopping this must not stop that.
-    this.ours = { model: !this.modelBusy, engine: !localLlmStore.runtime.installed && !localLlmStore.runtime.is_downloading };
-    try { await downloadLocalLlmModel(id, { quiet: true }); } finally { this.starting = false; }
+    this.ours = {
+      model: this.ours.model || !this.modelBusy,
+      engine: !localLlmStore.runtime.installed && (this.ours.engine || !localLlmStore.runtime.is_downloading),
+    };
+    await downloadLocalLlmModel(id, { quiet: true });
   }
 
   /** Call from an effect: once the model is here, there is nothing left to remember. */
   settle(): void {
-    if (this.planned && !this.starting && this.ready(this.planned)) this.forget();
+    if (!this.planned || this.starting || !this.ready(this.planned)) return;
+    this.forget();
+    this.ours = { model: false, engine: false };
   }
 
   forget(): void {
     this.planned = null;
-    try { localStorage.removeItem(FLAG); } catch { /* nothing to forget */ }
+    try { localStorage.removeItem(FLAG); localStorage.removeItem(LEVEL_FLAG); } catch { /* nothing to forget */ }
   }
 
   async cancel(): Promise<void> {
     const id = this.planned;
-    const { model, engine } = this.ours;
-    const stopModel = !!id && model && this.modelBusy;
     this.forget();
+    this.turn = this.turn.then(() => this.stop(id)).catch(() => {});
+    await this.turn;
+  }
+
+  private async stop(id: string | null): Promise<void> {
+    const { model, engine } = this.ours;
     this.ours = { model: false, engine: false };
+    this.stopping = true;
     await Promise.all([
-      stopModel && cancelLocalLlmModelDownload(id),
+      id && model && !localLlmStore.models.some((known) => known.id === id && known.is_downloaded) && cancelLocalLlmModelDownload(id),
       engine && !localLlmStore.runtime.installed && cancelLocalLlmRuntimeDownload(),
-    ]);
+    ]).finally(() => { this.stopping = false; });
+  }
+
+  /** Someone stopped or removed it elsewhere, such as in Settings. Null is the engine. */
+  dropped(id: string | null): void {
+    if (!this.stopping && (id === null || id === this.planned)) this.forget();
   }
 }
 
 export const cleanupDownload = new CleanupDownload();
-droppedByUser.add((id) => { if (id === cleanupDownload.planned) cleanupDownload.forget(); });
+droppedByUser.add((id) => cleanupDownload.dropped(id));
 
 export const refreshCleanupModels = () => Promise.all([refreshLocalLlmModels(), refreshLocalLlmState(), refreshLocalLlmRuntimeInfo()]);
 
-let attempted = false;
+let resuming = false;
 
-/** Call when the app is running, online, and past setup. Tries once per launch. */
+/** Call when the app is running and past setup, each time it comes online. */
 export async function resumeCleanupDownload(): Promise<void> {
   const id = cleanupDownload.planned;
-  if (!id || attempted) return;
-  attempted = true;
-  await refreshCleanupModels();
-  // Someone who has since picked another cleanup model does not need this one.
-  const chosen = await invoke<string | null>('get_setting', { key: 'cleanup_default_model' }).catch(() => undefined);
-  if (chosen === undefined) return;
-  if (cleanupDownload.ready(id) || chosen !== `local/${id}`) return cleanupDownload.forget();
-  if (!cleanupDownload.running) await cleanupDownload.start(id);
+  if (!id || resuming) return;
+  resuming = true;
+  try {
+    await refreshCleanupModels();
+    // Someone who has since picked another cleanup model does not need this one.
+    const chosen = await invoke<string | null>('get_setting', { key: 'cleanup_default_model' }).catch(() => undefined);
+    if (chosen === undefined || cleanupDownload.planned !== id) return;
+    if (cleanupDownload.ready(id) || chosen !== `local/${id}`) return cleanupDownload.forget();
+    if (!cleanupDownload.running) await cleanupDownload.start(id);
+  } finally {
+    resuming = false;
+  }
 }

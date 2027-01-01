@@ -22,8 +22,8 @@ import type { SetupFlow } from './setupFlow.svelte';
 import type { TryRecorder } from './tryRecorder.svelte';
 import { appStore } from '../stores';
 import { localSttStore } from '../localSttStore.svelte';
-import { localLlmStore, startLocalLlmListeners } from '../localLlmStore.svelte';
-import { cleanupDownload } from './cleanupDownload.svelte';
+import { cancelLocalLlmRuntimeDownload, localLlmStore, startLocalLlmListeners } from '../localLlmStore.svelte';
+import { cleanupDownload, resumeCleanupDownload } from './cleanupDownload.svelte';
 import Key from './scenes/Key.svelte';
 import { SETUP_PROGRESS_VERSION } from './setupProgress';
 
@@ -446,6 +446,72 @@ describe('on-device AI clean-up', () => {
     stop();
   });
 
+  it('stops a download that was only just asked for, and can start it again', async () => {
+    const { flow, stop } = await open();
+    const backendAnswer = invoke.getMockImplementation()!;
+    let accept = () => {};
+    invoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+      if (command === 'download_local_llm_model') await new Promise<void>((resolve) => { accept = resolve; });
+      return backendAnswer(command, args);
+    });
+    flow.downloadCleanup();
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    flow.cancelCleanup();
+    await sentence();
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
+    accept();
+    await waitFor(() => expect(calls('cancel_local_llm_model_download')).toHaveLength(1));
+    expect(calls('cancel_local_llm_runtime_download')).toHaveLength(1);
+    await sentence();
+    expect(localLlmStore.state.is_downloading).toBe(false);
+    expect(cleanupDownload.planned).toBeNull();
+    invoke.mockImplementation(backendAnswer);
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    expect(asked()).toHaveLength(2);
+    stop();
+  });
+
+  it('does not fetch the engine again after it was stopped in Settings', async () => {
+    const { flow, ai, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await cancelLocalLlmRuntimeDownload();
+    await ai.end('model');
+    await sentence();
+    expect(asked()).toHaveLength(1);
+    expect(cleanupDownload.planned).toBeNull();
+    stop();
+  });
+
+  it('comes back to the level they wanted when it was not saved yet', async () => {
+    cleanupDownload.planned = 'qwen2.5-3b-instruct';
+    cleanupDownload.rememberLevel('medium');
+    const { settings } = backend({ settings: {
+      transcription_default_model: 'groq/whisper-large-v3', cleanup_default_model: 'local/qwen2.5-3b-instruct', cleanup_intensity: 'rules',
+    }, keys: { groq: true } });
+    const { flow } = await start();
+    flow.go('choices');
+    expect(flow.cleanupLevel).toBe('medium');
+    await waitFor(() => expect(settings.cleanup_intensity).toBe('medium'));
+  });
+
+  it('tries again each time the connection returns after setup', async () => {
+    const { flow, ai, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    expect(await flow.finish()).toBe(true);
+    cleanup();
+    await resumeCleanupDownload();
+    expect(asked()).toHaveLength(1);
+    await ai.end('model', 'connection lost');
+    await ai.end('engine', 'connection lost');
+    expect(cleanupDownload.error).toBeTruthy();
+    await resumeCleanupDownload();
+    expect(asked()).toHaveLength(2);
+    stop();
+  });
+
   it('continues after a restart, with the saved models left alone', async () => {
     cleanupDownload.planned = 'qwen2.5-1.5b-instruct';
     const { settings } = backend({ settings: {
@@ -490,13 +556,16 @@ describe('on-device AI clean-up', () => {
   });
 
   it('shows the rule behind a level, or the instructions someone wrote for it', async () => {
-    backend({ cleanupHere: 'qwen2.5-3b-instruct', engineHere: true, settings: { ...READY, style_prompt_instructions: { high: 'Write like a pirate' } } });
+    const { settings } = backend({ cleanupHere: 'qwen2.5-3b-instruct', engineHere: true, settings: { ...READY, style_prompt_instructions: { high: 'Write like a pirate' } } });
     const { flow } = await start();
     flow.chooseDevice();
     render(Choices, { flow, onnext: () => {}, onkey: () => {} });
     await waitFor(() => expect(document.querySelector('[data-testid="setup-rule"]')?.textContent).toBe('Rule for medium'));
     flow.cleanup = 'high';
     await waitFor(() => expect(document.querySelector('[data-testid="setup-rule"]')?.textContent).toBe('Write like a pirate'));
+    settings.style_prompt_instructions = { high: 'Write like a poet' };
+    window.dispatchEvent(new Event('verenu:setting-saved'));
+    await waitFor(() => expect(document.querySelector('[data-testid="setup-rule"]')?.textContent).toBe('Write like a poet'));
   });
 });
 

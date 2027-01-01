@@ -354,7 +354,7 @@ pub(super) fn has_cleanup_key_in_chain(cfg: &store::PipelineConfig) -> bool {
             // The model cannot run without its engine, and the two arrive separately.
             crate::local_llm::model::manifest_by_id(model).is_some_and(|manifest| {
                 manifest.is_downloaded(&crate::local_llm::LocalLlmManager::models_root())
-                    && crate::local_llm::binary::is_runtime_installed(&crate::local_llm::binary::runtime_root())
+                    && crate::local_llm::binary::is_runtime_available()
             })
         } else if provider == store::APPLE_INTELLIGENCE {
             crate::api::apple_intelligence::availability().available

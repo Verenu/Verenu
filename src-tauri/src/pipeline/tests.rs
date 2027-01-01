@@ -763,6 +763,22 @@ async fn pipeline_uses_basic_rules_while_the_local_cleanup_model_is_missing() {
     reset();
 }
 
+#[test]
+fn local_cleanup_runs_with_an_engine_from_somewhere_else() {
+    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _models = install_local_cleanup_models(&["gemma-4-e2b"]);
+    std::fs::remove_dir_all(crate::local_llm::binary::runtime_root()).unwrap();
+    let mut config = base_config();
+    config.cleanup_intensity = "medium".into();
+    config.cleanup_default_model = "local/gemma-4-e2b".into();
+    config.key_openai = String::new();
+    assert!(!super::chains::has_cleanup_key_in_chain(&config));
+    std::env::set_var("VERENU_LLAMA_SERVER_PATH", "/somewhere/llama-server");
+    let found = super::chains::has_cleanup_key_in_chain(&config);
+    std::env::remove_var("VERENU_LLAMA_SERVER_PATH");
+    assert!(found);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_basic_language_off_and_payload_contracts() {
     let _guard = harness_test_lock().lock().expect("harness lock");

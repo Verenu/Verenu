@@ -161,6 +161,24 @@ pub fn runtime_root() -> PathBuf {
     super::LocalLlmManager::shared_models_root().join("bin")
 }
 
+/// An engine can run here: the downloaded one, one named by `VERENU_LLAMA_SERVER_PATH`, or one shipped with the app.
+/// `runtime::resolve_llama_server_binary` picks between the same three.
+pub fn is_runtime_available() -> bool {
+    if is_runtime_installed(&runtime_root()) {
+        return true;
+    }
+    #[cfg(target_os = "android")]
+    return false;
+    #[cfg(not(target_os = "android"))]
+    {
+        std::env::var_os("VERENU_LLAMA_SERVER_PATH").is_some()
+            || BUNDLED_RUNTIME.get().is_some_and(|binary| binary.is_file())
+    }
+}
+
+/// Where an engine shipped with the app would be. Set once at startup, because only the running app knows its folder.
+pub static BUNDLED_RUNTIME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 pub fn is_runtime_installed(root: &Path) -> bool {
     #[cfg(target_os = "android")]
     return root.join(crate::android::local_ai::LLAMA_BINARY).is_file();

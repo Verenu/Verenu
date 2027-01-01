@@ -38,6 +38,16 @@ fn llama_server_binary_name() -> &'static str {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+pub fn bundled_runtime(app: &AppHandle) -> PathBuf {
+    app.path()
+        .resolve(
+            std::path::PathBuf::from("bin").join(llama_server_binary_name()),
+            tauri::path::BaseDirectory::Resource,
+        )
+        .unwrap_or_else(|_| PathBuf::from(llama_server_binary_name()))
+}
+
 fn resolve_llama_server_binary(app: &AppHandle) -> anyhow::Result<PathBuf> {
     #[cfg(target_os = "android")]
     {
@@ -66,12 +76,7 @@ fn resolve_llama_server_binary(app: &AppHandle) -> anyhow::Result<PathBuf> {
                 .join("models")
                 .join("bin")
                 .join(llama_server_binary_name()),
-            app.path()
-                .resolve(
-                    std::path::PathBuf::from("bin").join(llama_server_binary_name()),
-                    tauri::path::BaseDirectory::Resource,
-                )
-                .unwrap_or_else(|_| PathBuf::from(llama_server_binary_name())),
+            bundled_runtime(app),
         ];
 
         for candidate in candidates {
