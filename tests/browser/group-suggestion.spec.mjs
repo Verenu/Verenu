@@ -4,6 +4,11 @@ import { test, expect, countWords, androidPhone } from './fixtures.mjs';
 
 const KEYS = ['group_suggestion_done', 'group_suggestion_shown_at', 'cleanup_enabled', 'cleanup_intensity', 'default_tone'];
 const api = 'synthetic-group-suggestion';
+/** The session has no speech key, which Home rightly puts first. And without other devices, Home offers to add one. */
+const ANSWERS = {
+  get_api_key_status: { groq: true, openai: true, google: true },
+  sync_get_status: { this_device: { uuid: 'synthetic-this', name: 'Studio PC', port: 48211, tailscale_ips: [] }, listener_active: true, pairing: null, discovered: [], peers: [], last_error_hint: null },
+};
 
 /** Dictations into a mail site and a code editor, in an install that never had a group. */
 async function dictated(page, session, run) {
@@ -23,10 +28,10 @@ async function dictated(page, session, run) {
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'medium' });
     await session.invoke('save_setting', { key: 'default_tone', value: 'casual' });
     await session.invoke('save_setting', { key: 'cleanup_enabled', value: true });
-    // The session has no speech key, which Home rightly puts first.
     await page.route('**/__verenu_dev/invoke', async route => {
-      if (route.request().postDataJSON()?.command !== 'get_api_key_status') return route.fallback();
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ groq: true, openai: true, google: true }) });
+      const answer = ANSWERS[route.request().postDataJSON()?.command];
+      if (!answer) return route.fallback();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer) });
     });
     await page.reload();
     await run();
@@ -42,6 +47,7 @@ async function dictated(page, session, run) {
 }
 
 const card = page => page.locator('.suggestion');
+const devices = page => page.locator('.devices-card');
 const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 for (const phone of [false, true]) {
@@ -52,6 +58,7 @@ for (const phone of [false, true]) {
       await dictated(page, session, async () => {
         await expect(card(page).getByRole('heading')).toHaveText('You dictate email and code. Write them differently?');
         expect(await fits(page)).toBe(true);
+        await expect(devices(page), 'One offer at a time').toHaveCount(0);
         await info.attach('offer', { body: await page.screenshot(), contentType: 'image/png' });
         await card(page).getByRole('button', { name: 'Add both', exact: true }).click();
         await expect(card(page)).toContainText('Email and Code added.');
@@ -76,6 +83,7 @@ for (const phone of [false, true]) {
         await card(page).getByRole('button', { name: 'No thanks', exact: true }).click();
         await expect(card(page)).toBeHidden();
         const notice = page.locator('.notices .notice', { hasText: 'No groups added.' });
+        await expect(devices(page)).toHaveCount(0);
         await info.attach('declined', { body: await page.screenshot(), contentType: 'image/png' });
         await notice.getByRole('button', { name: 'Undo', exact: true }).click();
         await expect(card(page)).toBeVisible();
@@ -85,6 +93,7 @@ for (const phone of [false, true]) {
         await expect(page.getByText('Synthetic mail words here.').first()).toBeVisible();
         await page.waitForTimeout(600);
         await expect(card(page)).toBeHidden();
+        await expect(devices(page), 'The offer for a second device has its turn').toBeVisible();
         expect(await session.invoke('get_contexts')).toHaveLength(1);
       });
     });

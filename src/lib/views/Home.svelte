@@ -6,6 +6,7 @@
   // previous content at once instead of flashing the loading state while the refresh runs.
   let homeCache: { recents: CachedEntry[]; stats: CachedStats; hasMore: boolean } | null = null;
   let pruneWatched = false;
+  let offeredGroups = false;
 
   /** Deleting history elsewhere must also drop the remembered rows, even while Home is not mounted. */
   function watchHistoryPruned() {
@@ -78,7 +79,7 @@
     try { localStorage.setItem(HERO_COMPACT_KEY, setupIncomplete ? 'setup' : hasDictated ? '1' : '0'); } catch {}
   }
 
-  $: offerable = showHint && (heroSettled ? readinessKnown && hasDictated : readHeroMemory() === '1');
+  $: offerable = showHint && !groupsOffered && (heroSettled ? readinessKnown && hasDictated : readHeroMemory() === '1');
   let addingDevice = false;
 
   function refreshShortcut(status = desktopShortcut('dictation')) {
@@ -118,6 +119,10 @@
   let installedApps: InstalledApp[] = [];
   let installedAppsKnown = false;
   let suggestingGroups = false;
+  // One offer at a time. The one for a second device comes back with the next start of the app.
+  let groupsOffered = offeredGroups;
+  $: if (suggestingGroups) rememberGroupsOffer();
+  function rememberGroupsOffer() { groupsOffered = offeredGroups = true; }
   /** The search and app the rows on screen answer. Empty for the whole history. */
   let resultsFor = '';
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -539,7 +544,7 @@
   <!-- By the time there are groups to offer, the lesson has done its job. -->
   {#if showLesson && !suggestingGroups}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
   <GroupSuggestion bind:showing={suggestingGroups} installedApps={installedAppsKnown ? installedApps : null}
-    blocked={!heroSettled || !readinessKnown || !cleanupReady || shortcutUnavailable || Boolean(historyError || failedEntry || cancelledEntry || appStore.recoveryStorageWarning || appStore.globalMessage) || appStore.providerStatusAlerts.length > 0} />
+    blocked={addingDevice || !heroSettled || !readinessKnown || !cleanupReady || shortcutUnavailable || Boolean(historyError || failedEntry || cancelledEntry || appStore.recoveryStorageWarning || appStore.globalMessage) || appStore.providerStatusAlerts.length > 0} />
   {#if phone.on && showHint}<HomeHero {keyLabels} {offerable} onadd={() => (addingDevice = true)} />{/if}
 {/snippet}
 
