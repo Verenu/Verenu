@@ -480,6 +480,8 @@ describe('on-device AI clean-up', () => {
     await ai.end('model');
     await sentence();
     expect(asked()).toHaveLength(1);
+    expect(flow.canRewrite).toBe(false);
+    expect(flow.cleanupLevel).toBe('rules');
     expect(cleanupDownload.planned).toBeNull();
     stop();
   });

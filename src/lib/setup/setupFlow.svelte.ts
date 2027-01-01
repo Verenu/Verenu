@@ -276,6 +276,12 @@ export class SetupFlow {
     });
 
     $effect(() => {
+      // Stopped or removed in Settings, which can open on top of setup. The same as cancelling it here.
+      if (!this.loaded || !this.pickedCleanup || !this.cleanupModelsLoaded || cleanupDownload.planned || cleanupDownload.ready(this.pickedCleanup)) return;
+      untrack(() => this.cancelCleanup());
+    });
+
+    $effect(() => {
       // Another language can bring a larger speech model. Then the row offers what fits next to that one.
       if (!this.loaded || !this.pickedCleanup || !this.wantsLocalCleanup || this.cleanupOffer === undefined || !this.hardware) return;
       if (!cleanupModelFits(this.pickedCleanup, { hardware: this.hardware, models: localLlmStore.models, speechMb: this.speechMb })) untrack(() => this.cancelCleanup());
