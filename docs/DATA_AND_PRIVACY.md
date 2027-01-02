@@ -408,7 +408,9 @@ names or commits. If an organization blocks Verenu, GitHub may leave its work ou
 **Where the login is.** Verenu keeps it in the secret store of your system:
 Windows Credential Manager, macOS Keychain, Linux Secret Service, or encrypted
 with the Android Keystore. There is no other place. If the store is missing or
-locked, you cannot sign in. The login is not in `settings.json`, the database,
+locked, you cannot sign in. With KeePassXC, the login is in the database that was
+open in front when you signed in, and Verenu only notices that it is locked while
+it is in front. The login is not in `settings.json`, the database,
 logs, backups, or settings exports, and it is not sent to paired devices,
 analytics, agents, or other apps. `settings.json` has the account name, and why
 the last sign-in ended. The login goes only to `api.github.com` and to
@@ -424,8 +426,21 @@ counts from this device. Then it asks GitHub to cancel the login. GitHub only sa
 that it accepted the request, not that it is done, and it may send you a message.
 If GitHub cannot be reached, Verenu says so and links to GitHub's page for
 removing Verenu. The same happens when the GitHub username is changed or cleared,
-here or on a paired device, and when you use **Delete my data**. Your username
-stays when you sign out.
+here or on a paired device. Your username stays when you sign out.
+
+**Delete my data** signs you out first. If GitHub does not confirm that the login
+is canceled, Verenu tells you and links to GitHub's page before it deletes
+anything, and you can go on anyway. Quitting waits up to 10 seconds for a login
+that GitHub is sending at that moment.
+
+**What Verenu cannot cancel.** If Verenu crashes, is ended by the system, or loses
+the connection while GitHub sends a new login, nobody on this device knows that
+login. If a password store loses a login, Verenu cannot cancel it either. An older
+Verenu without this sign-in does not know about the login: **Delete my data**
+there leaves it in the password store. Verenu cancels and removes it the next time
+you sign in or delete your data with a version that has the sign-in. In all of
+these cases you can remove Verenu on GitHub's page under **Settings >
+Applications**.
 
 **What stays risky.**
 

@@ -13,6 +13,9 @@ pub(crate) enum StoreProblem {
     /// Windows and Android do not report this.
     #[cfg_attr(any(windows, target_os = "android"), allow(dead_code))]
     Locked,
+    /// It is locked and found nothing. It may leave out what is locked, so that means nothing.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Hidden,
     Failed,
 }
 
@@ -67,7 +70,8 @@ impl Vault {
 
     fn delete(&self, name: &str) -> Result<(), StoreProblem> {
         self.store.delete(name)?;
-        if self.store.get(name)?.is_none() { Ok(()) } else { Err(StoreProblem::Failed) }
+        // `delete` has said already if it could not look.
+        match self.store.get(name) { Ok(None) | Err(StoreProblem::Hidden) => Ok(()), Ok(Some(_)) => Err(StoreProblem::Failed), Err(problem) => Err(problem) }
     }
 }
 
@@ -142,6 +146,16 @@ pub(super) mod system {
         }).join().map_err(|_| StoreProblem::Failed)?
     }
 
+    /// KeePassXC leaves locked databases out of a search, unlike GNOME Keyring. Only the default
+    /// one counts, where a login is saved: another app's may stay locked forever.
+    async fn is_hiding(service: &SecretService<'_>) -> Result<bool, Error> {
+        match service.get_default_collection().await {
+            Ok(collection) => collection.is_locked().await,
+            Err(Error::NoResult) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     impl Store for SystemStore {
         fn get(&self, name: &str) -> Result<Option<Secret>, StoreProblem> {
             let name = name.to_owned();
@@ -149,11 +163,11 @@ pub(super) mod system {
                 let service = connect(EncryptionType::Dh).await?;
                 let items = service.search_items(attributes(&name)).await?;
                 match items.unlocked.first() {
-                    Some(item) => item.get_secret().await.map(|bytes| Some(zeroize::Zeroizing::new(bytes))),
-                    None if items.locked.is_empty() => Ok(None),
-                    None => Err(Error::Locked),
+                    Some(item) => item.get_secret().await.map(|bytes| Ok(Some(zeroize::Zeroizing::new(bytes)))),
+                    None if !items.locked.is_empty() => Err(Error::Locked),
+                    None => Ok(if is_hiding(&service).await? { Err(StoreProblem::Hidden) } else { Ok(None) }),
                 }
-            })?;
+            })??;
             // Something that is no text is not a login. It reads as one that cannot be used.
             Ok(bytes.map(|bytes| Secret::new(std::str::from_utf8(&bytes).unwrap_or_default().to_owned())))
         }
@@ -176,9 +190,10 @@ pub(super) mod system {
                 let service = connect(EncryptionType::Plain).await?;
                 let items = service.search_items(attributes(&name)).await?;
                 if !items.locked.is_empty() { return Err(Error::Locked); }
+                if items.unlocked.is_empty() && is_hiding(&service).await? { return Ok(Err(StoreProblem::Hidden)); }
                 for item in items.unlocked { item.delete().await?; }
-                Ok(())
-            })
+                Ok(Ok(()))
+            })?
         }
     }
 }
@@ -258,13 +273,22 @@ pub(super) mod system {
 #[cfg(target_os = "macos")]
 pub(super) mod system {
     use super::{Secret, Store, StoreProblem};
-    use security_framework::{base::Error, passwords::{delete_generic_password, get_generic_password, set_generic_password}};
+    use security_framework::{base::Error, os::macos::keychain::SecKeychain, passwords::{delete_generic_password, get_generic_password, set_generic_password}};
 
     pub(crate) struct SystemStore;
 
     const SERVICE: &str = "com.verenu.app";
     /// errSecItemNotFound
     const NOT_FOUND: i32 = -25300;
+
+    /// Without this, a locked Keychain opens a dialog and waits for the password. It counts for the
+    /// whole process, so it only lasts as long as the one call.
+    fn quietly<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|error| error.into_inner());
+        let _quiet = SecKeychain::disable_user_interaction()?;
+        work()
+    }
 
     fn problem(error: Error) -> StoreProblem {
         match error.code() {
@@ -278,17 +302,17 @@ pub(super) mod system {
 
     impl Store for SystemStore {
         fn get(&self, name: &str) -> Result<Option<Secret>, StoreProblem> {
-            match get_generic_password(SERVICE, name) {
+            match quietly(|| get_generic_password(SERVICE, name)) {
                 Ok(bytes) => Ok(Some(Secret::new(std::str::from_utf8(&zeroize::Zeroizing::new(bytes)).unwrap_or_default().to_owned()))),
                 Err(error) if error.code() == NOT_FOUND => Ok(None),
                 Err(error) => Err(problem(error)),
             }
         }
 
-        fn put(&self, name: &str, value: &Secret) -> Result<(), StoreProblem> { set_generic_password(SERVICE, name, value.expose().as_bytes()).map_err(problem) }
+        fn put(&self, name: &str, value: &Secret) -> Result<(), StoreProblem> { quietly(|| set_generic_password(SERVICE, name, value.expose().as_bytes())).map_err(problem) }
 
         fn delete(&self, name: &str) -> Result<(), StoreProblem> {
-            match delete_generic_password(SERVICE, name) {
+            match quietly(|| delete_generic_password(SERVICE, name)) {
                 Err(error) if error.code() != NOT_FOUND => Err(problem(error)),
                 _ => Ok(()),
             }
@@ -359,7 +383,7 @@ mod tests {
         let store = MemoryStore::default();
         let vault = Vault::new(Box::new(store.clone()), NAME);
         vault.write(&login()).unwrap();
-        for problem in [StoreProblem::Missing, StoreProblem::Locked, StoreProblem::Failed] {
+        for problem in [StoreProblem::Missing, StoreProblem::Locked, StoreProblem::Hidden, StoreProblem::Failed] {
             store.lock().broken = Some(problem);
             assert_eq!(vault.check(), Err(problem));
             assert_eq!(vault.read(), Err(problem));
@@ -411,6 +435,9 @@ mod tests {
         let vault = Vault::new(Box::new(system::SystemStore), format!("github_login_test_{}", uuid::Uuid::new_v4()));
         let started = std::time::Instant::now();
         assert_eq!(vault.check(), Err(StoreProblem::Locked));
+        // Nothing found in a locked store is no proof that there is no login.
+        assert_eq!(vault.read(), Err(StoreProblem::Hidden));
+        assert_eq!(vault.remove(), Err(StoreProblem::Hidden));
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 

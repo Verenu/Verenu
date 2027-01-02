@@ -467,6 +467,8 @@ pub async fn get_github_commits(
     let desk = app.try_state::<std::sync::Arc<crate::github_login::Desk>>().map(|desk| desk.inner().clone());
     // A login that no longer fits, or that a locked store kept from being removed.
     if let Some(desk) = &desk { desk.reconcile().await; }
+    // Before asking who is signed in: a sign-in that is saved after this makes it an old one.
+    let refresh_generation = REFRESH_GENERATION.load(Ordering::Acquire);
     let signed_in = desk.filter(|_| crate::github_login::signed_in(&settings).is_some());
     let username = settings
         .get(store::GITHUB_USERNAME)
@@ -478,7 +480,6 @@ pub async fn get_github_commits(
     if !crate::api::github::valid_username(&username) {
         return Err("Enter a valid GitHub username.".to_owned());
     }
-    let refresh_generation = REFRESH_GENERATION.load(Ordering::Acquire);
     let local_now = chrono::Local::now();
     let today = local_now.date_naive();
     let current_offset = local_now.offset().local_minus_utc();

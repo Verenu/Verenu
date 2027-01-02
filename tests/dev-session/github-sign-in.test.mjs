@@ -117,6 +117,11 @@ test('a login never leaves Rust and the secret store, and private counts stay wh
     const open = await invoke('get_github_commits');
     assert.deepEqual([open.source, open.daily[0].commits], ['contributions', 2], 'back to the public calendar');
 
+    // "Delete my data" stops before it deletes anything, as long as GitHub may accept a login.
+    await assert.rejects(invoke('delete_my_data'), /github_login_not_canceled/);
+    assert.equal((await invoke('get_consent_state')).status, 'accepted');
+    assert.equal(await invoke('get_setting', { key: 'github_username' }), 'octo-fixture');
+
     assert.ok(said.length > 30);
     for (const { from, text } of said) {
       assert.ok(!text.includes(CANARY), `a token is in the answer of ${from}`);

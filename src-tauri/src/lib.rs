@@ -1209,7 +1209,12 @@ pub fn run() {
                 log::info!("app exit requested");
             }
             if let tauri::RunEvent::Exit = _event {
-                if let Some(desk) = _app.try_state::<std::sync::Arc<github_login::Desk>>() { desk.cancel(); }
+                if let Some(desk) = _app.try_state::<std::sync::Arc<github_login::Desk>>() {
+                    desk.cancel();
+                    // GitHub may be handing out a login right now, and that one has to be canceled.
+                    let settled = tauri::async_runtime::block_on(async { tokio::time::timeout(std::time::Duration::from_secs(10), desk.settled()).await });
+                    if settled.is_err() { log::warn!("GitHub sign-in: closing before GitHub has answered"); }
+                }
                 #[cfg(lean_tray)]
                 let continues = lean_tray::is_leaving();
                 #[cfg(not(lean_tray))]

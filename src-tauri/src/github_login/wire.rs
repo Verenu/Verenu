@@ -23,6 +23,8 @@ pub(super) const SHORTEST_PAUSE: u64 = 5;
 const LONGEST_CODE: u64 = 900;
 /// GitHub's access tokens last 8 hours. One that lasts much longer is not what was asked for.
 const LONGEST_ACCESS: i64 = 24 * 3600;
+/// GitHub's refresh tokens last six months without use.
+const LONGEST_REFRESH: i64 = 366 * 24 * 3600;
 const PATIENCE: Duration = Duration::from_secs(15);
 
 /// Where requests go: GitHub, or a stand-in on this computer in tests and dev sessions.
@@ -96,7 +98,7 @@ struct CodeAnswer { device_code: Option<Secret>, user_code: Option<String>, veri
 
 #[derive(serde::Deserialize)]
 struct TokenAnswer {
-    access_token: Option<Secret>, refresh_token: Option<Secret>, token_type: Option<String>, scope: Option<String>, expires_in: Option<i64>,
+    access_token: Option<Secret>, refresh_token: Option<Secret>, token_type: Option<String>, scope: Option<String>, expires_in: Option<i64>, refresh_token_expires_in: Option<i64>,
     error: Option<String>, interval: Option<u64>,
 }
 
@@ -114,6 +116,7 @@ impl TokenAnswer {
         if granted.iter().any(|name| !SCOPE.split(' ').any(|asked| asked == *name)) { return Err(Unfit::TooWide); }
         if !granted.contains(READ_USER) { return Err(Unfit::NoProfile); }
         let lasts = self.expires_in.filter(|lasts| (1..=LONGEST_ACCESS).contains(lasts)).ok_or(Unfit::NeverExpires)?;
+        if !self.refresh_token_expires_in.is_some_and(|lasts| (1..=LONGEST_REFRESH).contains(&lasts)) { return Err(Unfit::NeverExpires); }
         let refresh = self.refresh_token.ok_or(Unfit::NeverExpires)?;
         if !refresh.is_plausible() { return Err(Unfit::Unexpected); }
         Ok(NewLogin { access, lasts, refresh })

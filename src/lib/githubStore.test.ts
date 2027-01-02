@@ -197,6 +197,22 @@ describe('GitHub background refresh', () => {
     expect(githubState.loading).toBe(false);
   });
 
+  it('goes on reading after somebody signed in while a username was being saved', async () => {
+    const saved = deferred<void>();
+    mocks.save.mockImplementation(async (_key, value) => { username = value; await saved.promise; });
+    const signIn = { available: true, signedIn: true, login: 'fixture-user', code: null, notice: null, manageUrl: null };
+    mocks.invoke.mockImplementation(async command => command === 'get_setting' ? username : command === 'github_sign_in_state' ? signIn : snapshot);
+    const saving = setGithubUsername('');
+    await loadGithubSignIn();
+    username = 'fixture-user';
+    saved.resolve(undefined);
+    await saving;
+    expect(githubState.username).toBe('fixture-user');
+    expect(githubState.snapshot).toEqual(snapshot);
+    await refreshGithub(true);
+    expect(mocks.invoke).toHaveBeenCalledWith('get_github_commits', { refresh: true });
+  });
+
   it('drops the counts of before when somebody signs in or out', async () => {
     username = 'fixture-user';
     const signIn = { available: true, signedIn: false, login: null as string | null, code: null, notice: null, manageUrl: null };

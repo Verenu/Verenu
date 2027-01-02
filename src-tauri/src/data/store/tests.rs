@@ -256,6 +256,24 @@ fn read_settings_file_recovers_from_corrupt_json() {
 }
 
 #[test]
+fn a_backup_of_corrupt_settings_has_no_github_counts() {
+    let path = unique_tmp_path();
+    let mut settings = Map::new();
+    settings.insert("a_first".into(), json!("kept"));
+    settings.insert(GITHUB_COMMIT_CACHE.into(), json!({ "source": "signed_in", "daily": [{ "day": "2026-01-01", "commits": 79193 }] }));
+    settings.insert("z_last".into(), json!({ "also": "kept" }));
+    write_settings_file(&path, &settings).unwrap();
+    let whole = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, whole.trim_end().trim_end_matches('}')).unwrap();
+
+    assert!(read_settings_file(&path).unwrap().is_empty());
+    let backup = path.with_extension("json.bak");
+    let kept = std::fs::read_to_string(&backup).unwrap();
+    assert!(!kept.contains("79193") && kept.contains("a_first") && kept.contains("z_last") && kept.contains("also"), "{kept}");
+    let _ = std::fs::remove_file(&backup);
+}
+
+#[test]
 fn settings_snapshots_share_unchanged_maps_and_skip_noop_writes() {
     let path = unique_tmp_path();
     let mut initial = Map::new();

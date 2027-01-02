@@ -69,7 +69,7 @@ export async function setGithubUsername(username: string): Promise<void> {
   try {
     await saveSetting('github_username', username);
   } catch (error) {
-    if (generation === saveGeneration && pendingSaveGeneration === saveGeneration) {
+    if (pendingSaveGeneration === saveGeneration) {
       pendingSaveGeneration = null;
       generation++;
       githubState.loading = false;
@@ -77,15 +77,17 @@ export async function setGithubUsername(username: string): Promise<void> {
     }
     throw error;
   }
-  if (generation !== saveGeneration) return;
+  if (pendingSaveGeneration !== saveGeneration) return;
 
+  // Somebody signed in or out meanwhile, which can come with another username.
+  const overtaken = generation !== saveGeneration;
   pendingSaveGeneration = null;
   generation++;
   githubState.username = username;
   githubState.snapshot = null;
   githubState.error = '';
   githubState.loading = false;
-  if (username) await refreshGithub();
+  if (username || overtaken) await refreshGithub();
 }
 
 /** Takes over who is signed in. Counts of anybody else are dropped and read again. */

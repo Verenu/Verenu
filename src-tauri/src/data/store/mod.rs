@@ -453,22 +453,43 @@ fn read_settings_file(path: &Path) -> Result<Map<String, Value>, String> {
         Ok(Value::Object(map)) => Ok(map),
         Ok(_) => {
             log::error!("settings.json did not contain a JSON object; backing up and resetting");
-            backup_corrupt_settings(path);
+            backup_corrupt_settings(path, &raw);
             Ok(Map::new())
         }
         Err(e) => {
             log::error!("Failed to parse settings.json: {e}; backing up and resetting");
-            backup_corrupt_settings(path);
+            backup_corrupt_settings(path, &raw);
             Ok(Map::new())
         }
     }
 }
 
-fn backup_corrupt_settings(path: &Path) {
+/// The file without the saved GitHub counts. Those can be private, and a sign-out has to remove
+/// them, but it never looks into a backup.
+fn without_counts(raw: &str) -> String {
+    let start = format!("  \"{GITHUB_COMMIT_CACHE}\":");
+    let mut inside = false;
+    raw.split_inclusive('\n').filter(|line| {
+        if line.starts_with(&start) {
+            inside = line.trim_end().ends_with('{');
+            return false;
+        }
+        let keep = !inside;
+        if line.starts_with("  }") { inside = false; }
+        keep
+    }).collect()
+}
+
+fn backup_corrupt_settings(path: &Path, raw: &str) {
     let backup_path = path.with_extension("json.bak");
     let _ = std::fs::remove_file(&backup_path);
     if let Err(e) = std::fs::rename(path, &backup_path) {
         log::warn!("Failed to back up corrupt settings.json: {e}");
+        return;
+    }
+    let kept = without_counts(raw);
+    if kept != raw {
+        if let Err(e) = std::fs::write(&backup_path, kept) { log::warn!("Failed to remove GitHub counts from the settings backup: {e}"); }
     }
 }
 

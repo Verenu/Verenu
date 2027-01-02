@@ -40,7 +40,11 @@ export const getConsentState = () => invoke<ConsentState>('get_consent_state');
 export const accept = (shown: { termsVersion: string; privacyVersion: string }) =>
   invoke<ConsentState>('accept_legal', { termsVersion: shown.termsVersion, privacyVersion: shown.privacyVersion });
 export const skip = () => invoke<ConsentState>('skip_legal');
-export const deleteMyData = () => invoke<ConsentState>('delete_my_data');
+/** Refused with `GITHUB_LOGIN_LEFT`, before anything is deleted, unless `leaveGithubLogin` is set. */
+export const deleteMyData = (leaveGithubLogin = false) =>
+  leaveGithubLogin ? invoke<ConsentState>('delete_my_data', { leaveGithubLogin }) : invoke<ConsentState>('delete_my_data');
+/** GitHub did not confirm that the login of this device is canceled. */
+export const GITHUB_LOGIN_LEFT = 'github_login_not_canceled';
 export const getInstallId = () => invoke<string>('get_install_id');
 
 /** Analytics and Verenu service requests run only after the current terms are accepted. */

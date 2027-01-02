@@ -59,7 +59,7 @@ enum Reason {
     SignedOut, Canceled,
     Denied, CodeExpired, Offline, NotSetUp, TooWide, NoProfile, NeverExpires, Unexpected, AccountUnknown,
     StoreMissing, StoreLocked, StoreFailed, SettingsFailed,
-    UsernameChanged, LoginExpired, LoginGone, OtherAccount, NotSaved, Interrupted,
+    UsernameChanged, LoginExpired, LoginGone, OtherAccount, NotSaved, Interrupted, EarlierLogin,
 }
 
 impl Reason {
@@ -80,19 +80,20 @@ impl Reason {
             Self::StoreLocked => "The password store of this device is locked. Unlock it and try again.",
             Self::StoreFailed => "The password store of this device could not save the login. Nobody was signed in.",
             Self::SettingsFailed => "Verenu could not save its settings. Nobody was signed in.",
-            Self::UsernameChanged => "The GitHub username changed, so Verenu signed out.",
-            Self::LoginExpired => "Your GitHub sign-in has ended. The graph shows public contributions until you sign in again.",
+            Self::UsernameChanged => "The GitHub username changed, so the sign-in ended.",
+            Self::LoginExpired => "Your GitHub sign-in has ended. The graph shows public contributions until you sign in again. If you did not end it yourself, check Verenu on GitHub's page.",
             Self::LoginGone => "Your GitHub login is no longer on this device. Sign in again to count private contributions.",
             Self::OtherAccount => "GitHub answered for a different account, so Verenu signed out.",
             Self::NotSaved => "The password store of this device could not save the renewed login, so Verenu signed out. Sign in again.",
             Self::Interrupted => "The sign-in was interrupted. Sign in again.",
+            Self::EarlierLogin => "An earlier GitHub login ended.",
         }
     }
 }
 
 impl From<StoreProblem> for Reason {
     fn from(problem: StoreProblem) -> Self {
-        match problem { StoreProblem::Missing => Self::StoreMissing, StoreProblem::Locked => Self::StoreLocked, StoreProblem::Failed => Self::StoreFailed }
+        match problem { StoreProblem::Missing => Self::StoreMissing, StoreProblem::Locked | StoreProblem::Hidden => Self::StoreLocked, StoreProblem::Failed => Self::StoreFailed }
     }
 }
 
@@ -123,6 +124,10 @@ struct Mark {
 impl Mark {
     fn read(settings: &SettingsHandle) -> Self { settings.get(store::GITHUB_SIGN_IN).and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default() }
     fn value(&self) -> Value { if *self == Self::default() { Value::Null } else { json!(self) } }
+
+    /// What is left of it once something new starts. That GitHub may still know a login stays,
+    /// until somebody has read it.
+    fn carried(&self) -> Self { if self.revoked == Some(false) { Self { reason: Some(Reason::EarlierLogin), revoked: Some(false), ..Default::default() } } else { Self::default() } }
 }
 
 fn username(settings: &SettingsHandle) -> String { settings.get(store::GITHUB_USERNAME).and_then(|name| name.as_str().map(str::to_owned)).unwrap_or_default() }
@@ -147,7 +152,7 @@ pub(crate) fn with_new_username(settings: &SettingsHandle) -> Vec<(&'static str,
     if mark.account.is_some() {
         mark.leaving = true;
         mark.reason = Some(Reason::UsernameChanged);
-    } else {
+    } else if mark.revoked != Some(false) {
         mark = Mark::default();
     }
     if mark.value() != settings.get(store::GITHUB_SIGN_IN).unwrap_or_default() { values.push((store::GITHUB_SIGN_IN, mark.value())); }
@@ -182,7 +187,7 @@ impl Notice {
             Some(false) => text.push_str(" The login is gone from this device, but GitHub did not confirm that it is canceled. Remove Verenu on GitHub's page to be sure."),
             None => {}
         }
-        Some(Self { text, problem: reason != Reason::SignedOut || mark.leaving || mark.revoked == Some(false), manage: mark.leaving || mark.revoked.is_some() })
+        Some(Self { text, problem: reason != Reason::SignedOut || mark.leaving || mark.revoked == Some(false), manage: mark.leaving || mark.revoked.is_some() || reason == Reason::LoginExpired })
     }
 }
 
@@ -195,7 +200,9 @@ pub(crate) enum News {
 }
 
 /// The sign-in that somebody is in the middle of.
-struct Attempt { number: u64, code: Option<String> }
+struct Attempt { number: u64, code: Option<String>,
+    /// The GitHub username at the start. Once it is another one, this sign-in is over.
+    username: String }
 
 /// Everything about the sign-in of this process.
 pub(crate) struct Desk {
@@ -266,6 +273,9 @@ impl Desk {
         }
     }
 
+    /// Waits until nothing is under way, such as the answer to a question from before a cancel.
+    pub(crate) async fn settled(&self) { while self.working.load(Ordering::Acquire) > 0 { tokio::time::sleep(Duration::from_millis(20)).await; } }
+
     async fn turn(&self) -> Result<Turn<'_>, String> {
         let here = tokio::time::timeout(Duration::from_secs(30), self.turn.lock()).await.map_err(|_| BUSY)?;
         let directory = self.settings.data_directory().ok_or(BUSY)?;
@@ -321,14 +331,16 @@ impl Desk {
     async fn ask(&self, client: &str, number: u64) -> Result<wire::Code, String> {
         self.reconcile().await;
         {
-            let _turn = self.turn().await?;
+            let turn = self.turn().await?;
             let mark = Mark::read(&self.settings);
             if mark.account.is_some() { return Err(format!("{} The old login has to go first.", Reason::StoreLocked.text())); }
-            self.mark(&Mark::default()).map_err(|_| Reason::SettingsFailed.text())?;
-            self.store(Vault::check).await.map_err(|problem| match problem {
+            self.mark(&mark.carried()).map_err(|_| Reason::SettingsFailed.text())?;
+            let words = |problem| match problem {
                 StoreProblem::Failed => "The password store of this device does not work, so Verenu cannot keep a login safely. Your username still works.",
                 other => Reason::from(other).text(),
-            })?;
+            };
+            self.end_unknown(&turn).await.map_err(words)?;
+            self.store(Vault::check).await.map_err(words)?;
         }
         if !self.is_current(number) { return Err(CANCELED.into()); }
         self.place.code(client).await.map_err(|problem| match problem {
@@ -343,7 +355,7 @@ impl Desk {
         let mut attempt = self.attempt();
         self.number.send_modify(|number| *number += 1);
         let number = *self.number.borrow();
-        *attempt = Some(Attempt { number, code: None });
+        *attempt = Some(Attempt { number, code: None, username: username(&self.settings) });
         number
     }
 
@@ -367,8 +379,8 @@ impl Desk {
     pub(crate) fn close(&self) -> Result<(), String> {
         self.cancel();
         let mark = Mark::read(&self.settings);
-        if mark.account.is_some() || mark.reason.is_none() { return Ok(()); }
-        self.mark(&Mark::default())?;
+        if mark.leaving || mark.reason.is_none() { return Ok(()); }
+        self.mark(&Mark { account: mark.account, ..Default::default() })?;
         (self.tell)(News::State);
         Ok(())
     }
@@ -377,8 +389,10 @@ impl Desk {
         let _work = self.work();
         let mut numbers = self.number.subscribe();
         loop {
+            // The code must not stay on the page longer than it works.
+            let next = (tokio::time::Instant::now() + self.second * u32::try_from(pause.min(900)).unwrap_or(900)).min(until);
             tokio::select! {
-                _ = tokio::time::sleep(self.second * u32::try_from(pause).unwrap_or(u32::MAX)) => {}
+                _ = tokio::time::sleep_until(next) => {}
                 // A cancel stops the pause, never a question that is already on its way: GitHub
                 // may be handing out a login, and that has to be canceled as well.
                 _ = numbers.wait_for(|current| *current != number) => return,
@@ -387,7 +401,7 @@ impl Desk {
             let reason = match self.place.poll(client, &device).await {
                 Poll::Waiting => continue,
                 // The connection may come back before the code expires.
-                Poll::Unreachable => { pause = pause.saturating_add(wire::SHORTEST_PAUSE).min(60); continue; }
+                Poll::Unreachable => { pause = pause.max((pause + wire::SHORTEST_PAUSE).min(60)); continue; }
                 Poll::SlowDown(named) => { pause = pause.saturating_add(wire::SHORTEST_PAUSE).max(named.unwrap_or(0)).min(900); continue; }
                 Poll::Granted(grant) => return self.arrive(number, grant).await,
                 Poll::Denied => Reason::Denied,
@@ -401,14 +415,29 @@ impl Desk {
 
     fn fail(&self, number: u64, reason: Reason, revoked: Option<bool>) {
         let mut mark = Mark::read(&self.settings);
-        let reason = if self.finish_attempt(number) { reason } else if revoked == Some(false) && mark == Mark::default() && self.attempt().is_none() {
+        // `accept` said this in case Verenu is closed before GitHub answers. Now it has.
+        if mark.reason == Some(Reason::Interrupted) && mark.account.is_none() { mark = Mark::default(); }
+        // An earlier login that GitHub may still know outlives this sign-in.
+        let earlier = mark.revoked == Some(false);
+        if self.finish_attempt(number) {
+            // A login that could not be removed keeps its mark.
+            (mark.reason, mark.revoked) = (Some(reason), if earlier { Some(false) } else { revoked });
+        } else if revoked == Some(false) {
             // Canceled, and a login arrived anyway. It only matters if GitHub may still know it.
-            Reason::Canceled
-        } else { return };
-        // A login that could not be removed keeps its mark.
-        (mark.reason, mark.revoked) = (Some(reason), revoked);
+            let alone = mark.account.is_none() && self.attempt().is_none();
+            mark.reason = mark.reason.or(Some(if alone { Reason::Canceled } else { Reason::EarlierLogin }));
+            mark.revoked = revoked;
+        } else if mark == Mark::read(&self.settings) { return }
         if self.mark(&mark).is_err() { log::warn!("GitHub sign-in: could not save why it stopped"); }
         (self.tell)(News::State);
+    }
+
+    /// Another username was saved while somebody signs in. Theirs must not replace it.
+    fn end_attempt_for_another_username(&self) {
+        let number = self.attempt().as_ref().filter(|attempt| attempt.username != username(&self.settings)).map(|attempt| attempt.number);
+        let Some(number) = number else { return };
+        self.fail(number, Reason::UsernameChanged, None);
+        self.number.send_modify(|number| *number += 1);
     }
 
     /// Somebody entered the code and GitHub sent a login.
@@ -416,6 +445,8 @@ impl Desk {
         let tokens = grant.tokens;
         if let Err(reason) = self.accept(number, grant.login).await {
             let revoked = self.revoke(&tokens).await;
+            // Another sign-in may be saving its own mark by now.
+            let _turn = self.turn().await;
             self.fail(number, reason, Some(revoked));
         }
     }
@@ -431,30 +462,42 @@ impl Desk {
         let counts = crate::commands::github::to_cache(day.snapshot(viewer));
         let _turn = self.turn().await.map_err(|_| OVER)?;
         if !self.is_current(number) { return Err(OVER); }
+        let carried = Mark::read(&self.settings).carried();
         // From here until the end, a crash leaves a mark that removes the login at the next start.
-        let unfinished = Mark { account: Some(account.clone()), leaving: true, reason: Some(Reason::Interrupted), revoked: None };
+        let unfinished = Mark { account: Some(account.clone()), leaving: true, reason: Some(Reason::Interrupted), revoked: carried.revoked };
         self.mark(&unfinished).map_err(|_| Reason::SettingsFailed)?;
         let saved = self.store(move |vault| vault.write(&login)).await.map_err(Reason::from);
         let done = saved.and_then(|()| {
             // A cancel waits for this lock, so it comes either before or after all of it.
             let mut attempt = self.attempt();
-            if attempt.as_ref().is_none_or(|attempt| attempt.number != number) { return Err(OVER); }
-            crate::commands::github::invalidate_github_refresh_owner();
-            self.settings.save_values([
-                (store::GITHUB_USERNAME, json!(account)),
-                (store::GITHUB_COMMIT_CACHE, counts.clone()),
-                (store::GITHUB_SIGN_IN, Mark { account: Some(account.clone()), ..Default::default() }.value()),
-            ]).map_err(|_| Reason::SettingsFailed)?;
+            let Some(started) = attempt.as_ref().filter(|attempt| attempt.number == number) else { return Err(OVER) };
+            self.save_account(&started.username, &account, &carried, Some(counts.clone()))?;
             *attempt = None;
             Ok(())
         });
         if let Err(reason) = done {
             // If it cannot be removed, the mark stays and the next start tries again.
-            if self.store(Vault::remove).await.is_ok() { let _ = self.mark(&Mark::default()); }
+            if self.store(Vault::remove).await.is_ok() {
+                let unsure = Mark { reason: carried.reason.or(Some(Reason::Interrupted)), revoked: Some(false), ..Default::default() };
+                let _ = self.mark(&unsure);
+            }
             return Err(reason);
         }
         (self.tell)(News::Username);
         Ok(())
+    }
+
+    /// Saves whose login it is, unless the username is not `was` any more.
+    fn save_account(&self, was: &str, account: &str, mark: &Mark, counts: Option<Value>) -> Result<(), Reason> {
+        let (mut moved, counts_are_new) = (false, counts.is_some());
+        let values = [(store::GITHUB_USERNAME, json!(account)), (store::GITHUB_SIGN_IN, Mark { account: Some(account.to_owned()), ..mark.clone() }.value())];
+        self.settings.save_values_with_commit(values.into_iter().chain(counts.map(|counts| (store::GITHUB_COMMIT_CACHE, counts))), |current| {
+            moved = current.get(store::GITHUB_USERNAME).and_then(Value::as_str).unwrap_or_default() != was;
+            if moved { return Err(OVER.into()); }
+            // While nobody else can save, so public counts that are on their way cannot come after.
+            if !account.eq_ignore_ascii_case(was) || counts_are_new { crate::commands::github::invalidate_github_refresh_owner(); }
+            Ok(())
+        }, || Ok(())).map(|_| ()).map_err(|_| if moved { Reason::UsernameChanged } else { Reason::SettingsFailed })
     }
 
     // ---- Counts ----
@@ -471,21 +514,21 @@ impl Desk {
         let day = Day::today();
         let mut refused: Option<Secret> = None;
         for _ in 0..2 {
-            let login = { let turn = self.turn().await?; self.usable(&turn, refused.as_ref()).await? };
+            let (login, was) = { let turn = self.turn().await?; (self.usable(&turn, refused.as_ref()).await?, username(&self.settings)) };
             let viewer = match self.place.viewer(&login.access, day.start, day.end).await {
                 Err(Problem::Refused) => { refused = Some(login.access); continue; }
                 answer => answer.map_err(Problem::text)?,
             };
             let turn = self.turn().await?;
-            let Some(account) = signed_in(&self.settings) else { return Err(OVER.into()) };
+            // Somebody else may have signed in since.
+            let Some(account) = signed_in(&self.settings).filter(|account| account.eq_ignore_ascii_case(&was)) else { return Err(OVER.into()) };
             if viewer.account != login.account {
                 // Only the login that gave this answer, in case there is another one by now.
                 if matches!(self.store(Vault::read).await, Ok(Kept::Login(kept)) if kept.account == login.account) { self.end(&turn, Reason::OtherAccount).await?; }
                 return Err(OVER.into());
             }
             if viewer.name != account {
-                if !viewer.name.eq_ignore_ascii_case(&account) { crate::commands::github::invalidate_github_refresh_owner(); }
-                self.settings.save_values([(store::GITHUB_USERNAME, json!(viewer.name)), (store::GITHUB_SIGN_IN, Mark { account: Some(viewer.name.clone()), ..Default::default() }.value())])?;
+                self.save_account(&was, &viewer.name, &Mark::read(&self.settings), None).map_err(Reason::text)?;
                 (self.tell)(News::Username);
             }
             return Ok(day.snapshot(viewer));
@@ -500,7 +543,7 @@ impl Desk {
             Ok(Kept::Login(login)) => login,
             Ok(Kept::Nothing | Kept::Unreadable) => { self.end(turn, Reason::LoginGone).await?; return Err(OVER.into()); }
             // Still signed in. The store may be unlocked later.
-            Err(StoreProblem::Locked) => return Err("The password store of this device is locked, so Verenu cannot use your GitHub sign-in. Unlock it and refresh.".into()),
+            Err(StoreProblem::Locked | StoreProblem::Hidden) => return Err("The password store of this device is locked, so Verenu cannot use your GitHub sign-in. Unlock it and refresh.".into()),
             Err(_) => return Err("The password store of this device does not answer, so Verenu cannot use your GitHub sign-in right now.".into()),
         };
         if refused != Some(&login.access) && login.access_until - now() > SOON { return Ok(login); }
@@ -530,10 +573,10 @@ impl Desk {
         self.cancel();
         let turn = self.turn().await?;
         if Mark::read(&self.settings).account.is_none() { return Ok(()); }
-        // The counts go even if the login cannot.
-        self.forget_counts()?;
+        // The counts go even if the login cannot, and the login even if they cannot.
+        let _ = self.forget_counts();
         self.store(Vault::read).await.map_err(|problem| match problem {
-            StoreProblem::Locked => "The password store of this device is locked, so the login is still there and you are still signed in. Unlock it and sign out again.",
+            StoreProblem::Locked | StoreProblem::Hidden => "The password store of this device is locked, so the login is still there and you are still signed in. Unlock it and sign out again.",
             _ => "The password store of this device does not answer, so the login is still there and you are still signed in. Try again later.",
         })?;
         self.end(&turn, Reason::SignedOut).await
@@ -548,27 +591,47 @@ impl Desk {
     async fn end(&self, turn: &Turn<'_>, reason: Reason) -> Result<(), String> { self.end_with(turn, reason, Vec::new()).await }
 
     /// Removes the login from this device, then tells GitHub to cancel it, along with `more`.
+    /// Trouble with the settings file stops neither.
     async fn end_with(&self, _turn: &Turn<'_>, reason: Reason, more: Vec<Secret>) -> Result<(), String> {
         let before = Mark::read(&self.settings);
-        self.forget_counts()?;
+        let earlier = before.revoked.filter(|revoked| !revoked);
+        let forgotten = self.forget_counts();
         // If anything stops this, the next start goes on from here.
-        self.mark(&Mark { leaving: true, reason: Some(reason), revoked: None, ..before.clone() })?;
+        let _ = self.mark(&Mark { leaving: true, reason: Some(reason), revoked: earlier, ..before.clone() });
         let kept = self.store(|vault| { let kept = vault.read()?; vault.remove()?; Ok(kept) }).await;
         let mut tokens = more;
         // After a renewal, or when GitHub has ended the login, the saved tokens are dead already.
         let ended_by_github = reason == Reason::LoginExpired;
         if let (Ok(Kept::Login(login)), true, false) = (&kept, tokens.is_empty(), ended_by_github) { tokens = vec![login.access.clone(), login.refresh.clone()]; }
+        // There was a login, and nothing is left to cancel it with.
+        let lost = tokens.is_empty() && !ended_by_github && matches!(kept, Ok(Kept::Nothing | Kept::Unreadable));
         let gone = kept.is_ok();
         let account = before.account.filter(|_| !gone);
         // Said before GitHub answers, in case Verenu is closed in the meantime.
-        let mut mark = Mark { leaving: !gone, account, reason: Some(reason), revoked: (!tokens.is_empty()).then_some(false) };
-        self.mark(&mark)?;
-        if !tokens.is_empty() {
-            mark.revoked = Some(self.revoke(&tokens).await);
-            self.mark(&mark)?;
+        let mut mark = Mark { leaving: !gone, account, reason: Some(reason), revoked: (lost || !tokens.is_empty()).then_some(false).or(earlier) };
+        let mut saved = self.mark(&mark);
+        if !tokens.is_empty() && self.revoke(&tokens).await && earlier.is_none() {
+            mark.revoked = Some(true);
+            saved = self.mark(&mark);
         }
         (self.tell)(News::State);
+        forgotten.and(saved)?;
         if gone { Ok(()) } else { Err(OVER.into()) }
+    }
+
+    /// Ends a login that the settings do not know. They were reset, or an older Verenu that knows
+    /// nothing of the sign-in deleted them.
+    async fn end_unknown(&self, _turn: &Turn<'_>) -> Result<(), StoreProblem> {
+        let tokens = match self.store(Vault::read).await? {
+            Kept::Nothing => return Ok(()),
+            Kept::Login(login) => vec![login.access, login.refresh],
+            Kept::Unreadable => Vec::new(),
+        };
+        let before = Mark::read(&self.settings);
+        self.store(Vault::remove).await?;
+        let _ = self.mark(&Mark { reason: Some(Reason::EarlierLogin), revoked: Some(false), ..Default::default() });
+        if !tokens.is_empty() && self.revoke(&tokens).await { let _ = self.mark(&before); }
+        Ok(())
     }
 
     /// Removes a login that no longer belongs to the username, or that was not saved completely.
@@ -591,9 +654,21 @@ impl Desk {
         if self.settings.get(store::GITHUB_COMMIT_CACHE).is_some_and(|cache| is_private(&cache)) { self.forget_counts() } else { Ok(()) }
     }
 
-    /// Before everything is deleted, while there still is a network. A failure does not stop that:
-    /// `remove_for_deletion` runs later and has to succeed.
-    pub(crate) async fn leave(&self) { let _ = tokio::time::timeout(Duration::from_secs(40), self.sign_out()).await; }
+    /// Before everything is deleted, while there still is a network. Returns whether GitHub took
+    /// the request to cancel every login, as far as this device knows. What is left here is
+    /// removed later by `remove_for_deletion`, which has to succeed.
+    pub(crate) async fn leave(&self) -> bool {
+        let all = async {
+            let _ = self.sign_out().await;
+            // A login may still arrive from a sign-in that was canceled just now.
+            self.settled().await;
+            let Ok(turn) = self.turn().await else { return false };
+            if Mark::read(&self.settings).account.is_some() { return false; }
+            self.end_unknown(&turn).await != Err(StoreProblem::Locked)
+        };
+        let done = tokio::time::timeout(Duration::from_secs(40), all).await.unwrap_or(false);
+        done && Mark::read(&self.settings).revoked != Some(false)
+    }
 }
 
 const NOT_OFFERED: &str = "Signing in with GitHub is not available in this version.";
@@ -664,15 +739,20 @@ pub(crate) fn username_changed(app: &tauri::AppHandle) {
     use tauri::Manager;
     let Some(desk) = app.try_state::<Arc<Desk>>() else { return };
     let desk = desk.inner().clone();
+    desk.end_attempt_for_another_username();
     tauri::async_runtime::spawn(async move { desk.reconcile().await; });
 }
 
 /// Part of "Delete my data". Unlike a sign-out, this has to work, or the deletion waits.
 pub(crate) async fn remove_for_deletion(app: &tauri::AppHandle, was_signed_in: bool) -> Result<(), String> {
     let vault = vault(app);
-    let removed = tokio::task::spawn_blocking(move || vault.remove()).await.unwrap_or(Err(StoreProblem::Failed));
+    removed_for_deletion(tokio::task::spawn_blocking(move || vault.remove()).await.unwrap_or(Err(StoreProblem::Failed)), was_signed_in)
+}
+
+fn removed_for_deletion(removed: Result<(), StoreProblem>, was_signed_in: bool) -> Result<(), String> {
     match removed {
-        Err(StoreProblem::Missing) if !was_signed_in => Ok(()),
+        // Nothing says that there ever was a login, so nobody has to unlock anything.
+        Err(StoreProblem::Missing | StoreProblem::Hidden) if !was_signed_in => Ok(()),
         other => other.map_err(|_| "The GitHub login could not be removed from the password store of this device".into()),
     }
 }

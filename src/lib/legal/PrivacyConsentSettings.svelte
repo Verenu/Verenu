@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { formatIpcError } from '../errors';
+  import { githubState, loadGithubSignIn } from '../githubStore.svelte';
+  import { openExternal } from '../openExternal';
   import { formatLocal } from '../localTime.svelte';
   import Dialog from '../components/Dialog.svelte';
   import Disclosure from '../components/Disclosure.svelte';
@@ -51,9 +53,15 @@
     }
   }
 
+  function askDelete() {
+    consentStore.githubLoginLeft = false;
+    confirmOpen = true;
+  }
+
   async function confirmDelete() {
-    const ok = await requestDataDeletion();
+    const ok = await requestDataDeletion(consentStore.githubLoginLeft);
     if (ok) confirmOpen = false;
+    else if (consentStore.githubLoginLeft) void loadGithubSignIn();
   }
 </script>
 
@@ -99,14 +107,14 @@
       {#if pending}
         <span data-testid="deletion-pending">Deletion pending.</span> Local data on this device is being removed, and Verenu is waiting for the server to confirm it deleted your record. This stays here until the server confirms.
       {:else}
-        History, settings, words, and API keys. This cannot be undone.
+        History, settings, words, API keys, and GitHub login. This cannot be undone.
       {/if}
     </div>
   </div>
   <button
     bind:this={deleteButton}
     class="btn-danger"
-    onclick={() => (confirmOpen = true)}
+    onclick={askDelete}
     disabled={pending || consentStore.busy}
   >{pending ? 'Deletion pending' : 'Delete my data'}</button>
 </div>
@@ -121,18 +129,24 @@
     onclose={() => (confirmOpen = false)}
   >
     <p class="ui-modal-copy">
-      Deletes your history, settings, words, and API keys on this device. This cannot be undone. Verenu restarts when it is done.
+      Deletes your history, settings, words, API keys, and GitHub login on this device. This cannot be undone. Verenu restarts when it is done.
     </p>
     <Disclosure label="What happens to analytics" id="delete-analytics">
       <p class="ui-modal-copy">
         Verenu also deletes the record it holds for this install, including your accepted terms, and the random analytics ID on this device. Events already sent stay with PostHog under that random ID. Analytics and Verenu service checks stay off until you accept the terms again.
       </p>
     </Disclosure>
+    {#if consentStore.githubLoginLeft}
+      <div class="github-left" role="alert">
+        <p class="ui-modal-copy consent-error">Nothing is deleted yet. GitHub did not confirm that your login is canceled, so it may still work there. Remove Verenu on GitHub's page, or delete your data anyway.</p>
+        {#if githubState.signIn.manageUrl}<button type="button" class="btn-ghost btn-compact" onclick={() => void openExternal(githubState.signIn.manageUrl ?? '')}>Manage Verenu on GitHub</button>{/if}
+      </div>
+    {/if}
     {#if consentStore.error}<p class="ui-modal-copy consent-error" role="alert">{consentStore.error}</p>{/if}
     {#snippet footer()}
       <button bind:this={cancelButton} class="btn-ghost" onclick={() => (confirmOpen = false)} disabled={consentStore.busy}>Cancel</button>
       <button class="btn-danger" onclick={confirmDelete} disabled={consentStore.busy}>
-        {consentStore.busy ? 'Deleting…' : 'Delete my data'}
+        {consentStore.busy ? 'Deleting…' : consentStore.githubLoginLeft ? 'Delete anyway' : 'Delete my data'}
       </button>
     {/snippet}
   </Dialog>
@@ -142,5 +156,7 @@
   .consent-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
   .install-id { display: inline-block; margin-top: 8px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-sm, 6px); background: var(--paper-2); color: var(--ink-soft); font-size: 12px; user-select: all; word-break: break-all; }
   .consent-error { color: var(--danger); }
+  .github-left { margin-top: var(--s-2); }
+  .github-left button { margin-top: 8px; }
   p + :global(.disclosure) { margin-top: var(--s-2); }
 </style>
