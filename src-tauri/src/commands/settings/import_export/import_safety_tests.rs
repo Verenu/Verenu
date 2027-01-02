@@ -95,3 +95,29 @@ fn legacy_backup_word_total_is_decoded() {
         Ok(())
     }).unwrap();
 }
+
+const PRIVATE: [&str; 3] = [store::GITHUB_SIGN_IN, store::GITHUB_COMMIT_CACHE, store::GITHUB_USERNAME];
+
+#[test]
+fn a_backup_holds_nothing_of_a_github_sign_in() {
+    let settings = store::SettingsHandle::empty_for_test(std::env::temp_dir().join(format!("verenu-export-{}.json", uuid::Uuid::new_v4())));
+    settings.save_values(PRIVATE.map(|key| (key, serde_json::json!({ "CaNaRy": 79193 })))).unwrap();
+    settings.save_value("cleanup_enabled", serde_json::json!(false)).unwrap();
+    let exported = serde_json::Value::Object(exported_settings(&settings.snapshot().unwrap())).to_string();
+    assert!(exported.contains("cleanup_enabled") && !exported.contains("CaNaRy") && !exported.contains("79193"), "{exported}");
+}
+
+#[test]
+fn a_login_planted_in_a_backup_is_not_taken_over() {
+    let settings = store::SettingsHandle::empty_for_test(std::env::temp_dir().join(format!("verenu-import-{}.json", uuid::Uuid::new_v4())));
+    let database = crate::data::db::open(":memory:").unwrap();
+    let mut backup = valid_backup("2");
+    for key in PRIVATE.into_iter().chain(["github_login", "github_token"]) {
+        backup["settings"][key] = serde_json::json!({ "account": "planted", "source": "signed_in", "token": "gho_CaNaRy" });
+    }
+    let summary = with_import_payload(&backup.to_string(), |payload| import_payload(&settings, &database, payload, &[], |_, _| Ok(()), |_| {})).unwrap();
+    assert_eq!((summary.settings_applied, summary.settings_skipped), (1, 5));
+    let saved = format!("{:?}", PRIVATE.map(|key| settings.get(key)));
+    assert_eq!(saved, "[None, None, None]");
+    assert!(crate::github_login::signed_in(&settings).is_none());
+}

@@ -243,6 +243,7 @@ pub(crate) fn wipe_external_caches(app: &tauri::AppHandle) -> Result<(), String>
 }
 
 pub(crate) async fn delete_nonlegal_credentials(app: &tauri::AppHandle, snapshot: &crate::data::store::SettingsSnapshot) -> Result<(), String> {
+    crate::github_login::remove_for_deletion(app, crate::github_login::may_have_login(snapshot.get(crate::data::store::GITHUB_SIGN_IN))).await?;
     if crate::is_dev_session() {
         return crate::sync::secrets::delete_identity_key(&crate::app_data_dir());
     }

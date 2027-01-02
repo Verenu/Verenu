@@ -143,6 +143,32 @@ describe('Settings > Privacy consent controls', () => {
     expect(trigger.disabled).toBe(true);
   });
 
+  it('says before anything is deleted that GitHub may still accept the login', async () => {
+    const manageUrl = 'https://github.com/settings/connections/applications/fixture';
+    backend(state('accepted'));
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command: string, args?: { leaveGithubLogin?: boolean }) => {
+      if (command === 'github_sign_in_state') return { available: true, signedIn: false, login: null, code: null, notice: null, manageUrl };
+      if (command === 'get_setting') return '';
+      if (command === 'delete_my_data' && !args?.leaveGithubLogin) throw 'github_login_not_canceled';
+      return usual(command);
+    });
+    render(PrivacyConsentSettings);
+    await waitFor(() => screen.getByTestId('install-id'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete my data' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('GitHub login');
+    await fireEvent.click(Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Delete my data')!);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Manage Verenu on GitHub' }));
+    await waitFor(() => expect(openShell).toHaveBeenCalledWith(manageUrl));
+    expect(dialog.textContent).toContain('Nothing is deleted yet');
+    expect(dialog.textContent).not.toContain('github_login_not_canceled');
+    expect(screen.queryByTestId('deletion-pending')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete anyway' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('delete_my_data', { leaveGithubLogin: true }));
+    expect(await screen.findByTestId('deletion-pending')).toBeTruthy();
+  });
+
   it('renders the pending state from a stored deletion_pending status', async () => {
     backend(state('deletion_pending'));
     render(PrivacyConsentSettings);

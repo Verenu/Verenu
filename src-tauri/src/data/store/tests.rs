@@ -256,6 +256,30 @@ fn read_settings_file_recovers_from_corrupt_json() {
 }
 
 #[test]
+fn a_backup_of_corrupt_settings_has_no_github_counts() {
+    let path = unique_tmp_path();
+    let mut settings = Map::new();
+    settings.insert("a_first".into(), json!("kept"));
+    settings.insert(GITHUB_COMMIT_CACHE.into(), json!({ "source": "signed_in", "daily": [{ "day": "2026-01-01", "commits": 79193 }] }));
+    settings.insert("z_last".into(), json!({ "also": "kept" }));
+    write_settings_file(&path, &settings).unwrap();
+    let whole = std::fs::read_to_string(&path).unwrap();
+    let backup = path.with_extension("json.bak");
+    // As Verenu writes it, and as somebody else may have saved it.
+    for text in [whole.clone(), whole.replace("  ", "    "), whole.replace(['\n', ' '], "")] {
+        std::fs::write(&path, text.trim_end().strip_suffix('}').unwrap()).unwrap();
+        assert!(read_settings_file(&path).unwrap().is_empty() && !path.exists());
+        let kept = std::fs::read_to_string(&backup).unwrap();
+        assert!(!kept.contains("79193") && !kept.contains("2026-01-01"), "{kept}");
+        assert!(kept.contains("a_first") && kept.contains("z_last") && kept.contains("also"), "{kept}");
+    }
+    // It ends in the middle of the counts.
+    assert_eq!(without_counts(&whole[..whole.find("79193").unwrap() + 2]).trim_end(), "{\n  \"a_first\": \"kept\",");
+    assert_eq!(without_counts(r#"{"github_commit_cache":null,"b":1"#), r#"{,"b":1"#);
+    let _ = std::fs::remove_file(&backup);
+}
+
+#[test]
 fn settings_snapshots_share_unchanged_maps_and_skip_noop_writes() {
     let path = unique_tmp_path();
     let mut initial = Map::new();

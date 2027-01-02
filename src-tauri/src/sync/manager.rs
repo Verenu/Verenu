@@ -2824,13 +2824,14 @@ impl SyncHost for ManagerHost {
                 if crate::commands::settings::github_identity_changed(current.as_deref(), value.as_str().unwrap_or_default()) {
                     crate::commands::github::invalidate_github_refresh_owner();
                     values.push((store::GITHUB_USERNAME, value.clone()));
-                    values.push((store::GITHUB_COMMIT_CACHE, serde_json::Value::Null));
+                    values.extend(crate::github_login::with_new_username(&self.settings));
                 }
             } else {
                 values.push((key.as_str(), value.clone()));
             }
         }
         self.settings.save_values_if_changed(values)?;
+        if settings.iter().any(|(key, _)| key == store::GITHUB_USERNAME) { crate::github_login::username_changed(&self.app); }
 
         for (key, value) in settings {
             if crate::app_tray::setting_updates_runtime_icons(key) {

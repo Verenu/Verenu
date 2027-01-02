@@ -232,7 +232,7 @@ pub fn has(provider: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-use security_framework::passwords::{
+use crate::data::keychain::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
 #[cfg(target_os = "macos")]

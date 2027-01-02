@@ -11,6 +11,7 @@ rules.
 
 - Your API keys in Windows Credential Manager, macOS Keychain, Linux Secret
   Service, or Android Keystore-backed encrypted preferences
+- Your GitHub login, if you sign in to count private contributions, in the same secret store. The private counts stay on this device too
 - Your settings, provider preferences, context groups, targets, and tone preferences
 - Your transcription history
 - Your context vocabulary, snippets, and Auto-learn data
@@ -24,6 +25,7 @@ rules.
 - **Context website checks** send the domain you typed (nothing else) to DNS when you attach a website to a context group, to confirm it actually exists before saving it
 - **Terms acceptance** sends a random install ID, the accepted versions, and the time to `api.verenu.com`
 - **Update checks** request GitHub release metadata without sending dictated text, history, or keys
+- **GitHub contributions** send your GitHub username and a date range to GitHub if you enter one. If you sign in, the login goes to GitHub and nowhere else
 - **Verenu service checks** optionally request public provider status, health data, and the current terms and privacy versions from `api.verenu.com`; disable them in Settings → Privacy
 - **Feedback** opens a PostHog form in your browser, with your app version and operating system in the link. Your answers are sent only when you submit the form. Verenu never adds dictated text, keys, file paths, or logs
 

@@ -210,7 +210,7 @@ mod win_store {
 
 #[cfg(target_os = "macos")]
 mod mac_store {
-    use security_framework::passwords::{
+    use crate::data::keychain::{
         delete_generic_password, get_generic_password, set_generic_password,
     };
     use std::path::Path;

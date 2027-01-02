@@ -123,6 +123,8 @@ fn sanitize_settings(settings: &mut Value) -> anyhow::Result<()> {
         store::KEY_ASSEMBLYAI,
         store::KEY_OPENROUTER,
         store::KEY_XAI,
+        // The login stays in the installed app, and so do the private counts it read.
+        store::GITHUB_SIGN_IN,
         crate::legal_consent::INSTALL_ID,
         crate::legal_consent::SKIPPED,
         crate::legal_consent::ACCEPTED_TERMS,
@@ -134,6 +136,7 @@ fn sanitize_settings(settings: &mut Value) -> anyhow::Result<()> {
     ] {
         settings.remove(key);
     }
+    if settings.get(store::GITHUB_COMMIT_CACHE).is_some_and(crate::github_login::is_private) { settings.remove(store::GITHUB_COMMIT_CACHE); }
     settings.insert(store::SYNC_ENABLED.into(), json!(false));
     settings.insert(store::ANALYTICS_ENABLED.into(), json!(false));
     settings.insert(store::DICTATION_ARCHIVE_ENABLED.into(), json!(false));
@@ -477,6 +480,10 @@ fn allowed(command: &str) -> bool {
             | "get_insights"
             | "get_insights_pricing"
             | "get_github_commits"
+            | "github_sign_in_state"
+            | "github_sign_in_start"
+            | "github_sign_in_close"
+            | "github_sign_out"
             | "get_github_username_suggestion"
             | "count_old_transcriptions"
             | "get_cleanup_cache_status"
@@ -1133,12 +1140,15 @@ mod tests {
             crate::data::store::KEY_GROQ: "synthetic-key",
             crate::legal_consent::INSTALL_ID: "synthetic-install",
             crate::legal_consent::ACCEPTED_TERMS: "synthetic-version",
+            crate::data::store::GITHUB_SIGN_IN: { "account": "octo-fixture" },
+            crate::data::store::GITHUB_COMMIT_CACHE: { "source": "signed_in" },
             "setup_complete": true
         });
         sanitize_settings(&mut settings).unwrap();
         assert!(settings.get(crate::data::store::KEY_GROQ).is_none());
         assert!(settings.get(crate::legal_consent::INSTALL_ID).is_none());
         assert!(settings.get(crate::legal_consent::ACCEPTED_TERMS).is_none());
+        for key in [crate::data::store::GITHUB_SIGN_IN, crate::data::store::GITHUB_COMMIT_CACHE] { assert!(settings.get(key).is_none(), "{key}"); }
         assert_eq!(settings[crate::data::store::SYNC_ENABLED], false);
     }
     #[test]

@@ -323,3 +323,44 @@ test('the GitHub form keeps Cancel beside the box and Connect across the row bel
   await input.press('Enter');
   await expect(form.page().getByRole('alert')).toContainText('GitHub username');
 });
+
+test('the GitHub sign-in fits, keeps its code readable, and stops on Cancel', async ({ page, session }) => {
+  await session.invoke('save_setting', { key: 'github_username', value: '' });
+  // A session without a stand-in for GitHub has no sign-in, so its answers are given here.
+  const state = { available: true, signedIn: false, login: null, code: null, notice: null, manageUrl: 'https://github.com/settings/connections/applications/made-up' };
+  let closed = 0;
+  await page.route('**/__verenu_dev/invoke', async (route) => {
+    const command = route.request().postDataJSON()?.command;
+    if (!command?.startsWith('github_sign_')) return route.fallback();
+    if (command === 'github_sign_in_start') state.code = 'WXYZ-7K2M';
+    if (command === 'github_sign_in_close') { state.code = null; closed += 1; }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(command === 'github_sign_in_close' ? null : state) });
+  });
+  await page.reload();
+  await tab(page, 'Settings').click();
+  await pane(page).getByRole('button', { name: /^Integrations/ }).click();
+  await page.getByRole('button', { name: 'Set up GitHub', exact: true }).click();
+  const row = page.getByRole('region', { name: 'GitHub integration' });
+  await row.getByRole('button', { name: 'Sign in with GitHub' }).click();
+  const form = row.getByRole('group', { name: 'Sign in with GitHub' });
+  await expect(form.getByRole('button', { name: 'Get a code' })).toBeFocused();
+  await form.getByRole('button', { name: 'Get a code' }).click();
+  const [code, open, copy, cancel] = [form.locator('.code'), ...['Open GitHub', 'Copy code', 'Cancel'].map(name => form.getByRole('button', { name }))];
+  await expect(open).toBeFocused();
+  for (const width of [320, 360, 412, 800]) {
+    await page.setViewportSize({ width, height: 860 });
+    await expect(async () => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scrolling at ${width}`).toBe(true);
+      expect(await code.evaluate(box => box.scrollWidth <= box.clientWidth && box.clientHeight < 100), `the code is on one line at ${width}`).toBe(true);
+      const [all, main, left, right] = await Promise.all([form, open, copy, cancel].map(item => item.boundingBox()));
+      expect(Math.abs(main.width - all.width), `Open GitHub fills the row at ${width}`).toBeLessThan(1);
+      expect(left.y, `the others are below at ${width}`).toBeGreaterThan(main.y + main.height);
+      expect(Math.abs(left.y - right.y), `side by side at ${width}`).toBeLessThan(1);
+    }).toPass();
+  }
+  const before = closed;
+  await cancel.click();
+  await expect(form).toHaveCount(0);
+  await expect.poll(() => closed).toBeGreaterThan(before);
+  await expect(page.getByRole('button', { name: 'Set up GitHub', exact: true })).toBeFocused();
+});

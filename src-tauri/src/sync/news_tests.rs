@@ -169,3 +169,45 @@ async fn pairing_does_not_keep_out_the_answer_to_the_group_offer() {
     sync(&a, &b).await;
     assert_eq!(b.host.settings.lock().unwrap().get(GROUP_SUGGESTION_DONE), Some(&true.into()));
 }
+
+/// What the page of somebody who signed in shows, in its saved form.
+fn private_counts(name: &str, count: u64) -> serde_json::Value {
+    let mut cache = contributions(name, count);
+    cache["source"] = "signed_in".into();
+    cache
+}
+
+#[tokio::test]
+async fn private_contributions_reach_nobody_and_are_not_replaced() {
+    use super::compat::DATA_VERSION;
+    const PRIVATE: u64 = 79_193;
+    for (ours, theirs) in [(DATA_VERSION, DATA_VERSION), (DATA_VERSION, 5), (5, DATA_VERSION), (DATA_VERSION, 4)] {
+        let (mut signed_in, mut other) = (Device::new(A), Device::new(B));
+        for (device, version) in [(&mut signed_in, ours), (&mut other, theirs)] { std::sync::Arc::get_mut(&mut device.host).unwrap().set_data_versions((version, 1)); }
+        signed_in.pair(&other);
+        for device in [&signed_in, &other] { device.host.set_github_username("octocat", (1, A)); }
+        let private = private_counts("octocat", PRIVATE);
+        *signed_in.host.contributions.lock().unwrap() = Some(private.clone());
+        // First alone, then with public counts of the other one, which are newer.
+        sync(&signed_in, &other).await;
+        assert!(other.host.contributions.lock().unwrap().is_none(), "{ours} {theirs}");
+        let mut public = contributions("octocat", 3);
+        public["fetched_at"] = (now() + 5).into();
+        *other.host.contributions.lock().unwrap() = Some(public.clone());
+        sync(&signed_in, &other).await;
+        sync(&other, &signed_in).await;
+        assert!(*signed_in.host.contributions.lock().unwrap() == Some(private), "{ours} {theirs}");
+        assert_eq!(*other.host.contributions.lock().unwrap(), Some(public));
+        let received = other.host.received.lock().unwrap().join("\n");
+        assert!(!received.contains("79193") && !received.contains("signed_in"), "{received}");
+    }
+}
+
+#[test]
+fn nothing_about_a_sign_in_is_a_setting_that_syncs() {
+    use crate::data::store::{GITHUB_COMMIT_CACHE, GITHUB_SIGN_IN};
+    for key in [GITHUB_SIGN_IN, GITHUB_COMMIT_CACHE] {
+        assert!(!super::engine::SYNCABLE_SETTINGS.contains(&key));
+        assert!(crate::commands::settings::validate_setting(key, &serde_json::json!({ "account": "octocat" })).is_err(), "another device cannot set it");
+    }
+}

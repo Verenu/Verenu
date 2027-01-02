@@ -49,6 +49,11 @@ invoke<ConsentState>('delete_my_data');
 invoke<string>('get_install_id');
 ```
 
+`delete_my_data` rejects with `github_login_not_canceled`, before it deletes
+anything, if GitHub did not confirm that a login from the GitHub sign-in is
+canceled. `{ leaveGithubLogin: true }` deletes everything anyway. While the login
+cannot be removed from the password store, it rejects with a message to show.
+
 The acceptance command requires the versions shown to the user and rejects
 outdated versions with an error string starting `consent_version_conflict`,
 including when the acceptance endpoint returns HTTP 409. The backend checks

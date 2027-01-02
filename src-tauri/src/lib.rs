@@ -61,6 +61,7 @@ mod relaunch;
 mod single_instance;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod instance_handoff;
+mod github_login;
 mod sync;
 mod system;
 #[cfg(desktop)]
@@ -497,6 +498,8 @@ pub fn run() {
                     ),
                 ])
             );
+            app.manage(github_login::Desk::of_app(app.handle(), settings.clone()));
+            github_login::username_changed(app.handle());
             let cache_enabled = settings.get(crate::data::store::CLEANUP_CACHE_ENABLED)
                 .and_then(|value| value.as_bool()).unwrap_or(true);
             db::cleanup_cache_set_enabled(app.state::<DbHandle>().inner(), cache_enabled)
@@ -840,6 +843,9 @@ pub fn run() {
                         }
                         api.prevent_close();
                         crate::analytics::setup_closed(window.app_handle(), "window_closed");
+                        // On a phone the window also goes away while somebody enters the code.
+                        #[cfg(desktop)]
+                        if let Some(desk) = window.app_handle().try_state::<std::sync::Arc<github_login::Desk>>() { desk.cancel(); }
                         #[cfg(desktop)]
                         main_window::close(window);
                         #[cfg(not(desktop))]
@@ -993,6 +999,10 @@ pub fn run() {
             commands::get_insights,
             commands::get_insights_pricing,
             commands::get_github_commits,
+            commands::github_sign_in_state,
+            commands::github_sign_in_start,
+            commands::github_sign_in_close,
+            commands::github_sign_out,
             commands::get_github_username_suggestion,
             commands::count_old_transcriptions,
             commands::get_cleanup_cache_status,
@@ -1199,6 +1209,12 @@ pub fn run() {
                 log::info!("app exit requested");
             }
             if let tauri::RunEvent::Exit = _event {
+                if let Some(desk) = _app.try_state::<std::sync::Arc<github_login::Desk>>() {
+                    desk.cancel();
+                    // GitHub may be handing out a login right now, and that one has to be canceled.
+                    let settled = tauri::async_runtime::block_on(async { tokio::time::timeout(std::time::Duration::from_secs(10), desk.settled()).await });
+                    if settled.is_err() { log::warn!("GitHub sign-in: closing before GitHub has answered"); }
+                }
                 #[cfg(lean_tray)]
                 let continues = lean_tray::is_leaving();
                 #[cfg(not(lean_tray))]

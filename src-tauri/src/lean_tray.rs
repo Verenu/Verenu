@@ -272,6 +272,8 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !sync(app).is_some_and(|sync| sync.is_pairing() || sync.is_catching_up())
         && !crate::app_access::store(app).is_ok_and(|access| access.has_undeleted())
         && !crate::api::auto_learn::is_watching()
+        // A login from GitHub may be on its way, or not saved yet.
+        && !tauri::Manager::try_state::<std::sync::Arc<crate::github_login::Desk>>(app).is_some_and(|desk| desk.is_busy())
         // The next dictation may continue the text of the last one.
         && crate::core::input_activity::since_last_paste() != crate::core::input_activity::SinceLastPaste::Quiet
         && !crate::system::diagnostics::should_sample_resources()
