@@ -208,10 +208,7 @@ impl SyncManager {
                         handle_resolved(&inner, *info);
                     }
                     ServiceEvent::ServiceRemoved(_, fullname) => {
-                        let instance_name = fullname.split('.').next().unwrap_or("");
-                        let instance = instance_name
-                            .strip_prefix("verenu-")
-                            .unwrap_or(instance_name);
+                        let instance = listed_uuid(&fullname);
                         let changed = inner
                             .discovered
                             .lock()
@@ -306,11 +303,5 @@ mod tests {
         // Open again before the watch has noticed.
         assert!(!page.renew(at(51)));
         assert!(page.next(at(60)).is_some());
-    }
-
-    #[test]
-    fn the_refusal_tells_nothing_about_this_device() {
-        assert!(PAGE_CLOSED.contains("Settings > Sync"));
-        assert!(!PAGE_CLOSED.contains('{'));
     }
 }

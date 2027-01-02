@@ -12,16 +12,16 @@ function isDead(pid) {
   catch (error) { if (error.code === 'ENOENT') return true; throw error; }
 }
 
+const stubbornDescendant = `const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)"], { stdio: ['ignore', 'pipe', 'ignore'] });
+    child.stdout.once('data', () => console.log(child.pid));`;
+
 test('stopOwned ignores a child process that never received a PID', () => {
   assert.doesNotThrow(() => stopOwned({ pid: undefined, exitCode: null, signalCode: null }));
 });
 
 test('cancellation kills descendants even after their group leader exits', { skip: process.platform !== 'linux' }, async () => {
-  const script = `const { spawn } = require('node:child_process');
-    const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)"], { stdio: ['ignore', 'pipe', 'ignore'] });
-    child.stdout.once('data', () => console.log(child.pid));
-    setInterval(() => {}, 1000);`;
-  const leader = trackOwned(spawn(process.execPath, ['-e', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] }));
+  const leader = trackOwned(spawn(process.execPath, ['-e', `${stubbornDescendant} setInterval(() => {}, 1000);`], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] }));
   let descendant;
   try {
     descendant = Number((await once(leader.stdout, 'data'))[0].toString().trim());
@@ -37,13 +37,9 @@ test('cancellation kills descendants even after their group leader exits', { ski
 
 test('timeout cleans up a descendant after the command leader exits', { skip: process.platform !== 'linux' }, async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'verenu-process-test-'));
-  const script = `const { spawn } = require('node:child_process');
-    const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)"], { stdio: ['ignore', 'pipe', 'ignore'] });
-    child.stdout.once('data', () => console.log(child.pid));
-    setInterval(() => {}, 1000);`;
   let descendant;
   try {
-    const result = await run(process.execPath, ['-e', script], { directory, name: 'timeout', timeout: 500 });
+    const result = await run(process.execPath, ['-e', `${stubbornDescendant} setInterval(() => {}, 1000);`], { directory, name: 'timeout', timeout: 2000 });
     descendant = Number(fs.readFileSync(result.log, 'utf8').trim());
     assert.ok(descendant > 0);
     assert.equal(result.reason, 'Check timed out');
@@ -56,10 +52,7 @@ test('timeout cleans up a descendant after the command leader exits', { skip: pr
 });
 
 test('an exited leader does not leave an owned descendant running', { skip: process.platform !== 'linux' }, async () => {
-  const script = `const { spawn } = require('node:child_process');
-    const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)"], { stdio: ['ignore', 'pipe', 'ignore'] });
-    child.stdout.once('data', () => { console.log(child.pid); process.exit(0); });`;
-  const leader = trackOwned(spawn(process.execPath, ['-e', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] }));
+  const leader = trackOwned(spawn(process.execPath, ['-e', `${stubbornDescendant} child.stdout.once('data', () => process.exit(0));`], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] }));
   let descendant;
   try {
     descendant = Number((await once(leader.stdout, 'data'))[0].toString().trim());

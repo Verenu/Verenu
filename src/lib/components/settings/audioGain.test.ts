@@ -2,17 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { defaultMicGain, HIGH_MIC_GAIN, micGainAdvice, shouldPersistMicGain } from './audioGain';
 
 describe('mic gain persistence', () => {
-  it('does not save the default when settings loading never established a value', () => {
-    expect(shouldPersistMicGain(3.5, null, false)).toBe(false);
-  });
-
-  it('saves an explicit slider change', () => {
-    expect(shouldPersistMicGain(4.2, null, true)).toBe(true);
-  });
-
-  it('does not rewrite a value already established by loaded settings', () => {
-    expect(shouldPersistMicGain(4.2, 4.2, false)).toBe(false);
-    expect(shouldPersistMicGain(4.2, 4.2, true)).toBe(false);
+  it.each([
+    ['the default before settings loaded', 3.5, null, false, false],
+    ['an explicit slider change', 4.2, null, true, true],
+    ['a loaded value', 4.2, 4.2, false, false],
+    ['a slider moved back to the saved value', 4.2, 4.2, true, false],
+  ])('decides whether to save %s', (_case, value, saved, changed, expected) => {
+    expect(shouldPersistMicGain(value, saved, changed)).toBe(expected);
   });
 });
 
@@ -34,9 +30,6 @@ describe('mic gain advice', () => {
   it('suggests noise reduction only when it is off', () => {
     expect(micGainAdvice(HIGH_MIC_GAIN, false)).toMatch(/Turn on Noise reduction/);
     expect(micGainAdvice(8, true)).not.toMatch(/Turn on Noise reduction/);
-  });
-
-  it('points at the system input volume when noise reduction is already on', () => {
     expect(micGainAdvice(8, true)).toMatch(/system microphone volume is too low/);
   });
 });

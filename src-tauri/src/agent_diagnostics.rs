@@ -27,8 +27,8 @@ pub async fn snapshot(app: &AppHandle) -> Result<Value, String> {
         let environment = json!({
             "app": app_facts(),
             "permissions": {
-                "accessibility": commands::get_accessibility_permission_status(),
-                "microphone": commands::get_microphone_permission_status(),
+                "accessibility": commands::accessibility_permission_status(),
+                "microphone": commands::microphone_permission_status_string(),
             },
             "shortcuts": shortcuts(&crate::core::hotkey::shortcut_status::get_shortcut_status()),
             "microphone": microphone(&settings),

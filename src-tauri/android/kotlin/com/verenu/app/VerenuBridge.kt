@@ -9,12 +9,6 @@ import java.net.URL
 
 data class BridgeConnection(val port: Int, val token: String)
 
-data class BridgeOverlay(
-    val state: String,
-    val visible: Boolean,
-    val dictationActive: Boolean,
-)
-
 data class BridgePendingInsertion(
     val seq: Long,
     val text: String,
@@ -34,9 +28,7 @@ data class BridgeStateSnapshot(
     val audioEnvelope: FloatArray = FloatArray(0),
     val keystorePending: Boolean,
     val lastError: BridgeErrorSnapshot?,
-    val overlay: BridgeOverlay,
     val pendingInsertion: BridgePendingInsertion?,
-    val targetPackage: String,
     val pillPosition: String = VerenuPillPlacement.DEFAULT_POSITION,
     val pillDockPosition: String = VerenuPillPlacement.DEFAULT_DOCK_POSITION,
     val coverKeyboardMic: Boolean = true,
@@ -128,7 +120,6 @@ class VerenuBridge(appContext: Context) {
     fun getState(): BridgeStateSnapshot? {
         val json = request("GET", "/v1/state") ?: return null
         if (!json.optBoolean("ok")) return null
-        val overlay = json.optJSONObject("overlay")
         val pending = json.optJSONObject("pendingInsertion")
         return BridgeStateSnapshot(
             lifecycle = json.optString("lifecycle", "unknown"),
@@ -145,7 +136,6 @@ class VerenuBridge(appContext: Context) {
                     ageMs = error.optLong("ageMs", 0L),
                 )
             },
-            targetPackage = json.optString("targetPackage", ""),
             pillPosition = VerenuPillPlacement.sanitizePosition(json.optString("pillPosition")),
             pillDockPosition = VerenuPillPlacement.sanitizeDockPosition(json.optString("pillDockPosition")),
             coverKeyboardMic = json.optBoolean("coverKeyboardMic", true),
@@ -154,11 +144,6 @@ class VerenuBridge(appContext: Context) {
             audioMuteRequested = json.optBoolean("audioMuteRequested", false),
             mutedBy = if (json.isNull("mutedBy")) null else json.optString("mutedBy").ifBlank { null },
             syncMutingEnabled = json.optBoolean("syncMutingEnabled", false),
-            overlay = BridgeOverlay(
-                state = overlay?.optString("state", "hidden") ?: "hidden",
-                visible = overlay?.optBoolean("visible", false) ?: false,
-                dictationActive = overlay?.optBoolean("dictationActive", false) ?: false,
-            ),
             pendingInsertion = if (pending != null) BridgePendingInsertion(
                 seq = pending.optLong("seq", 0L),
                 text = pending.optString("text", ""),

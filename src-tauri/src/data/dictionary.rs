@@ -20,53 +20,24 @@ pub fn build_relevant_dictionary_prompt_from_sources(
     primary_text: &str,
     alternate_text: Option<&str>,
 ) -> String {
-    if entries.is_empty() {
-        return String::new();
-    }
-
-    let primary_tokens = tokenize_lower_alnum(primary_text);
-    let short_or_ambiguous = primary_tokens.len() <= SHORT_TRANSCRIPT_TOKENS;
-    let sources = [
-        Some((primary_text, 100u16)),
-        alternate_text.map(|text| (text, 82u16)),
-    ]
-    .into_iter()
-    .enumerate()
-    .filter_map(|(index, source)| {
-        source.map(|(text, weight)| {
-            (
-                index,
-                text,
-                weight,
-                text.to_lowercase(),
-                tokenize_lower_alnum(text),
-            )
-        })
-    })
-    .collect::<Vec<_>>();
+    let sources: Vec<(u16, String, Vec<String>)> = std::iter::once((100, primary_text))
+        .chain(alternate_text.map(|text| (82, text)))
+        .map(|(weight, text)| (weight, text.to_lowercase(), tokenize_lower_alnum(text)))
+        .collect();
 
     let mut ranked: Vec<(u16, usize, &db::DictionaryEntry)> = entries
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| {
-            let mut score = 0u16;
-            let mut primary_match = false;
-            let mut alternate_match = false;
-            for (original_index, _text, weight, lower, tokens) in &sources {
-                let Some(match_score) = entry_match_score(entry, lower, tokens) else {
-                    continue;
-                };
-                score = score.max(weight.saturating_mul(match_score) / 100);
-                if *original_index == 0 {
-                    primary_match = true;
-                } else if *original_index == 1 {
-                    alternate_match = true;
-                }
-            }
-            if primary_match && alternate_match {
-                score = score.saturating_add(18);
-            }
-            (score > 0).then_some((score, index, entry))
+            let scores: Vec<u16> = sources
+                .iter()
+                .filter_map(|(weight, lower, tokens)| {
+                    Some(weight.saturating_mul(entry_match_score(entry, lower, tokens)?) / 100)
+                })
+                .collect();
+            let in_both = if scores.len() == 2 { 18 } else { 0 };
+            let score = scores.into_iter().max()?.saturating_add(in_both);
+            Some((score, index, entry))
         })
         .collect();
     ranked.sort_by(|(score_a, index_a, _), (score_b, index_b, _)| {
@@ -79,7 +50,7 @@ pub fn build_relevant_dictionary_prompt_from_sources(
         .map(|(_, _, entry)| *entry)
         .collect();
 
-    if selected.is_empty() && short_or_ambiguous {
+    if selected.is_empty() && sources[0].2.len() <= SHORT_TRANSCRIPT_TOKENS {
         selected = entries
             .iter()
             .filter(|entry| entry_has_fallback_signal(entry))
@@ -90,29 +61,14 @@ pub fn build_relevant_dictionary_prompt_from_sources(
     build_dictionary_prompt_limited(selected.into_iter())
 }
 
-fn parse_dictionary_mistakes(mistake: &str) -> impl Iterator<Item = &str> {
-    db::dictionary_mistake_variants(mistake)
-}
-
-#[derive(Clone, Copy)]
-struct EffectiveCorrection<'a> {
-    id: i64,
-    mistake: &'a str,
-}
-
-fn effective_correction_variants<'a>(
-    entry: &'a db::DictionaryEntry,
-) -> Vec<EffectiveCorrection<'a>> {
+fn effective_correction_variants(entry: &db::DictionaryEntry) -> Vec<(i64, &str)> {
     if entry.corrections.is_empty() {
         return entry
             .mistake
             .as_deref()
             .into_iter()
-            .flat_map(parse_dictionary_mistakes)
-            .map(|variant| EffectiveCorrection {
-                id: entry.id,
-                mistake: variant,
-            })
+            .flat_map(db::dictionary_mistake_variants)
+            .map(|variant| (entry.id, variant))
             .collect();
     }
 
@@ -120,7 +76,7 @@ fn effective_correction_variants<'a>(
         .corrections
         .iter()
         .filter(|correction| !correction.auto_learned)
-        .flat_map(|correction| parse_dictionary_mistakes(&correction.mistake))
+        .flat_map(|correction| db::dictionary_mistake_variants(&correction.mistake))
         .map(|variant| variant.to_lowercase())
         .collect();
 
@@ -128,31 +84,23 @@ fn effective_correction_variants<'a>(
         .corrections
         .iter()
         .flat_map(|correction| {
-            let manual_variants = &manual_variants;
-            parse_dictionary_mistakes(&correction.mistake).filter_map(move |variant| {
-                if correction.auto_learned && manual_variants.contains(&variant.to_lowercase()) {
-                    return None;
-                }
-                Some(EffectiveCorrection {
-                    id: correction.id,
-                    mistake: variant,
-                })
-            })
+            db::dictionary_mistake_variants(&correction.mistake)
+                .map(move |variant| (correction, variant))
         })
+        .filter(|(correction, variant)| {
+            !correction.auto_learned || !manual_variants.contains(&variant.to_lowercase())
+        })
+        .map(|(correction, variant)| (correction.id, variant))
         .collect()
 }
 
+fn spellings(entry: &db::DictionaryEntry) -> impl Iterator<Item = &str> {
+    std::iter::once(entry.term.as_str())
+        .chain(effective_correction_variants(entry).into_iter().map(|(_, mistake)| mistake))
+}
+
 pub(crate) fn protected_spellings(entries: &[db::DictionaryEntry]) -> Vec<&str> {
-    entries
-        .iter()
-        .flat_map(|entry| {
-            std::iter::once(entry.term.as_str()).chain(
-                effective_correction_variants(entry)
-                    .into_iter()
-                    .map(|variant| variant.mistake),
-            )
-        })
-        .collect()
+    entries.iter().flat_map(spellings).collect()
 }
 
 fn entry_match_score(
@@ -160,19 +108,15 @@ fn entry_match_score(
     source_lower: &str,
     source_tokens: &[String],
 ) -> Option<u16> {
-    let mut best = 0u16;
-    for candidate in std::iter::once(entry.term.as_str()).chain(
-        effective_correction_variants(entry)
-            .into_iter()
-            .map(|c| c.mistake),
-    ) {
-        if contains_term(source_lower, source_tokens, candidate) {
-            best = best.max(100);
-        } else if matches_source_tokens(candidate, source_tokens) {
-            best = best.max(70);
-        }
-    }
-    (best > 0).then_some(best)
+    spellings(entry)
+        .filter_map(|candidate| {
+            if contains_term(source_lower, source_tokens, candidate) {
+                Some(100)
+            } else {
+                matches_source_tokens(candidate, source_tokens).then_some(70)
+            }
+        })
+        .max()
 }
 
 fn contains_term(haystack: &str, haystack_tokens: &[String], needle: &str) -> bool {
@@ -192,21 +136,13 @@ fn contains_term(haystack: &str, haystack_tokens: &[String], needle: &str) -> bo
 pub fn vocabulary_used_ids(entries: &[db::DictionaryEntry], texts: &[&str]) -> Vec<i64> {
     let sources: Vec<_> = texts.iter().map(|text| (text.to_lowercase(), tokenize_lower_alnum(text))).collect();
     entries.iter().filter(|entry| sources.iter().any(|(lower, tokens)| {
-        std::iter::once(entry.term.as_str())
-            .chain(effective_correction_variants(entry).into_iter().map(|c| c.mistake))
-            .any(|candidate| contains_term(lower, tokens, candidate))
+        spellings(entry).any(|candidate| contains_term(lower, tokens, candidate))
     })).map(|entry| entry.id).collect()
 }
 
 fn entry_has_fallback_signal(entry: &db::DictionaryEntry) -> bool {
-    has_distinctive_features(&entry.term)
-        || looks_like_proper_or_brand_name(&entry.term)
-        || effective_correction_variants(entry)
-            .into_iter()
-            .any(|correction| {
-                has_distinctive_features(correction.mistake)
-                    || looks_like_proper_or_brand_name(correction.mistake)
-            })
+    spellings(entry)
+        .any(|spelling| has_distinctive_features(spelling) || looks_like_proper_or_brand_name(spelling))
 }
 
 fn looks_like_proper_or_brand_name(value: &str) -> bool {
@@ -216,76 +152,29 @@ fn looks_like_proper_or_brand_name(value: &str) -> bool {
 }
 
 fn matches_source_tokens(source: &str, raw_tokens: &[String]) -> bool {
-    for token in source
+    source
         .split(|ch: char| !ch.is_alphanumeric())
-        .filter(|t| !t.is_empty())
-    {
-        let candidate = token.to_lowercase();
-        if candidate.chars().count() < 4 {
-            continue;
-        }
-        for raw in raw_tokens {
-            if raw.chars().count() < 4 {
-                continue;
-            }
-            if candidate == *raw || candidate.starts_with(raw) || raw.starts_with(&candidate) {
-                return true;
-            }
-            if edit_distance_leq_one(&candidate, raw) {
-                return true;
-            }
-        }
-    }
-    false
+        .map(str::to_lowercase)
+        .filter(|candidate| candidate.chars().count() >= 4)
+        .any(|candidate| {
+            raw_tokens.iter().filter(|raw| raw.chars().count() >= 4).any(|raw| {
+                candidate.starts_with(raw.as_str())
+                    || raw.starts_with(&candidate)
+                    || edit_distance_leq_one(&candidate, raw)
+            })
+        })
 }
 
 fn edit_distance_leq_one(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
+    fn without_first(rest: &str) -> &str {
+        let mut chars = rest.chars();
+        chars.next();
+        chars.as_str()
     }
-
-    let a_len = a.chars().count();
-    let b_len = b.chars().count();
-    if a_len.abs_diff(b_len) > 1 {
-        return false;
-    }
-
-    if a_len == b_len {
-        let mut mismatches = 0usize;
-        for (ca, cb) in a.chars().zip(b.chars()) {
-            if ca != cb {
-                mismatches += 1;
-                if mismatches > 1 {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    let (longer, shorter) = if a_len > b_len { (a, b) } else { (b, a) };
-    let mut long_it = longer.chars().peekable();
-    let mut short_it = shorter.chars().peekable();
-    let mut used_skip = false;
-
-    loop {
-        match (long_it.peek().copied(), short_it.peek().copied()) {
-            (None, None) => return true,
-            (Some(_), None) => return !used_skip,
-            (None, Some(_)) => return false,
-            (Some(lc), Some(sc)) if lc == sc => {
-                long_it.next();
-                short_it.next();
-            }
-            (Some(_), Some(_)) => {
-                if used_skip {
-                    return false;
-                }
-                used_skip = true;
-                long_it.next();
-            }
-        }
-    }
+    let same: usize =
+        a.chars().zip(b.chars()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum();
+    let (a, b) = (&a[same..], &b[same..]);
+    without_first(a) == without_first(b) || without_first(a) == b || a == without_first(b)
 }
 
 fn build_dictionary_prompt_limited<'a>(
@@ -317,7 +206,7 @@ fn format_dictionary_entry(
 ) -> String {
     let variants: Vec<&str> = effective_correction_variants(entry)
         .into_iter()
-        .map(|correction| correction.mistake)
+        .map(|(_, mistake)| mistake)
         .filter(|variant| seen_mistakes.insert(variant.to_lowercase()))
         .collect();
     if variants.is_empty() {
@@ -354,19 +243,15 @@ pub fn apply_substitutions_details(text: &str, entries: &[db::DictionaryEntry]) 
         .flat_map(|entry| {
             effective_correction_variants(entry)
                 .into_iter()
-                .filter(|correction| {
-                    has_distinctive_features(correction.mistake)
+                .filter(|(_, mistake)| {
+                    has_distinctive_features(mistake)
                         || (has_distinctive_features(&entry.term)
-                            && joined_spelling(correction.mistake) == joined_spelling(&entry.term))
+                            && joined_spelling(mistake) == joined_spelling(&entry.term))
                 })
-                .map(|correction| (correction.id, entry.id, correction.mistake, entry.term.as_str()))
+                .map(|(id, mistake)| (id, entry.id, mistake, entry.term.as_str()))
         })
         .collect();
     replaceable.sort_by_key(|(_, _, mistake, _)| std::cmp::Reverse(mistake.len()));
-
-    if replaceable.is_empty() {
-        return (text.to_string(), Vec::new(), Vec::new(), 0);
-    }
 
     fn is_word_char(ch: char) -> bool {
         ch.is_alphanumeric() || matches!(ch, '\'' | '-' | '_')
@@ -389,38 +274,22 @@ pub fn apply_substitutions_details(text: &str, entries: &[db::DictionaryEntry]) 
     let mut applied_terms: Vec<i64> = Vec::new();
     let mut replacements = 0;
     for (id, term_id, mistake, term) in &replaceable {
-        if mistake.is_empty() {
-            continue;
-        }
-        let mut positions = Vec::new();
-        if mistake.is_ascii() {
-            let mut i = 0usize;
-            while i + mistake.len() <= result.len() {
-                if !result.is_char_boundary(i) {
-                    i += 1;
-                    continue;
-                }
-                let end = i + mistake.len();
-                if !result.is_char_boundary(end) {
-                    i += 1;
-                    continue;
-                }
-                if result[i..end].eq_ignore_ascii_case(mistake)
-                    && &result[i..end] != *term
-                    && is_boundary(&result, i, end)
-                {
-                    positions.push(i);
-                }
-                i += 1;
-            }
+        let positions: Vec<usize> = if mistake.is_ascii() {
+            (0..result.len())
+                .filter(|&start| {
+                    let end = start + mistake.len();
+                    result.get(start..end).is_some_and(|found| {
+                        found.eq_ignore_ascii_case(mistake) && found != *term && is_boundary(&result, start, end)
+                    })
+                })
+                .collect()
         } else {
-            for (start, matched) in result.match_indices(*mistake) {
-                let end = start + matched.len();
-                if is_boundary(&result, start, end) {
-                    positions.push(start);
-                }
-            }
-        }
+            result
+                .match_indices(*mistake)
+                .map(|(start, _)| start)
+                .filter(|&start| is_boundary(&result, start, start + mistake.len()))
+                .collect()
+        };
         if positions.is_empty() {
             continue;
         }
@@ -449,7 +318,7 @@ fn joined_spelling(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_substitutions_counted, apply_substitutions_from, build_dictionary_prompt_limited,
+        apply_substitutions_from, build_dictionary_prompt_limited,
         build_relevant_dictionary_prompt_from, build_relevant_dictionary_prompt_from_sources,
     };
     use crate::data::db::{DictionaryCorrection, DictionaryEntry};
@@ -516,14 +385,6 @@ mod tests {
         }
     }
 
-    fn auto_learned_entry(id: i64, term: &str, mistake: &str) -> DictionaryEntry {
-        DictionaryEntry {
-            auto_learned: true,
-            confidence_tier: "medium".to_string(),
-            ..entry(id, term, Some(mistake))
-        }
-    }
-
     #[test]
     fn high_confidence_keeps_ambiguous_variants_for_model_judgment() {
         let mut term = entry(1, "PostgreSQL", Some("post-grass"));
@@ -537,120 +398,47 @@ mod tests {
     }
 
     #[test]
-    fn relevant_prompt_prefers_matching_entries() {
-        let entries = vec![
-            entry(1, "Verenu", Some("open floor")),
-            entry(2, "UnrelatedTerm", None),
-        ];
-
-        let prompt = build_relevant_dictionary_prompt_from(
-            &entries,
-            "Please mention open floor in this sentence.",
-        );
-
-        assert!(prompt.contains("Verenu"));
+    fn relevant_prompt_lists_only_terms_that_either_transcript_mentions() {
+        for (term, mistake, primary, alternate, listed) in [
+            ("Verenu", "open floor", "Please mention open floor in this sentence.", None, true),
+            ("Verenu", "Varinu, Verena", "I opened Verena today", None, true),
+            ("unifi", "unified", "home assistant and unify setup", None, true),
+            ("Claude", "clawed", "open the editor", Some("open the clawed code"), true),
+            (
+                "AnotherTerm",
+                "another turn",
+                "Please write this ordinary sentence without using any named product or technical term.",
+                None,
+                false,
+            ),
+        ] {
+            let entries = [entry(1, term, Some(mistake)), entry(2, "UnrelatedTerm", None)];
+            let prompt = build_relevant_dictionary_prompt_from_sources(&entries, primary, alternate);
+            assert_eq!(prompt.contains(term), listed, "{term} in {primary}");
+            assert!(!prompt.contains("UnrelatedTerm"), "{primary}");
+        }
     }
 
     #[test]
-    fn relevant_prompt_does_not_send_unmatched_entries() {
-        let entries = vec![
-            entry(1, "RecentTerm", None),
-            entry(2, "AnotherTerm", Some("another turn")),
-        ];
-
-        let prompt = build_relevant_dictionary_prompt_from(
-            &entries,
-            "Please write this ordinary sentence without using any named product or technical term.",
-        );
-
-        assert!(prompt.is_empty());
-    }
-
-    #[test]
-    fn relevant_prompt_includes_close_spelling_match() {
-        let entries = vec![
-            entry(1, "unifi", Some("unified")),
-            entry(2, "Verenu", Some("open floor")),
-        ];
-        let prompt =
-            build_relevant_dictionary_prompt_from(&entries, "home assistant and unify setup");
-        assert!(prompt.contains("unifi"));
-    }
-
-    #[test]
-    fn substitutions_respect_word_boundaries() {
-        let entries = vec![entry(1, "Kubernetes", Some("kubernetez"))];
-        let (out, applied) = apply_substitutions_from("kubernetez Kubernetes", &entries);
-        assert_eq!(out, "Kubernetes Kubernetes");
-        assert_eq!(applied, vec![1]);
-    }
-
-    #[test]
-    fn counted_substitutions_include_repeated_matches() {
-        let entries = vec![entry(1, "Kubernetes", Some("kubernetez"))];
-        let (out, ids, count) = apply_substitutions_counted("kubernetez and kubernetez", &entries);
-        assert_eq!(out, "Kubernetes and Kubernetes");
-        assert_eq!(ids, vec![1]);
-        assert_eq!(count, 2);
-    }
-
-    #[test]
-    fn substitutions_support_non_ascii_terms() {
-        let entries = vec![entry(1, "cliche", Some("cliché"))];
-        let (out, applied) = apply_substitutions_from("Use cliché in this line.", &entries);
-        assert_eq!(out, "Use cliche in this line.");
-        assert_eq!(applied, vec![1]);
-    }
-
-    #[test]
-    fn auto_learned_common_word_mistake_is_not_mechanically_substituted() {
-        let entries = vec![auto_learned_entry(1, "Groq", "rock")];
-        let (out, applied) = apply_substitutions_from("I love rock music", &entries);
-        assert_eq!(out, "I love rock music");
-        assert!(applied.is_empty());
-    }
-
-    #[test]
-    fn auto_learned_distinctive_mistake_is_still_substituted() {
-        let entries = vec![auto_learned_entry(1, "vscode", "vsc0de")];
-        let (out, applied) = apply_substitutions_from("please open vsc0de now", &entries);
-        assert_eq!(out, "please open vscode now");
-        assert_eq!(applied, vec![1]);
-    }
-
-    #[test]
-    fn comma_separated_mistake_variants_all_substitute_to_the_same_term() {
-        let entries = vec![entry(
-            1,
-            "Verenu",
-            Some("Varinu, Verena, Virinu, Varino, Varinew, Varina"),
-        )];
-        let (out, applied) =
-            apply_substitutions_from("I use Varinu daily but Verena crashed once", &entries);
-        assert_eq!(out, "I use Varinu daily but Verena crashed once");
-        assert!(applied.is_empty());
-    }
-
-    #[test]
-    fn relevant_prompt_matches_any_comma_separated_variant() {
-        let entries = [entry(1, "Verenu", Some("Varinu, Verena"))];
-        let prompt = build_relevant_dictionary_prompt_from(&entries, "I opened Verena today");
-        assert!(prompt.contains("Verenu"));
-    }
-
-    #[test]
-    fn relevant_prompt_uses_alternate_transcript_without_dumping_the_dictionary() {
-        let entries = vec![
-            entry(1, "Claude", Some("clawed")),
-            entry(2, "UnrelatedTerm", None),
-        ];
-        let prompt = build_relevant_dictionary_prompt_from_sources(
-            &entries,
-            "open the editor",
-            Some("open the clawed code"),
-        );
-        assert!(prompt.contains("Claude"));
-        assert!(!prompt.contains("UnrelatedTerm"));
+    fn substitutions_replace_whole_distinctive_mistakes_and_leave_ordinary_words() {
+        for (term, mistake, auto_learned, text, expected) in [
+            ("Kubernetes", "kubernetez", false, "kubernetez Kubernetes", "Kubernetes Kubernetes"),
+            ("cliche", "cliché", false, "Use cliché in this line.", "Use cliche in this line."),
+            ("vscode", "vsc0de", true, "please open vsc0de now", "please open vscode now"),
+            ("Groq", "rock", true, "I love rock music", "I love rock music"),
+            (
+                "Verenu",
+                "Varinu, Verena, Virinu",
+                false,
+                "I use Varinu daily but Verena crashed once",
+                "I use Varinu daily but Verena crashed once",
+            ),
+        ] {
+            let entry = DictionaryEntry { auto_learned, ..entry(1, term, Some(mistake)) };
+            let (out, applied) = apply_substitutions_from(text, &[entry]);
+            assert_eq!(out, expected);
+            assert_eq!(applied, if text == expected { vec![] } else { vec![1] }, "{text}");
+        }
     }
 
     #[test]
@@ -671,10 +459,16 @@ mod tests {
 
     #[test]
     fn prompt_lists_every_comma_separated_variant() {
-        let entries = [entry(1, "Verenu", Some("Varinu, Verena"))];
-        let prompt = build_dictionary_prompt_limited(entries.iter());
-        assert!(prompt.contains("\"Varinu\""));
-        assert!(prompt.contains("\"Verena\""));
+        let variants = "Varinu, Verena, Virinu";
+        for entry in [
+            entry(1, "Verenu", Some(variants)),
+            context_entry(7, "Verenu", 11, 701, variants, true),
+        ] {
+            let prompt = build_dictionary_prompt_limited([&entry].into_iter());
+            for variant in ["\"Varinu\"", "\"Verena\"", "\"Virinu\""] {
+                assert!(prompt.contains(variant), "{variant} in {prompt}");
+            }
+        }
     }
 
     #[test]
@@ -747,15 +541,5 @@ mod tests {
         let (text, applied_ids) = apply_substitutions_from("open kubernetez", &[entry]);
         assert_eq!(text, "open Kubernetes");
         assert_eq!(applied_ids, vec![701]);
-    }
-
-    #[test]
-    fn typed_context_mapping_preserves_all_comma_separated_prompt_variants() {
-        let entry = context_entry(7, "Verenu", 11, 701, "Varinu, Verena, Virinu", true);
-        let prompt = build_dictionary_prompt_limited([&entry].into_iter());
-
-        assert!(prompt.contains("\"Varinu\""));
-        assert!(prompt.contains("\"Verena\""));
-        assert!(prompt.contains("\"Virinu\""));
     }
 }

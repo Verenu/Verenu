@@ -203,8 +203,7 @@ pub fn place(payload: &str, caret: &Caret, set: &Setting) -> String {
         trail
     } else {
         match after_right {
-            None => trail,
-            Some("") => trail,
+            None | Some("") => trail,
             Some(r)
                 if embedded
                     || word_ends
@@ -774,14 +773,11 @@ fn number_goes_on(left: &str, core: &str) -> bool {
         core.chars().take_while(char::is_ascii_digit).count(),
     );
     // "It's 3." + "5 percent" is one number, "I ordered 6." + "5 arrived." two sentences.
-    let mut words = core.split_whitespace();
-    let (_, next) = (
-        words.next(),
-        words
-            .next()
-            .unwrap_or("")
-            .trim_end_matches(['.', ',', '!', '?']),
-    );
+    let next = core
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("")
+        .trim_end_matches(['.', ',', '!', '?']);
     if line_of(left)
         .trim_end_matches('.')
         .bytes()
@@ -806,44 +802,19 @@ fn number_goes_on(left: &str, core: &str) -> bool {
     if label {
         return false;
     }
-    let version = subject.starts_with(char::is_uppercase) && !label && !has("I It We The", subject)
+    let version = subject.starts_with(char::is_uppercase) && !has("I It We The", subject)
         || has("version v node release build", &lower_simple(subject));
     // "Version 2." + "5 bugs were fixed." counts things, "Python 3." + "12 is out." does not.
     let next = if has("is was or and has had will can came introduces adds brings fixes improves breaks removes beta alpha on in for", next) { "" } else { next };
-    if last(left) == Some('.')
-        && version
-        && (next.is_empty() || !next.ends_with('s'))
-        && (1..=3).contains(&l)
-        && r > 0
-    {
-        return true;
-    }
     let alone = next.is_empty()
         || has(
             "percent million billion trillion degrees times x am pm a.m p.m",
             next,
         );
-    if l > 0
-        && l < 3
-        && r < 3
-        && last(left) == Some(':')
-        && core
-            .trim_end_matches('.')
-            .bytes()
-            .all(|b| b.is_ascii_digit())
-    {
-        return true;
-    }
-    if !alone && last(left) != Some(':')
-        || last(left) == Some(':') && has("people minutes hours days weeks kids items points", next)
-    {
-        return false;
-    }
-    match last(left) {
-        Some(':') => (1..=2).contains(&l) && r == 2,
-        Some('.') => (1..=3).contains(&l) && r > 0,
-        _ => false,
-    }
+    last(left) == Some('.')
+        && (1..=3).contains(&l)
+        && r > 0
+        && (alone || version && !next.ends_with('s'))
 }
 /// "report." + "docx", "user." + "getProfile", "example." + "com": the dot is inside a name, not after a sentence.
 fn dot_goes_on(left: &str, core: &str, sc: &Scene) -> bool {

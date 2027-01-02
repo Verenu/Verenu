@@ -7,7 +7,6 @@ import {
   peakWeekday,
   timeSavedMs,
   weekdayStats,
-  weekendShare,
 } from './analytics';
 
 const day = (d: string, words: number) => ({ day: d, words, transcriptions: words ? 1 : 0, speaking_ms: 0 });
@@ -39,15 +38,13 @@ describe('weekday rhythm', () => {
     expect(stats[3].average).toBe(300);
     expect(stats[2].average).toBe(0);
   });
-  it('picks the busiest weekday and the weekend share', () => {
+  it('picks the busiest weekday', () => {
     expect(peakWeekday(stats)?.weekday).toBe(3);
-    expect(weekendShare(stats)).toBeCloseTo(100 / 800);
   });
   it('handles empty and malformed series', () => {
     const empty = weekdayStats([day('not-a-day', 5)]);
     expect(empty.every((slot) => slot.days === 0)).toBe(true);
     expect(peakWeekday(empty)).toBeNull();
-    expect(weekendShare(empty)).toBeNull();
   });
   it('counts active days', () => {
     expect(activeDayCount(daily)).toBe(5);

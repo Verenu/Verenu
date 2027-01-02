@@ -210,7 +210,9 @@ mod tests {
             "OKAY SEND IT…", "okay... send it?", "Okay,\nsend it.", "okay – send   it .", "Okay, send it. Okay, send it.",
         ] {
             ends(&format!("See you at five. {said}"), DEFAULT, "See you at five.");
+            ends(&format!(" {said} "), DEFAULT, "");
         }
+        ends("Okay, send it to Luke. Okay, send it.", DEFAULT, "Okay, send it to Luke.");
         ends("See you at five. Okay, send it.", "OK send it", "See you at five.");
         ends("Let’s eat. Let's go.", "lets go", "Let’s eat.");
     }
@@ -227,13 +229,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_phrase_leaves_nothing() {
-        for said in ["Okay, send it.", " ok send it ", "Okay, send it. OK, send it!"] {
-            ends(said, DEFAULT, "");
-        }
-    }
-
-    #[test]
     fn near_misses_are_ordinary_text() {
         for said in [
             "Okay, send it to Luke tomorrow.", "Okay, send it to Luke. Thanks.", "Send it.", "Okay, send.", "Okay, send them.",
@@ -245,11 +240,6 @@ mod tests {
         }
         stays("Okay, send it.", "");
         stays("Okay, send it.", " ,. ");
-    }
-
-    #[test]
-    fn a_phrase_in_the_middle_stays_when_the_end_is_taken() {
-        ends("Okay, send it to Luke. Okay, send it.", DEFAULT, "Okay, send it to Luke.");
     }
 
     #[test]

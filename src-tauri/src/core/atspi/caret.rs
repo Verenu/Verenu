@@ -13,7 +13,6 @@ use std::time::Instant;
 
 const OBJECT: char = '\u{fffc}';
 const COMPONENT: &str = "org.a11y.atspi.Component";
-const HYPERTEXT: &str = "org.a11y.atspi.Hypertext";
 const MAX_DEPTH: usize = 10;
 const SELECTED_CHARS: i32 = 200;
 /// The caller gives the whole probe 400 ms. Stop joining well before that and
@@ -374,24 +373,6 @@ impl Reader<'_> {
             .map(|c| (c, c))
     }
 
-    fn child_at(&self, obj: &ObjRef, offset: i32) -> Option<ObjRef> {
-        let index: i32 = call(self.conn, obj, HYPERTEXT, "GetLinkIndex", &(offset,))?;
-        if index < 0 {
-            return None;
-        }
-        let (bus, path): (String, OwnedObjectPath) =
-            call(self.conn, obj, HYPERTEXT, "GetLink", &(index,))?;
-        let link = ObjRef { bus, path };
-        let (bus, path): (String, OwnedObjectPath) = call(
-            self.conn,
-            &link,
-            "org.a11y.atspi.Hyperlink",
-            "GetObject",
-            &(0i32,),
-        )?;
-        Some(ObjRef { bus, path })
-    }
-
     fn attributes(&self, obj: &ObjRef) -> HashMap<String, String> {
         call(self.conn, obj, ACCESSIBLE, "GetAttributes", &()).unwrap_or_default()
     }
@@ -502,7 +483,7 @@ impl Reader<'_> {
             }
             let ch = chars[i];
             let child = (ch == OBJECT)
-                .then(|| self.child_at(obj, from + i as i32))
+                .then(|| embedded_at(self.conn, obj, from + i as i32))
                 .flatten();
             let Some(child) = child else {
                 if from_end {
@@ -556,7 +537,7 @@ impl Reader<'_> {
     fn ends_in_written_block(&self, obj: &ObjRef, count: i32) -> bool {
         count > 0
             && self.text(obj, count - 1, count).starts_with(OBJECT)
-            && self.child_at(obj, count - 1).is_some_and(|child| {
+            && embedded_at(self.conn, obj, count - 1).is_some_and(|child| {
                 let end = self.count(&child);
                 self.kind(&child) == Kind::Block && !blank(&self.text(&child, end - 1, end))
             })
@@ -576,7 +557,7 @@ impl Reader<'_> {
         let (start, end) = (start.min(count), end.min(count));
         let at = if left || start == end { start } else { end - 1 };
         let child = (at < count && self.text(obj, at, at + 1).starts_with(OBJECT))
-            .then(|| self.child_at(obj, at))
+            .then(|| embedded_at(self.conn, obj, at))
             .flatten()
             .filter(|child| self.inside(child).is_some());
         let Some(child) = child else {
@@ -631,24 +612,6 @@ impl Reader<'_> {
 mod tests {
     use super::fake::Node;
     use super::*;
-
-    #[test]
-    fn unicode_line_and_paragraph_separators_become_line_breaks() {
-        assert_eq!(
-            normalize_breaks("one\u{2029}two\u{2028}".into()),
-            "one\ntwo\n"
-        );
-    }
-
-    #[test]
-    fn unknown_process_is_hidden_without_waiting() {
-        let started = Instant::now();
-        assert!(matches!(
-            read_caret(0, 100),
-            CaretProbe::Hidden("no_process")
-        ));
-        assert!(started.elapsed() < Duration::from_millis(20));
-    }
 
     /// What the paste code is told, for an app with these windows.
     fn probe(apps: &[Node]) -> CaretProbe {

@@ -68,15 +68,7 @@ class VerenuPermissionPlugin(private val activity: Activity) : Plugin(activity) 
       return
     }
     appInfoWorker.submit(
-      work = {
-        try {
-          iconCache.computeIfAbsent(args.packageName) { loadIconSafely(it) }
-        } catch (_: Exception) {
-          ""
-        } catch (_: OutOfMemoryError) {
-          ""
-        }
-      },
+      work = { iconCache.computeIfAbsent(args.packageName) { loadIconSafely(it) } },
       complete = { invoke.resolve(iconResponse(it)) },
       cancelled = { invoke.resolve(iconResponse("")) },
     )
@@ -190,14 +182,8 @@ class VerenuPermissionPlugin(private val activity: Activity) : Plugin(activity) 
   private fun openSettings(invoke: Invoke, permission: String) {
     val intent = when (permission) {
       "accessibility_service" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-      "battery_exemption" -> {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-          Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-            .setData(android.net.Uri.parse("package:${activity.packageName}"))
-        } else {
-          Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        }
-      }
+      "battery_exemption" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+        .setData(android.net.Uri.parse("package:${activity.packageName}"))
       else -> return openAppSettings(invoke)
     }
 
@@ -278,7 +264,6 @@ class VerenuPermissionPlugin(private val activity: Activity) : Plugin(activity) 
   }
 
   private fun batteryExempt(): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
     val manager = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
     return manager.isIgnoringBatteryOptimizations(activity.packageName)
   }

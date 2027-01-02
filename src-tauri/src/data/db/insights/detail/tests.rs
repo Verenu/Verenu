@@ -424,21 +424,6 @@ fn speed_uses_logged_waits_and_survives_bad_logs() {
     );
 }
 
-#[test]
-fn details_are_flat_beside_the_older_fields() {
-    let json = serde_json::to_value(query_insights(&test_db(), 7, None).unwrap()).unwrap();
-    for key in [
-        "places",
-        "records",
-        "fillers",
-        "vocabulary",
-        "speed",
-        "totals",
-    ] {
-        assert!(json.get(key).is_some(), "missing top-level key: {key}");
-    }
-}
-
 /// Bounds the work rather than the clock on a shared machine: the ceiling is far above the
 /// measured time and only catches a query that stops scaling with the number of rows.
 #[test]

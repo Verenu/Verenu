@@ -203,13 +203,11 @@ async fn a_transfer_cut_anywhere_continues_without_loss_or_repeats() {
     a.pair(&b);
     for index in 0..400 { a.dictate(&format!("entry {index} {RAW} {}", index * 7919), &format!("Entry {index}. {CLEAN} {}", index * 7919)); }
     for index in 0..40 { b.dictate(&format!("other {index} {RAW}"), &format!("Other {index}. {CLEAN}")); a.word(&format!("Word{index}")); }
-    let mut moved = 0;
     let mut cuts = 0;
     let mut limit = 300;
     loop {
         let link = join_until(&a, &b, limit);
         let finished = tokio::time::timeout(Duration::from_secs(20), async { for handle in &link.handles { handle.flush().await?; } anyhow::Ok(()) }).await.unwrap().is_ok();
-        moved += link.total();
         link.handles[0].close();
         for task in link.tasks { let _ = task.await.unwrap(); }
         if finished { break; }
@@ -223,14 +221,6 @@ async fn a_transfer_cut_anywhere_continues_without_loss_or_repeats() {
     let link = join(&a, &b);
     link.flush().await;
     assert_eq!(a.contents(), b.contents());
-    link.close().await;
-
-    let (c, d) = (Device::new(A), Device::new(B));
-    c.pair(&d);
-    for index in 0..400 { c.dictate(&format!("entry {index} {RAW} {}", index * 7919), &format!("Entry {index}. {CLEAN} {}", index * 7919)); }
-    let link = join(&c, &d);
-    link.flush().await;
-    eprintln!("cut {cuts} times: {moved} bytes, 400 dictations uncut: {} bytes", link.total());
     link.close().await;
 }
 
@@ -447,66 +437,15 @@ async fn versions_that_do_not_fit_end_the_link_with_a_reason() {
     let errors: Vec<String> = { let mut errors = Vec::new(); for task in link.tasks.drain(..) { errors.push(task.await.unwrap().unwrap_err().to_string()); } errors };
     assert!(errors[0].contains("on this device is too old"), "{errors:?}");
     assert_eq!(b.count("SELECT COUNT(*) FROM dictionary"), 0);
-    let _ = sync_store::list_peers(&a.db.lock().unwrap()).unwrap();
 }
 
-/// Time and bytes of a first pairing. Run it by hand, for example under a profiler.
-#[tokio::test]
-#[ignore = "measurement"]
-async fn first_pairing_speed() {
-    let rows = std::env::var("ROWS").ok().and_then(|rows| rows.parse().ok()).unwrap_or(1000);
-    let (a, b) = (Device::new(A), Device::new(B));
-    a.pair(&b);
-    for index in 0..rows { a.dictate(&format!("entry {index} {RAW} {}", index * 7919), &format!("Entry {index}. {CLEAN} {}", index * 7919)); }
-    let waits = [LockWaits::watch(&a.db), LockWaits::watch(&b.db)];
-    let started = std::time::Instant::now();
-    if std::env::var("OLDER").is_ok() {
-        older_session(&a, &b, u64::MAX).await;
-        eprintln!("{rows} dictations, older protocol: {:?}", started.elapsed());
-    } else {
-        let link = join(&a, &b);
-        link.handles[0].flush().await.unwrap();
-        eprintln!("{rows} dictations: {:?}, {} bytes, {} messages", started.elapsed(), link.total(), link.messages.load(Ordering::SeqCst));
-        link.close().await;
-    }
-    for (wait, side) in waits.into_iter().zip(["sending", "receiving"]) { eprintln!("{side}: the database made others wait at most {:?}", wait.longest()); }
-}
-
-/// Asks for the database again and again, as a dictation would, and keeps the longest wait.
-struct LockWaits { done: Arc<std::sync::atomic::AtomicBool>, thread: std::thread::JoinHandle<Duration> }
-
-impl LockWaits {
-    fn watch(db: &DbHandle) -> Self {
-        let (db, done) = (db.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
-        let stop = done.clone();
-        let thread = std::thread::spawn(move || {
-            let mut longest = Duration::ZERO;
-            while !stop.load(Ordering::SeqCst) {
-                let started = std::time::Instant::now();
-                drop(db.lock().unwrap());
-                longest = longest.max(started.elapsed());
-                std::thread::sleep(Duration::from_micros(300));
-            }
-            longest
-        });
-        Self { done, thread }
-    }
-
-    fn longest(self) -> Duration { self.done.store(true, Ordering::SeqCst); self.thread.join().unwrap() }
-}
-
-/// Bytes of one encrypted connection that carries the greeting and `extra`, each way.
-async fn encrypted(connector: &tokio_rustls::TlsConnector, acceptor: &tokio_rustls::TlsAcceptor, a: &Device, b: &Device) -> [u64; 2] {
-    let (near, near_wire) = tokio::io::duplex(1 << 20);
-    let (far, far_wire) = tokio::io::duplex(1 << 20);
-    let bytes: Arc<[AtomicU64; 2]> = Arc::default();
-    tokio::spawn(carry(near_wire, far_wire, u64::MAX, bytes.clone(), Arc::default()));
+/// One encrypted connection that carries the greeting.
+async fn encrypted(connector: &tokio_rustls::TlsConnector, acceptor: &tokio_rustls::TlsAcceptor, a: &Device, b: &Device) {
+    let (near, far) = tokio::io::duplex(1 << 20);
     let (dialed, accepted) = tokio::join!(connector.connect(super::transport::server_name_for(b.uuid), near), acceptor.accept(far));
     let (dialed, accepted) = (dialed.unwrap(), accepted.unwrap());
     assert_eq!(dialed.get_ref().1.alpn_protocol(), Some(super::transport::LINK));
     assert!(dialed.get_ref().1.peer_certificates().is_some() && accepted.get_ref().1.peer_certificates().is_some(), "both sides must know who they talk to");
-    let kind = dialed.get_ref().1.handshake_kind();
-    let hands: Vec<u64> = bytes.iter().map(|bytes| bytes.load(Ordering::SeqCst)).collect();
     let (left, control) = link::control(Box::new(|| None), link::Setup::default());
     let (_right, other) = link::control(Box::new(|| None), link::Setup::default());
     let ((), _, _) = tokio::join!(
@@ -514,9 +453,6 @@ async fn encrypted(connector: &tokio_rustls::TlsConnector, acceptor: &tokio_rust
         link::run(&a.db, a.host.as_ref(), dialed, b.uuid, true, a.changed.subscribe(), control, |_| {}),
         link::run(&b.db, b.host.as_ref(), accepted, a.uuid, false, b.changed.subscribe(), other, |_| {}),
     );
-    let total = [bytes[0].load(Ordering::SeqCst), bytes[1].load(Ordering::SeqCst)];
-    eprintln!("{kind:?}: handshake {hands:?}, with greeting and goodbye {total:?}");
-    total
 }
 
 #[tokio::test]

@@ -139,13 +139,7 @@ pub fn new_custom_id() -> String {
 }
 
 pub fn credential_account(id: &str) -> Option<String> {
-    parse_custom_id(id).map(|u| {
-        format!(
-            "{}{}",
-            crate::data::store::CUSTOM_KEY_PREFIX,
-            u.hyphenated()
-        )
-    })
+    parse_custom_id(id).map(|u| format!("{}{}", crate::data::store::CUSTOM_KEY_PREFIX, u.hyphenated()))
 }
 
 impl CustomProvider {
@@ -380,18 +374,12 @@ pub fn parse_stored(value: Option<&Value>) -> Vec<CustomProvider> {
     let Some(Value::Array(items)) = value else {
         return Vec::new();
     };
+    let mut seen = std::collections::HashSet::new();
     items
         .iter()
         .filter_map(|item| serde_json::from_value::<CustomProvider>(item.clone()).ok())
         .filter_map(|mut p| p.normalize().ok().map(|_| p))
-        .scan(std::collections::HashSet::new(), |seen, p| {
-            Some(if seen.insert(p.id.clone()) {
-                Some(p)
-            } else {
-                None
-            })
-        })
-        .flatten()
+        .filter(|p| seen.insert(p.id.clone()))
         .take(MAX_CUSTOM_PROVIDERS)
         .collect()
 }
@@ -399,6 +387,15 @@ pub fn parse_stored(value: Option<&Value>) -> Vec<CustomProvider> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    async fn clean(p: CustomProvider, key: &str, model: &str) -> anyhow::Result<String> {
+        let target = crate::api::Target::Custom(Box::new(p));
+        crate::api::cleanup::cleanup("hello", target, key, model, "casual", "medium", "", None, None, 0).await
+    }
+
+    fn sent_body(request: &str) -> Value {
+        serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+    }
 
     pub(in crate::api) fn sample() -> CustomProvider {
         CustomProvider {
@@ -482,20 +479,7 @@ pub(super) mod tests {
             p.base_url = "https://api.anthropic.com/v1".into();
             p.body_overrides = Some(Map::from_iter([(parameter.into(), Value::from(0))]));
             p.normalize().unwrap();
-            let error = super::super::cleanup::cleanup(
-                "hello",
-                super::super::Target::Custom(Box::new(p)),
-                "test-key",
-                "vendor/model",
-                "casual",
-                "medium",
-                "",
-                None,
-                None,
-                0,
-            )
-            .await
-            .unwrap_err()
+            let error = clean(p, "test-key", "vendor/model").await.unwrap_err()
             .to_string();
             assert!(error.contains(&format!("does not support {parameter}")));
             assert!(error.contains("2023-06-01"));
@@ -554,17 +538,12 @@ pub(super) mod tests {
 
     #[test]
     fn base_url_rules() {
-        assert!(normalize_base_url("https://api.x.ai/v1").is_ok());
-        assert!(normalize_base_url("http://localhost:11434/v1").is_ok());
-        assert!(normalize_base_url("http://192.168.1.20:8000/v1").is_ok());
-        assert!(normalize_base_url("http://[::1]:8000/v1").is_ok());
-        assert!(normalize_base_url("http://api.example.com/v1").is_err());
-        assert!(normalize_base_url("ftp://example.com").is_err());
-        assert!(normalize_base_url("https://user:pw@example.com/v1").is_err());
-        assert!(normalize_base_url("https://example.com/v1?key=abc").is_err());
-        assert!(normalize_base_url("https://example.com/v1#x").is_err());
-        assert!(normalize_base_url("not a url").is_err());
-        assert!(normalize_base_url("").is_err());
+        for url in ["https://api.x.ai/v1", "http://localhost:11434/v1", "http://192.168.1.20:8000/v1", "http://[::1]:8000/v1"] {
+            assert!(normalize_base_url(url).is_ok(), "{url}");
+        }
+        for url in ["http://api.example.com/v1", "ftp://example.com", "https://user:pw@example.com/v1", "https://example.com/v1?key=abc", "https://example.com/v1#x", "not a url", ""] {
+            assert!(normalize_base_url(url).is_err(), "{url}");
+        }
     }
 
     #[test]
@@ -580,15 +559,7 @@ pub(super) mod tests {
         let mut only_stt = sample();
         only_stt.protocol = CustomProtocol::Anthropic;
         only_stt.supports_cleanup = false;
-        assert!(only_stt.normalize().is_err());
-    }
-
-    #[test]
-    fn needs_at_least_one_capability() {
-        let mut p = sample();
-        p.supports_cleanup = false;
-        p.supports_transcription = false;
-        assert!(p.normalize().is_err());
+        assert!(only_stt.normalize().is_err(), "nothing left to do");
     }
 
     #[test]
@@ -601,76 +572,36 @@ pub(super) mod tests {
             Some("acme")
         );
 
-        let mut bad = sample();
-        bad.extra_headers.insert("Host".into(), "evil".into());
-        assert!(bad.normalize().is_err());
-
-        let mut cookie = sample();
-        cookie.extra_headers.insert("Cookie".into(), "a=b".into());
-        assert!(cookie.normalize().is_err());
-
-        let mut newline = sample();
-        newline
-            .extra_headers
-            .insert("X-A".into(), "a\r\nX-B: b".into());
-        assert!(newline.normalize().is_err());
-
-        let mut clash = sample();
-        clash.auth_header = Some("api-key".into());
-        clash.extra_headers.insert("API-Key".into(), "x".into());
-        assert!(clash.normalize().is_err());
-
-        let mut auth = sample();
-        auth.auth_header = Some("Content-Length".into());
-        assert!(auth.normalize().is_err());
+        for (auth_header, name, value) in [
+            (None, "Host", "evil"),
+            (None, "Cookie", "a=b"),
+            (None, "X-A", "a\r\nX-B: b"),
+            (Some("api-key"), "API-Key", "x"),
+            (Some("Content-Length"), "X-Org", "acme"),
+        ] {
+            let mut p = sample();
+            p.auth_header = auth_header.map(Into::into);
+            p.extra_headers.insert(name.into(), value.into());
+            assert!(p.normalize().is_err(), "{auth_header:?} {name}");
+        }
     }
 
     #[test]
     fn body_overrides_cannot_replace_core_fields() {
-        let mut p = sample();
-        let mut ok = Map::new();
-        ok.insert("temperature".into(), Value::from(0));
-        p.body_overrides = Some(ok);
+        let with = |key: &str, value: Value| CustomProvider {
+            body_overrides: Some(Map::from_iter([(key.to_owned(), value)])),
+            ..sample()
+        };
+        let mut p = with("temperature", 0.into());
         p.normalize().unwrap();
         assert!(p.safe_overrides().unwrap().contains_key("temperature"));
 
         for key in ["model", "messages", "system", "max_tokens", "stream"] {
-            let mut bad = sample();
-            let mut m = Map::new();
-            m.insert(key.into(), Value::from("x"));
-            bad.body_overrides = Some(m);
+            let mut bad = with(key, "x".into());
+            assert!(bad.safe_overrides().unwrap().is_empty());
             assert!(bad.normalize().is_err(), "{key} should be protected");
         }
-
-        let mut huge = sample();
-        let mut m = Map::new();
-        m.insert("blob".into(), Value::from("x".repeat(5000)));
-        huge.body_overrides = Some(m);
-        assert!(huge.normalize().is_err());
-    }
-
-    #[test]
-    fn safe_overrides_strip_protected_keys_even_if_stored_directly() {
-        let mut p = sample();
-        let mut m = Map::new();
-        m.insert("model".into(), Value::from("evil"));
-        m.insert("top_p".into(), Value::from(1));
-        p.body_overrides = Some(m);
-        let safe = p.safe_overrides().unwrap();
-        assert!(!safe.contains_key("model"));
-        assert!(safe.contains_key("top_p"));
-    }
-
-    #[test]
-    fn stored_list_drops_malformed_entries() {
-        let good = serde_json::to_value(sample()).unwrap();
-        let list = Value::Array(vec![
-            good.clone(),
-            serde_json::json!({"id": "custom:bad", "name": "x"}),
-            serde_json::json!("junk"),
-        ]);
-        assert_eq!(parse_stored(Some(&list)).len(), 1);
-        assert!(parse_stored(None).is_empty());
+        assert!(with("blob", "x".repeat(5000).into()).normalize().is_err());
     }
 
     #[test]
@@ -679,7 +610,7 @@ pub(super) mod tests {
         let mut bad = p.clone();
         bad.id = new_custom_id();
         bad.base_url = "http://untrusted.example/v1".into();
-        let list = serde_json::json!([p.clone(), p.clone(), bad]);
+        let list = serde_json::json!([p.clone(), p.clone(), bad, {"id": "custom:bad", "name": "x"}, "junk"]);
         assert_eq!(parse_stored(Some(&list)).len(), 1);
         assert!(normalize_list(&serde_json::json!([p.clone(), p])).is_err());
     }
@@ -766,26 +697,13 @@ pub(super) mod tests {
         p.body_overrides =
             Some(serde_json::from_value(serde_json::json!({"temperature":0})).unwrap());
         p.normalize().unwrap();
-        let text = super::super::cleanup::cleanup(
-            "hello",
-            super::super::Target::Custom(Box::new(p)),
-            "test-key",
-            "vendor/chat",
-            "casual",
-            "medium",
-            "",
-            None,
-            None,
-            0,
-        )
-        .await
-        .unwrap();
+        let text = clean(p, "test-key", "vendor/chat").await.unwrap();
         assert_eq!(text, "Hello.");
         let request = request.join().unwrap();
         assert!(request.starts_with("POST /v1/chat/completions"));
         assert!(request.contains("x-vendor-key: test-key"));
         assert!(request.contains("x-project: fixture"));
-        let body: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let body = sent_body(&request);
         assert_eq!(body["model"], "vendor/chat");
         assert_eq!(body["temperature"], 0);
         assert!(body["messages"].is_array());
@@ -812,20 +730,7 @@ pub(super) mod tests {
             }
             p.normalize().unwrap();
             assert_eq!(
-                super::super::cleanup::cleanup(
-                    "hello",
-                    super::super::Target::Custom(Box::new(p)),
-                    "test-key",
-                    "vendor/model",
-                    "casual",
-                    "medium",
-                    "",
-                    None,
-                    None,
-                    0
-                )
-                .await
-                .unwrap(),
+                clean(p, "test-key", "vendor/model").await.unwrap(),
                 "Hello."
             );
             let request = request.join().unwrap();
@@ -835,8 +740,7 @@ pub(super) mod tests {
                 "anthropic-version: {}",
                 version.unwrap_or(LEGACY_ANTHROPIC_API_VERSION)
             )));
-            let body: Value =
-                serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+            let body = sent_body(&request);
             assert!(body["system"].is_string());
             assert!(body["max_tokens"].as_u64().unwrap() > 0);
             assert_eq!(
@@ -916,20 +820,7 @@ pub(super) mod tests {
         let mut p = sample();
         p.base_url = url;
         p.normalize().unwrap();
-        let error = super::super::cleanup::cleanup(
-            "hello",
-            super::super::Target::Custom(Box::new(p)),
-            "test-key",
-            "vendor/model",
-            "casual",
-            "medium",
-            "",
-            None,
-            None,
-            0,
-        )
-        .await
-        .unwrap_err();
+        let error = clean(p, "test-key", "vendor/model").await.unwrap_err();
         assert!(error.to_string().contains("status=400"));
         assert!(!format!("{error:?}").contains("echoed-private-content"));
         request.join().unwrap();
@@ -954,20 +845,7 @@ pub(super) mod tests {
             p.requires_key = false;
             p.auth_header = Some("x-vendor-key".into());
             p.normalize().unwrap();
-            let output = super::super::cleanup::cleanup(
-                "hello",
-                super::super::Target::Custom(Box::new(p)),
-                "synthetic-saved-key",
-                "vendor/chat",
-                "casual",
-                "medium",
-                "",
-                None,
-                None,
-                0,
-            )
-            .await
-            .unwrap();
+            let output = clean(p, "synthetic-saved-key", "vendor/chat").await.unwrap();
             assert_eq!(output, "Hello.");
             let request = request.join().unwrap().to_lowercase();
             assert!(!request.contains("synthetic-saved-key"));
@@ -991,24 +869,11 @@ pub(super) mod tests {
         p.requires_key = false;
         p.normalize().unwrap();
         assert_eq!(
-            super::super::cleanup::cleanup(
-                "hello",
-                super::super::Target::Custom(Box::new(p)),
-                "",
-                "gpt-oss:20b",
-                "casual",
-                "medium",
-                "",
-                None,
-                None,
-                0,
-            )
-            .await
-            .unwrap(),
+            clean(p, "", "gpt-oss:20b").await.unwrap(),
             "Hello."
         );
         let request = request.join().unwrap();
-        let body: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let body = sent_body(&request);
         assert_eq!(body["model"], "gpt-oss:20b");
     }
 
@@ -1018,20 +883,7 @@ pub(super) mod tests {
         let mut p = sample();
         p.base_url = url;
         p.normalize().unwrap();
-        let error = super::super::cleanup::cleanup(
-            "hello",
-            super::super::Target::Custom(Box::new(p)),
-            "test-key",
-            "vendor/model",
-            "casual",
-            "medium",
-            "",
-            None,
-            None,
-            0,
-        )
-        .await
-        .unwrap_err();
+        let error = clean(p, "test-key", "vendor/model").await.unwrap_err();
         assert!(error.to_string().contains("status=302"));
         request.join().unwrap();
     }

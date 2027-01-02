@@ -90,10 +90,6 @@ pub struct TccResetResult {
     pub steps: Vec<TccResetStep>,
 }
 
-fn core_permissions_granted(accessibility: &str, microphone: &str) -> bool {
-    accessibility == "authorized" && microphone == "authorized"
-}
-
 #[cfg(target_os = "macos")]
 fn permission_diagnostics() -> MacPermissionDiagnostics {
     let bundle_path = crate::system::mac_app::bundle_path();
@@ -182,7 +178,7 @@ fn now_rfc3339() -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn accessibility_permission_status() -> String {
+pub(crate) fn accessibility_permission_status() -> String {
     if check_accessibility_permission(false) {
         log::info!("[permissions] accessibility API=AXIsProcessTrusted raw=true state=authorized");
         "authorized".to_string()
@@ -197,12 +193,12 @@ fn accessibility_permission_status() -> String {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn accessibility_permission_status() -> String {
+pub(crate) fn accessibility_permission_status() -> String {
     "authorized".to_string()
 }
 
 #[cfg(target_os = "macos")]
-fn microphone_permission_status_string() -> String {
+pub(crate) fn microphone_permission_status_string() -> String {
     let modern = crate::system::mac_app::av_audio_microphone_permission_status();
     let modern_raw = crate::system::mac_app::av_audio_microphone_permission_raw();
     let capture = crate::system::mac_app::av_capture_microphone_permission_status();
@@ -226,11 +222,6 @@ fn process_name() -> String {
     crate::system::mac_app::process_name().unwrap_or_else(|| "Verenu".into())
 }
 
-#[cfg(not(target_os = "macos"))]
-fn process_name() -> String {
-    "verenu".into()
-}
-
 #[cfg(target_os = "macos")]
 fn macos_version() -> String {
     std::process::Command::new("/usr/bin/sw_vers")
@@ -240,11 +231,6 @@ fn macos_version() -> String {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".into())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn macos_version() -> String {
-    "non-macOS".into()
 }
 
 #[cfg(target_os = "macos")]
@@ -265,12 +251,7 @@ fn read_signing_identity(bundle_path: &str) -> (Option<String>, Option<String>) 
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_signing_identity(_bundle_path: &str) -> (Option<String>, Option<String>) {
-    (None, None)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn microphone_permission_status_string() -> String {
+pub(crate) fn microphone_permission_status_string() -> String {
     "authorized".to_string()
 }
 
@@ -372,7 +353,7 @@ async fn macos_permission_snapshot(provider: Option<String>) -> MacPermissionSna
     let microphone = microphone_permission_status_string();
     let keychain = keychain_status_for_provider(provider).await;
     let notifications = notification_permission_snapshot().await;
-    let all_core_granted = core_permissions_granted(&accessibility, &microphone);
+    let all_core_granted = accessibility == "authorized" && microphone == "authorized";
 
     MacPermissionSnapshot {
         accessibility,
@@ -394,14 +375,6 @@ pub async fn get_macos_permission_snapshot(provider: Option<String>) -> MacPermi
     let snapshot = macos_permission_snapshot(provider).await;
     write_debug_probe(&snapshot);
     log::info!("[permissions][refresh #{}] complete accessibility={} microphone={} notifications={} keychain={}", snapshot.diagnostics.snapshot_generation, snapshot.accessibility, snapshot.microphone, snapshot.notifications.authorization, snapshot.keychain);
-    snapshot
-}
-
-#[tauri::command]
-pub async fn debug_permission_probe() -> MacPermissionSnapshot {
-    let snapshot = macos_permission_snapshot(None).await;
-    write_debug_probe(&snapshot);
-    log::info!("[permissions][probe] pid={} bundle={:?} executable={:?} mic_capture={} mic_audio={:?} mic_final={} keychain=NO_PASSIVE_OPERATION", snapshot.diagnostics.process_id, snapshot.diagnostics.bundle_identifier, snapshot.diagnostics.executable_path, snapshot.diagnostics.microphone_av_capture_status, snapshot.diagnostics.microphone_av_audio_status, snapshot.microphone);
     snapshot
 }
 
@@ -460,11 +433,6 @@ pub fn open_accessibility_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_accessibility_permission_status() -> String {
-    accessibility_permission_status()
-}
-
-#[tauri::command]
 pub async fn request_accessibility_permission(
     app: tauri::AppHandle,
     provider: Option<String>,
@@ -492,42 +460,6 @@ pub async fn request_accessibility_permission(
         );
     }
     snapshot
-}
-
-#[tauri::command]
-pub fn get_microphone_permission_status() -> String {
-    microphone_permission_status_string()
-}
-
-#[tauri::command]
-pub async fn request_microphone_permission(app: tauri::AppHandle) -> Result<String, String> {
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
-    #[cfg(target_os = "macos")]
-    {
-        let before = crate::system::mac_app::microphone_permission_status();
-        if before == crate::system::mac_app::MicrophonePermission::NotDetermined {
-            crate::system::mac_app::request_microphone_on_main_thread(&app).await?;
-        }
-        let status = crate::system::mac_app::microphone_permission_status();
-        if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-            analytics.permission_event(
-                "microphone",
-                if status == crate::system::mac_app::MicrophonePermission::Authorized {
-                    "granted"
-                } else {
-                    "denied"
-                },
-            );
-        }
-        Ok(status.as_str().to_string())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        // Windows and Linux have no microphone prompt to answer, so there is no
-        // permission result to report. Start failures report a missing device.
-        Ok("authorized".to_string())
-    }
 }
 
 #[tauri::command]
@@ -730,15 +662,6 @@ fn open_macos_settings(_urls: &[&str]) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_privacy_security_settings() -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        open_macos_settings(&["x-apple.systempreferences:com.apple.preference.security"])?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
 pub async fn reset_macos_core_permissions() -> TccResetResult {
     #[cfg(target_os = "macos")]
     {
@@ -840,17 +763,5 @@ pub async fn check_keychain_access(
             os_status: 0,
             os_status_meaning: "success".into(),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::core_permissions_granted;
-
-    #[test]
-    fn summary_requires_accessibility_and_microphone() {
-        assert!(core_permissions_granted("authorized", "authorized"));
-        assert!(!core_permissions_granted("authorized", "denied"));
-        assert!(!core_permissions_granted("not_granted", "authorized"));
     }
 }

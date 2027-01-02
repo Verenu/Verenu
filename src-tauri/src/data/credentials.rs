@@ -41,6 +41,11 @@ fn user_for(provider: &str) -> Option<String> {
     )
 }
 
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn account_for(provider: &str) -> Result<String, String> {
+    user_for(provider).ok_or_else(|| format!("Unknown provider: {provider}"))
+}
+
 fn normalize_key(key: &str) -> &str {
     key.trim()
         .trim_end_matches(|c: char| c == '\0' || c.is_control())
@@ -68,51 +73,32 @@ fn custom_provider_credential_roundtrip() {
 #[test]
 #[ignore = "Requires an existing locked Verenu credential; does not read or unlock secrets"]
 fn locked_provider_credential_is_reported_as_saved_without_unlocking_on_config_read() {
-    let provider = linux_secret_service(async {
-        use secret_service::{EncryptionType, SecretService};
-        let service = SecretService::connect(EncryptionType::Dh)
-            .await
-            .map_err(|err| err.to_string())?;
-        for provider in [
-            crate::data::store::GROQ,
-            crate::data::store::OPENAI,
-            crate::data::store::GOOGLE,
-            crate::data::store::ASSEMBLYAI,
-            crate::data::store::OPENROUTER,
-            crate::data::store::XAI,
-        ] {
-            let account = linux_account(provider)?;
+    use crate::data::store;
+    let is_locked = |provider: &'static str| {
+        linux_secret_service(async move {
+            use secret_service::{EncryptionType, SecretService};
+            let service = SecretService::connect(EncryptionType::Dh)
+                .await
+                .map_err(|err| err.to_string())?;
+            let account = account_for(provider)?;
             let items = service
                 .search_items(linux_attributes(&account))
                 .await
                 .map_err(|err| err.to_string())?;
-            if !items.locked.is_empty() && items.unlocked.is_empty() {
-                return Ok(provider);
-            }
-        }
-        Err("No locked Verenu provider credential is available for this check".into())
-    })
-    .unwrap();
+            Ok(!items.locked.is_empty() && items.unlocked.is_empty())
+        })
+        .unwrap()
+    };
+    let provider = [store::GROQ, store::OPENAI, store::GOOGLE, store::ASSEMBLYAI, store::OPENROUTER, store::XAI]
+        .into_iter()
+        .find(|&provider| is_locked(provider))
+        .expect("No locked Verenu provider credential is available for this check");
     assert!(
         has(provider),
         "A saved locked credential must not be reported as missing"
     );
-    let settings = crate::data::store::SettingsSnapshot::from_pairs([]);
-    let _config = crate::data::store::load_pipeline_config(&settings);
-    let still_locked = linux_secret_service(async {
-        use secret_service::{EncryptionType, SecretService};
-        let service = SecretService::connect(EncryptionType::Dh)
-            .await
-            .map_err(|err| err.to_string())?;
-        let account = linux_account(provider)?;
-        let items = service
-            .search_items(linux_attributes(&account))
-            .await
-            .map_err(|err| err.to_string())?;
-        Ok(!items.locked.is_empty() && items.unlocked.is_empty())
-    })
-    .unwrap();
-    assert!(still_locked, "Configuration loading must leave the key locked");
+    let _config = store::load_pipeline_config(&store::SettingsSnapshot::default());
+    assert!(is_locked(provider), "Configuration loading must leave the key locked");
 }
 
 #[cfg(windows)]
@@ -123,7 +109,7 @@ fn wide_null(s: &str) -> Vec<u16> {
 #[cfg(windows)]
 pub fn set(provider: &str, key: &str) -> Result<(), String> {
     let key = normalize_key(key);
-    let user = user_for(provider).ok_or_else(|| format!("Unknown provider: {provider}"))?;
+    let user = account_for(provider)?;
     let target = format!("{user}.{SERVICE}");
     let mut target_wide = wide_null(&target);
 
@@ -245,10 +231,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(target_os = "macos")]
 const PRODUCTION_KEYCHAIN_SERVICE: &str = "com.verenu.app";
 #[cfg(target_os = "macos")]
-fn keychain_service() -> &'static str {
-    PRODUCTION_KEYCHAIN_SERVICE
-}
-#[cfg(target_os = "macos")]
 const KEYCHAIN_ITEM_NOT_FOUND: i32 = -25300;
 #[cfg(target_os = "macos")]
 const KEYCHAIN_DUPLICATE_ITEM: i32 = -25299;
@@ -306,7 +288,7 @@ fn keychain_failure(operation: &str, code: i32) -> KeychainDiagnostic {
 
 #[cfg(target_os = "macos")]
 pub fn check_access_sentinel() -> KeychainDiagnostic {
-    let service = keychain_service();
+    let service = PRODUCTION_KEYCHAIN_SERVICE;
 
     for account in KEYCHAIN_ACCOUNTS_USED_BY_VERENU {
         match get_generic_password(service, account) {
@@ -375,39 +357,18 @@ pub fn check_access_sentinel() -> KeychainDiagnostic {
 }
 
 #[cfg(target_os = "macos")]
-fn tauri_legacy_creds_path(app: &AppHandle) -> PathBuf {
-    app.path()
+fn legacy_creds_paths(app: &AppHandle) -> Vec<PathBuf> {
+    let current = app
+        .path()
         .app_data_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
-        .join("credentials.json")
-}
-
-#[cfg(target_os = "macos")]
-fn manual_legacy_creds_path_from_home(home: &Path, app_dir: &str) -> PathBuf {
-    home.join(format!(
-        "Library/Application Support/{app_dir}/credentials.json"
-    ))
-}
-
-#[cfg(target_os = "macos")]
-fn manual_legacy_creds_paths(app: &AppHandle) -> Vec<PathBuf> {
-    let home = app.path().home_dir().unwrap_or_else(|_| PathBuf::from("."));
-
-    ["Verenu"]
-        .into_iter()
-        .map(|app_dir| manual_legacy_creds_path_from_home(Path::new(&home), app_dir))
-        .collect()
-}
-
-#[cfg(target_os = "macos")]
-fn legacy_creds_paths(app: &AppHandle) -> Vec<PathBuf> {
-    let mut paths = vec![tauri_legacy_creds_path(app)];
-    for path in manual_legacy_creds_paths(app) {
-        if !paths.iter().any(|existing| existing == &path) {
-            paths.push(path);
-        }
-    }
-    paths
+        .join("credentials.json");
+    let manual = app
+        .path()
+        .home_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("Library/Application Support/Verenu/credentials.json");
+    if current == manual { vec![current] } else { vec![current, manual] }
 }
 
 #[cfg(target_os = "macos")]
@@ -477,6 +438,13 @@ struct LegacyCredFile {
 }
 
 #[cfg(target_os = "macos")]
+impl LegacyCredFile {
+    fn label(&self) -> &str {
+        self.path.file_name().and_then(|name| name.to_str()).unwrap_or("credentials.json")
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn load_legacy_cred_files(app: &AppHandle) -> Vec<LegacyCredFile> {
     legacy_creds_paths(app)
         .into_iter()
@@ -494,14 +462,9 @@ fn legacy_file_contains_provider_key(file: &LegacyCredFile, provider: &str) -> b
 }
 
 #[cfg(target_os = "macos")]
-fn keychain_user(provider: &str) -> Result<String, String> {
-    user_for(provider).ok_or_else(|| format!("Unknown provider: {provider}"))
-}
-
-#[cfg(target_os = "macos")]
-fn read_keychain_service(service: &str, provider: &str) -> Result<Option<String>, String> {
-    let user = keychain_user(provider)?;
-    match get_generic_password(service, &user) {
+fn read_keychain(provider: &str) -> Result<Option<String>, String> {
+    let user = account_for(provider)?;
+    match get_generic_password(PRODUCTION_KEYCHAIN_SERVICE, &user) {
         Ok(bytes) => String::from_utf8(bytes)
             .map(Some)
             .map_err(|e| format!("Keychain value for {provider} was not valid UTF-8: {e}")),
@@ -511,25 +474,20 @@ fn read_keychain_service(service: &str, provider: &str) -> Result<Option<String>
 }
 
 #[cfg(target_os = "macos")]
-fn read_keychain(provider: &str) -> Result<Option<String>, String> {
-    read_keychain_service(keychain_service(), provider)
-}
-
-#[cfg(target_os = "macos")]
 pub fn set(provider: &str, key: &str) -> Result<(), String> {
     let key = normalize_key(key);
-    let user = keychain_user(provider)?;
+    let user = account_for(provider)?;
     if key.is_empty() {
-        match delete_generic_password(keychain_service(), &user) {
+        match delete_generic_password(PRODUCTION_KEYCHAIN_SERVICE, &user) {
             Ok(()) => Ok(()),
             Err(err) if err.code() == KEYCHAIN_ITEM_NOT_FOUND => Ok(()),
             Err(err) => Err(format!("Keychain delete failed for {provider}: {err}")),
         }
     } else {
-        match set_generic_password(keychain_service(), &user, key.as_bytes()) {
+        match set_generic_password(PRODUCTION_KEYCHAIN_SERVICE, &user, key.as_bytes()) {
             Ok(()) => Ok(()),
             Err(err) if err.code() == KEYCHAIN_DUPLICATE_ITEM => {
-                match delete_generic_password(keychain_service(), &user) {
+                match delete_generic_password(PRODUCTION_KEYCHAIN_SERVICE, &user) {
                     Ok(()) => {}
                     Err(err) if err.code() == KEYCHAIN_ITEM_NOT_FOUND => {}
                     Err(err) => {
@@ -539,7 +497,7 @@ pub fn set(provider: &str, key: &str) -> Result<(), String> {
                     }
                 }
 
-                set_generic_password(keychain_service(), &user, key.as_bytes())
+                set_generic_password(PRODUCTION_KEYCHAIN_SERVICE, &user, key.as_bytes())
                     .map_err(|err| format!("Keychain overwrite failed for {provider}: {err}"))
             }
             Err(err) => Err(format!("Keychain write failed for {provider}: {err}")),
@@ -561,28 +519,16 @@ fn verify_keychain_write(provider: &str, expected_key: &str) -> Result<(), Strin
 }
 
 #[cfg(target_os = "macos")]
-fn cleanup_legacy_plaintext_entries(app: &AppHandle, providers: &[&str]) {
+fn cleanup_legacy_plaintext_entries(app: &AppHandle, provider: &str) {
+    let Some(user) = user_for(provider) else { return };
     for mut legacy in load_legacy_cred_files(app) {
-        let mut changed = false;
-        for provider in providers {
-            if let Some(user) = user_for(provider) {
-                if legacy.map.remove(&user).is_some() {
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
+        if legacy.map.remove(&user).is_none() {
             continue;
         }
         if let Err(err) = write_legacy_creds_file(&legacy.path, &legacy.map) {
-            let legacy_label = legacy
-                .path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("credentials.json");
             log::warn!(
                 "Could not clean legacy plaintext credentials file {}: {}",
-                legacy_label,
+                legacy.label(),
                 err
             );
         }
@@ -618,7 +564,7 @@ pub fn save(app: &AppHandle, provider: &str, key: &str) -> Result<(), String> {
     let expected_key = normalize_key(key).to_string();
     set(provider, &expected_key)?;
     verify_keychain_write(provider, &expected_key)?;
-    cleanup_legacy_plaintext_entries(app, &[provider]);
+    cleanup_legacy_plaintext_entries(app, provider);
     Ok(())
 }
 
@@ -633,19 +579,9 @@ pub fn delete(provider: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-#[allow(dead_code)]
-pub fn read_for_status(provider: &str) -> Result<bool, String> {
-    match read_keychain(provider) {
-        Ok(Some(k)) => Ok(!normalize_key(&k).is_empty()),
-        Ok(None) => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-
-#[cfg(target_os = "macos")]
 pub fn delete_saved(app: &AppHandle, provider: &str) -> Result<(), String> {
     delete(provider)?;
-    cleanup_legacy_plaintext_entries(app, &[provider]);
+    cleanup_legacy_plaintext_entries(app, provider);
     Ok(())
 }
 
@@ -707,11 +643,6 @@ pub fn delete_saved(_app: &AppHandle, provider: &str) -> Result<(), String> {
 const LINUX_SECRET_SERVICE: &str = "com.verenu.app";
 
 #[cfg(target_os = "linux")]
-fn linux_account(provider: &str) -> Result<String, String> {
-    user_for(provider).ok_or_else(|| format!("Unknown provider: {provider}"))
-}
-
-#[cfg(target_os = "linux")]
 fn linux_secret_service<T>(
     future: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
 ) -> Result<T, String>
@@ -740,7 +671,7 @@ fn linux_attributes(account: &str) -> std::collections::HashMap<&str, &str> {
 
 #[cfg(target_os = "linux")]
 pub fn set(provider: &str, key: &str) -> Result<(), String> {
-    let account = linux_account(provider)?;
+    let account = account_for(provider)?;
     let provider_name = provider.to_owned();
     let key = normalize_key(key).to_owned();
     if key.is_empty() {
@@ -777,7 +708,7 @@ pub fn set(provider: &str, key: &str) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 pub fn get(provider: &str) -> String {
-    let Ok(account) = linux_account(provider) else { return String::new(); };
+    let Ok(account) = account_for(provider) else { return String::new(); };
     match linux_secret_service(async move {
         use secret_service::{EncryptionType, SecretService};
 
@@ -811,7 +742,7 @@ pub fn get(provider: &str) -> String {
 
 #[cfg(target_os = "linux")]
 pub fn has(provider: &str) -> bool {
-    let Ok(account) = linux_account(provider) else {
+    let Ok(account) = account_for(provider) else {
         return false;
     };
     match linux_secret_service(async move {
@@ -838,7 +769,7 @@ pub fn has(provider: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 pub fn delete(provider: &str) -> Result<(), String> {
-    let account = linux_account(provider)?;
+    let account = account_for(provider)?;
     let provider_name = provider.to_owned();
     linux_secret_service(async move {
         use secret_service::{EncryptionType, SecretService};
@@ -872,37 +803,33 @@ pub fn has(_provider: &str) -> bool { false }
 pub fn delete(_provider: &str) -> Result<(), String> { Err("No secure credential backend is available on this platform".into()) }
 
 pub fn migrate_from_store(_app: &AppHandle, settings: &crate::data::store::SettingsHandle) {
-    let already_marked = settings
-        .get(crate::data::store::CREDENTIALS_MIGRATED)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    use crate::data::store;
+    let already_marked =
+        settings.get(store::CREDENTIALS_MIGRATED).and_then(|v| v.as_bool()).unwrap_or(false);
 
     #[cfg(target_os = "macos")]
     let mut legacy_files = load_legacy_cred_files(_app);
 
-    let has_store_plaintext = [
-        crate::data::store::KEY_GROQ,
-        crate::data::store::KEY_OPENAI,
-        crate::data::store::KEY_GOOGLE,
-    ]
-    .into_iter()
-    .any(|store_key| {
+    let stored_providers = [
+        (store::GROQ, store::KEY_GROQ),
+        (store::OPENAI, store::KEY_OPENAI),
+        (store::GOOGLE, store::KEY_GOOGLE),
+    ];
+    let store_plaintext = |store_key: &str| {
         settings
             .get(store_key)
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .is_some_and(|value| !normalize_key(&value).is_empty())
-    });
+            .and_then(|v| v.as_str().map(|value| normalize_key(value).to_string()))
+            .unwrap_or_default()
+    };
+    let has_store_plaintext =
+        stored_providers.iter().any(|(_, store_key)| !store_plaintext(store_key).is_empty());
 
     #[cfg(target_os = "macos")]
     let legacy_cleanup_needed = legacy_files.iter().any(|file| {
         file.existed
-            && [
-                crate::data::store::GROQ,
-                crate::data::store::OPENAI,
-                crate::data::store::GOOGLE,
-            ]
-            .into_iter()
-            .any(|provider| legacy_file_contains_provider_key(file, provider))
+            && stored_providers
+                .iter()
+                .any(|(provider, _)| legacy_file_contains_provider_key(file, provider))
     });
     #[cfg(not(target_os = "macos"))]
     let legacy_cleanup_needed = false;
@@ -912,16 +839,8 @@ pub fn migrate_from_store(_app: &AppHandle, settings: &crate::data::store::Setti
     }
 
     let mut any_failed = false;
-    for (provider, store_key) in [
-        (crate::data::store::GROQ, crate::data::store::KEY_GROQ),
-        (crate::data::store::OPENAI, crate::data::store::KEY_OPENAI),
-        (crate::data::store::GOOGLE, crate::data::store::KEY_GOOGLE),
-    ] {
-        let store_plaintext = settings
-            .get(store_key)
-            .and_then(|v| v.as_str().map(String::from))
-            .map(|value| normalize_key(&value).to_string())
-            .unwrap_or_default();
+    for (provider, store_key) in stored_providers {
+        let store_plaintext = store_plaintext(store_key);
         #[cfg(target_os = "macos")]
         let legacy_plaintext = user_for(provider)
             .and_then(|user| {
@@ -947,7 +866,7 @@ pub fn migrate_from_store(_app: &AppHandle, settings: &crate::data::store::Setti
             continue;
         }
 
-        if !already_migrated && !plaintext.is_empty() {
+        if !already_migrated {
             if let Err(e) = set(provider, &plaintext) {
                 log::error!("Migration: could not write {provider} key to secret store: {e}");
                 any_failed = true;
@@ -972,14 +891,9 @@ pub fn migrate_from_store(_app: &AppHandle, settings: &crate::data::store::Setti
     #[cfg(target_os = "macos")]
     for legacy in &legacy_files {
         if let Err(e) = write_legacy_creds_file(&legacy.path, &legacy.map) {
-            let legacy_label = legacy
-                .path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("credentials.json");
             log::warn!(
                 "Migration: could not persist legacy credentials cleanup for {}: {}",
-                legacy_label,
+                legacy.label(),
                 e
             );
             any_failed = true;
@@ -987,10 +901,7 @@ pub fn migrate_from_store(_app: &AppHandle, settings: &crate::data::store::Setti
     }
 
     if !any_failed {
-        let _ = settings.set(
-            crate::data::store::CREDENTIALS_MIGRATED,
-            serde_json::json!(true),
-        );
+        let _ = settings.set(store::CREDENTIALS_MIGRATED, serde_json::json!(true));
     }
     if let Err(e) = settings.save() {
         log::warn!("Migration: could not persist settings.json after key removal: {e}");
@@ -999,53 +910,19 @@ pub fn migrate_from_store(_app: &AppHandle, settings: &crate::data::store::Setti
 
 #[cfg(test)]
 mod tests {
-    #[cfg(target_os = "macos")]
-    use super::legacy_file_contains_provider_key;
-    #[cfg(target_os = "macos")]
-    use super::manual_legacy_creds_path_from_home;
-    use super::normalize_key;
-    #[cfg(target_os = "macos")]
-    use super::write_legacy_creds_file;
-    #[cfg(target_os = "macos")]
-    use super::LegacyCredFile;
-    #[cfg(target_os = "macos")]
-    use std::path::Path;
-    #[cfg(target_os = "macos")]
-    use std::path::PathBuf;
+    use super::*;
 
     #[test]
-    fn normalize_key_trims_surrounding_whitespace() {
-        assert_eq!(normalize_key("  key  "), "key");
-    }
-
-    #[test]
-    fn normalize_key_treats_whitespace_only_input_as_empty() {
-        assert_eq!(normalize_key("   \t  \n"), "");
-    }
-
-    #[test]
-    fn normalize_key_strips_trailing_null_bytes() {
-        assert_eq!(normalize_key("sk-test\0\0"), "sk-test");
-    }
-
-    #[test]
-    fn normalize_key_strips_trailing_control_characters() {
-        assert_eq!(normalize_key("gsk-test\r\n\0"), "gsk-test");
-    }
-
-    #[test]
-    fn normalize_key_preserves_normal_key_content() {
-        assert_eq!(normalize_key("AIza-normal-key_123"), "AIza-normal-key_123");
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn manual_legacy_creds_path_supports_verenu_directory() {
-        let path = manual_legacy_creds_path_from_home(Path::new("/Users/tester"), "Verenu");
-        assert_eq!(
-            path,
-            Path::new("/Users/tester/Library/Application Support/Verenu/credentials.json")
-        );
+    fn normalize_key_strips_only_surrounding_whitespace_and_control_characters() {
+        for (pasted, key) in [
+            ("  key  ", "key"),
+            ("   \t  \n", ""),
+            ("sk-test\0\0", "sk-test"),
+            ("gsk-test\r\n\0", "gsk-test"),
+            ("AIza-normal-key_123", "AIza-normal-key_123"),
+        ] {
+            assert_eq!(normalize_key(pasted), key, "{pasted:?}");
+        }
     }
 
     #[cfg(target_os = "macos")]

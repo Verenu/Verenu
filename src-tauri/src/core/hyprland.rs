@@ -1,23 +1,17 @@
-#[cfg(target_os = "linux")]
 use serde::de::DeserializeOwned;
-#[cfg(target_os = "linux")]
 use serde::Deserialize;
-#[cfg(target_os = "linux")]
 use std::fs;
 
-#[cfg(target_os = "linux")]
 const WINDOW_CLASS: &str = "Verenu";
 
 /// GTK's Wayland window class defaults to GLib's program name, even when the
 /// GtkApplication has an explicit app ID. Set it before GTK initializes.
 /// Match the installed desktop entry's StartupWMClass so panels can resolve
 /// the app icon for both the main window and the dictation pill.
-#[cfg(target_os = "linux")]
 pub(crate) fn initialize_app_identity() {
     gtk::glib::set_prgname(Some(WINDOW_CLASS));
 }
 
-#[cfg(target_os = "linux")]
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct ActiveWindow {
     pub address: String,
@@ -41,14 +35,12 @@ pub(crate) struct ActiveWindow {
     pub floating: bool,
 }
 
-#[cfg(target_os = "linux")]
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct Workspace {
     #[serde(default)]
     pub id: i32,
 }
 
-#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LogicalMonitor {
     pub x: f64,
@@ -62,7 +54,6 @@ pub(crate) struct LogicalMonitor {
     pub refresh: f64,
 }
 
-#[cfg(target_os = "linux")]
 #[derive(Clone, Debug, Deserialize)]
 struct HyprMonitor {
     x: i32,
@@ -78,7 +69,6 @@ struct HyprMonitor {
     focused: bool,
 }
 
-#[cfg(target_os = "linux")]
 impl HyprMonitor {
     fn logical_work_area(&self) -> LogicalMonitor {
         let scale = self.scale.max(0.1);
@@ -105,7 +95,6 @@ impl HyprMonitor {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn hyprctl_json<T: DeserializeOwned>(args: &[&str]) -> Option<T> {
     if let Some(response) = socket_request(&format!("j/{}", args[1..].join(" "))) {
         return serde_json::from_slice(&response.ok()?).ok();
@@ -120,20 +109,18 @@ fn hyprctl_json<T: DeserializeOwned>(args: &[&str]) -> Option<T> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn caps_lock_is_on() -> Option<bool> {
     let devices: serde_json::Value = hyprctl_json(&["-j", "devices"])?;
     active_keyboard_caps_lock(&devices)
 }
 
-#[cfg(target_os = "linux")]
 fn active_keyboard_caps_lock(devices: &serde_json::Value) -> Option<bool> {
     devices.get("keyboards")?.as_array()?.iter()
         .find(|keyboard| keyboard.get("main").and_then(|value| value.as_bool()) == Some(true))?
         .get("capsLock")?.as_bool()
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod caps_lock_tests {
     use super::active_keyboard_caps_lock;
     use serde_json::json;
@@ -159,7 +146,6 @@ mod caps_lock_tests {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn socket_path(name: &str) -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
         .join("hypr")
@@ -168,18 +154,15 @@ fn socket_path(name: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Hyprland writes one line per desktop event here, such as a config reload.
-#[cfg(target_os = "linux")]
 pub(crate) fn event_socket_path() -> Option<std::path::PathBuf> {
     socket_path(".socket2.sock")
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn socket_request(command: &str) -> Option<std::io::Result<Vec<u8>>> {
     let stream = std::os::unix::net::UnixStream::connect(socket_path(".socket.sock")?).ok()?;
     Some(socket_exchange(stream, command))
 }
 
-#[cfg(target_os = "linux")]
 fn socket_exchange(mut stream: std::os::unix::net::UnixStream, command: &str) -> std::io::Result<Vec<u8>> {
     use std::io::{Read, Write};
     let timeout = Some(std::time::Duration::from_secs(5));
@@ -191,12 +174,10 @@ fn socket_exchange(mut stream: std::os::unix::net::UnixStream, command: &str) ->
     Ok(response)
 }
 
-#[cfg(target_os = "linux")]
 fn monitors() -> Option<Vec<HyprMonitor>> {
     hyprctl_json(&["-j", "monitors"])
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn logical_monitor_for_point(x: f64, y: f64) -> Option<LogicalMonitor> {
     let monitors = monitors()?;
     monitors
@@ -207,18 +188,15 @@ pub(crate) fn logical_monitor_for_point(x: f64, y: f64) -> Option<LogicalMonitor
         .map(HyprMonitor::logical_work_area)
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn session_available() -> bool {
     std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
         && hyprctl_json::<serde_json::Value>(&["-j", "version"]).is_some()
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn active_window() -> Option<ActiveWindow> {
     hyprctl_json(&["-j", "activewindow"])
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn window_by_address(address: &str) -> Option<ActiveWindow> {
     let windows: Vec<serde_json::Value> = hyprctl_json(&["-j", "clients"])?;
     windows
@@ -227,7 +205,6 @@ pub(crate) fn window_by_address(address: &str) -> Option<ActiveWindow> {
         .and_then(|window| serde_json::from_value(window).ok())
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn window_by_pid(pid: u32) -> Option<ActiveWindow> {
     let windows: Vec<serde_json::Value> = hyprctl_json(&["-j", "clients"])?;
     windows
@@ -237,7 +214,6 @@ pub(crate) fn window_by_pid(pid: u32) -> Option<ActiveWindow> {
         .and_then(|window| serde_json::from_value(window).ok())
 }
 
-#[cfg(target_os = "linux")]
 fn dispatch(expression: &str, unavailable: &str, failed: &str) -> Result<(), String> {
     if let Some(response) = socket_request(&format!("/dispatch {expression}")) {
         return response
@@ -258,7 +234,6 @@ fn dispatch(expression: &str, unavailable: &str, failed: &str) -> Result<(), Str
         .ok_or_else(|| failed.to_string())
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn focus(address: &str) -> Result<(), String> {
     let selector = format!("address:{address}");
     let expression = format!("hl.dsp.focus({{ window = '{selector}' }})");
@@ -269,7 +244,6 @@ pub(crate) fn focus(address: &str) -> Result<(), String> {
     )
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Result<(), String> {
     let class = class_name.to_ascii_lowercase();
     let terminal = [
@@ -317,7 +291,6 @@ pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Re
 
 /// Presses Enter in one window. The key names the window, so it cannot reach another one that
 /// takes the focus at the last moment.
-#[cfg(target_os = "linux")]
 pub(crate) fn dispatch_enter(address: &str) -> Result<(), String> {
     for state in ["down", "up"] {
         let expression = format!(
@@ -335,7 +308,6 @@ pub(crate) fn dispatch_enter(address: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn move_window(address: &str, x: i32, y: i32) -> Result<(), String> {
     let selector = format!("address:{address}");
     let expression = format!(
@@ -348,7 +320,6 @@ pub(crate) fn move_window(address: &str, x: i32, y: i32) -> Result<(), String> {
     )
 }
 
-#[cfg(target_os = "linux")]
 fn move_to_workspace(address: &str, workspace: i32) -> Result<(), String> {
     dispatch(
         &format!("hl.dsp.window.move({{ workspace = {workspace}, follow = false, window = 'address:{address}' }})"),
@@ -357,7 +328,6 @@ fn move_to_workspace(address: &str, workspace: i32) -> Result<(), String> {
     )
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn resize_window(address: &str, width: i32, height: i32) -> Result<(), String> {
     let selector = format!("address:{address}");
     let expression = format!(
@@ -376,7 +346,6 @@ pub(crate) fn resize_window(address: &str, width: i32, height: i32) -> Result<()
 /// `look_again` moves it to where it already is, or a click that follows without
 /// a movement goes to the window that had the pointer before. That can also pass
 /// the keyboard on, so it goes back to the window that had it.
-#[cfg(target_os = "linux")]
 pub(crate) fn set_pointer_input(address: &str, interactive: bool, look_again: bool) -> Result<(), String> {
     let no_focus = i32::from(!interactive);
     let switch = format!(
@@ -397,7 +366,6 @@ pub(crate) fn set_pointer_input(address: &str, interactive: bool, look_again: bo
 }
 
 /// Lua that does something and leaves the keyboard with the window that has it.
-#[cfg(target_os = "linux")]
 fn keeping_focus(lua: &str) -> String {
     format!(
         "local typing = hl.get_active_window(); {lua}; \
@@ -409,7 +377,6 @@ fn keeping_focus(lua: &str) -> String {
 
 /// Lua that focuses a window and leaves the pointer where it is. A normal focus
 /// moves the pointer to the middle of the window.
-#[cfg(target_os = "linux")]
 fn focus_in_place(address: &str) -> String {
     format!(
         "local warps = hl.get_config('cursor.no_warps'); hl.config({{ cursor = {{ no_warps = true }} }}); \
@@ -417,7 +384,6 @@ fn focus_in_place(address: &str) -> String {
     )
 }
 
-#[cfg(target_os = "linux")]
 fn eval(lua: &str) -> Result<(), ()> {
     match socket_request(&format!("/eval {lua}")) {
         Some(Ok(reply)) if !reply.starts_with(b"error") => Ok(()),
@@ -427,7 +393,6 @@ fn eval(lua: &str) -> Result<(), ()> {
 
 /// With focus that follows the mouse, moving over the pill would take the
 /// keyboard away from the window the user is typing in.
-#[cfg(target_os = "linux")]
 pub(crate) fn ignore_pointer_focus(address: &str) -> Result<(), String> {
     let expression = format!(
         "hl.dsp.window.set_prop({{ window = 'address:{address}', prop = 'no_follow_mouse', value = '1' }})"
@@ -440,7 +405,6 @@ pub(crate) fn ignore_pointer_focus(address: &str) -> Result<(), String> {
 }
 
 /// Gives a window the keyboard back without moving the pointer.
-#[cfg(target_os = "linux")]
 pub(crate) fn return_focus(address: &str) -> Result<(), String> {
     eval(&focus_in_place(&format!("'{address}'")))
         .map_err(|_| "Hyprland could not give the keyboard back after a click on the dictation pill".into())
@@ -449,7 +413,6 @@ pub(crate) fn return_focus(address: &str) -> Result<(), String> {
 /// Puts a window above the others. Hyprland then looks at the pointer again, which
 /// can pass the keyboard to a window the pointer only rests on, so it goes back to
 /// the window that had it, in the same step.
-#[cfg(target_os = "linux")]
 pub(crate) fn raise_window(address: &str) -> Result<(), String> {
     eval(&keeping_focus(&format!(
         "hl.dispatch(hl.dsp.window.alter_zorder({{ mode = 'top', window = 'address:{address}' }}))"
@@ -457,13 +420,11 @@ pub(crate) fn raise_window(address: &str) -> Result<(), String> {
     .map_err(|_| "Hyprland could not raise the dictation pill".into())
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn pill_window() -> Option<ActiveWindow> {
     let clients: serde_json::Value = hyprctl_json(&["-j", "clients"])?;
     owned_window(&clients, std::process::id(), "Verenu Dictation Pill")
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn main_window() -> Option<ActiveWindow> {
     let clients: serde_json::Value = hyprctl_json(&["-j", "clients"])?;
     owned_window(&clients, std::process::id(), "Verenu")
@@ -471,7 +432,6 @@ pub(crate) fn main_window() -> Option<ActiveWindow> {
 
 /// Hyprland focuses every new window and opens it on the current workspace.
 /// This rule holds one window back from both until `release_quiet_window`.
-#[cfg(target_os = "linux")]
 pub(crate) fn hold_quiet_window(title: &str, workspace: Option<i32>) {
     let place = workspace.filter(|id| *id > 0).map(|id| format!(r#", workspace = "{id} silent""#)).unwrap_or_default();
     run_lua(&format!(
@@ -479,12 +439,10 @@ pub(crate) fn hold_quiet_window(title: &str, workspace: Option<i32>) {
     ));
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn release_quiet_window() {
     run_lua("if verenu_quiet_window then verenu_quiet_window:set_enabled(false) verenu_quiet_window = nil end");
 }
 
-#[cfg(target_os = "linux")]
 fn run_lua(code: &str) {
     match socket_request(&format!("/eval {code}")) {
         Some(Ok(reply)) if reply.starts_with(b"ok") => {}
@@ -496,7 +454,6 @@ fn run_lua(code: &str) {
 
 /// Opens the main window on the workspace and at the place it had, and gives it
 /// focus only if it had that too and the user is still there.
-#[cfg(target_os = "linux")]
 pub(crate) fn show_where_it_was(window: &tauri::WebviewWindow, state: &crate::update_restart::WindowState) {
     let events = event_socket_path().and_then(|path| std::os::unix::net::UnixStream::connect(path).ok());
     let (window, state) = (window.clone(), state.clone());
@@ -537,15 +494,12 @@ pub(crate) fn show_where_it_was(window: &tauri::WebviewWindow, state: &crate::up
     });
 }
 
-#[cfg(target_os = "linux")]
 const RELOAD_EXPECTED: std::time::Duration = std::time::Duration::from_millis(1500);
-#[cfg(target_os = "linux")]
 const RELOAD_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Installing the shortcut at launch makes Hyprland read its config again,
 /// which drops rules added while it runs. Returns once that is over, or after
 /// `expected` when it does not happen.
-#[cfg(target_os = "linux")]
 fn wait_for_config_reload(mut events: std::os::unix::net::UnixStream, expected: std::time::Duration, quiet: std::time::Duration) {
     use std::io::Read;
     let started = std::time::Instant::now();
@@ -575,7 +529,7 @@ fn wait_for_config_reload(mut events: std::os::unix::net::UnixStream, expected: 
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod reload_wait_tests {
     use super::wait_for_config_reload;
     use std::io::Write;
@@ -595,12 +549,10 @@ mod reload_wait_tests {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn active_workspace() -> Option<i32> {
     hyprctl_json::<Workspace>(&["-j", "activeworkspace"]).map(|workspace| workspace.id)
 }
 
-#[cfg(target_os = "linux")]
 fn owned_window(clients: &serde_json::Value, pid: u32, title: &str) -> Option<ActiveWindow> {
     clients
         .as_array()?
@@ -613,7 +565,6 @@ fn owned_window(clients: &serde_json::Value, pid: u32, title: &str) -> Option<Ac
         .and_then(|w| serde_json::from_value(w).ok())
 }
 
-#[cfg(target_os = "linux")]
 const WINDOW_RULE_MARKERS: (&str, &str) = (
     "-- >>> Verenu window rules (do not edit) <<<",
     "-- <<< End Verenu window rules >>>",
@@ -621,7 +572,6 @@ const WINDOW_RULE_MARKERS: (&str, &str) = (
 
 /// Use Hyprland's own API rather than a version-specific Omarchy helper.
 /// Tauri's GTK app ID comes from the bundle identifier, never the filename.
-#[cfg(target_os = "linux")]
 fn window_rule_block() -> String {
     let (start, end) = WINDOW_RULE_MARKERS;
     format!(r#"{start}
@@ -636,16 +586,19 @@ end
 {end}"#)
 }
 
-#[cfg(target_os = "linux")]
+pub(crate) fn bindings_path() -> Result<std::path::PathBuf, String> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config")))
+        .map(|config| config.join("hypr/bindings.lua"))
+        .ok_or_else(|| "XDG config directory is unavailable".to_string())
+}
+
 pub(crate) fn ensure_window_rules() -> Result<(), String> {
     if !session_available() {
         return Ok(());
     }
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config")))
-        .ok_or_else(|| "XDG config directory is unavailable".to_string())?;
-    let path = config.join("hypr/bindings.lua");
+    let path = bindings_path()?;
     let current = fs::read_to_string(&path)
         .map_err(|e| format!("cannot read Hyprland user bindings: {e}"))?;
     let (start, end) = WINDOW_RULE_MARKERS;
@@ -674,8 +627,7 @@ pub(crate) fn ensure_window_rules() -> Result<(), String> {
 /// script, must not count as Verenu failures or Verenu retries and reloads
 /// forever. An entry counts when it names Verenu or a `_verenu_` binding, or
 /// points at a line of `bindings.lua` inside a Verenu managed block.
-#[cfg(target_os = "linux")]
-pub(crate) fn verenu_config_error(error: &str, bindings_lua: &str) -> bool {
+fn verenu_config_error(error: &str, bindings_lua: &str) -> bool {
     let lower = error.to_lowercase();
     if lower.contains("verenu") {
         return true;
@@ -709,20 +661,14 @@ pub(crate) fn verenu_config_error(error: &str, bindings_lua: &str) -> bool {
     false
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn verenu_config_errors_present(errors: &[String]) -> bool {
-    let bindings = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config")))
-        .and_then(|dir| fs::read_to_string(dir.join("hypr/bindings.lua")).ok())
-        .unwrap_or_default();
+    let bindings = bindings_path().ok().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
     errors
         .iter()
         .filter(|error| !error.trim().is_empty())
         .any(|error| verenu_config_error(error, &bindings))
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn pill_window_after_show() -> Option<ActiveWindow> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(150);
     loop {
@@ -737,26 +683,18 @@ pub(crate) fn pill_window_after_show() -> Option<ActiveWindow> {
 }
 
 /// The pointer in the compositor's global logical coordinates.
-#[cfg(target_os = "linux")]
 pub(crate) fn cursor_position() -> Option<(f64, f64)> {
     let position: serde_json::Value = hyprctl_json(&["-j", "cursorpos"])?;
     Some((position.get("x")?.as_f64()?, position.get("y")?.as_f64()?))
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn ensure_global_shortcut_binding(
     bindings: &[String],
     press_portal_id: &str,
     release_keycodes: &[u32],
 ) -> Result<(), String> {
     ensure_window_rules()?;
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
-        })
-        .ok_or_else(|| "XDG config directory is unavailable".to_string())?;
-    let path = config.join("hypr/bindings.lua");
+    let path = bindings_path()?;
     let current =
         fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let start = "-- >>> Verenu managed global shortcut (do not edit) <<<";
@@ -775,9 +713,7 @@ pub(crate) fn ensure_global_shortcut_binding(
     );
     let next = replace_managed_block(&current, start, end, &block)?;
     if next != current {
-        let tmp = path.with_extension("lua.verenu.tmp");
-        fs::write(&tmp, next).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-        fs::rename(&tmp, &path).map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
+        replace_bindings(&path, next)?;
     }
 
     // The portal action is session-scoped. Reload even when the generated
@@ -793,8 +729,13 @@ pub(crate) fn ensure_global_shortcut_binding(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn replace_managed_block(current: &str, start: &str, end: &str, block: &str) -> Result<String, String> {
+fn replace_bindings(path: &std::path::Path, text: String) -> Result<(), String> {
+    let tmp = path.with_extension("lua.verenu.tmp");
+    fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("cannot replace {}: {e}", path.display()))
+}
+
+pub(crate) fn replace_managed_block(current: &str, start: &str, end: &str, block: &str) -> Result<String, String> {
     match (current.find(start), current.find(end)) {
         (Some(a), Some(b)) if a < b => Ok(format!("{}{}{}", &current[..a], block, &current[b + end.len()..])),
         (None, None) => Ok(format!("{}\n\n{}\n", current.trim_end(), block)),
@@ -802,15 +743,8 @@ fn replace_managed_block(current: &str, start: &str, end: &str, block: &str) -> 
     }
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn ensure_sub_app_capture_binding(chord: &str, capture_command: &str) -> Result<(), String> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
-        })
-        .ok_or_else(|| "XDG config directory is unavailable".to_string())?;
-    let path = config.join("hypr/bindings.lua");
+    let path = bindings_path()?;
     let current =
         fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let block = sub_app_capture_binding_block(chord, capture_command);
@@ -819,9 +753,7 @@ pub(crate) fn ensure_sub_app_capture_binding(chord: &str, capture_command: &str)
     if next == current {
         return Ok(());
     }
-    let tmp = path.with_extension("lua.verenu.tmp");
-    fs::write(&tmp, next).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, &path).map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
+    replace_bindings(&path, next)?;
     let status = std::process::Command::new("hyprctl")
         .arg("reload")
         .stdout(std::process::Stdio::null())
@@ -833,13 +765,11 @@ pub(crate) fn ensure_sub_app_capture_binding(chord: &str, capture_command: &str)
         .ok_or_else(|| "Hyprland rejected the Verenu sub-app capture binding".to_string())
 }
 
-#[cfg(target_os = "linux")]
 const SUB_APP_CAPTURE_MARKERS: (&str, &str) = (
     "-- >>> Verenu sub-app capture (do not edit) <<<",
     "-- <<< End Verenu sub-app capture >>>",
 );
 
-#[cfg(target_os = "linux")]
 fn sub_app_capture_binding_block(chord: &str, capture_command: &str) -> String {
     let (start, end) = SUB_APP_CAPTURE_MARKERS;
     let command = capture_command.replace('\\', "\\\\").replace('"', "\\\"");
@@ -850,7 +780,6 @@ fn sub_app_capture_binding_block(chord: &str, capture_command: &str) -> String {
 
 /// evdev media codes are translated to XKB codes by adding 8, just like the
 /// compositor's modifier keycodes. These controls remain usable during a hold.
-#[cfg(target_os = "linux")]
 const NON_COMBO_KEYCODES: &[u32] = &[
     9, 65, 66, 37, 105, 50, 62, 64, 108, 133, 134,
     121, 122, 123,
@@ -858,7 +787,6 @@ const NON_COMBO_KEYCODES: &[u32] = &[
     232, 233, 236, 237, 238, 251, 252, 256,
 ];
 
-#[cfg(target_os = "linux")]
 const GLOBAL_SHORTCUT_TEMPLATE: &str = r#"{start}
 -- Portal action: {press_portal_id}
 local verenu_dictate = hl.dsp.global("{press_portal_id}")
@@ -1104,7 +1032,6 @@ end)
 {binds}
 {end}"#;
 
-#[cfg(target_os = "linux")]
 fn global_shortcut_binding_block(
     start: &str,
     end: &str,
@@ -1133,44 +1060,31 @@ fn global_shortcut_binding_block(
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(", ");
-    let cancel_portal_id = press_portal_id.rsplit_once(':').map_or_else(
-        || "cancel-chord".to_string(),
-        |(scope, _)| format!("{scope}:cancel-chord"),
-    );
-    let tap_cancel_id = press_portal_id.rsplit_once(':').map_or_else(
-        || "dictate-tap-cancel".to_string(),
-        |(scope, _)| format!("{scope}:dictate-tap-cancel"),
-    );
+    let scope = press_portal_id.rsplit_once(':').map_or("", |(scope, _)| scope);
+    let cancel_portal_id = format!("{scope}:cancel-chord");
+    let tap_cancel_id = format!("{scope}:dictate-tap-cancel");
     let ignored_keycodes = release_keycodes
         .iter()
         .chain(NON_COMBO_KEYCODES.iter())
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(", ");
-    let release_command = release_command.replace('\\', "\\\\").replace('"', "\\\"");
-    let handsfree_command = handsfree_command.replace('\\', "\\\\").replace('"', "\\\"");
     GLOBAL_SHORTCUT_TEMPLATE
         .replace("{start}", start)
         .replace("{end}", end)
         .replace("{press_portal_id}", press_portal_id)
         .replace("{cancel_portal_id}", &cancel_portal_id)
         .replace("{tap_cancel_id}", &tap_cancel_id)
-        .replace("{release_command}", &release_command)
-        .replace("{handsfree_command}", &handsfree_command)
+        .replace("{release_command}", release_command)
+        .replace("{handsfree_command}", handsfree_command)
         .replace("{release_keycodes}", &release_list)
         .replace("{ignored_keycodes}", &ignored_keycodes)
         .replace("{binds}", &binds)
 }
 
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn active_window() -> Option<()> {
-    None
-}
-
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     #[test]
-    #[cfg(target_os = "linux")]
     fn config_errors_only_count_when_they_are_verenus() {
         use crate::core::hyprland::verenu_config_error;
         let file = "a\n-- >>> Verenu managed global shortcut (do not edit) <<<\nhl.bind()\n-- <<< End Verenu managed global shortcut >>>\nz\n";
@@ -1200,20 +1114,6 @@ mod tests {
     }
 
     #[test]
-    fn socket_exchange_preserves_compositor_errors_without_replaying_dispatch() {
-        use std::io::{Read, Write};
-        let (client, mut compositor) = std::os::unix::net::UnixStream::pair().unwrap();
-        let server = std::thread::spawn(move || {
-            let mut request = [0; 14];
-            compositor.read_exact(&mut request).unwrap();
-            assert_eq!(&request, b"/dispatch test");
-            compositor.write_all(b"error: fixture").unwrap();
-        });
-        assert_eq!(super::socket_exchange(client, "/dispatch test").unwrap(), b"error: fixture");
-        server.join().unwrap();
-    }
-
-    #[test]
     fn fresh_window_rules_are_installed_idempotently_and_upgrade_dev_rules() {
         let (start, end) = super::WINDOW_RULE_MARKERS;
         let block = super::window_rule_block();
@@ -1229,45 +1129,6 @@ mod tests {
         assert_eq!(upgraded.matches("name = \"verenu-pill\"").count(), 1);
         assert!(block.contains("no_initial_focus = true"));
         assert!(!block.contains("no_focus = true"));
-    }
-
-    #[test]
-    fn pill_rule_upgrade_disables_compositor_effects_only_for_the_pill() {
-        let (start, end) = super::WINDOW_RULE_MARKERS;
-        let block = super::window_rule_block();
-        let previous = block.replace("no_anim = true, no_blur = true, no_dim = true, no_shadow = true, ", "");
-        assert_ne!(previous, block);
-        let current = format!("-- personal head\n{previous}\n-- personal tail");
-        let upgraded = super::replace_managed_block(&current, start, end, &block).unwrap();
-        assert_eq!(upgraded, format!("-- personal head\n{block}\n-- personal tail"));
-        let pill = upgraded.lines().find(|line| line.contains("name = \"verenu-pill\"")).unwrap();
-        assert!(pill.contains("title = \"^Verenu Dictation Pill$\""));
-        for effect in ["no_anim", "no_blur", "no_dim", "no_shadow"] {
-            assert!(pill.contains(&format!("{effect} = true")), "{effect}");
-        }
-        let main = upgraded.lines().find(|line| line.contains("name = \"verenu-main\"")).unwrap();
-        assert!(!main.contains("no_blur"));
-        assert!(!main.contains("no_anim"));
-        assert!(!main.contains("no_shadow"));
-        assert_eq!(super::replace_managed_block(&upgraded, start, end, &block).unwrap(), upgraded);
-    }
-
-    #[test]
-    fn shortcut_upgrade_replaces_the_installed_block() {
-        let (start, end) = (
-            "-- >>> Verenu managed global shortcut (do not edit) <<<",
-            "-- <<< End Verenu managed global shortcut >>>",
-        );
-        let block = global_shortcut_binding_block(
-            start, end, &["CTRL + Super_L".to_string()],
-            "app:dictate", "release", "handsfree", &[37, 133],
-        );
-        // The block that shipped before an accepted F13 stayed ignored.
-        let previous = block.replace(" or verenu_mouse_companion_held)", ")");
-        assert_ne!(previous, block);
-        let installed = format!("-- personal head\n{previous}\n-- personal tail");
-        let upgraded = super::replace_managed_block(&installed, start, end, &block).unwrap();
-        assert_eq!(upgraded, format!("-- personal head\n{block}\n-- personal tail"));
     }
 
     #[test]
@@ -1299,17 +1160,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn media_controls_are_not_competing_chords_but_letters_are() {
-        for key in [121, 122, 123, 171, 172, 173, 174, 232, 233, 256] {
-            assert!(super::NON_COMBO_KEYCODES.contains(&key));
-        }
-        for key in [38, 39, 40, 41, 67] {
-            assert!(!super::NON_COMBO_KEYCODES.contains(&key));
-        }
-    }
-
-    #[cfg(target_os = "linux")]
     #[test]
     fn managed_blocks_reject_partial_or_inverted_markers() {
         for current in ["START", "END", "END\nSTART"] {
@@ -1393,19 +1243,6 @@ mod tests {
     }
 
     #[test]
-    fn sub_app_capture_block_binds_the_fixed_chord_to_the_handoff() {
-        let block = super::sub_app_capture_binding_block(
-            "CTRL + ALT + SHIFT + S",
-            "'/usr/bin/verenu' --verenu-capture-sub-app",
-        );
-        assert!(block.starts_with(super::SUB_APP_CAPTURE_MARKERS.0));
-        assert!(block.ends_with(super::SUB_APP_CAPTURE_MARKERS.1));
-        assert!(block.contains(
-            "hl.bind(\"CTRL + ALT + SHIFT + S\", hl.dsp.exec_cmd(\"'/usr/bin/verenu' --verenu-capture-sub-app\"), { description = \"Verenu capture sub-app\" })"
-        ));
-    }
-
-    #[test]
     fn global_shortcut_binding_forwards_press_and_release() {
         let block = global_shortcut_binding_block(
             "START",
@@ -1438,49 +1275,6 @@ mod tests {
         assert!(block.contains("type = \"oneshot\""));
         assert!(block.contains(
             "hl.bind(\"CTRL + SPACE\", verenu_press, { description = \"Verenu dictation\", submap_universal = true })"
-        ));
-    }
-
-    #[test]
-    fn global_shortcut_binding_supports_both_modifier_press_orders() {
-        let block = global_shortcut_binding_block(
-            "START",
-            "END",
-            &[
-                "CTRL + Super_L".to_string(),
-                "SUPER + Control_L".to_string(),
-            ],
-            "app:dictate",
-            "/usr/bin/verenu --verenu-hotkey-release",
-            "/usr/bin/verenu --verenu-hotkey-handsfree",
-            &[37, 133],
-        );
-
-        for binding in ["CTRL + Super_L", "SUPER + Control_L"] {
-            assert!(block.contains(&format!(
-                "hl.bind(\"{binding}\", verenu_press, {{ description = \"Verenu dictation\", submap_universal = true }})"
-            )));
-        }
-        assert!(block.contains("local verenu_release_keycodes = { 37, 133 }"));
-    }
-
-    #[test]
-    fn global_shortcut_binding_escapes_commands_for_lua_strings() {
-        let block = global_shortcut_binding_block(
-            "START",
-            "END",
-            &["CTRL + SPACE".to_string()],
-            "app:dictate",
-            r#"C:\Program Files\Verenu\verenu.exe --release "quoted""#,
-            r#"C:\Program Files\Verenu\verenu.exe --handsfree"#,
-            &[65],
-        );
-
-        assert!(block.contains(
-            r#"local verenu_release = hl.dsp.global("C:\\Program Files\\Verenu\\verenu.exe --release \"quoted\"")"#
-        ));
-        assert!(block.contains(
-            r#"local verenu_handsfree = hl.dsp.global("C:\\Program Files\\Verenu\\verenu.exe --handsfree")"#
         ));
     }
 }

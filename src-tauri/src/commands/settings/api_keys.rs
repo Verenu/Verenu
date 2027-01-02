@@ -60,7 +60,7 @@ pub(super) fn with_custom_endpoint<T>(
     settings.with_snapshot(|current| {
         let current = custom_endpoint(current, provider);
         if !expected.zip(current.as_ref()).is_some_and(|(old, now)| {
-            old.base_url == now.base_url && old.protocol == now.protocol && old.auth_header == now.auth_header
+            same_endpoint(old, now)
         }) {
             return Err("This provider endpoint changed or was removed. Save the key again for the current endpoint.".into());
         }
@@ -101,52 +101,47 @@ pub struct KeyValidationResult {
     pub message: String,
 }
 
+impl KeyValidationResult {
+    fn new(status: &str, message: impl Into<String>) -> Self {
+        Self { ok: status == "valid", status: status.into(), message: message.into() }
+    }
+}
+
 pub fn classify_validation_response(status: u16, body: &str) -> KeyValidationResult {
     if (200..300).contains(&status) {
-        return KeyValidationResult {
-            ok: true,
-            status: "valid".to_string(),
-            message: "Key verified.".to_string(),
-        };
+        return KeyValidationResult::new("valid", "Key verified.");
     }
     // A restricted key may hear and write without being allowed to list models, which is all this asked for.
     let body_lower = body.to_lowercase();
     if (status == 401 || status == 403) && (body_lower.contains("missing scope") || body_lower.contains("api.model.read")) {
-        return KeyValidationResult {
-            ok: false,
-            status: "unknown".to_string(),
-            message: "This key is not allowed to list models, so Verenu could not check it. Try a dictation to be sure.".to_string(),
-        };
+        return KeyValidationResult::new(
+            "unknown",
+            "This key is not allowed to list models, so Verenu could not check it. Try a dictation to be sure.",
+        );
     }
     // Google and xAI answer a wrong key with a 400.
     let wrong_key = status == 400
         && ["api key not valid", "api_key_invalid", "incorrect api key"].iter().any(|sign| body_lower.contains(sign));
     if status == 401 || status == 403 || wrong_key {
-        let message = match crate::api::classify_unauthorized_body(body) {
+        return KeyValidationResult::new("invalid", match crate::api::classify_unauthorized_body(body) {
             crate::api::AuthErrorCategory::InvalidOrRevokedKey => {
-                "This key looks invalid or revoked. Replace it with an active key from your provider account.".to_string()
+                "This key looks invalid or revoked. Replace it with an active key from your provider account."
             }
             crate::api::AuthErrorCategory::ScopeOrAccountRestriction => {
-                "This key was rejected for account or model access. Check its permissions and your provider account's access to the selected model.".to_string()
+                "This key was rejected for account or model access. Check its permissions and your provider account's access to the selected model."
             }
             crate::api::AuthErrorCategory::UnknownUnauthorized => {
-                "The provider rejected this key. Check that you copied the full key from the correct provider account, then try again.".to_string()
+                "The provider rejected this key. Check that you copied the full key from the correct provider account, then try again."
             }
-        };
-        return KeyValidationResult {
-            ok: false,
-            status: "invalid".to_string(),
-            message,
-        };
+        });
     }
-    KeyValidationResult {
-        ok: false,
-        status: "unknown".to_string(),
-        message: format!(
+    KeyValidationResult::new(
+        "unknown",
+        format!(
             "The key could not be verified. {}",
             crate::api::user_facing_message(&format!("status={status}"))
         ),
-    }
+    )
 }
 
 #[tauri::command]
@@ -169,11 +164,7 @@ async fn check_api_key(app: &AppHandle, provider: &str, key: &str) -> Result<Key
     let _consent = crate::legal_consent::network_permit().await.map_err(|error| error.to_string())?;
     let trimmed = key.trim();
     if trimmed.is_empty() {
-        return Ok(KeyValidationResult {
-            ok: false,
-            status: "invalid".to_string(),
-            message: "Key is empty.".to_string(),
-        });
+        return Ok(KeyValidationResult::new("invalid", "Key is empty."));
     }
 
     if crate::api::custom::is_custom_id(provider) {
@@ -192,13 +183,10 @@ async fn check_api_key(app: &AppHandle, provider: &str, key: &str) -> Result<Key
             .await;
         return Ok(match response {
             Ok(response) => classify_validation_response(response.status().as_u16(), ""),
-            Err(_) => KeyValidationResult {
-                ok: false,
-                status: "unknown".into(),
-                message:
-                    "Could not reach this endpoint to verify the key. The key can still be saved."
-                        .into(),
-            },
+            Err(_) => KeyValidationResult::new(
+                "unknown",
+                "Could not reach this endpoint to verify the key. The key can still be saved.",
+            ),
         });
     }
     let client = crate::api::client::get();
@@ -209,25 +197,15 @@ async fn check_api_key(app: &AppHandle, provider: &str, key: &str) -> Result<Key
         store::OPENROUTER => client
             .get("https://openrouter.ai/api/v1/key")
             .bearer_auth(trimmed),
-        _ => match models_list_request(client, provider, trimmed, None) {
-            Some(request) => request,
-            None => return Err(format!("Unknown provider: {provider}")),
-        },
+        _ => models_list_request(client, provider, trimmed, None)
+            .ok_or_else(|| format!("Unknown provider: {provider}"))?,
     };
 
-    let response = match request
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(_) => {
-            return Ok(KeyValidationResult {
-                ok: false,
-                status: "unknown".to_string(),
-                message: "The provider could not be reached to verify this key. Check your internet connection and try verifying it again.".to_string(),
-            })
-        }
+    let Ok(response) = request.timeout(std::time::Duration::from_secs(10)).send().await else {
+        return Ok(KeyValidationResult::new(
+            "unknown",
+            "The provider could not be reached to verify this key. Check your internet connection and try verifying it again.",
+        ));
     };
 
     let status = response.status().as_u16();
@@ -272,7 +250,7 @@ fn models_list_request(
 }
 
 /// `{"data":[{"id":"…"}]}` — Groq and OpenAI both speak the OpenAI shape.
-pub fn parse_openai_models(body: &str) -> Result<Vec<String>, String> {
+fn parse_openai_models(body: &str) -> Result<Vec<String>, String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("Malformed model list: {e}"))?;
     openai_model_ids(&value)
@@ -291,7 +269,7 @@ fn openai_model_ids(list: &serde_json::Value) -> Result<Vec<String>, String> {
         .collect())
 }
 
-pub fn parse_google_models_page(body: &str) -> Result<(Vec<String>, Option<String>), String> {
+fn parse_google_models_page(body: &str) -> Result<(Vec<String>, Option<String>), String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("Malformed model list: {e}"))?;
     let models = value
@@ -365,7 +343,7 @@ pub async fn list_provider_models(
     let mut ids: Vec<String> = Vec::new();
     let mut page_token: Option<String> = None;
 
-    for page in 0..GOOGLE_MAX_PAGES {
+    for _ in 0..GOOGLE_MAX_PAGES {
         let request = models_list_request(client, &provider, &key, page_token.as_deref())
             .ok_or_else(|| format!("Unknown provider: {provider}"))?;
 
@@ -394,12 +372,9 @@ pub async fn list_provider_models(
             None => return Ok(dedupe(ids)),
             Some(token) => page_token = Some(token),
         }
-        if page + 1 == GOOGLE_MAX_PAGES {
-            return Err("Google model list did not finish paginating.".to_string());
-        }
     }
 
-    Err(format!("Could not finish listing {provider} models."))
+    Err("Google model list did not finish paginating.".to_string())
 }
 
 #[cfg(test)]
@@ -410,58 +385,25 @@ mod model_list_tests {
     fn parses_openai_shape() {
         let body =
             r#"{"object":"list","data":[{"id":"whisper-large-v3"},{"id":" gpt-4o "},{"id":""}]}"#;
-        assert_eq!(
-            parse_openai_models(body).unwrap(),
-            vec!["whisper-large-v3".to_string(), "gpt-4o".to_string()]
-        );
+        assert_eq!(parse_openai_models(body).unwrap(), ["whisper-large-v3", "gpt-4o"]);
+        for malformed in [r#"{"error":"nope"}"#, "not json"] {
+            assert!(parse_openai_models(malformed).is_err(), "{malformed}");
+        }
     }
 
     #[test]
-    fn rejects_openai_body_without_data() {
-        assert!(parse_openai_models(r#"{"error":"nope"}"#).is_err());
-        assert!(parse_openai_models("not json").is_err());
-    }
-
-    #[test]
-    fn strips_google_prefix_and_filters_methods() {
+    fn parses_google_pages() {
         let body = r#"{"models":[
             {"name":"models/gemini-3.7-flash","supportedGenerationMethods":["generateContent"]},
             {"name":"models/embedding-001","supportedGenerationMethods":["embedContent"]},
             {"name":"models/unknown-methods"}
-        ]}"#;
+        ],"nextPageToken":"tok"}"#;
         let (ids, next) = parse_google_models_page(body).unwrap();
-        assert_eq!(
-            ids,
-            vec![
-                "gemini-3.7-flash".to_string(),
-                "unknown-methods".to_string()
-            ]
-        );
-        assert!(next.is_none());
-    }
-
-    #[test]
-    fn surfaces_google_next_page_token() {
-        let body = r#"{"models":[{"name":"models/a","supportedGenerationMethods":["generateContent"]}],"nextPageToken":"tok"}"#;
-        let (ids, next) = parse_google_models_page(body).unwrap();
-        assert_eq!(ids, vec!["a".to_string()]);
+        assert_eq!(ids, ["gemini-3.7-flash", "unknown-methods"]);
         assert_eq!(next.as_deref(), Some("tok"));
-    }
-
-    #[test]
-    fn treats_blank_page_token_as_last_page() {
-        let body = r#"{"models":[{"name":"models/a"}],"nextPageToken":"  "}"#;
-        assert!(parse_google_models_page(body).unwrap().1.is_none());
-    }
-
-    #[test]
-    fn rejects_google_body_without_models() {
+        for last in [r#"{"models":[]}"#, r#"{"models":[],"nextPageToken":"  "}"#] {
+            assert_eq!(parse_google_models_page(last).unwrap().1, None, "{last}");
+        }
         assert!(parse_google_models_page(r#"{"error":"nope"}"#).is_err());
-    }
-
-    #[test]
-    fn dedupes_accumulated_pages() {
-        let ids = dedupe(vec!["a".into(), "b".into(), "a".into()]);
-        assert_eq!(ids, vec!["a".to_string(), "b".to_string()]);
     }
 }

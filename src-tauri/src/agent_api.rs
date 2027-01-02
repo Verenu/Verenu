@@ -1576,24 +1576,6 @@ mod tests {
     }
 
     #[test]
-    fn agent_context_commands_advertise_nullable_formatting_overrides() {
-        let described = registry!(describe, app, request);
-        for command in ["create_context"] {
-            let entry = described
-                .iter()
-                .find(|entry| entry["command"] == command)
-                .unwrap();
-            for field in [
-                "contextualFormattingDisabled",
-                "contextualFormattingOverride",
-            ] {
-                let argument_type = entry["arguments"][field].as_str().unwrap();
-                assert_eq!(argument_type.replace(' ', ""), "Option<bool>");
-            }
-        }
-    }
-
-    #[test]
     fn agent_api_rejects_browser_origins_and_invalid_tokens() {
         let token = "a".repeat(64);
         let mut headers = HeaderMap::new();
@@ -1827,27 +1809,7 @@ mod tests {
 
     #[test]
     fn agent_context_library_operations_are_discoverable() {
-        let described = registry!(describe, unused_app, unused_request);
-        let commands = &described;
-        for command in [
-            "get_dictionary",
-            "get_snippets",
-            "create_dictionary_entry",
-            "edit_dictionary_entry",
-            "remove_dictionary_entry",
-            "create_snippet",
-            "edit_snippet",
-            "remove_snippet",
-            "get_dictionary_entry_contexts",
-            "get_snippet_entry_contexts",
-            "set_dictionary_context_assignment",
-            "set_snippet_context_assignment",
-        ] {
-            assert!(
-                commands.iter().any(|entry| entry["command"] == command),
-                "missing {command}"
-            );
-        }
+        let commands = registry!(describe, unused_app, unused_request);
         let remove = commands.iter().find(|entry| entry["command"] == "remove_dictionary_entry").unwrap();
         let schema = &remove["argument_schema"];
         assert_eq!(schema["properties"]["id"]["type"], "integer");

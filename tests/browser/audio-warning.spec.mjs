@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, holdCommand, agentChanged } from './fixtures.mjs';
 import { defaultMicGain } from '../../src/lib/components/settings/audioGain.ts';
 
 async function openAudio(page) {
@@ -32,158 +32,99 @@ async function expectFullWidthAdvice(page) {
 }
 
 test('microphone gain waits for saved settings before accepting input', async ({ page, session }) => {
-  const initial = await session.invoke('get_setting', { key: 'mic_gain' });
-  const initialNoiseReduction = await session.invoke('get_setting', { key: 'noise_reduction' });
-  let release;
-  let captured;
-  const held = new Promise(resolve => { release = resolve; });
-  const pending = new Promise(resolve => { captured = resolve; });
-  try {
-    await session.invoke('save_setting', { key: 'mic_gain', value: 2 });
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.route('**/__verenu_dev/invoke', async route => {
-      if (route.request().postDataJSON().command !== 'get_all_settings') return route.continue();
-      captured();
-      await held;
-      await route.continue();
-    });
-    await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' }).click();
-    await pending;
-    const gain = page.locator('input.gain-slider');
-    await expect(gain).toBeDisabled();
-    const noise = page.locator('button[role="switch"][aria-label="Noise reduction"]');
-    const noiseState = await noise.getAttribute('aria-checked');
-    const bounds = await noise.boundingBox();
-    expect(bounds).not.toBeNull();
-    await expect(page.locator('[data-audio-settings]')).toHaveAttribute('inert', '');
-    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-    await expect(noise).toHaveAttribute('aria-checked', noiseState);
-    expect(await session.invoke('get_setting', { key: 'noise_reduction' })).toEqual(initialNoiseReduction);
-    release();
-    await expect(gain).toBeEnabled();
-    await expect(gain).toHaveValue('2');
-    await gain.fill('3');
-    await expect.poll(() => session.invoke('get_setting', { key: 'mic_gain' })).toBe(3);
-  } finally {
-    release();
-    await page.unrouteAll({ behavior: 'wait' });
-    await session.invoke('save_setting', { key: 'mic_gain', value: initial ?? defaultMicGain(false) });
-  }
+  const initialNoiseReduction = await session.setting('noise_reduction');
+  await session.save({ mic_gain: 2 });
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  const held = await holdCommand(page, 'get_all_settings');
+  await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' }).click();
+  await held.sent;
+  const gain = page.locator('input.gain-slider');
+  await expect(gain).toBeDisabled();
+  const noise = page.locator('button[role="switch"][aria-label="Noise reduction"]');
+  const noiseState = await noise.getAttribute('aria-checked');
+  const bounds = await noise.boundingBox();
+  expect(bounds).not.toBeNull();
+  await expect(page.locator('[data-audio-settings]')).toHaveAttribute('inert', '');
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await expect(noise).toHaveAttribute('aria-checked', noiseState);
+  expect(await session.setting('noise_reduction')).toEqual(initialNoiseReduction);
+  held.release();
+  await expect(gain).toBeEnabled();
+  await expect(gain).toHaveValue('2');
+  await gain.fill('3');
+  await expect.poll(() => session.setting('mic_gain')).toBe(3);
 });
 
 test('audio settings recover from a load failure without allowing edits during retry', async ({ page, session }) => {
-  const initialNoiseReduction = await session.invoke('get_setting', { key: 'noise_reduction' });
-  let mode = 'fail';
-  let release;
-  let captured;
-  const held = new Promise(resolve => { release = resolve; });
-  const pending = new Promise(resolve => { captured = resolve; });
+  const initialNoiseReduction = await session.setting('noise_reduction');
+  let failing = true;
   await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.route('**/__verenu_dev/invoke', async route => {
-    if (route.request().postDataJSON()?.command === 'get_all_settings') {
-      if (mode === 'fail') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'synthetic failure' }) });
-      if (mode === 'hold') {
-        const response = await route.fetch();
-        captured();
-        await held;
-        return route.fulfill({ response });
-      }
-    }
-    return route.continue();
-  });
-  try {
-    const audio = page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' });
-    await audio.click();
-    await expect(page.locator('input.gain-slider')).toBeDisabled();
-    await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toBeVisible();
-    const noise = page.locator('button[role="switch"][aria-label="Noise reduction"]');
-    const noiseState = await noise.getAttribute('aria-checked');
-    const bounds = await noise.boundingBox();
-    expect(bounds).not.toBeNull();
-    mode = 'hold';
-    await page.getByRole('button', { name: 'Retry', exact: true }).click();
-    await pending;
-    await expect(page.locator('[data-audio-settings]')).toHaveAttribute('inert', '');
-    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-    await expect(noise).toHaveAttribute('aria-checked', noiseState);
-    expect(await session.invoke('get_setting', { key: 'noise_reduction' })).toEqual(initialNoiseReduction);
-    mode = 'normal';
-    release();
-    await expect(page.getByRole('slider', { name: 'Microphone gain', exact: true })).toBeEnabled();
-    await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toHaveCount(0);
-  } finally {
-    release();
-    await page.unrouteAll({ behavior: 'wait' });
-  }
+  await page.route('**/__verenu_dev/invoke', route => failing && route.request().postDataJSON()?.command === 'get_all_settings'
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'synthetic failure' }) }) : route.fallback());
+  const audio = page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' });
+  await audio.click();
+  await expect(page.locator('input.gain-slider')).toBeDisabled();
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toBeVisible();
+  const noise = page.locator('button[role="switch"][aria-label="Noise reduction"]');
+  const noiseState = await noise.getAttribute('aria-checked');
+  const bounds = await noise.boundingBox();
+  expect(bounds).not.toBeNull();
+  failing = false;
+  const held = await holdCommand(page, 'get_all_settings', null, { answered: true });
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await held.sent;
+  await expect(page.locator('[data-audio-settings]')).toHaveAttribute('inert', '');
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await expect(noise).toHaveAttribute('aria-checked', noiseState);
+  expect(await session.setting('noise_reduction')).toEqual(initialNoiseReduction);
+  held.release();
+  await expect(page.getByRole('slider', { name: 'Microphone gain', exact: true })).toBeEnabled();
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toHaveCount(0);
 });
 
 test('a delayed gain save preserves a newer agent change', async ({ page, session }) => {
-  const initial = await session.invoke('get_setting', { key: 'mic_gain' });
-  let release;
-  let captured;
-  const held = new Promise(resolve => { release = resolve; });
-  const pending = new Promise(resolve => { captured = resolve; });
-  try {
-    await session.invoke('save_setting', { key: 'mic_gain', value: 2 });
-    await page.reload();
-    await openAudio(page);
-    await page.route('**/__verenu_dev/invoke', async route => {
-      const request = route.request().postDataJSON();
-      if (request.command !== 'save_setting_if_unchanged' || request.args?.key !== 'mic_gain') return route.continue();
-      captured();
-      await held;
-      await route.continue();
-    });
-    const gain = page.getByRole('slider', { name: 'Microphone gain', exact: true });
-    await gain.fill('3');
-    await pending;
-    await session.invoke('save_setting', { key: 'mic_gain', value: 4 });
-    await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['mic_gain']));
-    release();
-    await expect.poll(() => session.invoke('get_setting', { key: 'mic_gain' })).toBe(4);
-    await expect(page.getByRole('alert').filter({ hasText: 'Could not save microphone gain' })).toBeVisible();
-  } finally {
-    release();
-    await page.unrouteAll({ behavior: 'wait' });
-    await session.invoke('save_setting', { key: 'mic_gain', value: initial ?? defaultMicGain(false) });
-  }
+  await session.save({ mic_gain: 2 });
+  await page.reload();
+  await openAudio(page);
+  const held = await holdCommand(page, 'save_setting_if_unchanged', 'mic_gain');
+  const gain = page.getByRole('slider', { name: 'Microphone gain', exact: true });
+  await gain.fill('3');
+  await held.sent;
+  await session.save({ mic_gain: 4 });
+  await agentChanged(page, 'mic_gain');
+  held.release();
+  await expect.poll(() => session.setting('mic_gain')).toBe(4);
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not save microphone gain' })).toBeVisible();
 });
 
 test('high-gain advice fills the Audio content width for both noise reduction states', async ({ page, session }, testInfo) => {
-  const initial = await session.invoke('get_all_settings');
   // Browser sessions run a desktop Rust worker, including the phone viewport.
-  const initialGain = initial.mic_gain ?? defaultMicGain(false);
+  const initialGain = (await session.setting('mic_gain')) ?? defaultMicGain(false);
   await openAudio(page);
   const gain = page.getByRole('slider', { name: 'Microphone gain', exact: true });
   await expect(gain).toHaveValue(String(initialGain));
-  try {
-    await session.invoke('save_setting', { key: 'mic_gain', value: 8 });
-    await session.invoke('save_setting', { key: 'noise_reduction', value: false });
-    await page.reload();
-    await openAudio(page);
-    await expect(gain).toHaveValue('8');
-    await expect(page.getByRole('note')).toContainText('Turn on Noise reduction');
-    await expectFullWidthAdvice(page);
-    await page.screenshot({ path: testInfo.outputPath('audio-warning-noise-off.png') });
+  await session.save({ mic_gain: 8, noise_reduction: false });
+  await page.reload();
+  await openAudio(page);
+  await expect(gain).toHaveValue('8');
+  await expect(page.getByRole('note')).toContainText('Turn on Noise reduction');
+  await expectFullWidthAdvice(page);
+  await page.screenshot({ path: testInfo.outputPath('audio-warning-noise-off.png') });
 
-    await page.getByRole('switch', { name: 'Noise reduction', exact: true }).click();
-    await expect(page.getByRole('note')).toContainText('Raise the input volume');
-    await expectFullWidthAdvice(page);
-    await page.screenshot({ path: testInfo.outputPath('audio-warning-noise-on.png') });
-    await expect(gain).toHaveValue('8');
+  await page.getByRole('switch', { name: 'Noise reduction', exact: true }).click();
+  await expect(page.getByRole('note')).toContainText('Raise the input volume');
+  await expectFullWidthAdvice(page);
+  await page.screenshot({ path: testInfo.outputPath('audio-warning-noise-on.png') });
+  await expect(gain).toHaveValue('8');
 
-    await gain.focus();
-    await page.keyboard.press('Home');
-    await page.keyboard.press('Tab');
-    await expect(gain).toHaveValue('1');
-    await expect(page.getByRole('note')).toHaveCount(0);
-    await expect.poll(() => session.invoke('get_setting', { key: 'mic_gain' })).toBe(1);
-    await page.reload();
-    await openAudio(page);
-    await expect(gain).toHaveValue('1');
-    await expect(page.getByRole('note')).toHaveCount(0);
-  } finally {
-    await session.invoke('save_setting', { key: 'mic_gain', value: initialGain });
-    await session.invoke('save_setting', { key: 'noise_reduction', value: initial.noise_reduction ?? true });
-  }
+  await gain.focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Tab');
+  await expect(gain).toHaveValue('1');
+  await expect(page.getByRole('note')).toHaveCount(0);
+  await expect.poll(() => session.setting('mic_gain')).toBe(1);
+  await page.reload();
+  await openAudio(page);
+  await expect(gain).toHaveValue('1');
+  await expect(page.getByRole('note')).toHaveCount(0);
 });

@@ -52,7 +52,7 @@ pub(super) enum PillOwner {
 
 fn working_generation(lifecycle: &DictationLifecycle) -> Option<u64> {
     match lifecycle {
-        DictationLifecycle::Stopping { generation, .. } | DictationLifecycle::Finalizing { generation } => Some(*generation),
+        DictationLifecycle::Stopping { generation } | DictationLifecycle::Finalizing { generation } => Some(*generation),
         DictationLifecycle::Processing(active) => Some(active.generation),
         _ => None,
     }
@@ -230,7 +230,7 @@ pub(super) fn reserve_retry(state: &SharedState) -> Result<u64, String> {
     let mut st = lock_state(state).map_err(|e| e.to_string())?;
     state::reserve_locked(&mut st, None)?;
     let generation = state::next_pipeline_generation();
-    st.lifecycle = DictationLifecycle::Stopping { generation, prepend_audio: None };
+    st.lifecycle = DictationLifecycle::Stopping { generation };
     Ok(generation)
 }
 

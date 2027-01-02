@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { isAndroid, isLinux, isMac } from '../../platform';
+  import { isAndroid, isLinux } from '../../platform';
   import { appStore } from '../../stores';
   import { unfold } from '../../motion';
   import { saveSetting, type AppearanceMode, type InterfaceFont } from '../../settings';

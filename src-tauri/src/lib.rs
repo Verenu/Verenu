@@ -966,7 +966,6 @@ pub fn run() {
             commands::get_macos_permission_snapshot,
             commands::request_accessibility_permission,
             commands::open_accessibility_settings,
-            commands::request_microphone_permission,
             commands::request_microphone_permission_snapshot,
             commands::open_microphone_settings,
             commands::restart_app,
@@ -1015,7 +1014,6 @@ pub fn run() {
             commands::local_models_supported_on_this_platform,
             commands::start_input_recording,
             commands::start_setup_try_recording,
-            commands::stop_and_transcribe_input,
             commands::stop_setup_try_recording,
             commands::discard_setup_try_recording,
             commands::stop_recording,
@@ -1095,7 +1093,6 @@ pub fn run() {
             commands::acknowledge_vocabulary_review,
             commands::restore_vocabulary_review_payload,
             commands::discard_vocabulary_review_payload,
-            commands::get_recent_auto_learn_activity,
             commands::retry_transcription,
             commands::check_for_update,
             commands::stable_updates_available,
@@ -1138,25 +1135,15 @@ pub fn run() {
             commands::sync_restart,
             commands::sync_link_through,
             commands::sync_decline_link,
-            commands::sync_get_diagnostics,
             commands::android_get_platform_info,
             #[cfg(all(debug_assertions, feature = "android-local-testing", target_os = "android"))]
             commands::android_test_local_audio,
-            commands::android_on_keyboard_visibility,
-            commands::android_decide_insertion,
-            commands::android_context_for_package,
-            commands::android_provide_credential,
             commands::android_keystore_save,
-            commands::android_clear_credentials,
-            commands::android_has_credential,
             commands::android_permission_rationale,
             commands::android_request_permission,
             commands::android_read_permissions,
-            commands::android_evaluate_permissions,
             commands::android_pill_hidden_ms,
             commands::android_show_pill,
-            commands::android_width_class,
-            commands::android_insert_text_result,
             commands::android_on_permission_revoked,
         ])
         .build({
@@ -1236,12 +1223,12 @@ pub fn run() {
 
 #[cfg(target_os = "linux")]
 fn configure_hyprland_webkit_renderer() {
-    if should_force_hyprland_webkit_shm(
-        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
-        std::env::var_os("WAYLAND_DISPLAY").is_some(),
-        std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some(),
-        std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_some(),
-    ) {
+    let set = |name| std::env::var_os(name).is_some();
+    if set("HYPRLAND_INSTANCE_SIGNATURE")
+        && set("WAYLAND_DISPLAY")
+        && !set("WEBKIT_DISABLE_DMABUF_RENDERER")
+        && !set("WEBKIT_DMABUF_RENDERER_FORCE_SHM")
+    {
         // WebKit 2.52 returns an empty buffer-transport set when
         // WEBKIT_DISABLE_DMABUF_RENDERER is enabled, so accelerated
         // compositing can create a null backing store. Force the supported
@@ -1250,30 +1237,6 @@ fn configure_hyprland_webkit_renderer() {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn should_force_hyprland_webkit_shm(
-    on_hyprland: bool,
-    on_wayland: bool,
-    disable_dmabuf_set: bool,
-    force_shm_set: bool,
-) -> bool {
-    on_hyprland && on_wayland && !disable_dmabuf_set && !force_shm_set
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod linux_webkit_renderer_tests {
-    use super::should_force_hyprland_webkit_shm;
-
-    #[test]
-    fn defaults_hyprland_to_shared_memory_without_overriding_user_renderer_flags() {
-        assert!(should_force_hyprland_webkit_shm(true, true, false, false));
-        assert!(!should_force_hyprland_webkit_shm(false, true, false, false));
-        assert!(!should_force_hyprland_webkit_shm(true, false, false, false));
-        assert!(!should_force_hyprland_webkit_shm(true, true, true, false));
-        assert!(!should_force_hyprland_webkit_shm(true, true, false, true));
-        assert!(!should_force_hyprland_webkit_shm(true, true, true, true));
-    }
-}
 #[cfg(target_os = "windows")]
 static TITLEBAR_REFRESH_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

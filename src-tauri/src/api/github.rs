@@ -292,19 +292,16 @@ fn parse_count(value: &str) -> Option<u64> {
 
 fn parse_contribution_calendar(
     html: &str,
-    username: &str,
     start: NaiveDate,
     end: NaiveDate,
-    fetched_at: i64,
-    utc_offset: i32,
-) -> Result<CommitSnapshot, String> {
+) -> Result<Vec<CommitDay>, String> {
     use scraper::{Html, Selector};
 
     let day_selector = Selector::parse("td.ContributionCalendar-day[data-date][data-level][id]")
         .expect("valid contribution cell selector");
     let tooltip_selector = Selector::parse("tool-tip[for]").expect("valid tooltip selector");
     let document = Html::parse_document(html);
-    let mut cells = BTreeMap::<NaiveDate, (String, u8)>::new();
+    let mut cells = BTreeMap::<NaiveDate, String>::new();
     let mut ids = HashSet::new();
     for cell in document.select(&day_selector) {
         let id = cell.value().attr("id").unwrap_or_default();
@@ -312,16 +309,12 @@ fn parse_contribution_calendar(
         let level_text = cell.value().attr("data-level").unwrap_or_default();
         let day = NaiveDate::parse_from_str(date_text, "%Y-%m-%d")
             .map_err(|_| "GitHub's contribution calendar has an invalid date.".to_owned())?;
-        let level = level_text
-            .parse::<u8>()
-            .ok()
-            .filter(|level| *level <= 4)
-            .ok_or_else(|| {
-                "GitHub's contribution calendar has an invalid activity level.".to_owned()
-            })?;
+        if !level_text.parse::<u8>().is_ok_and(|level| level <= 4) {
+            return Err("GitHub's contribution calendar has an invalid activity level.".to_owned());
+        }
         if id.is_empty()
             || !ids.insert(id.to_owned())
-            || cells.insert(day, (id.to_owned(), level)).is_some()
+            || cells.insert(day, id.to_owned()).is_some()
         {
             return Err("GitHub's contribution calendar has duplicate days.".to_owned());
         }
@@ -342,7 +335,7 @@ fn parse_contribution_calendar(
     }
 
     let mut counts = BTreeMap::new();
-    for (day, (id, _level)) in &cells {
+    for (day, id) in &cells {
         let tooltip = tooltips
             .get(id)
             .ok_or_else(|| "GitHub's contribution calendar is missing day details.".to_owned())?;
@@ -352,33 +345,14 @@ fn parse_contribution_calendar(
         counts.insert(*day, count);
     }
 
-    let expected_days = (end - start).num_days() + 1;
-    if expected_days <= 0
-        || (0..expected_days).any(|offset| !counts.contains_key(&(start + Duration::days(offset))))
-    {
-        return Err(
-            "GitHub's contribution calendar does not cover the requested dates.".to_owned(),
-        );
-    }
-    Ok(CommitSnapshot {
-        source: ActivitySource::Contributions,
-        username: username.to_ascii_lowercase(),
-        fetched_at,
-        start_day: start.to_string(),
-        end_day: end.to_string(),
-        utc_offset,
-        complete: true,
-        daily: (0..expected_days)
-            .map(|offset| {
-                let day = start + Duration::days(offset);
-                CommitDay {
-                    day: day.to_string(),
-                    commits: counts.get(&day).copied(),
-                }
-            })
-            .collect(),
-        warning: None,
-    })
+    (0..=(end - start).num_days())
+        .map(|offset| {
+            let day = start + Duration::days(offset);
+            counts.get(&day).map(|count| CommitDay { day: day.to_string(), commits: Some(*count) })
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|daily| !daily.is_empty())
+        .ok_or_else(|| "GitHub's contribution calendar does not cover the requested dates.".to_owned())
 }
 
 async fn fetch_contributions(
@@ -391,19 +365,7 @@ async fn fetch_contributions(
     let mut daily = Vec::new();
     for (segment_start, segment_end) in calendar_segments(start, end) {
         let html = fetch_profile_html(username, segment_start, segment_end).await?;
-        let segment = parse_contribution_calendar(
-            &html,
-            username,
-            segment_start,
-            segment_end,
-            fetched_at,
-            utc_offset,
-        )
-        .map_err(Problem::Unreadable)?;
-        daily.extend(segment.daily);
-    }
-    if daily.len() as i64 != (end - start).num_days() + 1 {
-        return Err(Problem::Unreadable("GitHub's contribution calendar does not cover the requested dates.".to_owned()));
+        daily.extend(parse_contribution_calendar(&html, segment_start, segment_end).map_err(Problem::Unreadable)?);
     }
     Ok(CommitSnapshot {
         source: ActivitySource::Contributions,
@@ -460,16 +422,10 @@ async fn fetch_public_commits(username: &str) -> Result<CommitSnapshot, String> 
             .append_pair("order", "desc")
             .append_pair("page", &page_number.to_string());
         let path = format!("search/commits?{}", url.query().unwrap());
-        let page = match request(&path).await {
-            Ok(response) => super::Wire {
-                hardened: true,
-                ..Default::default()
-            }
-            .json::<SearchPage>(response)
+        let page = super::Wire { hardened: true, ..Default::default() }
+            .json::<SearchPage>(request(&path).await?)
             .await
-            .map_err(|_| "GitHub returned an unreadable response. Try again later.".to_owned()),
-            Err(error) => Err(error),
-        }?;
+            .map_err(|_| "GitHub returned an unreadable response. Try again later.".to_owned())?;
         let valid_dates = count_page(&page, &mut seen, &mut counts);
         complete &= !page.incomplete_results && valid_dates;
         fetched += page.items.len();
@@ -576,21 +532,10 @@ mod tests {
 
     #[test]
     fn profile_calendar_uses_tooltip_counts_and_filters_full_year_markup() {
-        let snapshot = parse_contribution_calendar(
-            &calendar_fixture(),
-            "fixture-user",
-            NaiveDate::from_ymd_opt(2026, 10, 2).unwrap(),
-            NaiveDate::from_ymd_opt(2026, 10, 3).unwrap(),
-            123,
-            0,
-        )
-        .unwrap();
-        assert_eq!(snapshot.source, ActivitySource::Contributions);
-        assert_eq!(snapshot.start_day, "2026-10-02");
-        assert_eq!(snapshot.end_day, "2026-10-03");
-        assert_eq!(snapshot.daily[0].commits, Some(4));
-        assert_eq!(snapshot.daily[1].commits, Some(1));
-        assert!(snapshot.complete);
+        let day = |day| NaiveDate::from_ymd_opt(2026, 10, day).unwrap();
+        let daily = parse_contribution_calendar(&calendar_fixture(), day(2), day(3)).unwrap();
+        let daily: Vec<_> = daily.iter().map(|day| (day.day.as_str(), day.commits)).collect();
+        assert_eq!(daily, [("2026-10-02", Some(4)), ("2026-10-03", Some(1))]);
     }
 
     #[test]
@@ -609,30 +554,10 @@ mod tests {
         ];
         for html in cases {
             assert!(
-                parse_contribution_calendar(&html, "fixture-user", start, end, 123, 0).is_err(),
+                parse_contribution_calendar(&html, start, end).is_err(),
                 "malformed or incomplete calendar markup must fail over"
             );
         }
-    }
-
-    #[test]
-    fn public_search_fallback_keeps_its_source_and_explains_its_limit() {
-        let snapshot = CommitSnapshot {
-            source: ActivitySource::PublicCommits,
-            username: "fixture-user".to_owned(),
-            fetched_at: 123,
-            start_day: "2026-10-01".to_owned(),
-            end_day: "2026-10-02".to_owned(),
-            utc_offset: 0,
-            complete: true,
-            daily: vec![],
-            warning: None,
-        };
-        let fallback = mark_public_fallback(snapshot);
-        assert_eq!(fallback.source, ActivitySource::PublicCommits);
-        let warning = fallback.warning.unwrap();
-        assert!(warning.contains("public commits"));
-        assert!(warning.contains("index and result cap"));
     }
 
     #[tokio::test]
@@ -658,7 +583,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result.source, ActivitySource::PublicCommits);
-        assert!(result.warning.unwrap().contains("public commits"));
+        let warning = result.warning.unwrap();
+        assert!(warning.contains("public commits") && warning.contains("index and result cap"));
     }
 
     #[tokio::test]
@@ -704,22 +630,10 @@ mod tests {
 
     #[test]
     fn contribution_calendar_splits_ranges_at_calendar_years() {
-        let segments = calendar_segments(
-            NaiveDate::from_ymd_opt(2025, 12, 30).unwrap(),
-            NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
-        );
+        let day = |year, month, day| NaiveDate::from_ymd_opt(year, month, day).unwrap();
         assert_eq!(
-            segments,
-            vec![
-                (
-                    NaiveDate::from_ymd_opt(2025, 12, 30).unwrap(),
-                    NaiveDate::from_ymd_opt(2025, 12, 31).unwrap()
-                ),
-                (
-                    NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-                    NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()
-                ),
-            ]
+            calendar_segments(day(2025, 12, 30), day(2026, 1, 2)),
+            [(day(2025, 12, 30), day(2025, 12, 31)), (day(2026, 1, 1), day(2026, 1, 2))]
         );
     }
 

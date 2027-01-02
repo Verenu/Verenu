@@ -69,11 +69,6 @@ internal object VerenuPillPlacement {
 
     fun freePosition(at: Free) = String.format(Locale.ROOT, "%s%.4f,%.4f", FREE, at.x, at.y)
 
-    // The saved position is only the fallback for keyboards without a mic key,
-    // so it must not switch the cover off.
-    fun seeksKeyboardMic(coverEnabled: Boolean, keyboardVisible: Boolean, docked: Boolean): Boolean =
-        coverEnabled && keyboardVisible && !docked
-
     /** A pill on the left or right edge stands upright, so it covers less of the app. */
     fun screenSpot(at: Free, safe: Box): Spot = Spot(
         x = safe.left + at.x * safe.width,

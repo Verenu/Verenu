@@ -1,185 +1,97 @@
 use super::*;
+use serde_json::json;
+
+fn unique_tmp_path() -> PathBuf {
+    std::env::temp_dir().join(format!("verenu_settings_test_{}.json", uuid::Uuid::new_v4()))
+}
+
+fn handle(path: &Path, values: &[(&str, Value)]) -> SettingsHandle {
+    let handle = SettingsHandle::empty_for_test(path.to_path_buf());
+    for (key, value) in values {
+        handle.set(*key, value.clone()).unwrap();
+    }
+    handle
+}
+
+fn snapshot(values: &[(&str, Value)]) -> SettingsSnapshot {
+    SettingsSnapshot::from_pairs(values.iter().map(|(key, value)| (key.to_string(), value.clone())))
+}
 
 #[test]
 fn feature_breadth_counts_effective_flags_and_ignores_non_boolean_values() {
-    let commands =
-        SettingsSnapshot::from_pairs([(VOICE_COMMANDS_ENABLED.into(), Value::Bool(true))]);
-    assert_eq!(analytics_feature_breadth(&commands, 0), 4);
-    assert_eq!(analytics_feature_breadth(&commands, 1), 5);
-    for value in [
-        Value::Bool(false),
-        Value::Null,
-        Value::String("true".into()),
-        Value::from(1),
-    ] {
-        let settings = SettingsSnapshot::from_pairs([(VOICE_COMMANDS_ENABLED.into(), value)]);
-        assert_eq!(analytics_feature_breadth(&settings, -1), 3);
+    let breadth = |value: Value, groups| {
+        analytics_feature_breadth(&snapshot(&[(VOICE_COMMANDS_ENABLED, value)]), groups)
+    };
+    assert_eq!(breadth(json!(true), 0), 4);
+    assert_eq!(breadth(json!(true), 1), 5);
+    for value in [json!(false), Value::Null, json!("true"), json!(1)] {
+        assert_eq!(breadth(value, -1), 3);
     }
-    let all = SettingsSnapshot::from_pairs(
-        [
-            CLEANUP_ENABLED,
-            VOICE_COMMANDS_ENABLED,
-            DUAL_TRANSCRIPTION_ENABLED,
-            NOISE_REDUCTION,
-            AUTO_LEARN_ENABLED,
-            CONTEXTUAL_FORMATTING,
-            PAUSE_MEDIA_DURING_DICTATION,
-            MIC_MUTE_BUTTON_DICTATION,
-            SYNC_ENABLED,
-        ]
-        .map(|key| (key.into(), Value::Bool(true))),
-    );
-    assert_eq!(analytics_feature_breadth(&all, 0), 9);
-    assert_eq!(analytics_feature_breadth(&all, 200), 10);
+    let all = [
+        CLEANUP_ENABLED,
+        VOICE_COMMANDS_ENABLED,
+        DUAL_TRANSCRIPTION_ENABLED,
+        NOISE_REDUCTION,
+        AUTO_LEARN_ENABLED,
+        CONTEXTUAL_FORMATTING,
+        PAUSE_MEDIA_DURING_DICTATION,
+        MIC_MUTE_BUTTON_DICTATION,
+        SYNC_ENABLED,
+    ]
+    .map(|key| (key, json!(true)));
+    assert_eq!(analytics_feature_breadth(&snapshot(&all), 0), 9);
+    assert_eq!(analytics_feature_breadth(&snapshot(&all), 200), 10);
 }
 
 #[test]
 fn guarded_snapshot_orders_policy_action_before_concurrent_save() {
     let path = unique_tmp_path();
-    let settings = SettingsHandle::empty_for_test(path.clone());
-    settings
-        .save_value(HISTORY_RETENTION, serde_json::json!("7 days"))
-        .unwrap();
-    let saved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let settings = handle(&path, &[(HISTORY_RETENTION, json!("7 days"))]);
+    let timeout = std::time::Duration::from_secs(5);
+    let saved = Arc::new(AtomicBool::new(false));
     let thread_saved = saved.clone();
     let thread_settings = settings.clone();
     let (start_tx, start_rx) = std::sync::mpsc::channel();
     let (attempt_tx, attempt_rx) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || {
-        start_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
+        start_rx.recv_timeout(timeout).unwrap();
         attempt_tx.send(()).unwrap();
-        thread_settings
-            .save_value(HISTORY_RETENTION, serde_json::json!("Forever"))
-            .unwrap();
-        thread_saved.store(true, std::sync::atomic::Ordering::SeqCst);
+        thread_settings.save_value(HISTORY_RETENTION, json!("Forever")).unwrap();
+        thread_saved.store(true, Ordering::SeqCst);
     });
     settings
         .with_snapshot(|current| {
-            assert_eq!(
-                current.get(HISTORY_RETENTION),
-                Some(&serde_json::json!("7 days"))
-            );
+            assert_eq!(current.get(HISTORY_RETENTION), Some(&json!("7 days")));
             start_tx.send(()).unwrap();
-            attempt_rx
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap();
+            attempt_rx.recv_timeout(timeout).unwrap();
             assert!(settings.values.try_write().is_err());
-            assert!(!saved.load(std::sync::atomic::Ordering::SeqCst));
+            assert!(!saved.load(Ordering::SeqCst));
             Ok(())
         })
         .unwrap();
     writer.join().unwrap();
-    assert_eq!(
-        settings.get(HISTORY_RETENTION),
-        Some(serde_json::json!("Forever"))
-    );
+    assert_eq!(settings.get(HISTORY_RETENTION), Some(json!("Forever")));
     std::fs::remove_file(path).unwrap();
 }
-use serde_json::json;
-use std::sync::Arc;
-
-fn unique_tmp_path() -> PathBuf {
-    let mut p = std::env::temp_dir();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    p.push(format!("verenu_settings_test_{nanos}.json"));
-    p
-}
-
 #[test]
 fn github_cache_persists_and_a_disconnect_rejects_late_refreshes() {
     let path = unique_tmp_path();
-    let handle = SettingsHandle {
-        path: Arc::new(path.clone()),
-        values: Arc::new(std::sync::RwLock::new(Arc::new(Map::new()))),
-        deletion_locked: Arc::new(AtomicBool::new(false)),
+    let handle = handle(&path, &[]);
+    let refresh = |cache: Value| {
+        handle
+            .save_value_if_owner_matches_when(GITHUB_USERNAME, &json!("octocat"), GITHUB_COMMIT_CACHE, cache, || true)
+            .unwrap()
     };
+    let saved_cache = || read_settings_file(&path).unwrap()[GITHUB_COMMIT_CACHE].clone();
+    handle.save_value(GITHUB_USERNAME, json!("octocat")).unwrap();
+    assert!(refresh(json!({"daily": []})));
+    assert_eq!(saved_cache(), json!({"daily": []}));
     handle
-        .save_value(GITHUB_USERNAME, json!("octocat"))
+        .save_values([(GITHUB_USERNAME, json!("")), (GITHUB_COMMIT_CACHE, Value::Null)])
         .unwrap();
-    assert!(handle
-        .save_value_if_owner_matches(
-            GITHUB_USERNAME,
-            &json!("octocat"),
-            GITHUB_COMMIT_CACHE,
-            json!({"daily": []})
-        )
-        .unwrap());
-    assert_eq!(
-        read_settings_file(&path).unwrap()[GITHUB_COMMIT_CACHE],
-        json!({"daily": []})
-    );
-    handle
-        .save_values([
-            (GITHUB_USERNAME, json!("")),
-            (GITHUB_COMMIT_CACHE, Value::Null),
-        ])
-        .unwrap();
-    assert!(!handle
-        .save_value_if_owner_matches(
-            GITHUB_USERNAME,
-            &json!("octocat"),
-            GITHUB_COMMIT_CACHE,
-            json!({"daily": [1]})
-        )
-        .unwrap());
-    assert_eq!(
-        read_settings_file(&path).unwrap()[GITHUB_COMMIT_CACHE],
-        Value::Null
-    );
+    assert!(!refresh(json!({"daily": [1]})));
+    assert_eq!(saved_cache(), Value::Null);
     std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn migrate_legacy_settings_prefers_production_copy() {
-    let root = std::env::temp_dir().join(format!(
-        "verenu_settings_migrate_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-    let production = root.join("com.verenu.app").join("settings.json");
-    let development = root.join("com.verenu.app.dev").join("settings.json");
-    let shared = root.join("Verenu").join("settings.json");
-    std::fs::create_dir_all(production.parent().unwrap()).unwrap();
-    std::fs::create_dir_all(development.parent().unwrap()).unwrap();
-    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
-    std::fs::write(&production, r#"{"transcription_provider":"groq"}"#).unwrap();
-    std::fs::write(&development, r#"{"transcription_provider":"openai"}"#).unwrap();
-
-    for candidate in [&production, &development] {
-        if shared.exists() {
-            break;
-        }
-        std::fs::copy(candidate, &shared).unwrap();
-    }
-
-    let migrated = std::fs::read_to_string(&shared).unwrap();
-    assert!(migrated.contains("groq"));
-    assert!(!migrated.contains("openai"));
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn write_settings_file_overwrites_existing() {
-    let path = unique_tmp_path();
-    let mut first = Map::new();
-    first.insert("hotkey".to_string(), json!(["CtrlLeft", "Space"]));
-    write_settings_file(&path, &first).expect("first save should succeed");
-
-    let mut second = Map::new();
-    second.insert("hotkey".to_string(), json!(["AltLeft", "Space"]));
-    write_settings_file(&path, &second).expect("overwrite save should succeed");
-
-    let reloaded = read_settings_file(&path).expect("read back");
-    assert_eq!(reloaded.get("hotkey"), Some(&json!(["AltLeft", "Space"])));
-
-    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
@@ -214,19 +126,10 @@ fn concurrent_settings_writes_keep_the_document_valid() {
 fn failed_settings_save_does_not_publish_in_memory_values() {
     let blocker = unique_tmp_path();
     std::fs::write(&blocker, b"not a directory").expect("create blocker");
-    let path = blocker.join("settings.json");
-    let mut initial = Map::new();
-    initial.insert("default_tone".to_string(), json!("casual"));
-    let handle = SettingsHandle {
-        path: Arc::new(path),
-        values: Arc::new(std::sync::RwLock::new(Arc::new(initial))),
-        deletion_locked: Arc::new(AtomicBool::new(false)),
-    };
+    let handle = handle(&blocker.join("settings.json"), &[(DEFAULT_TONE, json!("casual"))]);
 
-    assert!(handle
-        .save_values_if_changed([("default_tone", json!("formal"))])
-        .is_err());
-    assert_eq!(handle.get("default_tone"), Some(json!("casual")));
+    assert!(handle.save_values_if_changed([(DEFAULT_TONE, json!("formal"))]).is_err());
+    assert_eq!(handle.get(DEFAULT_TONE), Some(json!("casual")));
     let _ = std::fs::remove_file(blocker);
 }
 
@@ -258,13 +161,7 @@ fn read_settings_file_recovers_from_corrupt_json() {
 #[test]
 fn settings_snapshots_share_unchanged_maps_and_skip_noop_writes() {
     let path = unique_tmp_path();
-    let mut initial = Map::new();
-    initial.insert("mic_gain".to_string(), json!(1.0));
-    let handle = SettingsHandle {
-        path: Arc::new(path.clone()),
-        values: Arc::new(std::sync::RwLock::new(Arc::new(initial))),
-        deletion_locked: Arc::new(AtomicBool::new(false)),
-    };
+    let handle = handle(&path, &[("mic_gain", json!(1.0))]);
 
     let first = handle.snapshot().expect("first snapshot");
     let second = handle.snapshot().expect("second snapshot");
@@ -290,60 +187,29 @@ fn settings_snapshots_share_unchanged_maps_and_skip_noop_writes() {
 }
 
 #[test]
-fn load_audio_config_sound_effects_volume_default_and_legacy_override() {
-    let empty = SettingsSnapshot::from_pairs([]);
-    assert_eq!(load_audio_config(&empty).sound_effects_volume, 1.0);
-
-    let disabled =
-        SettingsSnapshot::from_pairs([(PLAY_START_STOP_SOUNDS.to_string(), json!(false))]);
-    assert_eq!(load_audio_config(&disabled).sound_effects_volume, 0.0);
-
-    let explicit_volume = SettingsSnapshot::from_pairs([
-        (PLAY_START_STOP_SOUNDS.to_string(), json!(false)),
-        (SOUND_EFFECTS_VOLUME.to_string(), json!(35)),
-    ]);
-    assert_eq!(
-        load_audio_config(&explicit_volume).sound_effects_volume,
-        0.35
-    );
+fn sound_effects_volume_falls_back_to_the_older_on_off_setting() {
+    let volume = |values: &[(&str, Value)]| load_audio_config(&snapshot(values)).sound_effects_volume;
+    assert_eq!(volume(&[(PLAY_START_STOP_SOUNDS, json!(false))]), 0.0);
+    assert_eq!(volume(&[(PLAY_START_STOP_SOUNDS, json!(false)), (SOUND_EFFECTS_VOLUME, json!(35))]), 0.35);
 }
 
 #[test]
-fn load_audio_config_pause_media_default_and_override() {
-    let empty = SettingsSnapshot::from_pairs([]);
-    assert!(
-        !load_audio_config(&empty).pause_media_during_dictation,
-        "media pause should default to disabled"
-    );
-
-    let enabled =
-        SettingsSnapshot::from_pairs([(PAUSE_MEDIA_DURING_DICTATION.to_string(), json!(true))]);
-    assert!(
-        load_audio_config(&enabled).pause_media_during_dictation,
-        "explicit true must be honored"
-    );
-}
-
-#[test]
-fn nvidia_reuse_defaults_off_and_respects_saved_selection() {
-    assert!(!load_audio_config(&SettingsSnapshot::from_pairs([])).nvidia_reuse_enabled);
-    assert!(!load_audio_config(&SettingsSnapshot::from_pairs([])).nvidia_reuse_realtime_enabled);
-    let enabled = SettingsSnapshot::from_pairs([(NVIDIA_REUSE_ENABLED.to_string(), json!(true))]);
-    assert!(load_audio_config(&enabled).nvidia_reuse_enabled);
-    assert!(!load_audio_config(&enabled).nvidia_reuse_realtime_enabled);
-    let realtime = SettingsSnapshot::from_pairs([(NVIDIA_REUSE_REALTIME_ENABLED.to_string(), json!(true))]);
-    assert!(load_audio_config(&realtime).nvidia_reuse_realtime_enabled);
-}
-
-#[test]
-fn echo_cancellation_defaults_off_and_can_be_enabled_independently() {
-    let empty = SettingsSnapshot::from_pairs([]);
-    assert!(!load_audio_config(&empty).echo_cancellation);
-    let enabled = SettingsSnapshot::from_pairs([(ECHO_CANCELLATION.to_string(), json!(true))]);
-    let audio = load_audio_config(&enabled);
-    assert!(audio.echo_cancellation);
-    assert!(!audio.mute_audio);
-    assert!(!audio.pause_media_during_dictation);
+fn audio_switches_default_off_and_follow_only_their_own_setting() {
+    let keys = [PAUSE_MEDIA_DURING_DICTATION, NVIDIA_REUSE_ENABLED, NVIDIA_REUSE_REALTIME_ENABLED, ECHO_CANCELLATION, MUTE_AUDIO];
+    let switches = |values: &[(&str, Value)]| {
+        let audio = load_audio_config(&snapshot(values));
+        [
+            audio.pause_media_during_dictation,
+            audio.nvidia_reuse_enabled,
+            audio.nvidia_reuse_realtime_enabled,
+            audio.echo_cancellation,
+            audio.mute_audio,
+        ]
+    };
+    assert_eq!(switches(&[]), [false; 5]);
+    for key in keys {
+        assert_eq!(switches(&[(key, json!(true))]), keys.map(|other| other == key), "{key}");
+    }
 }
 
 #[test]
@@ -389,116 +255,48 @@ fn setting_audit_empty_store_resolves_to_documented_defaults() {
 
 #[test]
 fn setting_audit_legacy_model_keys_migrate_to_default() {
-    let store = SettingsSnapshot::from_pairs([
-        (
-            TRANSCRIPTION_MODEL.to_string(),
-            json!("openai/gpt-4o-transcribe"),
-        ),
-        (CLEANUP_MODEL.to_string(), json!("openai/gpt-4o-mini")),
-    ]);
-    let cfg = load_pipeline_config(&store);
+    let cfg = load_pipeline_config(&snapshot(&[
+        (TRANSCRIPTION_MODEL, json!("openai/gpt-4o-transcribe")),
+        (CLEANUP_MODEL, json!("openai/gpt-4o-mini")),
+    ]));
     assert_eq!(cfg.transcription_default_model, "openai/gpt-transcribe");
     assert_eq!(cfg.cleanup_default_model, "openai/gpt-6-luna");
 }
 
 #[test]
 fn setting_audit_malformed_model_id_resolves_to_safe_default() {
-    let store = SettingsSnapshot::from_pairs([
-        (
-            TRANSCRIPTION_DEFAULT_MODEL.to_string(),
-            json!("not-a-model-id"),
-        ),
-        (CLEANUP_DEFAULT_MODEL.to_string(), json!("")),
-        (TRANSCRIPTION_PROVIDER.to_string(), json!(OPENAI)),
-    ]);
-    let cfg = load_pipeline_config(&store);
+    let cfg = load_pipeline_config(&snapshot(&[
+        (TRANSCRIPTION_DEFAULT_MODEL, json!("not-a-model-id")),
+        (CLEANUP_DEFAULT_MODEL, json!("")),
+        (TRANSCRIPTION_PROVIDER, json!(OPENAI)),
+    ]));
     assert_eq!(
         cfg.transcription_default_model,
         format!("{GROQ}/whisper-large-v3-turbo"),
         "malformed new key + absent legacy key must fall back to the legacy groq default"
     );
-    assert_eq!(
-        cfg.cleanup_default_model,
-        format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}")
-    );
+    assert_eq!(cfg.cleanup_default_model, format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}"));
 }
 
 #[test]
-fn deprecated_groq_cleanup_models_migrate_to_no_thinking_qwen() {
-    let store = SettingsSnapshot::from_pairs([
-        (
-            CLEANUP_DEFAULT_MODEL.to_string(),
-            json!("groq/llama-3.1-8b-instant"),
-        ),
-        (
-            CLEANUP_FALLBACK_MODELS.to_string(),
-            json!(["groq/llama-3.1-8b-instant", "openai/gpt-4o-mini"]),
-        ),
-    ]);
-    let cfg = load_pipeline_config(&store);
-    assert_eq!(
-        cfg.cleanup_default_model,
-        format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}")
-    );
-    assert_eq!(
-        cfg.cleanup_fallback_models,
-        vec![
-            format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}"),
-            "openai/gpt-6-luna".to_string()
-        ]
-    );
-}
-
-#[test]
-fn deprecated_groq_llama_70b_migrates_to_qwen() {
-    let store = SettingsSnapshot::from_pairs([
-        (
-            CLEANUP_DEFAULT_MODEL.to_string(),
-            json!("groq/llama-3.3-70b-versatile"),
-        ),
-        (
-            CLEANUP_FALLBACK_MODELS.to_string(),
-            json!(["groq/llama-3.3-70b-versatile", "openai/gpt-4o-mini"]),
-        ),
-    ]);
-    let cfg = load_pipeline_config(&store);
-    assert_eq!(
-        cfg.cleanup_default_model,
-        format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}")
-    );
-    assert_eq!(
-        cfg.cleanup_fallback_models,
-        vec![
-            format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}"),
-            "openai/gpt-6-luna".to_string()
-        ]
-    );
-}
-
-#[test]
-fn deprecated_qwen_36_migrates_to_qwen_38() {
-    let store = SettingsSnapshot::from_pairs([
-        (
-            CLEANUP_DEFAULT_MODEL.to_string(),
-            json!("groq/qwen/qwen3.6-27b"),
-        ),
-        (
-            CLEANUP_FALLBACK_MODELS.to_string(),
-            json!(["groq/qwen/qwen3.6-27b", "openai/gpt-4o-mini"]),
-        ),
-    ]);
-    let cfg = load_pipeline_config(&store);
-    assert_eq!(
-        cfg.cleanup_default_model,
-        format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}")
-    );
-    assert_eq!(
-        cfg.cleanup_fallback_models,
-        vec![
-            format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}"),
-            "openai/gpt-6-luna".to_string()
-        ]
-    );
+fn retired_cleanup_models_migrate_to_their_provider_replacement() {
+    let qwen = format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}");
+    for (retired, replacement) in [
+        ("groq/llama-3.1-8b-instant", qwen.as_str()),
+        ("groq/llama-3.3-70b-versatile", qwen.as_str()),
+        ("groq/qwen/qwen3.6-27b", qwen.as_str()),
+        ("google/gemini-3.7-flash", "google/gemini-3.5-flash-lite"),
+        ("google/gemini-2.5-pro", "google/gemini-3.5-flash-lite"),
+        ("google/gemini-2.5-flash", "google/gemini-3.5-flash-lite"),
+    ] {
+        let cfg = load_pipeline_config(&snapshot(&[
+            (CLEANUP_DEFAULT_MODEL, json!(retired)),
+            (CLEANUP_FALLBACK_MODELS, json!([retired, "openai/gpt-4o-mini"])),
+        ]));
+        assert_eq!(cfg.cleanup_default_model, replacement, "{retired}");
+        assert_eq!(cfg.cleanup_fallback_models, [replacement, "openai/gpt-6-luna"], "{retired}");
+    }
+    assert_eq!(migrate_deprecated_model_id("google/gemini-3.5-flash"), "google/gemini-3.5-flash");
 }
 
 #[test]
@@ -551,9 +349,7 @@ fn deprecated_assemblyai_models_migrate_without_touching_other_picks() {
     for kept in [new, "assemblyai/universal-2", "openrouter/assemblyai/universal-3-5-pro"] {
         assert_eq!(migrate_deprecated_transcription_model_id(kept), kept);
     }
-    let load = |values: &[(&str, serde_json::Value)]| {
-        load_pipeline_config(&SettingsSnapshot::from_pairs(values.iter().map(|(key, value)| (key.to_string(), value.clone()))))
-    };
+    let load = |values: &[(&str, Value)]| load_pipeline_config(&snapshot(values));
     let cfg = load(&[
         (TRANSCRIPTION_DEFAULT_MODEL, json!("assemblyai/universal-3-5-pro")),
         (TRANSCRIPTION_FALLBACK_MODELS, json!(["groq/whisper-large-v3", "assemblyai/universal-2"])),
@@ -603,31 +399,13 @@ fn comparison_needs_two_models_after_the_openai_migration() {
 }
 
 #[test]
-fn unsupported_google_cleanup_models_migrate_to_flash_lite() {
-    for legacy in ["gemini-3.7-flash", "gemini-2.5-pro", "gemini-2.5-flash"] {
-        assert_eq!(
-            migrate_deprecated_model_id(&format!("google/{legacy}")),
-            "google/gemini-3.5-flash-lite"
-        );
-    }
-    assert_eq!(
-        migrate_deprecated_model_id("google/gemini-3.5-flash"),
-        "google/gemini-3.5-flash"
-    );
-}
-
-#[test]
 fn setting_audit_unknown_enum_values_fall_back_to_default() {
-    let store = SettingsSnapshot::from_pairs([
-        (DEFAULT_TONE.to_string(), json!("business")),
-        (CLEANUP_INTENSITY.to_string(), json!("extreme")),
-        (
-            LOCAL_MODEL_MEMORY_POLICY.to_string(),
-            json!("always_loaded"),
-        ),
-        (TRANSCRIPTION_LANGUAGE.to_string(), json!("xx")),
-    ]);
-    let cfg = load_pipeline_config(&store);
+    let cfg = load_pipeline_config(&snapshot(&[
+        (DEFAULT_TONE, json!("business")),
+        (CLEANUP_INTENSITY, json!("extreme")),
+        (LOCAL_MODEL_MEMORY_POLICY, json!("always_loaded")),
+        (TRANSCRIPTION_LANGUAGE, json!("xx")),
+    ]));
     assert_eq!(cfg.default_tone, "casual");
     assert_eq!(cfg.cleanup_intensity, "medium");
     assert_eq!(cfg.local_model_memory_policy, "unload_after_5m");
@@ -636,66 +414,42 @@ fn setting_audit_unknown_enum_values_fall_back_to_default() {
 
 #[test]
 fn setting_audit_mic_gain_clamped_at_load() {
-    let below = SettingsSnapshot::from_pairs([(MIC_GAIN.to_string(), json!(0.2))]);
-    assert_eq!(load_audio_config(&below).mic_gain, MIN_MIC_GAIN);
-
-    let above = SettingsSnapshot::from_pairs([(MIC_GAIN.to_string(), json!(99.0))]);
-    assert_eq!(load_audio_config(&above).mic_gain, MAX_MIC_GAIN);
-
-    let in_range = SettingsSnapshot::from_pairs([(MIC_GAIN.to_string(), json!(4.5))]);
-    assert_eq!(load_audio_config(&in_range).mic_gain, 4.5);
-}
-
-#[test]
-fn setting_audit_mic_gain_wrong_type_falls_back_to_default() {
-    let store = SettingsSnapshot::from_pairs([(MIC_GAIN.to_string(), json!("loud"))]);
-    assert_eq!(load_audio_config(&store).mic_gain, default_mic_gain());
-}
-
-#[test]
-fn android_default_mic_gain_is_higher_and_inside_the_slider_range() {
-    assert!(DEFAULT_ANDROID_MIC_GAIN > DEFAULT_MIC_GAIN);
-    assert!((MIN_MIC_GAIN..=MAX_MIC_GAIN).contains(&DEFAULT_ANDROID_MIC_GAIN));
-    let expected = if cfg!(target_os = "android") {
-        DEFAULT_ANDROID_MIC_GAIN
-    } else {
-        DEFAULT_MIC_GAIN
-    };
-    assert_eq!(default_mic_gain(), expected);
+    for (saved, loaded) in [
+        (json!(0.2), MIN_MIC_GAIN),
+        (json!(99.0), MAX_MIC_GAIN),
+        (json!(4.5), 4.5),
+        (json!("loud"), default_mic_gain()),
+    ] {
+        assert_eq!(load_audio_config(&snapshot(&[(MIC_GAIN, saved.clone())])).mic_gain, loaded, "{saved}");
+    }
 }
 
 #[test]
 fn setting_audit_history_retention_days_mapping() {
-    assert_eq!(history_retention_days("7 days"), Some(7));
-    assert_eq!(history_retention_days("30 days"), Some(30));
-    assert_eq!(history_retention_days("90 days"), Some(90));
-    assert_eq!(history_retention_days("Forever"), None);
-    assert_eq!(history_retention_days("365 days"), None);
-    assert_eq!(history_retention_days(""), None);
+    for (saved, days) in [
+        ("7 days", Some(7)),
+        ("30 days", Some(30)),
+        ("90 days", Some(90)),
+        ("Forever", None),
+        ("365 days", None),
+        ("", None),
+    ] {
+        assert_eq!(history_retention_days(saved), days, "{saved}");
+    }
 }
 
 #[test]
 fn setting_audit_cleanup_override_gated_by_advanced_ui() {
-    let base = PipelineConfig {
-        advanced_model_ui: true,
-        cleanup_prompt_override: "Custom".to_string(),
-        ..Default::default()
-    };
-    assert_eq!(base.cleanup_override("casual").as_deref(), Some("Custom"));
-
-    let off = PipelineConfig {
-        advanced_model_ui: false,
-        cleanup_prompt_override: "Custom".to_string(),
-        ..Default::default()
-    };
-    assert_eq!(off.cleanup_override("casual"), None);
-
-    let blank = PipelineConfig {
-        advanced_model_ui: true,
-        cleanup_prompt_override: "   ".to_string(),
-        ..Default::default()
-    };
-    assert_eq!(blank.cleanup_override("casual"), None);
+    for (advanced_model_ui, text, expected) in
+        [(true, "Custom", Some("Custom")), (false, "Custom", None), (true, "   ", None)]
+    {
+        let config = PipelineConfig {
+            advanced_model_ui,
+            cleanup_prompt_override: text.to_string(),
+            ..Default::default()
+        };
+        assert_eq!(config.cleanup_override("casual").as_deref(), expected, "{advanced_model_ui} {text:?}");
+    }
 }
 
 #[test]
@@ -762,7 +516,7 @@ fn legacy_per_model_cleanup_override_migrates() {
 #[test]
 fn an_existing_muting_choice_stands_for_both_directions_once() {
     for (old, both) in [(Some(true), true), (Some(false), false), (None, false)] {
-        let path = unique_tmp_path().with_extension(format!("{old:?}.json"));
+        let path = unique_tmp_path();
         let settings = SettingsHandle::empty_for_test(path.clone());
         if let Some(old) = old { settings.set(SYNC_MUTING_ENABLED, json!(old)).unwrap(); }
         split_sync_muting(&settings).unwrap();

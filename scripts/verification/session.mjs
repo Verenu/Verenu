@@ -27,7 +27,7 @@ export async function cargoDebugDirectoryStatus(target = cargoTargetDirectory(),
   return { profile, examples, deps };
 }
 
-export function ownedSessionStartupState(manifest, launcherPid) {
+function ownedSessionStartupState(manifest, launcherPid) {
   if (!manifest || manifest.launcherPid !== launcherPid) return null;
   if (manifest.status === 'ready') return 'ready';
   if (manifest.status === 'starting') return 'starting';
@@ -128,12 +128,6 @@ export function sessionIdentityMismatch(expected, actual, sourceChanges = undefi
 }
 
 export async function startOwnedSession({ id, fixtures, native = false, directory, synthetic = true }) {
-  if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(id)) {
-    throw new TypeError('startOwnedSession requires a valid session ID');
-  }
-  if (typeof directory !== 'string' || directory.length === 0) {
-    throw new TypeError('startOwnedSession requires a directory path');
-  }
   const sourceAtStart = sourceSnapshot();
   const sessionDirectory = path.join(os.homedir(), '.local', 'state', 'verenu', 'dev-sessions', id);
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });

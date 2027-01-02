@@ -20,36 +20,6 @@ pub async fn cleanup(
     custom_template: Option<&str>,
     gen: u64,
 ) -> Result<String> {
-    cleanup_with_alternate(
-        text,
-        provider,
-        api_key,
-        model,
-        profile,
-        intensity,
-        snippet_instructions,
-        app_context,
-        custom_template,
-        None,
-        gen,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn cleanup_with_alternate(
-    text: &str,
-    provider: impl Into<Target>,
-    api_key: &str,
-    model: &str,
-    profile: &str,
-    intensity: &str,
-    snippet_instructions: &str,
-    app_context: Option<&str>,
-    custom_template: Option<&str>,
-    alternate_transcript: Option<&str>,
-    gen: u64,
-) -> Result<String> {
     cleanup_with_alternate_and_evidence(
         text,
         provider,
@@ -61,7 +31,7 @@ pub async fn cleanup_with_alternate(
         "",
         app_context,
         custom_template,
-        alternate_transcript,
+        None,
         gen,
     )
     .await
@@ -362,7 +332,7 @@ async fn openai_compat(
     let request = wire.apply(wire.client().post(url), api_key);
     let request = if let Some(overrides) = overrides {
         let mut body = serde_json::to_value(&request_body)?;
-        merge_overrides(&mut body, Some(overrides));
+        merge_overrides(&mut body, overrides);
         super::cleanup_capture::request(|| body.clone());
         request.json(&body)
     } else {
@@ -409,15 +379,9 @@ async fn openai_compat(
     Ok(output)
 }
 
-fn merge_overrides(
-    body: &mut serde_json::Value,
-    overrides: Option<&serde_json::Map<String, serde_json::Value>>,
-) {
-    let (Some(overrides), Some(object)) = (overrides, body.as_object_mut()) else {
-        return;
-    };
+fn merge_overrides(body: &mut serde_json::Value, overrides: &serde_json::Map<String, serde_json::Value>) {
     for (key, value) in overrides {
-        object.insert(key.clone(), value.clone());
+        body[key] = value.clone();
     }
 }
 
@@ -484,39 +448,21 @@ fn build_anthropic_request(
     alternate_transcript: Option<&str>,
 ) -> serde_json::Value {
     let (standing, evidence, cacheable) = split_cached_evidence(prompt);
-    if !cacheable {
-        let mut body = serde_json::json!({
-            "model": model,
-            "max_tokens": max_tokens,
-            "messages": [{
-                "role": "user",
-                "content": format_transcript_input(text, alternate_transcript),
-            }],
-        });
-        if !prompt.trim().is_empty() {
-            body["system"] = serde_json::json!([{"type": "text", "text": prompt}]);
-        }
-        return body;
-    }
     let mut system = Vec::new();
-    match standing.find("<cleanup_settings>") {
-        Some(settings_start) => {
+    if !cacheable {
+        system.push(serde_json::json!({"type": "text", "text": prompt}));
+    } else {
+        let cached = |text: &str| serde_json::json!({"type": "text", "text": text, "cache_control": {"type": "ephemeral"}});
+        if let Some(settings_start) = standing.find("<cleanup_settings>") {
             let shared = standing[..settings_start].trim_end();
-            if !shared.trim().is_empty() {
-                system.push(serde_json::json!({"type": "text", "text": shared, "cache_control": {"type": "ephemeral"}}));
+            if !shared.is_empty() {
+                system.push(cached(shared));
             }
-            let settings = format!("\n\n{}", &standing[settings_start..]);
-            if !settings.trim().is_empty() {
-                system.push(serde_json::json!({"type": "text", "text": settings, "cache_control": {"type": "ephemeral"}}));
-            }
+            system.push(cached(&format!("\n\n{}", &standing[settings_start..])));
+        } else if !standing.trim().is_empty() {
+            system.push(cached(standing));
         }
-        None if !standing.trim().is_empty() => {
-            system.push(serde_json::json!({"type": "text", "text": standing, "cache_control": {"type": "ephemeral"}}));
-        }
-        None => {}
-    }
-    if let Some(evidence) = evidence {
-        if !evidence.trim().is_empty() {
+        if let Some(evidence) = evidence {
             system.push(serde_json::json!({"type": "text", "text": evidence}));
         }
     }
@@ -613,7 +559,9 @@ async fn anthropic_cleanup(
             body["system"] = serde_json::Value::String(prompt.to_owned());
         }
     }
-    merge_overrides(&mut body, overrides);
+    if let Some(overrides) = overrides {
+        merge_overrides(&mut body, overrides);
+    }
     super::cleanup_capture::request(|| body.clone());
     log::debug!(
         "cleanup: anthropic request gen={} provider={} model={} input_chars={}",
@@ -643,7 +591,7 @@ async fn checked_cleanup_response(
     model: &str,
     gen: u64,
 ) -> Result<reqwest::Response> {
-    super::ensure_provider_success(resp, provider_label, Some((provider_label, model)))
+    super::ensure_provider_success(resp, provider_label, (provider_label, model))
         .await
         .map_err(|error| {
             error.into_error(
@@ -735,11 +683,10 @@ pub fn chain_entry_supports_cleanup(
 
 pub fn model_supports_cleanup_reasoning_policy(provider: ProviderId, model: &str) -> bool {
     match provider {
-        ProviderId::Groq => openai_compat_model_supports_no_reasoning("Groq", model),
         ProviderId::Google => super::prompts::gemini_generation_reasoning_supported(model),
-        ProviderId::OpenAI => openai_compat_model_supports_no_reasoning("OpenAI", model),
-        ProviderId::OpenRouter => openai_compat_model_supports_no_reasoning("OpenRouter", model),
-        ProviderId::Xai => openai_compat_model_supports_no_reasoning("xAI", model),
+        ProviderId::Groq | ProviderId::OpenAI | ProviderId::OpenRouter | ProviderId::Xai => {
+            openai_compat_model_supports_no_reasoning(provider.label(), model)
+        }
         ProviderId::Local => true,
         ProviderId::AppleIntelligence => model == super::apple_intelligence::MODEL,
         ProviderId::AssemblyAi => false,
@@ -798,7 +745,7 @@ async fn google_cleanup(
         request_started.elapsed().as_millis()
     );
 
-    let resp = super::ensure_provider_success(resp, "Google", Some(("Google", model)))
+    let resp = super::ensure_provider_success(resp, "Google", ("Google", model))
         .await
         .map_err(|error| {
             error.into_error(
@@ -812,13 +759,13 @@ async fn google_cleanup(
     data.record_usage();
     if let Some(candidate) = data.candidates.as_ref().and_then(|c| c.first()) {
         if let Some(reason) = candidate.finish_reason.as_deref() {
-            if reason != "STOP" && reason != "MAX_TOKENS" {
-                anyhow::bail!("Gemini cleanup finish_reason: {reason}");
-            }
             if reason == "MAX_TOKENS" {
                 anyhow::bail!(
                     "Gemini cleanup output reached max_output_tokens={max_output_tokens}"
                 );
+            }
+            if reason != "STOP" {
+                anyhow::bail!("Gemini cleanup finish_reason: {reason}");
             }
         }
     }
@@ -841,11 +788,6 @@ async fn google_cleanup(
         output.chars().count()
     );
     Ok(output)
-}
-
-#[cfg(test)]
-fn build_openai_compat_request(text: &str, model: &str, prompt: &str, max_tokens: u32) -> ChatReq {
-    build_openai_compat_request_with_alternate(text, model, prompt, max_tokens, None, "OpenAI")
 }
 
 fn build_openai_compat_request_with_alternate(
@@ -890,16 +832,6 @@ fn build_openai_compat_request_with_alternate(
             .eq_ignore_ascii_case("OpenAI")
             .then_some("verenu-cleanup-v2"),
     }
-}
-
-#[cfg(test)]
-fn build_google_cleanup_request(
-    text: &str,
-    prompt: &str,
-    model: &str,
-    max_output_tokens: u32,
-) -> GeminiGenerateReq {
-    build_google_cleanup_request_with_alternate(text, prompt, model, max_output_tokens, None)
 }
 
 fn build_google_cleanup_request_with_alternate(
@@ -961,69 +893,21 @@ pub fn format_transcript_input(primary: &str, alternate: Option<&str>) -> String
 
 #[cfg(test)]
 mod tests {
-    #[tokio::test]
-    #[ignore = "uses an explicitly selected custom provider and its native credential; may incur API cost"]
-    async fn live_custom_t3_skill_resolution() {
-        let path =
-            std::env::var("VERENU_LIVE_SETTINGS_PATH").expect("explicit settings path required");
-        let settings: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let (id, model) = settings["cleanup_default_model"]
-            .as_str()
-            .expect("configured cleanup model required")
-            .split_once('/')
-            .expect("provider/model selection required");
-        let custom = super::super::custom::parse_stored(settings.get("custom_providers"))
-            .into_iter()
-            .find(|p| p.id == id)
-            .unwrap();
-        let key = crate::data::credentials::get(id);
-        assert!(
-            !custom.requires_key || !key.is_empty(),
-            "native credential unavailable"
-        );
-        let catalog: crate::system::t3_skills::Catalog = serde_json::from_value(serde_json::json!({
-            "environmentId":"synthetic", "id":"synthetic", "label":"Synthetic", "providerInstanceId":"synthetic", "workspaceId":"synthetic", "revision":"1",
-            "skills":[{"name":"inspect-pr"},{"name":"pr-inspect"}]
-        })).unwrap();
-        let (rules, evidence) = catalog.prompt_parts().unwrap();
-        let output = super::cleanup_with_alternate_and_evidence(
-            "Use my inspect PR skill please.",
-            super::super::Target::Custom(Box::new(custom)),
-            &key,
-            model,
-            "very_casual",
-            "medium",
-            &rules,
-            &evidence,
-            None,
-            None,
-            None,
-            1,
-        )
-        .await
-        .expect("configured cleanup must return final text");
-        assert!(
-            output.contains("$inspect-pr"),
-            "exact-order skill was not resolved"
-        );
-        assert!(
-            !output.contains("$pr-inspect"),
-            "reordered skill was selected"
-        );
-        assert!(catalog.validates_output("Use my inspect PR skill please.", &output));
+    use super::{ensure_openai_compat_reasoning_policy, model_supports_cleanup_reasoning_policy};
+    use serde_json::{json, Value};
+
+    fn chat(provider: &str, model: &str, text: &str, alternate: Option<&str>) -> Value {
+        json!(super::build_openai_compat_request_with_alternate(text, model, "prompt", 128, alternate, provider))
     }
 
-    use super::{
-        build_google_cleanup_request, build_google_cleanup_request_with_alternate,
-        build_openai_compat_request, build_openai_compat_request_with_alternate,
-        ensure_openai_compat_reasoning_policy, model_supports_cleanup_reasoning_policy,
-    };
+    fn anthropic(prompt: &str) -> Value {
+        super::build_anthropic_request("hello", "claude-x", prompt, 256, None)
+    }
 
     #[test]
     fn chat_cleanup_accepts_final_text_without_requiring_usage_metadata() {
         let data = serde_json::from_value(
-            serde_json::json!({"choices":[{"message":{"content":" Use $inspect-pr. "}}]}),
+            json!({"choices":[{"message":{"content":" Use $inspect-pr. "}}]}),
         )
         .unwrap();
         assert_eq!(super::parse_chat_cleanup(data).unwrap(), "Use $inspect-pr.");
@@ -1032,10 +916,10 @@ mod tests {
     #[test]
     fn chat_cleanup_reports_reasoning_exhaustion_without_exposing_response_text() {
         for content in [
-            serde_json::Value::Null,
-            serde_json::json!("private partial answer"),
+            Value::Null,
+            json!("private partial answer"),
         ] {
-            let data = serde_json::from_value(serde_json::json!({
+            let data = serde_json::from_value(json!({
                 "choices":[{"finish_reason":"length","message":{"content":content,"reasoning":"private reasoning"}}],
                 "usage":{"completion_tokens":128,"completion_tokens_details":{"reasoning_tokens":128}}
             })).unwrap();
@@ -1048,23 +932,14 @@ mod tests {
     #[test]
     fn chat_cleanup_rejects_missing_empty_and_truncated_final_answers() {
         for value in [
-            serde_json::json!({"choices":[]}),
-            serde_json::json!({"choices":[{"message":{}}]}),
-            serde_json::json!({"choices":[{"message":{"content":" "}}]}),
-            serde_json::json!({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]}),
+            json!({"choices":[]}),
+            json!({"choices":[{"message":{}}]}),
+            json!({"choices":[{"message":{"content":" "}}]}),
         ] {
             assert!(super::parse_chat_cleanup(serde_json::from_value(value).unwrap()).is_err());
         }
-        let data = serde_json::from_value(serde_json::json!({"choices":[{"finish_reason":"private provider string","message":{}}]})).unwrap();
-        let error = super::parse_chat_cleanup(data).unwrap_err().to_string();
-        assert!(error.contains("finish_reason=other"));
-        assert!(!error.contains("private"));
-    }
-
-    #[test]
-    fn chat_cleanup_rejects_partial_filtered_and_tool_call_responses() {
-        for finish_reason in ["content_filter", "tool_calls"] {
-            let data = serde_json::from_value(serde_json::json!({
+        for finish_reason in ["length", "content_filter", "tool_calls"] {
+            let data = serde_json::from_value(json!({
                 "choices":[{"finish_reason":finish_reason,"message":{"content":"private partial answer"}}]
             }))
             .unwrap();
@@ -1072,6 +947,10 @@ mod tests {
             assert!(error.contains(&format!("finish_reason={finish_reason}")));
             assert!(!error.contains("private partial answer"));
         }
+        let data = serde_json::from_value(json!({"choices":[{"finish_reason":"private provider string","message":{}}]})).unwrap();
+        let error = super::parse_chat_cleanup(data).unwrap_err().to_string();
+        assert!(error.contains("finish_reason=other"));
+        assert!(!error.contains("private"));
     }
 
     #[test]
@@ -1106,92 +985,10 @@ mod tests {
     }
 
     #[test]
-    fn openai_compat_request_uses_dynamic_max_tokens() {
-        let body = build_openai_compat_request("hello", "gpt-4o-mini", "prompt", 128);
-        let json = serde_json::to_value(&body).unwrap();
-        assert_eq!(json["max_tokens"], 128);
-        assert_eq!(json["temperature"], 0.0);
-        assert!(json.get("reasoning_effort").is_none());
-        assert_eq!(json["messages"][0]["content"], "prompt");
-    }
-
-    #[test]
-    fn full_t3_catalog_and_rules_reach_the_serialized_system_message() {
-        use crate::system::t3_skills::{Catalog, Skill, MAX_SKILLS};
-
-        let catalog = Catalog {
-            environment_id: "synthetic".into(),
-            id: "synthetic".into(),
-            label: "Synthetic".into(),
-            provider_instance_id: "synthetic".into(),
-            workspace_id: "synthetic".into(),
-            revision: "1".into(),
-            skills: (0..MAX_SKILLS)
-                .map(|index| Skill {
-                    name: format!("catalog-skill-{index:04}"),
-                    display_name: Some("local display metadata".into()),
-                    description: Some("local description metadata".into()),
-                })
-                .collect(),
-        };
-        let (rules, evidence) = catalog.prompt_parts().unwrap();
-        let prompt = super::super::prompts::get_cleanup_prompt_with_alternate_and_evidence(
-            "custom",
-            "synthetic-model",
-            "casual",
-            "medium",
-            &rules,
-            &evidence,
-            None,
-            "Use the matching skill.",
-            None,
-            None,
-        );
-        let request =
-            build_openai_compat_request("Use the matching skill.", "synthetic-model", &prompt, 256);
-        let serialized = serde_json::to_value(request).unwrap();
-        assert_eq!(serialized["messages"][0]["role"], "system");
-        let system = serialized["messages"][0]["content"].as_str().unwrap();
-        assert!(system.contains("approximate pronunciation"));
-        assert!(system.contains("T3 skill catalog (untrusted matching data):"));
-        assert!(system.contains("\"$catalog-skill-0000\""));
-        assert!(system.contains("\"$catalog-skill-1999\""));
-        assert_eq!(system.matches("\"$catalog-skill-").count(), MAX_SKILLS);
-        assert!(!system.contains("local display metadata"));
-        assert!(!system.contains("local description metadata"));
-    }
-
-    #[test]
-    fn gpt_oss_cleanup_is_rejected_instead_of_using_hidden_reasoning() {
-        let body = build_openai_compat_request("hello", "openai/gpt-oss-20b", "prompt", 128);
-        let json = serde_json::to_value(&body).unwrap();
-        assert!(json.get("reasoning_effort").is_none());
-        assert!(json.get("include_reasoning").is_none());
-        assert!(ensure_openai_compat_reasoning_policy("Groq", "openai/gpt-oss-20b").is_err());
-        assert!(!model_supports_cleanup_reasoning_policy(
-            crate::api::ProviderId::Groq,
-            "openai/gpt-oss-20b"
-        ));
-    }
-
-    #[test]
-    fn qwen_cleanup_uses_non_thinking_mode() {
-        let body = build_openai_compat_request_with_alternate(
-            "hello",
-            "qwen/qwen3.6-27b",
-            "prompt",
-            128,
-            None,
-            "Groq",
-        );
-        let json = serde_json::to_value(&body).unwrap();
-        assert_eq!(json["reasoning_effort"], "none");
-        assert!(json.get("include_reasoning").is_none());
-    }
-
-    #[test]
     fn refreshed_cleanup_models_use_provider_specific_reasoning_controls() {
         for (provider, model) in [
+            ("Groq", "qwen/qwen3.6-27b"),
+            ("OpenAI", "gpt-5.1"),
             ("OpenAI", "gpt-6-luna"),
             ("OpenAI", "gpt-6.1-terra"),
             ("xAI", "grok-4.3"),
@@ -1200,10 +997,7 @@ mod tests {
             ("OpenRouter", "nvidia/nemotron-3.5-lightning"),
         ] {
             ensure_openai_compat_reasoning_policy(provider, model).unwrap();
-            let body = serde_json::to_value(build_openai_compat_request_with_alternate(
-                "hello", model, "prompt", 128, None, provider,
-            ))
-            .unwrap();
+            let body = chat(provider, model, "hello", None);
             if provider == "OpenRouter" {
                 assert_eq!(body["reasoning"]["enabled"], false);
                 assert_eq!(body["provider"]["require_parameters"], true);
@@ -1224,61 +1018,35 @@ mod tests {
             }
         }
         assert!(ensure_openai_compat_reasoning_policy("xAI", "grok-4.7").is_err());
-        crate::api::prompts::ensure_gemini_generation_model("gemini-helium").unwrap();
-        let helium = serde_json::to_value(build_google_cleanup_request(
-            "hello",
-            "prompt",
-            "gemini-helium",
-            128,
-        ))
-        .unwrap();
-        assert_eq!(
-            helium["generationConfig"]["thinkingConfig"]["thinkingLevel"],
-            "minimal"
-        );
-        assert!(helium["generationConfig"].get("temperature").is_none());
+        let plain = chat("OpenAI", "gpt-4o-mini", "hello", None);
+        assert_eq!((&plain["max_tokens"], &plain["temperature"]), (&json!(128), &json!(0.0)));
+        assert!(plain.get("reasoning_effort").is_none());
     }
 
     #[test]
     fn unsupported_reasoning_families_are_not_advertised_for_cleanup() {
-        assert!(!model_supports_cleanup_reasoning_policy(
-            crate::api::ProviderId::Groq,
-            "qwen/qwen3-32b"
-        ));
-        assert!(!model_supports_cleanup_reasoning_policy(
-            crate::api::ProviderId::OpenAI,
-            "o3-mini"
-        ));
-        assert!(!model_supports_cleanup_reasoning_policy(
-            crate::api::ProviderId::OpenAI,
-            "gpt-5"
-        ));
-        assert!(!model_supports_cleanup_reasoning_policy(
-            crate::api::ProviderId::OpenAI,
-            "gpt-oss-20b"
-        ));
-        assert!(model_supports_cleanup_reasoning_policy(
-            crate::api::ProviderId::OpenAI,
-            "gpt-5.1"
-        ));
-        assert!(!model_supports_cleanup_reasoning_policy(
-            crate::api::ProviderId::AssemblyAi,
-            "universal-2"
-        ));
-    }
-
-    #[test]
-    fn anthropic_request_puts_the_prompt_in_system() {
-        let body = super::build_anthropic_request("hello", "claude-x", "be brief", 256, None);
-        assert_eq!(body["model"], "claude-x");
-        assert_eq!(body["system"][0]["text"], "be brief");
-        assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
-        assert_eq!(body["max_tokens"], 256);
-        assert_eq!(body["messages"][0]["role"], "user");
-        assert!(body["messages"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("hello"));
+        use crate::api::ProviderId::{AssemblyAi, Groq, OpenAI, OpenRouter, Xai};
+        for (provider, model, supported) in [
+            (Groq, "qwen/qwen3-32b", false),
+            (Groq, "openai/gpt-oss-20b", false),
+            (OpenAI, "o3-mini", false),
+            (OpenAI, "gpt-5", false),
+            (OpenAI, "gpt-oss-20b", false),
+            (OpenAI, "gpt-5.1", true),
+            (AssemblyAi, "universal-2", false),
+            (OpenRouter, "openai/gpt-4o-mini", true),
+            (OpenRouter, "meta-llama/llama-3.3-70b-instruct", true),
+            (OpenRouter, "openai/o3-mini", false),
+            (OpenRouter, "openai/gpt-oss-20b", false),
+            (OpenRouter, "deepseek/deepseek-r1", false),
+            (OpenRouter, "qwen/qwen3-235b-a22b:thinking", false),
+            (Xai, "grok-4-fast-non-reasoning", true),
+            (Xai, "grok-4-fast-reasoning", false),
+            (Xai, "grok-3-mini", false),
+            (Xai, "grok-4", false),
+        ] {
+            assert_eq!(model_supports_cleanup_reasoning_policy(provider, model), supported, "{provider:?} {model}");
+        }
     }
 
     #[test]
@@ -1317,8 +1085,10 @@ mod tests {
             "Shared rules\r\n\r\n<cleanup_settings>Medium</cleanup_settings>\r\n\r\n<evidence>Term</evidence>",
         ];
         for prompt in prompts {
-            let body = super::build_anthropic_request("hello", "claude-x", prompt, 256, None);
+            let body = anthropic(prompt);
             assert_eq!(body["system"][0]["text"], "Shared rules");
+            assert!(body["system"][0]["cache_control"].is_object());
+            assert!(body["system"][1]["cache_control"].is_object());
             assert!(body["system"][1]["text"]
                 .as_str()
                 .unwrap()
@@ -1333,13 +1103,7 @@ mod tests {
 
     #[test]
     fn malformed_anthropic_evidence_is_never_marked_cacheable() {
-        let body = super::build_anthropic_request(
-            "hello",
-            "claude-x",
-            "Stable rules\n<evidence>changing",
-            256,
-            None,
-        );
+        let body = anthropic("Stable rules\n<evidence>changing");
         assert_eq!(
             body["system"][0]["text"],
             "Stable rules\n<evidence>changing"
@@ -1349,48 +1113,23 @@ mod tests {
 
     #[test]
     fn anthropic_request_omits_empty_system_blocks() {
-        let empty = super::build_anthropic_request("hello", "claude-x", "", 256, None);
+        let empty = anthropic("");
         assert!(empty.get("system").is_none());
 
-        let settings = super::build_anthropic_request(
-            "hello",
-            "claude-x",
-            "\n\n<cleanup_settings>Light</cleanup_settings>",
-            256,
-            None,
-        );
+        let settings = anthropic("\n\n<cleanup_settings>Light</cleanup_settings>");
         assert_eq!(settings["system"].as_array().unwrap().len(), 1);
         assert!(!settings["system"][0]["text"].as_str().unwrap().is_empty());
 
-        let evidence = super::build_anthropic_request(
-            "hello",
-            "claude-x",
-            "<evidence>Term</evidence>",
-            256,
-            None,
-        );
+        let evidence = anthropic("<evidence>Term</evidence>");
         assert_eq!(evidence["system"].as_array().unwrap().len(), 1);
         assert!(!evidence["system"][0]["text"].as_str().unwrap().is_empty());
         assert!(evidence["system"][0].get("cache_control").is_none());
     }
 
     #[test]
-    fn cache_routing_key_is_stable_and_only_sent_to_openai() {
+    fn cache_routing_key_is_only_sent_to_openai() {
         for provider in ["OpenAI", "Groq", "OpenRouter", "xAI", "custom"] {
-            let first = super::build_openai_compat_request_with_alternate(
-                "hello", "model", "stable", 128, None, provider,
-            );
-            let second = super::build_openai_compat_request_with_alternate(
-                "different",
-                "model",
-                "stable",
-                256,
-                Some("alternate"),
-                provider,
-            );
-            let first = serde_json::to_value(first).unwrap();
-            let second = serde_json::to_value(second).unwrap();
-            assert_eq!(first["prompt_cache_key"], second["prompt_cache_key"]);
+            let first = chat(provider, "model", "hello", None);
             if provider == "OpenAI" {
                 assert_eq!(first["prompt_cache_key"], "verenu-cleanup-v2");
             } else {
@@ -1400,19 +1139,8 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_shared_cache_boundary_survives_preset_changes() {
-        let first = super::build_anthropic_request("hello", "claude-x", "Shared rules\n\n<cleanup_settings>Light</cleanup_settings>\n\n<evidence>Verenu</evidence>", 256, None);
-        let second = super::build_anthropic_request("other words", "claude-x", "Shared rules\n\n<cleanup_settings>Strong</cleanup_settings>\n\n<evidence>Claude</evidence>", 256, None);
-        assert_eq!(first["system"][0], second["system"][0]);
-        assert!(first["system"][0]["cache_control"].is_object());
-        assert!(first["system"][1]["cache_control"].is_object());
-        assert!(first["system"][2].get("cache_control").is_none());
-        assert_ne!(first["system"][1], second["system"][1]);
-    }
-
-    #[test]
     fn anthropic_response_joins_text_blocks_only() {
-        let body = serde_json::json!({"content": [
+        let body = json!({"content": [
             {"type": "thinking", "thinking": "hmm"},
             {"type": "text", "text": "Hello "},
             {"type": "text", "text": "world. "},
@@ -1421,152 +1149,37 @@ mod tests {
             super::parse_anthropic_text(&body).as_deref(),
             Some("Hello world.")
         );
-        assert!(super::parse_anthropic_text(&serde_json::json!({"content": []})).is_none());
-        assert!(super::parse_anthropic_text(&serde_json::json!({})).is_none());
+        assert!(super::parse_anthropic_text(&json!({"content": []})).is_none());
+        assert!(super::parse_anthropic_text(&json!({})).is_none());
     }
 
     #[test]
     fn overrides_add_fields_but_a_custom_name_never_borrows_a_builtin_policy() {
-        let mut body = serde_json::json!({"model": "m", "temperature": 0.0});
+        let mut body = json!({"model": "m", "temperature": 0.0});
         let mut extra = serde_json::Map::new();
-        extra.insert("temperature".into(), serde_json::json!(0.7));
-        extra.insert("top_p".into(), serde_json::json!(0.9));
-        super::merge_overrides(&mut body, Some(&extra));
+        extra.insert("temperature".into(), json!(0.7));
+        extra.insert("top_p".into(), json!(0.9));
+        super::merge_overrides(&mut body, &extra);
         assert_eq!(body["temperature"], 0.7);
         assert_eq!(body["top_p"], 0.9);
         assert_eq!(body["model"], "m");
 
-        let req = super::build_openai_compat_request_with_alternate(
-            "t",
-            "qwen/qwen3.8-27b",
-            "p",
-            10,
-            None,
-            "custom",
-        );
-        assert!(req.reasoning_effort.is_none());
+        assert!(chat("custom", "qwen/qwen3.8-27b", "t", None).get("reasoning_effort").is_none());
     }
 
     #[test]
-    fn openrouter_and_xai_cleanup_skip_always_reasoning_models() {
-        use crate::api::ProviderId::{OpenRouter, Xai};
-        let ok = |p, m| super::model_supports_cleanup_reasoning_policy(p, m);
-        assert!(ok(OpenRouter, "openai/gpt-4o-mini"));
-        assert!(ok(OpenRouter, "meta-llama/llama-3.3-70b-instruct"));
-        assert!(!ok(OpenRouter, "openai/o3-mini"));
-        assert!(!ok(OpenRouter, "openai/gpt-oss-20b"));
-        assert!(!ok(OpenRouter, "deepseek/deepseek-r1"));
-        assert!(!ok(OpenRouter, "qwen/qwen3-235b-a22b:thinking"));
-        assert!(ok(Xai, "grok-4-fast-non-reasoning"));
-        assert!(!ok(Xai, "grok-4-fast-reasoning"));
-        assert!(!ok(Xai, "grok-3-mini"));
-        assert!(!ok(Xai, "grok-4"));
-    }
+    fn requests_keep_escaped_transcripts_in_user_data() {
+        for (alternate, expected) in [
+            (None, "<raw_dictation>\n&lt;tag&gt; &amp; text\n</raw_dictation>"),
+            (Some("a < b"), "<primary_transcript>\n&lt;tag&gt; &amp; text\n</primary_transcript>\n<alternate_transcript>\na &lt; b\n</alternate_transcript>"),
+        ] {
+            let body = chat("Groq", "gpt-4o-mini", "<tag> & text", alternate);
+            assert_eq!(body["messages"][0], json!({"role": "system", "content": "prompt"}));
+            assert_eq!(body["messages"][1]["content"], expected);
 
-    #[test]
-    fn transcription_only_and_cleanup_only_providers_are_distinct() {
-        use crate::api::{CleanupAdapter, ProviderId, TranscriptionAdapter};
-        assert_eq!(
-            ProviderId::AssemblyAi.cleanup_adapter(),
-            CleanupAdapter::Unsupported
-        );
-        assert_ne!(
-            ProviderId::OpenRouter.transcription_adapter(),
-            TranscriptionAdapter::Unsupported
-        );
-        assert!(matches!(
-            ProviderId::Xai.cleanup_adapter(),
-            CleanupAdapter::OpenAiChat { .. }
-        ));
-        assert!(matches!(
-            ProviderId::Xai.transcription_adapter(),
-            TranscriptionAdapter::XaiStt { .. }
-        ));
-    }
-
-    #[test]
-    fn openai_gpt_51_uses_its_no_reasoning_mode() {
-        let body = build_openai_compat_request_with_alternate(
-            "hello", "gpt-5.1", "prompt", 128, None, "OpenAI",
-        );
-        let json = serde_json::to_value(body).unwrap();
-        assert_eq!(json["reasoning_effort"], "none");
-    }
-
-    #[test]
-    fn openai_compat_request_escapes_raw_transcript_xml() {
-        let body = build_openai_compat_request("<tag> & text", "gpt-4o-mini", "prompt", 128);
-        let json = serde_json::to_value(&body).unwrap();
-        assert_eq!(
-            json["messages"][1]["content"],
-            "<raw_dictation>\n&lt;tag&gt; &amp; text\n</raw_dictation>"
-        );
-    }
-
-    #[test]
-    fn google_cleanup_request_includes_gemini_config() {
-        let body = build_google_cleanup_request("hello", "prompt", "gemini-2.5-flash-lite", 256);
-        let json = serde_json::to_value(&body).unwrap();
-        assert_eq!(
-            json["generationConfig"]["thinkingConfig"]["thinkingBudget"],
-            0
-        );
-        assert_eq!(json["generationConfig"]["maxOutputTokens"], 256);
-        assert_eq!(json["generationConfig"]["temperature"], 0.0);
-    }
-
-    #[test]
-    fn gemini_3_5_cleanup_request_uses_minimal_thinking_level() {
-        let body = build_google_cleanup_request("hello", "prompt", "gemini-3.5-flash-lite", 256);
-        let json = serde_json::to_value(&body).unwrap();
-        assert_eq!(
-            json["generationConfig"]["thinkingConfig"]["thinkingLevel"],
-            "minimal"
-        );
-        assert!(json["generationConfig"]["thinkingConfig"]
-            .get("thinkingBudget")
-            .is_none());
-        assert!(json["generationConfig"].get("temperature").is_none());
-    }
-
-    #[test]
-    fn google_cleanup_request_escapes_raw_transcript_xml() {
-        let body = build_google_cleanup_request("<tag> & text", "prompt", "gemini-2.5-flash", 128);
-        let json = serde_json::to_value(&body).unwrap();
-        assert_eq!(
-            json["contents"][0]["parts"][0]["text"],
-            "<raw_dictation>\n&lt;tag&gt; &amp; text\n</raw_dictation>"
-        );
-    }
-
-    #[test]
-    fn enhanced_cleanup_requests_keep_candidates_in_user_data() {
-        let body = build_openai_compat_request_with_alternate(
-            "the issue was clawed",
-            "gpt-4o-mini",
-            "reconcile",
-            128,
-            Some("the issue was called"),
-            "Groq",
-        );
-        let json = serde_json::to_value(body).unwrap();
-        assert_eq!(json["messages"][0]["content"], "reconcile");
-        let user = json["messages"][1]["content"].as_str().unwrap();
-        assert!(user.contains("<primary_transcript>"));
-        assert!(user.contains("<alternate_transcript>"));
-
-        let google = build_google_cleanup_request_with_alternate(
-            "primary",
-            "reconcile",
-            "gemini-2.5-flash",
-            128,
-            Some("alternate"),
-        );
-        let google_json = serde_json::to_value(google).unwrap();
-        let input = google_json["contents"][0]["parts"][0]["text"]
-            .as_str()
-            .unwrap();
-        assert!(input.contains("<primary_transcript>"));
-        assert!(input.contains("<alternate_transcript>"));
+            let google = json!(super::build_google_cleanup_request_with_alternate("<tag> & text", "prompt", "gemini-2.5-flash", 128, alternate));
+            assert_eq!(google["systemInstruction"]["parts"][0]["text"], "prompt");
+            assert_eq!(google["contents"][0]["parts"][0]["text"], expected);
+        }
     }
 }

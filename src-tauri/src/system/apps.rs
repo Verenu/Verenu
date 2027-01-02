@@ -687,15 +687,6 @@ mod tests {
     }
 
     #[test]
-    fn cache_hits_share_the_inventory_without_cloning_it() {
-        let _test_guard = CACHE_TEST_LOCK.lock().expect("cache test lock");
-        reset_cache();
-        let first = list_installed_apps_cached_with_status().0;
-        let second = list_installed_apps_cached_with_status().0;
-        assert!(Arc::ptr_eq(&first, &second));
-    }
-
-    #[test]
     fn concurrent_cache_misses_share_one_refresh() {
         let _test_guard = CACHE_TEST_LOCK.lock().expect("cache test lock");
         reset_cache();

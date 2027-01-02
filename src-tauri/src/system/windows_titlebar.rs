@@ -319,23 +319,20 @@ mod tests {
     use super::{convert, dark, NativeMetrics};
 
     #[test]
-    fn explicit_appearance_overrides_system_theme() {
-        assert!(!dark(Some(tauri::Theme::Dark), Some("light"), None));
-        assert!(dark(Some(tauri::Theme::Light), Some("dark"), None));
-    }
-
-    #[test]
-    fn custom_appearance_follows_its_palette() {
-        assert!(dark(Some(tauri::Theme::Light), Some("custom"), Some(true)));
-        assert!(!dark(Some(tauri::Theme::Dark), Some("custom"), Some(false)));
-        assert!(dark(Some(tauri::Theme::Dark), Some("custom"), None));
-    }
-
-    #[test]
-    fn system_appearance_uses_native_theme() {
-        assert!(!dark(Some(tauri::Theme::Light), Some("system"), None));
-        assert!(dark(Some(tauri::Theme::Dark), Some("system"), None));
-        assert!(dark(None, None, None));
+    fn appearance_setting_wins_over_the_system_theme() {
+        use tauri::Theme::{Dark, Light};
+        for (system, appearance, palette_is_dark, expected) in [
+            (Some(Dark), Some("light"), None, false),
+            (Some(Light), Some("dark"), None, true),
+            (Some(Light), Some("custom"), Some(true), true),
+            (Some(Dark), Some("custom"), Some(false), false),
+            (Some(Dark), Some("custom"), None, true),
+            (Some(Light), Some("system"), None, false),
+            (Some(Dark), Some("system"), None, true),
+            (None, None, None, true),
+        ] {
+            assert_eq!(dark(system, appearance, palette_is_dark), expected, "{system:?} {appearance:?} {palette_is_dark:?}");
+        }
     }
 
     #[test]

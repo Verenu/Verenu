@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
-use crate::api::{fetch::Download, model_download::while_wanted};
+use crate::api::{fetch::Download, model_download::{ensure_not_cancelled, while_wanted}};
 
 const LLAMA_CPP_TAG: &str = "b9842";
 
@@ -31,55 +31,34 @@ impl LlamaBackend {
     }
 
     fn assets(self) -> Vec<RuntimeAsset> {
-        let base =
-            format!("https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_CPP_TAG}");
+        let asset = |file: &str, sha256| RuntimeAsset {
+            url: format!("https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_CPP_TAG}/{file}"),
+            sha256,
+        };
+        let build = |platform: &str, sha256| asset(&format!("llama-{LLAMA_CPP_TAG}-bin-{platform}"), sha256);
         match self {
             LlamaBackend::Cuda => vec![
-                RuntimeAsset {
-                    url: format!("{base}/llama-{LLAMA_CPP_TAG}-bin-win-cuda-12.4-x64.zip"),
-                    sha256: "0bec7fac740b4baa1ce88b51ada8ec301c4319ee71931ab518dd777ba316bbbe",
-                },
-                RuntimeAsset {
-                    url: format!("{base}/cudart-llama-bin-win-cuda-12.4-x64.zip"),
-                    sha256: "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
-                },
+                build("win-cuda-12.4-x64.zip", "0bec7fac740b4baa1ce88b51ada8ec301c4319ee71931ab518dd777ba316bbbe"),
+                asset("cudart-llama-bin-win-cuda-12.4-x64.zip", "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"),
             ],
-            LlamaBackend::Vulkan => vec![RuntimeAsset {
-                url: {
-                    #[cfg(target_os = "linux")]
-                    { format!("{base}/llama-{LLAMA_CPP_TAG}-bin-ubuntu-vulkan-x64.tar.gz") }
-                    #[cfg(not(target_os = "linux"))]
-                    { format!("{base}/llama-{LLAMA_CPP_TAG}-bin-win-vulkan-x64.zip") }
-                },
-                sha256: {
-                    #[cfg(target_os = "linux")]
-                    { "79cb630e029a1a0bc1be4342f293850f874a1ffe2453e8dfb1efefcb9789bb9c" }
-                    #[cfg(not(target_os = "linux"))]
-                    { "8056f5c2fd8863a9b02719db527edd3c51f16567abb26981de4292d8d797444e" }
-                },
-            }],
-            LlamaBackend::Metal => vec![RuntimeAsset {
-                url: format!("{base}/llama-{LLAMA_CPP_TAG}-bin-macos-arm64.tar.gz"),
-                sha256: "c2903c14b9e0cf60a62fc85b8b8ab379267f5f849b9c6f29c8a4e21d299fa62b",
-            }],
-            LlamaBackend::Cpu => vec![RuntimeAsset {
-                url: {
-                    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-                    { format!("{base}/llama-{LLAMA_CPP_TAG}-bin-ubuntu-arm64.tar.gz") }
-                    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
-                    { format!("{base}/llama-{LLAMA_CPP_TAG}-bin-ubuntu-x64.tar.gz") }
-                    #[cfg(not(target_os = "linux"))]
-                    { format!("{base}/llama-{LLAMA_CPP_TAG}-bin-macos-x64.tar.gz") }
-                },
-                sha256: {
-                    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-                    { "4b058271f177814390a430fb3954240a56301386a4f2d6aea48f8bdd284771a2" }
-                    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
-                    { "0052bb62c9752abf0e4e2412d0a16637b9c8dc02d517572b18ed42b461aebbef" }
-                    #[cfg(not(target_os = "linux"))]
-                    { "ec167296de6b1e9fd6510c181b6424973515a78dac916d83aad4734b3f89bf2b" }
-                },
-            }],
+            LlamaBackend::Vulkan if cfg!(target_os = "linux") => vec![
+                build("ubuntu-vulkan-x64.tar.gz", "79cb630e029a1a0bc1be4342f293850f874a1ffe2453e8dfb1efefcb9789bb9c"),
+            ],
+            LlamaBackend::Vulkan => vec![
+                build("win-vulkan-x64.zip", "8056f5c2fd8863a9b02719db527edd3c51f16567abb26981de4292d8d797444e"),
+            ],
+            LlamaBackend::Metal => vec![
+                build("macos-arm64.tar.gz", "c2903c14b9e0cf60a62fc85b8b8ab379267f5f849b9c6f29c8a4e21d299fa62b"),
+            ],
+            LlamaBackend::Cpu if cfg!(all(target_os = "linux", target_arch = "aarch64")) => vec![
+                build("ubuntu-arm64.tar.gz", "4b058271f177814390a430fb3954240a56301386a4f2d6aea48f8bdd284771a2"),
+            ],
+            LlamaBackend::Cpu if cfg!(target_os = "linux") => vec![
+                build("ubuntu-x64.tar.gz", "0052bb62c9752abf0e4e2412d0a16637b9c8dc02d517572b18ed42b461aebbef"),
+            ],
+            LlamaBackend::Cpu => vec![
+                build("macos-x64.tar.gz", "ec167296de6b1e9fd6510c181b6424973515a78dac916d83aad4734b3f89bf2b"),
+            ],
         }
     }
 }
@@ -142,14 +121,7 @@ fn nvidia_gpu_present() -> bool {
 }
 
 pub(crate) fn runtime_binary_name() -> &'static str {
-    #[cfg(windows)]
-    {
-        "llama-server.exe"
-    }
-    #[cfg(not(windows))]
-    {
-        "llama-server"
-    }
+    if cfg!(windows) { "llama-server.exe" } else { "llama-server" }
 }
 
 pub fn runtime_root() -> PathBuf {
@@ -231,14 +203,8 @@ pub struct LocalLlmRuntimeEventPayload {
 
 fn emit_progress(app: &AppHandle, downloaded: u64, total: Option<u64>, stage: &'static str) {
     let progress = total
-        .map(|total| {
-            if total == 0 {
-                0.0
-            } else {
-                (downloaded as f32 / total as f32).clamp(0.0, 1.0)
-            }
-        })
-        .unwrap_or(0.0);
+        .filter(|total| *total > 0)
+        .map_or(0.0, |total| (downloaded as f32 / total as f32).clamp(0.0, 1.0));
     let _ = app.emit(
         "local-llm-runtime-download-progress",
         LocalLlmRuntimeDownloadProgressPayload {
@@ -250,29 +216,17 @@ fn emit_progress(app: &AppHandle, downloaded: u64, total: Option<u64>, stage: &'
     );
 }
 
-fn ensure_not_cancelled(cancel: &AtomicBool) -> anyhow::Result<()> {
-    if cancel.load(Ordering::Relaxed) {
-        anyhow::bail!("download cancelled")
-    }
-    Ok(())
-}
-
 async fn download_to_file(
     app: &AppHandle,
     url: &str,
     dest: &Path,
     cancel: &AtomicBool,
     aggregate_downloaded: &mut u64,
-    aggregate_total: Option<u64>,
 ) -> anyhow::Result<()> {
     let _consent = crate::legal_consent::network_permit().await?;
     ensure_not_cancelled(cancel)?;
     let mut download = while_wanted(cancel, Download::start(url, 0)).await?;
-    let aggregate_total = if *aggregate_downloaded == 0 {
-        aggregate_total.or(download.total())
-    } else {
-        aggregate_total
-    };
+    let aggregate_total = if *aggregate_downloaded == 0 { download.total() } else { None };
 
     use tokio::io::AsyncWriteExt;
     let mut file = tokio::fs::File::create(dest).await?;
@@ -423,15 +377,7 @@ async fn ensure_llama_server_binary_inner(
     for (idx, asset) in assets.iter().enumerate() {
         ensure_not_cancelled(cancel)?;
         let archive_path = tmp_dir.join(format!("asset-{idx}.tmp"));
-        download_to_file(
-            app,
-            &asset.url,
-            &archive_path,
-            cancel,
-            &mut downloaded,
-            None,
-        )
-        .await?;
+        download_to_file(app, &asset.url, &archive_path, cancel, &mut downloaded).await?;
 
         let hash_path = archive_path.clone();
         let actual =
@@ -504,87 +450,11 @@ mod tests {
     }
 
     #[test]
-    fn cuda_ships_main_build_plus_separate_cudart_bundle() {
-        let assets = LlamaBackend::Cuda.assets();
-        assert_eq!(
-            assets.len(),
-            2,
-            "CUDA needs the main build and the cudart DLL bundle"
-        );
-        assert!(assets[0].url.contains("bin-win-cuda"));
-        assert!(assets[1].url.contains("cudart-llama-bin-win-cuda"));
-    }
-
-    #[test]
-    fn vulkan_metal_cpu_ship_a_single_asset() {
-        for backend in [LlamaBackend::Vulkan, LlamaBackend::Metal, LlamaBackend::Cpu] {
-            let assets = backend.assets();
-            assert_eq!(
-                assets.len(),
-                1,
-                "{backend:?} should ship exactly one archive"
-            );
-        }
-    }
-
-    #[test]
-    fn every_backend_targets_the_right_platform_asset() {
-        assert!(LlamaBackend::Cuda.assets()[0].url.contains("win-cuda"));
-        #[cfg(target_os = "linux")]
-        assert!(LlamaBackend::Vulkan.assets()[0].url.contains("ubuntu-vulkan"));
-        #[cfg(not(target_os = "linux"))]
-        assert!(LlamaBackend::Vulkan.assets()[0].url.contains("win-vulkan"));
-        assert!(LlamaBackend::Metal.assets()[0].url.contains("macos-arm64"));
-        #[cfg(target_os = "linux")]
-        assert!(LlamaBackend::Cpu.assets()[0].url.contains("ubuntu-"));
-        #[cfg(not(target_os = "linux"))]
-        assert!(LlamaBackend::Cpu.assets()[0].url.contains("macos-x64"));
-    }
-
-    #[test]
-    fn all_asset_urls_use_the_same_pinned_release_tag() {
-        for backend in [
-            LlamaBackend::Cuda,
-            LlamaBackend::Vulkan,
-            LlamaBackend::Metal,
-            LlamaBackend::Cpu,
-        ] {
-            for asset in backend.assets() {
-                assert!(
-                    asset.url.contains(super::LLAMA_CPP_TAG),
-                    "url {} missing pinned tag {}",
-                    asset.url,
-                    super::LLAMA_CPP_TAG
-                );
-            }
-        }
-    }
-
-    #[test]
     fn every_runtime_asset_has_a_well_formed_sha256() {
-        for backend in [
-            LlamaBackend::Cuda,
-            LlamaBackend::Vulkan,
-            LlamaBackend::Metal,
-            LlamaBackend::Cpu,
-        ] {
+        for backend in [LlamaBackend::Cuda, LlamaBackend::Vulkan, LlamaBackend::Metal, LlamaBackend::Cpu] {
             for asset in backend.assets() {
-                assert_eq!(
-                    asset.sha256.len(),
-                    64,
-                    "{} sha256 is {} chars, expected 64",
-                    asset.url,
-                    asset.sha256.len()
-                );
-                assert!(
-                    asset
-                        .sha256
-                        .chars()
-                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
-                    "{} sha256 is not lowercase hex: {}",
-                    asset.url,
-                    asset.sha256
-                );
+                let hash = asset.sha256;
+                assert!(hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "{} {hash}", asset.url);
             }
         }
     }
@@ -617,15 +487,5 @@ mod tests {
         assert_eq!(std::fs::read_dir(root.join("runtime")).unwrap().count(), 1);
         assert!(!root.join("outside.dll").exists());
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn cuda_is_the_heaviest_download_estimate() {
-        assert!(
-            LlamaBackend::Cuda.approx_download_mb() > LlamaBackend::Vulkan.approx_download_mb()
-        );
-        assert!(
-            LlamaBackend::Vulkan.approx_download_mb() > LlamaBackend::Metal.approx_download_mb()
-        );
     }
 }

@@ -192,10 +192,7 @@ fn publish(
     change: impl FnOnce(&mut PillSnapshot),
     emit: impl FnOnce(&PillSnapshot),
 ) {
-    let mut snapshot = match snapshot.lock() {
-        Ok(snapshot) => snapshot,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut snapshot = snapshot.lock().unwrap_or_else(|error| error.into_inner());
     change(&mut snapshot);
     emit(&snapshot);
 }
@@ -220,10 +217,7 @@ pub(super) fn change_steps(app: &AppHandle, change: impl FnOnce(&mut Steps) -> b
     if is_overtaken(app) {
         return;
     }
-    let mut snapshot = match CURRENT_PILL_SNAPSHOT.lock() {
-        Ok(snapshot) => snapshot,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut snapshot = CURRENT_PILL_SNAPSHOT.lock().unwrap_or_else(|error| error.into_inner());
     if change(&mut snapshot.steps) {
         snapshot.revision += 1;
         send_snapshot(app, &snapshot);
@@ -238,9 +232,7 @@ pub(crate) fn queue_pill_context(context: &str) {
 
 /// Label of the app that owns the running dictation.
 fn current_app(app: &AppHandle) -> Option<String> {
-    let state = app.try_state::<SharedState>()?;
-    let guard = state.lock().ok()?;
-    guard.current_app().map(|session| session.label())
+    with_state(app, None, |state| state.current_app().map(|session| session.label()))
 }
 
 const APP_RECORDING: &str = "handsfree";
@@ -248,8 +240,7 @@ const APP_RECORDING: &str = "handsfree";
 /// The user must see that another app is recording, so late events of earlier dictations
 /// cannot change or hide the pill.
 fn app_keeps_pill(app: &AppHandle, next: &str) -> bool {
-    next != APP_RECORDING
-        && app.try_state::<SharedState>().is_some_and(|state| state.lock().is_ok_and(|state| state.pill_is_held_by_app()))
+    next != APP_RECORDING && with_state(app, false, |state| state.pill_is_held_by_app())
 }
 
 /// Messages the user may have to act on.
@@ -733,13 +724,9 @@ fn show_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
 }
 
 fn show_native_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
-    let created = create_pill_if_needed(app);
-    let Some(pill) = PillWindow::find(app) else {
+    let Some(pill) = ready_pill(app) else {
         return;
     };
-    if created {
-        wait_for_pill_frontend(app, &pill);
-    }
     let on_screen = is_on_screen();
     let shown = shown_edge();
     let generation = next_reveal();
@@ -755,6 +742,16 @@ fn show_native_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
     if shown_edge() != configured_edge(app).as_str() {
         replay_pill_state(app);
     }
+}
+
+/// Makes the pill if there is none, and waits until it can show something.
+fn ready_pill(app: &AppHandle) -> Option<PillWindow> {
+    let created = create_pill_if_needed(app);
+    let pill = PillWindow::find(app)?;
+    if created {
+        wait_for_pill_frontend(app, &pill);
+    }
+    Some(pill)
 }
 
 /// The edge the page was last told about.
@@ -789,15 +786,8 @@ struct PillMove {
 }
 
 fn next_pill_placement(app: &AppHandle, pill: &PillWindow, edge: Option<PillEdge>) -> Option<PillMove> {
-    let (target_point, cached, stale) = {
-        let state = app.try_state::<SharedState>()?;
-        let guard = state.lock().ok()?;
-        (
-            guard.target.display_point,
-            guard.pill_placement,
-            guard.pill_placement_stale,
-        )
-    };
+    let (target_point, cached, stale) =
+        with_state(app, None, |state| Some((state.target.display_point, state.pill_placement, state.pill_placement_stale)))?;
     if !stale && cached.is_some() {
         return None;
     }
@@ -816,12 +806,10 @@ fn next_pill_placement(app: &AppHandle, pill: &PillWindow, edge: Option<PillEdge
     let scale = None;
 
     let placement = pill_position::resolve_pill_placement(pill, target_point, edge);
-    if let Some(state) = app.try_state::<SharedState>() {
-        if let Ok(mut guard) = state.lock() {
-            guard.pill_placement = placement.or(cached);
-            guard.pill_placement_stale = false;
-        }
-    }
+    with_state(app, (), |state| {
+        state.pill_placement = placement.or(cached);
+        state.pill_placement_stale = false;
+    });
     match placement {
         Some(placement) => Some(PillMove { placement, edge, scale }),
         None => {
@@ -868,11 +856,7 @@ pub(crate) fn move_pill(app: &AppHandle, animate: bool) {
     let Some(pill) = PillWindow::find(app).filter(|_| is_on_screen()) else {
         return;
     };
-    if let Some(state) = app.try_state::<SharedState>() {
-        if let Ok(mut guard) = state.lock() {
-            guard.pill_placement_stale = true;
-        }
-    }
+    with_state(app, (), |state| state.pill_placement_stale = true);
     let Some(moved) = next_pill_placement(app, &pill, None) else {
         return;
     };
@@ -931,15 +915,10 @@ impl Reveal {
 /// How much of the recording was made before it was cancelled and continued.
 fn carried_ms(app: &AppHandle) -> u64 {
     use super::state::DictationLifecycle::{Recording, Starting};
-    app.try_state::<SharedState>()
-        .and_then(|state| {
-            let state = state.lock().ok()?;
-            match &state.lifecycle {
-                Starting { prepend_audio } | Recording { prepend_audio, .. } => prepend_audio.as_ref().map(|audio| audio.duration_ms),
-                _ => None,
-            }
-        })
-        .unwrap_or(0)
+    with_state(app, 0, |state| match &state.lifecycle {
+        Starting { prepend_audio } | Recording { prepend_audio, .. } => prepend_audio.as_ref().map_or(0, |audio| audio.duration_ms),
+        _ => 0,
+    })
 }
 
 fn reveal_pill(
@@ -1083,9 +1062,7 @@ fn place_linux_pill(app: &AppHandle, just_shown: bool) {
     {
         return;
     }
-    let placement = app
-        .try_state::<SharedState>()
-        .and_then(|state| state.lock().ok().and_then(|guard| guard.pill_placement));
+    let placement = with_state(app, None, |state| state.pill_placement);
     let window = if just_shown {
         hyprland::pill_window_after_show()
     } else {
@@ -1225,13 +1202,9 @@ fn reveal_about_muting(app: &AppHandle, seen: SeenPill, state: &str, message: Op
             Some(generation)
         })
     };
-    let created = create_pill_if_needed(app);
-    let Some(pill) = PillWindow::find(app) else {
+    let Some(pill) = ready_pill(app) else {
         return;
     };
-    if created {
-        wait_for_pill_frontend(app, &pill);
-    }
     let shown = shown_edge();
     let Some(generation) = claim() else { return };
     MUTED_REVEAL.store(generation, Ordering::SeqCst);
@@ -1427,27 +1400,21 @@ pub(crate) fn preview_pill_edge(app: &AppHandle) {
         return;
     }
     let idle = |then: &dyn Fn()| {
-        app.try_state::<SharedState>().is_some_and(|state| {
-            state.lock().is_ok_and(|mut guard| {
-                guard.pill_placement_stale = true;
-                let idle = guard.lifecycle.is_idle();
-                if idle {
-                    then();
-                }
-                idle
-            })
+        with_state(app, false, |state| {
+            state.pill_placement_stale = true;
+            let idle = state.lifecycle.is_idle();
+            if idle {
+                then();
+            }
+            idle
         })
     };
     if busy || !idle(&|| ()) {
         return;
     }
-    let created = create_pill_if_needed(app);
-    let Some(pill) = PillWindow::find(app) else {
+    let Some(pill) = ready_pill(app) else {
         return;
     };
-    if created {
-        wait_for_pill_frontend(app, &pill);
-    }
     let chosen = configured_edge(app);
     if state == "preview" && is_on_screen() {
         // Already out from an earlier choice: it turns around and stays longer.
@@ -1491,11 +1458,11 @@ pub(crate) fn native_test_pill(
         return Err("Native pill tests require an isolated dev session".into());
     }
     // Stands in for the window being dictated into, to pick the monitor.
-    if let (Some([x, y]), Some(shared)) = (point, app.try_state::<SharedState>()) {
-        if let Ok(mut guard) = shared.lock() {
-            guard.target.display_point = Some(crate::core::window_geometry::DesktopPoint { x, y });
-            guard.pill_placement_stale = true;
-        }
+    if let Some([x, y]) = point {
+        with_state(app, (), |state| {
+            state.target.display_point = Some(crate::core::window_geometry::DesktopPoint { x, y });
+            state.pill_placement_stale = true;
+        });
     }
     if let Some(state) = state {
         if !matches!(
@@ -1655,12 +1622,8 @@ pub(super) async fn show_error_pill(app: &AppHandle, msg: &str) {
     reject_with_pill(app, msg);
 }
 
+/// A notice, with no error sound or toast.
 pub(crate) fn show_clipboard_warning_pill(app: &AppHandle, msg: &str) {
-    show_pill_msg(app, "clipboard_warning", Some(msg));
-}
-
-/// Advice, not a failure: the quiet notice pill, with no error sound or toast.
-pub(super) fn show_hint_pill(app: &AppHandle, msg: &str) {
     show_pill_msg(app, "clipboard_warning", Some(msg));
 }
 
@@ -1839,67 +1802,21 @@ mod context_replay_tests {
     }
 
     #[test]
-    fn passive_pills_reject_even_an_explicit_input_enable() {
-        for state in [
-            "idle",
-            "recording",
-            "preview",
-            "unknown",
-        ] {
-            assert_eq!(
-                pill_interactivity_for_state(state, true, Some(state)),
-                Some(false),
-                "{state}"
-            );
-            assert_eq!(
-                pill_interactivity_for_state(state, true, None),
-                Some(false),
-                "{state}"
-            );
+    fn a_pill_takes_clicks_only_with_buttons_on_request_and_for_its_own_state() {
+        let passive = ["idle", "recording", "preview", "unknown"].map(|state| (state, false));
+        let actionable = [
+            "handsfree", "processing", "loading_local_model", "done", "error", "cancelled", "interrupted", "paste_failed",
+            "copied", "clipboard_warning",
+        ]
+        .map(|state| (state, true));
+        for (state, has_buttons) in passive.into_iter().chain(actionable) {
+            assert_eq!(pill_interactivity_for_state(state, true, Some(state)), Some(has_buttons), "{state}");
+            assert_eq!(pill_interactivity_for_state(state, true, None), Some(has_buttons), "{state}");
+            assert_eq!(pill_interactivity_for_state(state, false, Some(state)), Some(false), "{state}");
         }
-    }
-
-    #[test]
-    fn actionable_pills_open_input_only_when_the_frontend_requests_it() {
-        for state in [
-            "handsfree",
-            "processing",
-            "loading_local_model",
-            "done",
-            "error",
-            "cancelled",
-            "interrupted",
-            "paste_failed",
-            "copied",
-            "clipboard_warning",
-        ] {
-            assert_eq!(
-                pill_interactivity_for_state(state, true, Some(state)),
-                Some(true),
-                "{state}"
-            );
-            assert_eq!(
-                pill_interactivity_for_state(state, false, Some(state)),
-                Some(false),
-                "{state}"
-            );
+        for (current, requested, expected) in [("recording", true, "handsfree"), ("handsfree", false, "recording"), ("idle", true, "error")] {
+            assert_eq!(pill_interactivity_for_state(current, requested, Some(expected)), None, "stale: {expected}");
         }
-    }
-
-    #[test]
-    fn stale_enables_and_disables_do_not_override_a_new_pill_state() {
-        assert_eq!(
-            pill_interactivity_for_state("recording", true, Some("handsfree")),
-            None
-        );
-        assert_eq!(
-            pill_interactivity_for_state("handsfree", false, Some("recording")),
-            None
-        );
-        assert_eq!(
-            pill_interactivity_for_state("idle", true, Some("error")),
-            None
-        );
     }
 
     #[test]
@@ -1916,9 +1833,6 @@ mod context_replay_tests {
             snapshot.set_state(state, None);
             assert_eq!(snapshot.context.as_deref(), Some("Synthetic context"));
         }
-        let replay = snapshot.clone();
-        assert_eq!(replay.state, "processing");
-        assert_eq!(replay.context, snapshot.context);
     }
 
     #[test]

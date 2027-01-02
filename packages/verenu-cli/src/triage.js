@@ -33,8 +33,8 @@ export function defaultDataDir({ env = process.env, platform = process.platform,
   return path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'Verenu');
 }
 
-export function isCommandAvailable(command, { platform = process.platform, run = spawnSync } = {}) {
-  const probe = run(platform === 'win32' ? 'where' : 'which', [command], { stdio: 'ignore' });
+function isCommandAvailable(command) {
+  const probe = spawnSync(process.platform === 'win32' ? 'where' : 'which', [command], { stdio: 'ignore' });
   return !probe.error && probe.status === 0;
 }
 
@@ -45,7 +45,7 @@ export async function cliVersion() {
 }
 
 /** Run the agent CLI as a normal interactive session. Resolves with its exit code. */
-export function runInteractiveSession({ command, args, cwd }) {
+function runInteractiveSession({ command, args, cwd }) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
     child.once('error', reject);
@@ -88,7 +88,7 @@ export async function runTriage({
   model,
   now = new Date(),
   interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
-  available = command => isCommandAvailable(command),
+  available = isCommandAvailable,
   launch = runInteractiveSession,
   log = console.log,
 }) {

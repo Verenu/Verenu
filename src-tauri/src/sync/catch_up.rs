@@ -135,13 +135,8 @@ pub fn should_tell(conn: &Connection, peer: &str, started: i64, busy: &[String],
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
     if told.iter().any(|(device, at)| device == peer && *at >= started) { return Ok(false); }
     let covered = told.iter().any(|(device, at)| (0..SAME_CATCH_UP_MS).contains(&(now_ms - at)) || (device != peer && busy.contains(device)));
-    note_told(conn, peer, now_ms.max(started))?;
+    conn.execute_cached("UPDATE sync_peers SET catch_up_told=?2 WHERE device_uuid=?1", params![peer, now_ms.max(started)])?;
     Ok(!covered)
-}
-
-fn note_told(conn: &Connection, peer: &str, at: i64) -> Result<()> {
-    conn.execute_cached("UPDATE sync_peers SET catch_up_told=?2 WHERE device_uuid=?1", params![peer, at])?;
-    Ok(())
 }
 
 /// The next device may bring the same soon after this one is through, however long this one took.

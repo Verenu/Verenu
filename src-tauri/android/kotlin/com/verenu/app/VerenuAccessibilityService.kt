@@ -21,7 +21,6 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -83,7 +82,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         const val POLL_IDLE_MS = 2000L
         const val POLL_MUTING_MS = 100L
         const val INSERT_RETRY_MS = 2000L
-        const val PENDING_MAX_AGE_MS = 60_000L
         const val BACKEND_LAUNCH_COOLDOWN_MS = 20_000L
         const val BACKEND_START_WAIT_MS = 12_000L
         const val HIDE_DEBOUNCE_MS = 450L
@@ -129,15 +127,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             audioMuteActive || overlayAttached -> POLL_VISIBLE_MS
             syncMutingEnabled -> POLL_MUTING_MS
             else -> POLL_IDLE_MS
-        }
-
-        fun isServiceEnabled(context: Context): Boolean {
-            val expected = "${context.packageName}/${VerenuAccessibilityService::class.java.name}"
-            val enabled = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            ) ?: return false
-            return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
         }
     }
 
@@ -362,10 +351,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 } finally {
                     node?.recycle()
                 }
-            }
-            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
-            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
-            -> {
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 if (pkg.isNotEmpty() && pkg == imePackage) {
@@ -776,7 +761,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     }
 
     private fun seeksKeyboardMic() =
-        VerenuPillPlacement.seeksKeyboardMic(coverKeyboardMic, keyboardVisible && !mutedAlone(), isDocked())
+        coverKeyboardMic && keyboardVisible && !mutedAlone() && !isDocked()
 
     private fun isDocked(): Boolean =
         (isDictationActive() || mutedAlone()) && !(keyboardVisible && hasEditableFocus && imeTopPx() != null)
@@ -1099,11 +1084,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     private fun imeBoundsSettled(): Boolean {
         val bounds = imeBoundsPx()
-        if (bounds == null) {
-            settleBounds = null
-            return false
-        }
-        if (bounds.bottom > realScreenHeightPx() + 2) {
+        if (bounds == null || bounds.bottom > realScreenHeightPx() + 2) {
             settleBounds = null
             return false
         }
@@ -1116,15 +1097,19 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         return now - settleSinceMs >= IME_SETTLE_MS
     }
 
-    private fun realScreenWidthPx(): Int =
+    private fun realScreenPx(): android.graphics.Rect =
         if (Build.VERSION.SDK_INT >= 30) {
-            windowManager.currentWindowMetrics.bounds.width()
+            windowManager.currentWindowMetrics.bounds
         } else {
             val metrics = android.util.DisplayMetrics()
             @Suppress("DEPRECATION")
             windowManager.defaultDisplay.getRealMetrics(metrics)
-            metrics.widthPixels
+            android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         }
+
+    private fun realScreenWidthPx(): Int = realScreenPx().width()
+
+    private fun realScreenHeightPx(): Int = realScreenPx().height()
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -1133,16 +1118,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             mainHandler.postDelayed({ if (overlayAttached) applyOverlayPresentation() }, 250)
         }
     }
-
-    private fun realScreenHeightPx(): Int =
-        if (Build.VERSION.SDK_INT >= 30) {
-            windowManager.currentWindowMetrics.bounds.height()
-        } else {
-            val metrics = android.util.DisplayMetrics()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.getRealMetrics(metrics)
-            metrics.heightPixels
-        }
 
     private fun showOverlay() {
         if (overlayAttached) return
@@ -1748,19 +1723,11 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    private fun focusedEditable(
-        budget: VerenuInsertionBudget = VerenuInsertionBudget(SystemClock::elapsedRealtime, 350L),
-    ): AccessibilityNodeInfo? {
-        return try {
-            val focus = findInputFocus(budget)
-            if (focus != null && focus.isEditable) focus else {
-                focus?.recycle()
-                null
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "focus read failed", e)
-            null
-        }
+    private fun focusedEditable(budget: VerenuInsertionBudget): AccessibilityNodeInfo? = try {
+        findInputFocus(budget)
+    } catch (e: Exception) {
+        Log.w(TAG, "focus read failed", e)
+        null
     }
 
     private fun performInsertion(
@@ -1776,8 +1743,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         node.refresh()
         val field = VerenuFieldText(
             text = node.text?.toString(),
-            hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() else null,
-            showingHint = Build.VERSION.SDK_INT >= 26 && node.isShowingHintText,
+            hint = node.hintText?.toString(),
+            showingHint = node.isShowingHintText,
             selectionStart = node.textSelectionStart,
             selectionEnd = node.textSelectionEnd,
         )
@@ -1853,10 +1820,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         before,
         expected,
         refreshText = {
-            if (node.refresh()) {
-                if (Build.VERSION.SDK_INT >= 26 && node.isShowingHintText) ""
-                else node.text?.toString()
-            } else null
+            if (!node.refresh()) null else if (node.isShowingHintText) "" else node.text?.toString()
         },
         pause = { Thread.sleep(50L) },
     )
@@ -2054,7 +2018,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             val lengthLimited = strategy == "blocked_length"
             val manualCopy = !ok && !blockedPassword &&
                 copyToClipboard(current.text)
-            val ack = bridge.ackInsertion(
+            bridge.ackInsertion(
                 current.seq,
                 ok,
                 strategy,
@@ -2080,21 +2044,13 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                         )
                     }
                 }
-            } else if (ack?.optBoolean("ok") == true || !ok) {
+            } else {
                 stopDictationService()
-                if (blockedPassword) {
-                    mainHandler.post {
-                        showOverlayError(
-                            "Dictation is disabled in password fields",
-                            ErrorAction.DISMISS,
-                        )
-                    }
-                } else {
-                    mainHandler.post {
-                        showOverlayError(
-                            "Couldn't insert — refocus the field and retry",
-                            ErrorAction.RETRY_INSERTION,
-                        )
+                mainHandler.post {
+                    if (blockedPassword) {
+                        showOverlayError("Dictation is disabled in password fields", ErrorAction.DISMISS)
+                    } else {
+                        showOverlayError("Couldn't insert — refocus the field and retry", ErrorAction.RETRY_INSERTION)
                     }
                 }
             }

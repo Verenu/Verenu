@@ -55,7 +55,6 @@ pub struct LocalSttModelManifest {
     pub engine_type: LocalSttEngineType,
     pub speed_score: f32,
     pub accuracy_score: f32,
-    pub privacy_label: &'static str,
     pub supported_languages: &'static [&'static str],
     pub supports_language_selection: bool,
     pub supports_translation: bool,
@@ -133,7 +132,7 @@ impl LocalSttModelManifest {
             engine_type: self.engine_type,
             speed_score: self.speed_score,
             accuracy_score: self.accuracy_score,
-            privacy_label: self.privacy_label.to_string(),
+            privacy_label: "Runs on this device".to_string(),
             supported_languages: self
                 .supported_languages
                 .iter()
@@ -158,7 +157,7 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             description: "System-managed on-device recognition on macOS. Requires Speech permission and supported language assets.",
             filename: "", url: None, sha256: None, size_mb: 0, is_directory: false,
             install_name: "apple-speech", engine_type: LocalSttEngineType::AppleSpeech,
-            speed_score: 3.0, accuracy_score: 3.0, privacy_label: "Runs on this device",
+            speed_score: 3.0, accuracy_score: 3.0,
             supported_languages: &["System languages"], supports_language_selection: true,
             supports_translation: false, is_recommended: false,
         },
@@ -171,7 +170,7 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             size_mb: 465, is_directory: false, install_name: "ggml-small.bin",
             engine_type: LocalSttEngineType::Whisper,
             speed_score: 2.0, accuracy_score: 3.5,
-            privacy_label: "Runs on this device", supported_languages: &["Multilingual"],
+            supported_languages: &["Multilingual"],
             supports_language_selection: true, supports_translation: false, is_recommended: false,
         },
         LocalSttModelManifest {
@@ -183,7 +182,7 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             size_mb: 1550, is_directory: false, install_name: "ggml-large-v3-turbo.bin",
             engine_type: LocalSttEngineType::Whisper,
             speed_score: 1.5, accuracy_score: 4.0,
-            privacy_label: "Runs on this device", supported_languages: &["Multilingual"],
+            supported_languages: &["Multilingual"],
             supports_language_selection: true, supports_translation: false, is_recommended: false,
         },
         LocalSttModelManifest {
@@ -199,7 +198,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::Parakeet,
             speed_score: 4.25,
             accuracy_score: 4.0,
-            privacy_label: "Runs on this device",
             supported_languages: &[
                 "Bulgarian", "Croatian", "Czech", "Danish", "Dutch", "English", "Estonian",
                 "Finnish", "French", "German", "Greek", "Hungarian", "Italian", "Latvian",
@@ -223,7 +221,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::Parakeet,
             speed_score: 4.25,
             accuracy_score: 4.25,
-            privacy_label: "Runs on this device",
             supported_languages: &["English"],
             supports_language_selection: false,
             supports_translation: false,
@@ -242,7 +239,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::Moonshine,
             speed_score: 4.8,
             accuracy_score: 3.3,
-            privacy_label: "Runs on this device",
             supported_languages: &["English"],
             supports_language_selection: false,
             supports_translation: false,
@@ -261,7 +257,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::MoonshineStreaming,
             speed_score: 4.75,
             accuracy_score: 2.75,
-            privacy_label: "Runs on this device",
             supported_languages: &["English"],
             supports_language_selection: false,
             supports_translation: false,
@@ -280,7 +275,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::MoonshineStreaming,
             speed_score: 4.5,
             accuracy_score: 3.25,
-            privacy_label: "Runs on this device",
             supported_languages: &["English"],
             supports_language_selection: false,
             supports_translation: false,
@@ -299,7 +293,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::MoonshineStreaming,
             speed_score: 4.0,
             accuracy_score: 3.75,
-            privacy_label: "Runs on this device",
             supported_languages: &["English"],
             supports_language_selection: false,
             supports_translation: false,
@@ -318,7 +311,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::SenseVoice,
             speed_score: 4.75,
             accuracy_score: 3.25,
-            privacy_label: "Runs on this device",
             supported_languages: &["Chinese", "English", "Japanese", "Korean", "Cantonese"],
             supports_language_selection: true,
             supports_translation: false,
@@ -337,7 +329,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::GigaAm,
             speed_score: 3.75,
             accuracy_score: 4.25,
-            privacy_label: "Runs on this device",
             supported_languages: &["Russian"],
             supports_language_selection: false,
             supports_translation: false,
@@ -356,7 +347,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::Canary,
             speed_score: 4.25,
             accuracy_score: 3.75,
-            privacy_label: "Runs on this device",
             supported_languages: &["English", "German", "Spanish", "French"],
             supports_language_selection: true,
             supports_translation: true,
@@ -375,7 +365,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::Canary,
             speed_score: 3.5,
             accuracy_score: 4.25,
-            privacy_label: "Runs on this device",
             supported_languages: &[
                 "Bulgarian", "Croatian", "Czech", "Danish", "Dutch", "English", "Estonian",
                 "Finnish", "French", "German", "Greek", "Hungarian", "Italian", "Latvian",
@@ -399,7 +388,6 @@ pub fn built_in_model_manifests() -> Vec<LocalSttModelManifest> {
             engine_type: LocalSttEngineType::Cohere,
             speed_score: 3.0,
             accuracy_score: 4.5,
-            privacy_label: "Runs on this device",
             supported_languages: &[
                 "English", "French", "German", "Italian", "Spanish", "Portuguese", "Greek",
                 "Dutch", "Polish", "Chinese", "Japanese", "Korean", "Vietnamese", "Arabic",
@@ -437,7 +425,6 @@ fn fluid_manifest(
         engine_type: LocalSttEngineType::FluidAudio,
         speed_score: 3.0,
         accuracy_score: 4.0,
-        privacy_label: "Runs on this device",
         supported_languages: languages,
         supports_language_selection: id == "fluid-parakeet-ultra",
         supports_translation: false,
@@ -451,39 +438,27 @@ mod tests {
 
     #[test]
     fn engine_type_serializes_to_expected_snake_case() {
-        let cases = [
-            (LocalSttEngineType::Parakeet, "\"parakeet\""),
-            (LocalSttEngineType::Moonshine, "\"moonshine\""),
-            (
-                LocalSttEngineType::MoonshineStreaming,
-                "\"moonshine_streaming\"",
-            ),
-            (LocalSttEngineType::SenseVoice, "\"sense_voice\""),
-            (LocalSttEngineType::GigaAm, "\"giga_am\""),
-            (LocalSttEngineType::Canary, "\"canary\""),
-            (LocalSttEngineType::Cohere, "\"cohere\""),
-            (LocalSttEngineType::Whisper, "\"whisper\""),
-            (LocalSttEngineType::AppleSpeech, "\"apple_speech\""),
-            (LocalSttEngineType::FluidAudio, "\"fluid_audio\""),
-            (LocalSttEngineType::CtcBooster, "\"ctc_booster\""),
+        use LocalSttEngineType::*;
+        let types = [
+            Parakeet, Moonshine, MoonshineStreaming, SenseVoice, GigaAm, Canary, Cohere, Whisper,
+            AppleSpeech, FluidAudio, CtcBooster,
         ];
-        for (variant, expected) in cases {
-            assert_eq!(serde_json::to_string(&variant).unwrap(), expected);
-        }
+        assert_eq!(
+            serde_json::json!(types),
+            serde_json::json!([
+                "parakeet", "moonshine", "moonshine_streaming", "sense_voice", "giga_am", "canary",
+                "cohere", "whisper", "apple_speech", "fluid_audio", "ctc_booster",
+            ])
+        );
     }
 
     #[test]
     fn every_manifest_has_a_unique_id_and_install_name() {
-        let manifests = built_in_model_manifests();
         let mut ids = std::collections::HashSet::new();
         let mut install_names = std::collections::HashSet::new();
-        for manifest in &manifests {
+        for manifest in built_in_model_manifests() {
             assert!(ids.insert(manifest.id), "duplicate id: {}", manifest.id);
-            assert!(
-                install_names.insert(manifest.install_name),
-                "duplicate install_name: {}",
-                manifest.install_name
-            );
+            assert!(install_names.insert(manifest.install_name), "duplicate install_name: {}", manifest.install_name);
         }
     }
 }

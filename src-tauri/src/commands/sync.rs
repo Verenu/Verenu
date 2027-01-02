@@ -4,7 +4,6 @@ use tauri::{AppHandle, Manager};
 use crate::sync::manager::{DeviceInfoDto, DiscoveredDto, PairingStateDto, PeerDto, SyncManager};
 use crate::sync::failure::Reason;
 use crate::sync::introductions::Introduction;
-use crate::sync::store as sync_store;
 
 fn manager(app: &AppHandle) -> Result<SyncManager, String> {
     let manager = app.try_state::<SyncManager>().map(|m| m.inner().clone());
@@ -163,28 +162,4 @@ pub async fn sync_now(app: AppHandle, device_uuid: Option<String>) -> Result<(),
         .sync_now(device_uuid)
         .await
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn sync_get_diagnostics(app: AppHandle) -> Result<serde_json::Value, String> {
-    super::run_db(&app, "sync_get_diagnostics", move |db| {
-        let conn = db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("database lock poisoned"))?;
-        let log_size: i64 = conn
-            .query_row("SELECT COUNT(*) FROM sync_log", [], |r| r.get(0))?;
-        let peers = sync_store::list_peers(&conn)?;
-        Ok(serde_json::json!({
-            "log_entries": log_size,
-            "peers": peers.into_iter().map(|p| serde_json::json!({
-                "uuid": p.device_uuid,
-                "name": p.name,
-                "send_cursor": p.send_cursor,
-                "needs_snapshot": p.needs_snapshot,
-                "last_sync_at": p.last_sync_at,
-                "last_error": p.last_error,
-            })).collect::<Vec<_>>(),
-        }))
-    })
-    .await
 }

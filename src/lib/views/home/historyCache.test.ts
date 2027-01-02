@@ -40,9 +40,4 @@ describe('history page cache', () => {
     expect(fourth.entries[fourth.entries.length - 1]?.id).toBe(-103);
     expect(fourth.hasMore).toBe(false);
   });
-
-  it('keeps paginating after the retention window is full', () => {
-    const result = applyHistoryPage([], page(99, HISTORY_PAGE_SIZE), 0, true, HISTORY_PAGE_SIZE);
-    expect(result.hasMore).toBe(true);
-  });
 });

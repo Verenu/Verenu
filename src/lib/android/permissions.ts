@@ -36,19 +36,6 @@ export const FALLBACK_RATIONALE: Record<AndroidPermissionId, string> = {
 		'Verenu posts a status notification while recording so you can see — and stop — a dictation from anywhere.',
 };
 
-export const PERMISSION_SETTINGS_TARGET: Record<AndroidPermissionId, string> = {
-	microphone: 'app-details',
-	accessibility_service: 'accessibility-settings',
-	battery_exemption: 'battery-optimization-settings',
-	notifications: 'app-notification-settings',
-};
-
-export function isFunctional(snapshot: AndroidPermissionSnapshot): boolean {
-	return (
-		snapshot.microphone === 'granted' && snapshot.accessibility_service === 'granted'
-	);
-}
-
 export function missingRequired(snapshot: AndroidPermissionSnapshot): AndroidPermissionId[] {
 	const missing: AndroidPermissionId[] = [];
 	if (snapshot.microphone !== 'granted') missing.push('microphone');

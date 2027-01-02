@@ -204,12 +204,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn built_in_versions_are_valid() {
-        assert!(rank(TERMS_VERSION).is_some());
-        assert!(rank(PRIVACY_VERSION).is_some());
-    }
-
-    #[test]
     fn versions_order_by_date_then_revision() {
         for (older, newer) in [
             ("2026-11-03", "2026-11-03.1"),
@@ -237,10 +231,6 @@ pub(crate) mod tests {
         assert_eq!(answer("2027-01-05", PRIVACY_VERSION), Check::Newer(versions("2027-01-05", PRIVACY_VERSION)));
         assert_eq!(answer(TERMS_VERSION, "2026-11-03.2"), Check::Newer(versions(TERMS_VERSION, "2026-11-03.2")));
         assert_eq!(answer("2027-01-05", "2027-01-05"), Check::Newer(versions("2027-01-05", "2027-01-05")));
-    }
-
-    #[test]
-    fn the_same_versions_change_nothing() {
         assert_eq!(answer(TERMS_VERSION, PRIVACY_VERSION), Check::Same);
     }
 

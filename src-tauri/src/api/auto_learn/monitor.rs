@@ -47,6 +47,10 @@ fn log_context_event(
     );
 }
 
+fn log_monitor_event(db: &DbHandle, context: &ResolvedContextIdentity, event_type: &str, reason_code: &str) {
+    log_context_event(db, context, event_type, reason_code, "", "", 0.0);
+}
+
 fn prune_retention_if_due(db: &DbHandle) {
     let now = std::time::Instant::now();
     let should_prune = {
@@ -98,14 +102,6 @@ impl Drop for MonitorKeyGuard {
             active.remove(&self.key);
         }
     }
-}
-
-#[cfg(test)]
-pub(super) fn diff_words(original: &str, current: &str) -> Vec<(String, String)> {
-    detect_span_corrections(original, current)
-        .into_iter()
-        .map(|c| (c.mistake, c.correction))
-        .collect()
 }
 
 pub(super) fn record_candidate(
@@ -219,23 +215,6 @@ pub(super) fn auto_learn_event_mode_enabled(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-pub(super) fn event_mode_poll_sleep_duration(hook_ready: bool) -> std::time::Duration {
-    if hook_ready {
-        std::time::Duration::from_millis(EVENT_MONITOR_POLL_MS)
-    } else {
-        std::time::Duration::from_secs(POLL_INTERVAL_SECS)
-    }
-}
-
-#[cfg(any(windows, test))]
-pub(super) fn event_mode_should_read(
-    hook_ready: bool,
-    observation_pending: bool,
-    event_seen: bool,
-) -> bool {
-    !hook_ready || observation_pending || event_seen
-}
-
 const MAX_ACTIVE_MONITORS: usize = 32;
 const MONITOR_QUEUE_CAPACITY: usize = 64;
 
@@ -275,28 +254,9 @@ impl MonitorTask {
     fn new(request: MonitorRequest) -> Self {
         let now = std::time::Instant::now();
         prune_retention_if_due(&request.db);
-        log_context_event(
-            &request.db,
-            &request.context,
-            "monitor",
-            "started",
-            "",
-            "",
-            0.0,
-        );
-        log_context_event(
-            &request.db,
-            &request.context,
-            "monitor",
-            if request.event_mode {
-                "event_mode"
-            } else {
-                "poll_mode"
-            },
-            "",
-            "",
-            0.0,
-        );
+        log_monitor_event(&request.db, &request.context, "monitor", "started");
+        let mode = if request.event_mode { "event_mode" } else { "poll_mode" };
+        log_monitor_event(&request.db, &request.context, "monitor", mode);
         Self {
             _monitor_guard: MonitorKeyGuard::new(request.key),
             injected_text: request.injected_text,
@@ -323,7 +283,7 @@ impl MonitorTask {
     fn step(&mut self) -> bool {
         let now = std::time::Instant::now();
         if now >= self.deadline {
-            log_context_event(&self.db, &self.context, "monitor", "timeout", "", "", 0.0);
+            log_monitor_event(&self.db, &self.context, "monitor", "timeout");
             return true;
         }
         if now < self.next_action {
@@ -353,21 +313,13 @@ impl MonitorTask {
             {
                 self.baseline_text = Some(baseline.text);
                 self.baseline_identity = Some(baseline.identity);
-                log_context_event(&self.db, &self.context, "anchor", "anchor_ok", "", "", 0.0);
+                log_monitor_event(&self.db, &self.context, "anchor", "anchor_ok");
                 self.next_action = now + std::time::Duration::from_secs(POLL_INTERVAL_SECS);
             } else if self.baseline_attempts < 6 {
                 self.next_action = now + std::time::Duration::from_millis(BASELINE_RETRY_DELAY_MS);
             } else {
                 log::debug!("auto-learn: could not anchor injected text in focused control");
-                log_context_event(
-                    &self.db,
-                    &self.context,
-                    "anchor",
-                    "anchor_miss",
-                    "",
-                    "",
-                    0.0,
-                );
+                log_monitor_event(&self.db, &self.context, "anchor", "anchor_miss");
                 return true;
             }
             return false;
@@ -375,46 +327,33 @@ impl MonitorTask {
 
         if self.event_mode {
             #[cfg(windows)]
-            let mut should_read = true;
-            #[cfg(not(windows))]
-            let should_read = true;
-            #[cfg(windows)]
             {
                 if ensure_value_change_hook() {
                     let sequence = VALUE_CHANGE_SEQ.load(Ordering::Relaxed);
-                    let event_seen = sequence != self.last_event_seq;
-                    if event_seen {
+                    if sequence != self.last_event_seq {
                         self.last_event_seq = sequence;
                         self.event_observation_pending = true;
                     }
-                    should_read =
-                        event_mode_should_read(true, self.event_observation_pending, event_seen);
-                    if !should_read {
-                        self.next_action = now + event_mode_poll_sleep_duration(true);
+                    if !self.event_observation_pending {
+                        self.next_action = now + std::time::Duration::from_millis(EVENT_MONITOR_POLL_MS);
                         return false;
                     }
                 } else {
                     self.event_mode = false;
-                    log_context_event(
-                        &self.db,
-                        &self.context,
-                        "monitor",
-                        "event_mode_fallback",
-                        "",
-                        "",
-                        0.0,
-                    );
+                    log_monitor_event(&self.db, &self.context, "monitor", "event_mode_fallback");
                 }
             }
             #[cfg(not(windows))]
             {
                 self.event_mode = false;
             }
-            if self.event_mode && !should_read {
-                self.next_action = now + event_mode_poll_sleep_duration(true);
-                return false;
-            }
         }
+        self.next_action = now
+            + if self.event_mode {
+                std::time::Duration::from_millis(EVENT_MONITOR_POLL_MS)
+            } else {
+                std::time::Duration::from_secs(POLL_INTERVAL_SECS)
+            };
 
         let Some(current) = read_monitor_text(&self.injected_text, false).filter(|current| {
             self.baseline_identity
@@ -422,32 +361,12 @@ impl MonitorTask {
                 .is_some_and(|identity| identity.matches(&current.identity))
         }) else {
             self.stable_text_gate = StableTextGate::default();
-            self.next_action = now
-                + if self.event_mode {
-                    event_mode_poll_sleep_duration(true)
-                } else {
-                    std::time::Duration::from_secs(POLL_INTERVAL_SECS)
-                };
             return false;
         };
         let Some(stable_text) = self.stable_text_gate.observe(current.text) else {
-            self.next_action = now
-                + if self.event_mode {
-                    event_mode_poll_sleep_duration(true)
-                } else {
-                    std::time::Duration::from_secs(POLL_INTERVAL_SECS)
-                };
             return false;
         };
-        log_context_event(
-            &self.db,
-            &self.context,
-            "stable_text",
-            "stable_pass",
-            "",
-            "",
-            0.0,
-        );
+        log_monitor_event(&self.db, &self.context, "stable_text", "stable_pass");
 
         let baseline_text = self.baseline_text.as_deref().unwrap_or_default();
         let diffs =
@@ -471,12 +390,6 @@ impl MonitorTask {
             }
         }
         self.event_observation_pending = false;
-        self.next_action = now
-            + if self.event_mode {
-                event_mode_poll_sleep_duration(true)
-            } else {
-                std::time::Duration::from_secs(POLL_INTERVAL_SECS)
-            };
         false
     }
 }
@@ -537,7 +450,7 @@ pub fn start_monitor(
     app: AppHandle,
 ) {
     if tokenize_words(&injected_text).is_empty() {
-        log_context_event(&db, &context, "monitor", "too_short", "", "", 0.0);
+        log_monitor_event(&db, &context, "monitor", "too_short");
         return;
     }
     let key = monitor_key(&injected_text, &context);
@@ -548,7 +461,7 @@ pub fn start_monitor(
         Err(_) => (false, "capacity_skip"),
     };
     if !inserted {
-        log_context_event(&db, &context, "monitor", rejection_event, "", "", 0.0);
+        log_monitor_event(&db, &context, "monitor", rejection_event);
         return;
     }
 

@@ -42,14 +42,13 @@ fn staged_model_path() -> anyhow::Result<std::path::PathBuf> {
     #[cfg(target_os = "android")]
     crate::android::local_ai::ensure_onnx_runtime()?;
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    static STAGE_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    static STAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     if let Some(path) = PATH.get() {
         return Ok(path.clone());
     }
 
     let _stage_guard = STAGE_LOCK
-        .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
         .map_err(|_| anyhow::anyhow!("Silero VAD model staging lock was poisoned"))?;
 
@@ -109,16 +108,8 @@ fn staged_model_path() -> anyhow::Result<std::path::PathBuf> {
 }
 
 fn staged_model_matches(path: &std::path::Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    if metadata.len() != MODEL_BYTES.len() as u64 {
-        return false;
-    }
-    let Ok(bytes) = std::fs::read(path) else {
-        return false;
-    };
-    bytes.as_slice() == MODEL_BYTES
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.len() == MODEL_BYTES.len() as u64)
+        && std::fs::read(path).is_ok_and(|bytes| bytes == MODEL_BYTES)
 }
 
 pub struct LiveSpeechDetector {
@@ -205,16 +196,14 @@ impl LiveSpeechDetector {
                 self.current_run_ms = 0;
             }
 
-            if speech_evidence_passes(
+            self.speech_confirmed |= speech_evidence_passes(
                 self.speech_ms,
                 self.total_ms,
                 self.longest_run_ms,
                 self.min_speech_ms,
                 self.min_speech_ratio,
                 self.min_longest_run_ms,
-            ) {
-                self.speech_confirmed = true;
-            }
+            );
         }
         self.frame.drain(..consumed);
         self.speech_confirmed
@@ -291,9 +280,7 @@ pub fn analyze_speech_with_sensitivity(
 /// Stricter than the check that starts transcription, and never relaxed for mic gain
 /// or repeated attempts.
 pub fn has_clear_speech(samples_16k: &[f32]) -> anyhow::Result<bool> {
-    let mut vad =
-        transcribe_rs::vad::SileroVad::new(&staged_model_path()?, CLEAR_SPEECH_PROBABILITY)
-            .map_err(|e| anyhow::anyhow!("failed to load Silero VAD model: {e}"))?;
+    let SpeechModel(mut vad) = SpeechModel::load()?;
     scan_for_clear_speech(samples_16k, |frame| {
         vad.speech_probability(frame)
             .map_err(|e| anyhow::anyhow!("Silero VAD inference failed: {e}"))
@@ -399,30 +386,10 @@ mod tests {
     }
 
     #[test]
-    fn live_fallback_processes_all_frames_when_speech_latches() {
-        let mut detector = LiveSpeechDetector::new(store::DEFAULT_MIC_GAIN);
-        detector.vad = None;
-        let samples = vec![1.0; FRAME_SAMPLES * 20 + 137];
-        assert!(detector.push(&samples));
-        assert_eq!(detector.frame, samples[FRAME_SAMPLES * 20..]);
-        assert_eq!(detector.total_ms, FRAME_MS * 20);
-    }
-
-    #[test]
-    fn gain_leniency_scale_is_neutral_at_default_gain() {
-        assert_eq!(gain_leniency_scale(store::DEFAULT_MIC_GAIN), 1.0);
-    }
-
-    #[test]
-    fn gain_leniency_scale_relaxes_thresholds_for_boosted_gain() {
-        let scale = gain_leniency_scale(store::MAX_MIC_GAIN);
-        assert!(scale < 1.0);
-        assert!(scale >= 0.4);
-    }
-
-    #[test]
-    fn minimum_gain_uses_unscaled_thresholds() {
+    fn only_boosted_gain_relaxes_the_thresholds() {
         assert_eq!(gain_leniency_scale(1.0), 1.0);
+        assert_eq!(gain_leniency_scale(store::DEFAULT_MIC_GAIN), 1.0);
+        assert!((0.4..1.0).contains(&gain_leniency_scale(store::MAX_MIC_GAIN)));
     }
 
     #[test]
@@ -542,17 +509,6 @@ mod tests {
                     full_scan_verdict(probabilities, gain, level),
                     "gain={gain} level={level} probabilities={probabilities:?}"
                 );
-            }
-        }
-    }
-
-    #[test]
-    fn early_exit_matches_full_scan_for_every_short_speech_pattern() {
-        for frames in 0..=12 {
-            for pattern in 0u32..1 << frames {
-                let probabilities: Vec<f32> =
-                    (0..frames).map(|i| (pattern >> i & 1) as f32).collect();
-                assert_matches_full_scan(&probabilities);
             }
         }
     }

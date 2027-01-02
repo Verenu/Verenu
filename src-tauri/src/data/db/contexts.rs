@@ -54,15 +54,6 @@ pub struct ContextTarget {
     pub created_at: String,
 }
 
-type ContextTargetRow = (
-    i64,
-    i64,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
-
 pub fn current_platform_tag() -> Option<&'static str> {
     if cfg!(windows) {
         Some("windows")
@@ -82,6 +73,8 @@ pub struct ContextWebsiteTarget {
     pub domain: String,
     pub created_at: String,
 }
+
+const CONTEXT_COLUMNS: &str = "id, name, is_everywhere, icon, tone, cleanup_intensity, color, custom_instructions, contextual_formatting_disabled, pinned_at, created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override, send_phrase_override";
 
 fn context_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Context> {
     Ok(Context {
@@ -164,9 +157,7 @@ pub fn query_contexts(db: &Db) -> Result<Vec<Context>> {
     let conn = lock_conn(db)?;
     query_all(
         &conn,
-        "SELECT id, name, is_everywhere, icon, tone, cleanup_intensity, color, custom_instructions, contextual_formatting_disabled, pinned_at, created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override, send_phrase_override
-         FROM contexts
-         ORDER BY id ASC",
+        &format!("SELECT {CONTEXT_COLUMNS} FROM contexts ORDER BY id ASC"),
         [], context_from_row,
     )
 }
@@ -174,17 +165,22 @@ pub fn query_contexts(db: &Db) -> Result<Vec<Context>> {
 /// Whether any group turns the send phrase on.
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub fn any_context_sends(db: &Db) -> Result<bool> {
-    Ok(lock_conn(db)?.query_row("SELECT EXISTS(SELECT 1 FROM contexts WHERE send_phrase_override = 1)", [], |row| row.get(0))?)
+    row_exists(&*lock_conn(db)?, "SELECT 1 FROM contexts WHERE send_phrase_override = 1", [])
 }
 
 pub fn count_user_contexts(db: &Db) -> Result<i64> {
-    let conn = lock_conn(db)?;
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM contexts WHERE is_everywhere = 0",
-        [],
-        |row| row.get(0),
-    )?;
-    Ok(count)
+    count_user_contexts_conn(&*lock_conn(db)?)
+}
+
+fn count_user_contexts_conn(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM contexts WHERE is_everywhere = 0", [], |row| row.get(0))?)
+}
+
+fn require_context_capacity(conn: &Connection) -> Result<()> {
+    if count_user_contexts_conn(conn)? >= MAX_USER_CONTEXTS {
+        anyhow::bail!("You've reached the limit of {MAX_USER_CONTEXTS} context groups");
+    }
+    Ok(())
 }
 
 pub fn query_context(db: &Db, context_id: i64) -> Result<Context> {
@@ -276,25 +272,22 @@ pub fn query_effective_context_instructions(db: &Db, context_id: i64) -> Result<
         params![everywhere_id],
         |row| row.get(0),
     )?;
-    let mut layers = Vec::with_capacity(2);
-    if let Some(instructions) = everywhere_instructions
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        layers.push(instructions);
-    }
-    if context_id != everywhere_id {
-        if let Some(instructions) = context
-            .custom_instructions
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            layers.push(instructions);
-        }
-    }
+    let local_instructions = context.custom_instructions.filter(|_| context_id != everywhere_id);
+    let layers: Vec<&str> = [&everywhere_instructions, &local_instructions]
+        .into_iter()
+        .flatten()
+        .map(|instructions| instructions.trim())
+        .filter(|instructions| !instructions.is_empty())
+        .collect();
     Ok((!layers.is_empty()).then(|| layers.join("\n\n")))
+}
+
+fn context_assignment_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContextAssignment> {
+    Ok(ContextAssignment {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        is_everywhere: row.get::<_, i64>(2)? != 0,
+    })
 }
 
 pub fn query_dictionary_entry_contexts(db: &Db, term: &str) -> Result<Vec<ContextAssignment>> {
@@ -310,13 +303,7 @@ pub fn query_dictionary_entry_contexts(db: &Db, term: &str) -> Result<Vec<Contex
            AND NOT EXISTS (SELECT 1 FROM vocabulary_expiration_marks m LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=m.item_uuid WHERE m.item_uuid=d.uuid AND MAX(d.created_at,COALESCE(u.last_used_at,'')) <= m.cutoff)
          ORDER BY c.is_everywhere DESC, c.name COLLATE NOCASE ASC",
         params![normalized_term],
-        |row| {
-            Ok(ContextAssignment {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                is_everywhere: row.get::<_, i64>(2)? != 0,
-            })
-        },
+        context_assignment_from_row,
     )
 }
 
@@ -332,20 +319,13 @@ pub fn query_snippet_entry_contexts(db: &Db, trigger: &str) -> Result<Vec<Contex
          WHERE s.trigger = ?1
          ORDER BY c.is_everywhere DESC, c.name COLLATE NOCASE ASC",
         params![normalized_trigger],
-        |row| {
-            Ok(ContextAssignment {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                is_everywhere: row.get::<_, i64>(2)? != 0,
-            })
-        },
+        context_assignment_from_row,
     )
 }
 
 pub(super) fn query_context_conn(conn: &rusqlite::Connection, context_id: i64) -> Result<Context> {
     conn.query_row(
-        "SELECT id, name, is_everywhere, icon, tone, cleanup_intensity, color, custom_instructions, contextual_formatting_disabled, pinned_at, created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override, send_phrase_override
-         FROM contexts WHERE id = ?1",
+        &format!("SELECT {CONTEXT_COLUMNS} FROM contexts WHERE id = ?1"),
         params![context_id],
         context_from_row,
     )
@@ -386,14 +366,7 @@ pub fn insert_context_with_override_and_delivery(
     let normalized_custom_instructions = normalize_custom_instructions(custom_instructions)?;
 
     let conn = lock_conn(db)?;
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM contexts WHERE is_everywhere = 0",
-        [],
-        |row| row.get(0),
-    )?;
-    if count >= MAX_USER_CONTEXTS {
-        anyhow::bail!("You've reached the limit of {MAX_USER_CONTEXTS} context groups");
-    }
+    require_context_capacity(&conn)?;
     conn.execute(
         "INSERT INTO contexts (name, is_everywhere, icon, tone, cleanup_intensity, custom_instructions, contextual_formatting_disabled, paste_in_chunks, contextual_formatting_override) VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
@@ -471,14 +444,6 @@ pub fn insert_suggested_groups(db: &Db, groups: &[SuggestedGroup]) -> Result<Opt
     Ok(Some(ids))
 }
 
-fn context_name_exists(conn: &Connection, name: &str) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM contexts WHERE name = ?1)",
-        params![name],
-        |row| row.get(0),
-    )?)
-}
-
 fn duplicate_context_name(conn: &Connection, source_name: &str) -> Result<String> {
     for copy_number in 1..10_000 {
         let suffix = if copy_number == 1 {
@@ -487,14 +452,9 @@ fn duplicate_context_name(conn: &Connection, source_name: &str) -> Result<String
             format!(" copy {copy_number}")
         };
         let base_len = CONTEXT_NAME_CHAR_LIMIT.saturating_sub(suffix.chars().count());
-        let base: String = source_name
-            .chars()
-            .take(base_len)
-            .collect::<String>()
-            .trim_end()
-            .to_string();
-        let candidate = format!("{base}{suffix}");
-        if !context_name_exists(conn, &candidate)? {
+        let base: String = source_name.chars().take(base_len).collect();
+        let candidate = format!("{}{suffix}", base.trim_end());
+        if !row_exists(conn, "SELECT 1 FROM contexts WHERE name = ?1", [&candidate])? {
             return Ok(candidate);
         }
     }
@@ -509,14 +469,7 @@ pub fn duplicate_context(db: &Db, context_id: i64) -> Result<Context> {
         anyhow::bail!("The Everywhere context cannot be duplicated");
     }
 
-    let count: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM contexts WHERE is_everywhere = 0",
-        [],
-        |row| row.get(0),
-    )?;
-    if count >= MAX_USER_CONTEXTS {
-        anyhow::bail!("You've reached the limit of {MAX_USER_CONTEXTS} context groups");
-    }
+    require_context_capacity(&tx)?;
 
     let name = duplicate_context_name(&tx, &source.name)?;
     tx.execute(
@@ -589,32 +542,10 @@ pub fn save_context_if_unchanged(db: &Db, original: Context, updated: Context) -
 
 #[cfg(test)]
 pub fn update_context_settings(
-    db: &Db,
-    context_id: i64,
-    icon: Option<&str>,
-    tone: Option<&str>,
-    cleanup_intensity: Option<&str>,
-    custom_instructions: Option<&str>,
-    contextual_formatting_disabled: bool,
-) -> Result<()> {
-    update_context_settings_with_delivery(db, context_id, icon, tone, cleanup_intensity, custom_instructions, contextual_formatting_disabled, None)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[cfg(test)]
-pub fn update_context_settings_with_delivery(
     db: &Db, context_id: i64, icon: Option<&str>, tone: Option<&str>, cleanup_intensity: Option<&str>,
-    custom_instructions: Option<&str>, contextual_formatting_disabled: bool, paste_in_chunks: Option<bool>,
+    custom_instructions: Option<&str>, contextual_formatting_disabled: bool,
 ) -> Result<()> {
-    update_context_settings_with_override_and_delivery(db, context_id, icon, tone, cleanup_intensity, custom_instructions, contextual_formatting_disabled.then_some(true), paste_in_chunks)
-}
-
-#[cfg(test)]
-pub fn update_context_settings_with_override(
-    db: &Db, context_id: i64, icon: Option<&str>, tone: Option<&str>, cleanup_intensity: Option<&str>,
-    custom_instructions: Option<&str>, contextual_formatting_override: Option<bool>,
-) -> Result<()> {
-    update_context_settings_with_override_and_delivery(db, context_id, icon, tone, cleanup_intensity, custom_instructions, contextual_formatting_override, None)
+    update_context_settings_with_override_and_delivery(db, context_id, icon, tone, cleanup_intensity, custom_instructions, contextual_formatting_disabled.then_some(true), None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -784,27 +715,23 @@ pub fn delete_context(db: &Db, context_id: i64) -> Result<()> {
 pub fn delete_context_conn(conn: &Connection, context_id: i64) -> Result<()> {
     conn.execute_batch("SAVEPOINT delete_context")?;
     let result = delete_context_contents(conn, context_id);
-    match result {
-        Ok(()) => conn.execute_batch("RELEASE delete_context")?,
-        Err(error) => {
-            conn.execute_batch("ROLLBACK TO delete_context; RELEASE delete_context")?;
-            return Err(error);
-        }
-    }
-    Ok(())
+    conn.execute_batch(if result.is_ok() {
+        "RELEASE delete_context"
+    } else {
+        "ROLLBACK TO delete_context; RELEASE delete_context"
+    })?;
+    result
 }
 
 fn delete_context_contents(tx: &Connection, context_id: i64) -> Result<()> {
     let everywhere_id = ensure_everywhere_context_conn(tx)?;
     move_dictionary_corrections_conn(tx, context_id, everywhere_id)?;
-    tx.execute(
+    for sql in [
         "DELETE FROM pending_corrections WHERE context_id = ?1",
-        params![context_id],
-    )?;
-    tx.execute(
         "DELETE FROM auto_learn_candidates WHERE context_id = ?1",
-        params![context_id],
-    )?;
+    ] {
+        tx.execute(sql, params![context_id])?;
+    }
     tx.execute(
         "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id)
          SELECT ?1, dictionary_id FROM dictionary_contexts WHERE context_id = ?2",
@@ -815,16 +742,9 @@ fn delete_context_contents(tx: &Connection, context_id: i64) -> Result<()> {
          SELECT ?1, snippet_id FROM snippet_contexts WHERE context_id = ?2",
         params![everywhere_id, context_id],
     )?;
-    let everywhere_uuid: String = tx.query_row(
-        "SELECT uuid FROM contexts WHERE id = ?1",
-        params![everywhere_id],
-        |r| r.get(0),
-    )?;
-    let deleted_uuid: String = tx.query_row(
-        "SELECT uuid FROM contexts WHERE id = ?1",
-        params![context_id],
-        |r| r.get(0),
-    )?;
+    let uuid = |id: i64| tx.query_row("SELECT uuid FROM contexts WHERE id = ?1", [id], |r| r.get::<_, String>(0));
+    let everywhere_uuid = uuid(everywhere_id)?;
+    let deleted_uuid = uuid(context_id)?;
     resolve_pending_contexts(tx, &deleted_uuid, context_id, &deleted_uuid)?;
     tx.execute(
         "UPDATE transcriptions SET context_id = ?1 WHERE context_id = ?2",
@@ -888,8 +808,7 @@ fn delete_context_contents(tx: &Connection, context_id: i64) -> Result<()> {
         tx.execute(sql, params![context_id])?;
     }
     let changed = tx.execute("DELETE FROM contexts WHERE id = ?1", params![context_id])?;
-    require_row_changed(changed, "Context", context_id)?;
-    Ok(())
+    require_row_changed(changed, "Context", context_id)
 }
 
 fn context_target_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContextTarget> {
@@ -968,26 +887,17 @@ pub fn reconcile_context_targets(
 ) -> Result<bool> {
     let conn = lock_conn(db)?;
     let current_platform = current_platform_tag();
-    let rows: Vec<ContextTargetRow> = conn
-        .prepare(
-            "SELECT id, context_id, executable, app_name, developer, platform
-             FROM context_targets
-             WHERE platform IS NULL OR platform = ?1",
-        )?
-        .query_map(params![current_platform], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    let targets = query_all(
+        &conn,
+        "SELECT id, context_id, executable, app_name, developer, platform, created_at
+         FROM context_targets
+         WHERE platform IS NULL OR platform = ?1",
+        params![current_platform],
+        context_target_from_row,
+    )?;
     let mut changed = false;
 
-    for (id, _context_id, executable, app_name, developer, platform) in rows {
+    for ContextTarget { id, executable, app_name, developer, platform, .. } in targets {
         if executable.starts_with("?::") {
             continue;
         }
@@ -1011,12 +921,11 @@ pub fn reconcile_context_targets(
         } else {
             candidate.exe.trim().to_lowercase()
         };
-        let already_owned: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM context_targets WHERE executable = ?1 AND id <> ?2)",
+        if row_exists(
+            &conn,
+            "SELECT 1 FROM context_targets WHERE executable = ?1 AND id <> ?2",
             params![next_executable, id],
-            |row| row.get(0),
-        )?;
-        if already_owned {
+        )? {
             continue;
         }
         let next_app_name = normalize_optional_trimmed(Some(candidate.name.as_str()));
@@ -1056,6 +965,17 @@ pub fn remove_context_target(db: &Db, context_id: i64, executable: &str) -> Resu
     require_row_changed(changed, "Context target", context_id)
 }
 
+fn context_website_target_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<ContextWebsiteTarget> {
+    Ok(ContextWebsiteTarget {
+        id: row.get(0)?,
+        context_id: row.get(1)?,
+        domain: row.get(2)?,
+        created_at: row.get(3)?,
+    })
+}
+
 pub fn query_context_website_targets(
     db: &Db,
     context_id: Option<i64>,
@@ -1068,14 +988,7 @@ pub fn query_context_website_targets(
          WHERE (?1 IS NULL OR context_id = ?1)
          ORDER BY domain COLLATE NOCASE ASC",
         params![context_id],
-        |row| {
-            Ok(ContextWebsiteTarget {
-                id: row.get(0)?,
-                context_id: row.get(1)?,
-                domain: row.get(2)?,
-                created_at: row.get(3)?,
-            })
-        },
+        context_website_target_from_row,
     )
 }
 
@@ -1101,14 +1014,7 @@ pub fn assign_context_website(
         "SELECT id, context_id, domain, created_at
          FROM context_website_targets WHERE domain = ?1",
         params![normalized_domain],
-        |row| {
-            Ok(ContextWebsiteTarget {
-                id: row.get(0)?,
-                context_id: row.get(1)?,
-                domain: row.get(2)?,
-                created_at: row.get(3)?,
-            })
-        },
+        context_website_target_from_row,
     )?;
     tx.commit()?;
     Ok(target)
@@ -1212,12 +1118,7 @@ pub(crate) fn set_dictionary_context_assignment_conn(
     assigned: bool,
 ) -> Result<()> {
     query_context_conn(tx, context_id)?;
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM dictionary WHERE id = ?1)",
-        params![dictionary_id],
-        |row| row.get(0),
-    )?;
-    if !exists {
+    if !row_exists(tx, "SELECT 1 FROM dictionary WHERE id = ?1", [dictionary_id])? {
         anyhow::bail!("Dictionary entry {dictionary_id} was not found");
     }
     if assigned {
@@ -1260,12 +1161,7 @@ pub(crate) fn set_snippet_context_assignment_conn(
     assigned: bool,
 ) -> Result<()> {
     query_context_conn(conn, context_id)?;
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM snippets WHERE id = ?1)",
-        params![snippet_id],
-        |row| row.get(0),
-    )?;
-    if !exists {
+    if !row_exists(conn, "SELECT 1 FROM snippets WHERE id = ?1", [snippet_id])? {
         anyhow::bail!("Snippet {snippet_id} was not found");
     }
     if assigned {
@@ -1293,12 +1189,11 @@ pub fn move_snippet_context_assignment(
     let tx = conn.transaction()?;
     query_context_conn(&tx, source_id)?;
     query_context_conn(&tx, target_id)?;
-    let assigned: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM snippet_contexts WHERE context_id = ?1 AND snippet_id = ?2)",
-        params![source_id, snippet_id],
-        |row| row.get(0),
-    )?;
-    if !assigned {
+    if !row_exists(
+        &tx,
+        "SELECT 1 FROM snippet_contexts WHERE context_id = ?1 AND snippet_id = ?2",
+        [source_id, snippet_id],
+    )? {
         anyhow::bail!("Snippet {snippet_id} is no longer assigned to the source context");
     }
     if source_id != target_id {
@@ -1319,12 +1214,48 @@ pub fn move_snippet_context_assignment(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::db::tests::{remove_db, temp_db_path};
+
+    fn group(db: &Db, name: &str) -> Context {
+        insert_context_returning(db, name, None, None, None, None, false).unwrap()
+    }
+
+    fn learn(db: &Db, context_id: i64, term: &str, mistake: &str) {
+        insert_dictionary_entry_auto_learned_for_context(db, context_id, term, Some(mistake), "high").unwrap();
+    }
+
+    fn entry_in(db: &Db, context_id: i64, dictionary_id: i64) -> DictionaryEntry {
+        query_dictionary_for_context(db, context_id).unwrap().into_iter().find(|entry| entry.id == dictionary_id).unwrap()
+    }
+
+    fn add_evidence(db: &Db, context_id: i64, wrong: &str, term: &str) {
+        let conn = lock_conn(db).unwrap();
+        for sql in [
+            "INSERT INTO pending_corrections (context_id, wrong_word, correct_word) VALUES (?1, ?2, ?3)",
+            "INSERT INTO auto_learn_candidates (context_id, wrong_word, correct_word, confidence_sum, confidence_avg, seen_count)
+             VALUES (?1, ?2, ?3, 0.9, 0.9, 1)",
+        ] {
+            conn.execute(sql, params![context_id, wrong, term]).unwrap();
+        }
+    }
+
+    fn evidence(db: &Db, context_id: i64) -> (i64, i64) {
+        lock_conn(db)
+            .unwrap()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM pending_corrections WHERE context_id = ?1),
+                        (SELECT COUNT(*) FROM auto_learn_candidates WHERE context_id = ?1)",
+                params![context_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
 
     #[test]
     fn snippet_move_is_atomic_when_removal_fails() {
         let db = open(":memory:").unwrap();
-        let source = insert_context_returning(&db, "Source", None, None, None, None, false).unwrap();
-        let target = insert_context_returning(&db, "Target", None, None, None, None, false).unwrap();
+        let source = group(&db, "Source");
+        let target = group(&db, "Target");
         let snippet = insert_snippet_returning(&db, "sig", "Regards", "", Some(source.id)).unwrap();
         lock_conn(&db).unwrap().execute_batch("CREATE TRIGGER fail_snippet_move BEFORE DELETE ON snippet_contexts BEGIN SELECT RAISE(ABORT, 'test failure'); END;").unwrap();
         assert!(move_snippet_context_assignment(&db, source.id, target.id, snippet.id).is_err());
@@ -1403,10 +1334,10 @@ mod tests {
 
     #[test]
     fn send_phrase_choice_is_patched_duplicated_and_migrated() {
-        let path = std::env::temp_dir().join(format!("verenu-send-phrase-{}.db", uuid::Uuid::new_v4()));
+        let path = temp_db_path("send_phrase");
         let id = {
             let db = open(&path).unwrap();
-            let group = insert_context_returning(&db, "Chat", None, None, None, None, false).unwrap();
+            let group = group(&db, "Chat");
             assert_eq!(group.send_phrase_override, None);
             let patch = |value: serde_json::Value| serde_json::from_value(value).unwrap();
             assert!(!any_context_sends(&db).unwrap());
@@ -1430,15 +1361,13 @@ mod tests {
         assert_eq!(group.send_phrase_override, None);
         assert_eq!(group.tone.as_deref(), Some("formal"));
         drop(migrated);
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-        }
+        remove_db(&path);
     }
 
     #[test]
     fn concurrent_agent_patches_preserve_both_changes() {
         let db = open(":memory:").unwrap();
-        let context = insert_context_returning(&db, "Concurrent", None, None, None, None, false).unwrap();
+        let context = group(&db, "Concurrent");
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
         let threads: Vec<_> = [serde_json::json!({"tone":"formal"}), serde_json::json!({"icon":"AG"})]
             .into_iter().map(|value| {
@@ -1482,14 +1411,7 @@ mod tests {
 
     #[test]
     fn version_11_content_is_assigned_during_context_migration() {
-        let path = std::env::temp_dir().join(format!(
-            "verenu_context_migration_{}_{}.db",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("time")
-                .as_nanos()
-        ));
+        let path = temp_db_path("context_migration");
         {
             let conn = rusqlite::Connection::open(&path).expect("legacy db");
             conn.execute_batch(
@@ -1519,22 +1441,10 @@ mod tests {
         }
 
         let db = open(&path).expect("migrate legacy db");
-        assert_eq!(
-            query_dictionary_for_context(&db, EVERYWHERE_CONTEXT_ID)
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            query_snippets_for_context(&db, EVERYWHERE_CONTEXT_ID)
-                .unwrap()
-                .len(),
-            1
-        );
+        assert_eq!(query_dictionary_for_context(&db, EVERYWHERE_CONTEXT_ID).unwrap().len(), 1);
+        assert_eq!(query_snippets_for_context(&db, EVERYWHERE_CONTEXT_ID).unwrap().len(), 1);
         drop(db);
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(path.with_extension("db-wal"));
-        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+        remove_db(&path);
     }
 
     #[test]
@@ -1543,23 +1453,16 @@ mod tests {
         assert!(!query_context(&db, EVERYWHERE_CONTEXT_ID).unwrap().paste_in_chunks);
         let context = insert_context_with_delivery(&db, "Terminal chunks", None, None, None, None, false, true).unwrap();
         assert!(context.paste_in_chunks);
-        update_context_settings_with_delivery(&db, context.id, None, None, None, None, false, None).unwrap();
+        update_context_settings_with_override_and_delivery(&db, context.id, None, None, None, None, None, None).unwrap();
         assert!(query_context(&db, context.id).unwrap().paste_in_chunks);
         assert!(duplicate_context(&db, context.id).unwrap().paste_in_chunks);
-        update_context_settings_with_delivery(&db, context.id, None, None, None, None, false, Some(false)).unwrap();
+        update_context_settings_with_override_and_delivery(&db, context.id, None, None, None, None, None, Some(false)).unwrap();
         assert!(!query_context(&db, context.id).unwrap().paste_in_chunks);
     }
 
     #[test]
     fn version_32_migration_preserves_context_data_and_translates_formatting_overrides() {
-        let path = std::env::temp_dir().join(format!(
-            "verenu_context_v33_migration_{}_{}.db",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("time")
-                .as_nanos()
-        ));
+        let path = temp_db_path("context_v33_migration");
         let (enabled_id, disabled_id) = {
             let db = open(&path).expect("create current db");
             let enabled = insert_context_returning(
@@ -1596,8 +1499,6 @@ mod tests {
                  PRAGMA user_version = 32;",
             )
             .expect("prepare v32 state");
-            drop(conn);
-            drop(db);
             (enabled.id, disabled.id)
         };
 
@@ -1630,99 +1531,44 @@ mod tests {
         );
 
         drop(migrated);
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(path.with_extension("db-wal"));
-        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+        remove_db(&path);
     }
 
     #[test]
-    fn custom_instructions_round_trip_and_enforce_char_limit() {
-        let db = open(":memory:").expect("db");
-        let context = insert_context_returning(
-            &db,
-            "Support",
-            None,
-            None,
-            None,
-            Some("  Reply in a friendly tone.  "),
-            false,
-        )
-        .expect("context");
-        assert_eq!(
-            context.custom_instructions.as_deref(),
-            Some("Reply in a friendly tone.")
-        );
-
-        update_context_settings(
-            &db,
-            context.id,
-            None,
-            None,
-            None,
-            Some("Keep it brief."),
-            false,
-        )
-        .expect("update");
-        assert_eq!(
-            query_context(&db, context.id)
-                .unwrap()
-                .custom_instructions
-                .as_deref(),
-            Some("Keep it brief.")
-        );
-
-        update_context_settings(&db, context.id, None, None, None, None, false).expect("clear");
-        assert_eq!(
-            query_context(&db, context.id).unwrap().custom_instructions,
-            None
-        );
-
-        let too_long = "x".repeat(CONTEXT_CUSTOM_INSTRUCTIONS_CHAR_LIMIT + 1);
-        assert!(
-            update_context_settings(&db, context.id, None, None, None, Some(&too_long), false)
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn contextual_formatting_override_defaults_off_and_round_trips() {
-        let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Terminal", None, None, None, None, false)
-            .expect("context");
+    fn custom_instructions_and_formatting_round_trip_and_enforce_char_limit() {
+        let db = open(":memory:").unwrap();
+        let context = insert_context_returning(&db, "Support", None, None, None, Some("  Reply in a friendly tone.  "), false).unwrap();
+        assert_eq!(context.custom_instructions.as_deref(), Some("Reply in a friendly tone."));
         assert!(!context.contextual_formatting_disabled);
+        let update = |instructions: Option<&str>, formatting| {
+            update_context_settings_with_override_and_delivery(&db, context.id, None, None, None, instructions, formatting, None)
+        };
 
-        update_context_settings(&db, context.id, None, None, None, None, true)
-            .expect("disable formatting");
-        assert!(
-            query_context(&db, context.id)
-                .expect("updated context")
-                .contextual_formatting_disabled
-        );
+        update(Some("Keep it brief."), Some(true)).unwrap();
+        let updated = query_context(&db, context.id).unwrap();
+        assert_eq!(updated.custom_instructions.as_deref(), Some("Keep it brief."));
+        assert!(updated.contextual_formatting_disabled);
+
+        update(None, None).unwrap();
+        assert_eq!(query_context(&db, context.id).unwrap().custom_instructions, None);
+        assert!(update(Some(&"x".repeat(CONTEXT_CUSTOM_INSTRUCTIONS_CHAR_LIMIT + 1)), None).is_err());
     }
 
     #[test]
     fn content_assignment_is_scoped_and_reversible() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Writing", None, None, None, None, false)
-            .expect("context");
+        let context = group(&db, "Writing");
         insert_dictionary_entry(&db, "Verenu", Some("Varinu")).expect("dictionary");
         insert_snippet(&db, "sig", "signature", "").expect("snippet");
         let dictionary_id = query_dictionary(&db).unwrap()[0].id;
         let snippet_id = query_snippets(&db).unwrap()[0].id;
 
-        assert!(query_dictionary_for_context(&db, context.id)
-            .unwrap()
-            .is_empty());
-        assert!(query_snippets_for_context(&db, context.id)
-            .unwrap()
-            .is_empty());
+        assert!(query_dictionary_for_context(&db, context.id).unwrap().is_empty());
+        assert!(query_snippets_for_context(&db, context.id).unwrap().is_empty());
 
         set_dictionary_context_assignment(&db, context.id, dictionary_id, true).unwrap();
         set_snippet_context_assignment(&db, context.id, snippet_id, true).unwrap();
-        assert_eq!(
-            query_dictionary_for_context(&db, context.id).unwrap().len(),
-            1
-        );
+        assert_eq!(query_dictionary_for_context(&db, context.id).unwrap().len(), 1);
         let context_entry = query_dictionary_for_context(&db, context.id)
             .expect("context dictionary")
             .into_iter()
@@ -1733,38 +1579,20 @@ mod tests {
             "sharing a canonical term must not copy another Context's correction mapping"
         );
         assert!(context_entry.mistake.is_none());
-        assert_eq!(
-            query_snippets_for_context(&db, context.id).unwrap().len(),
-            1
-        );
+        assert_eq!(query_snippets_for_context(&db, context.id).unwrap().len(), 1);
 
         set_dictionary_context_assignment(&db, context.id, dictionary_id, false).unwrap();
         set_snippet_context_assignment(&db, context.id, snippet_id, false).unwrap();
-        assert!(query_dictionary_for_context(&db, context.id)
-            .unwrap()
-            .is_empty());
-        assert!(query_snippets_for_context(&db, context.id)
-            .unwrap()
-            .is_empty());
-        assert_eq!(
-            query_dictionary_for_context(&db, EVERYWHERE_CONTEXT_ID)
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            query_snippets_for_context(&db, EVERYWHERE_CONTEXT_ID)
-                .unwrap()
-                .len(),
-            1
-        );
+        assert!(query_dictionary_for_context(&db, context.id).unwrap().is_empty());
+        assert!(query_snippets_for_context(&db, context.id).unwrap().is_empty());
+        assert_eq!(query_dictionary_for_context(&db, EVERYWHERE_CONTEXT_ID).unwrap().len(), 1);
+        assert_eq!(query_snippets_for_context(&db, EVERYWHERE_CONTEXT_ID).unwrap().len(), 1);
     }
 
     #[test]
     fn effective_content_inherits_everywhere_and_clears_local_assignments() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Writing", None, None, None, None, false)
-            .expect("context");
+        let context = group(&db, "Writing");
         insert_dictionary_entry(&db, "Verenu", Some("Varinu")).expect("global vocabulary");
         let dictionary_id = query_dictionary(&db).unwrap()[0].id;
 
@@ -1878,8 +1706,7 @@ mod tests {
     #[test]
     fn local_spoken_variant_overrides_a_different_global_term_until_cleared() {
         let db = open(":memory:").expect("db");
-        let group =
-            insert_context_returning(&db, "Development", None, None, None, None, false).unwrap();
+        let group = group(&db, "Development");
         insert_dictionary_entry(&db, "GlobalTool", Some("tool-x")).unwrap();
         insert_dictionary_entry_returning(&db, "LocalTool", Some("TOOL-X"), Some(group.id))
             .unwrap();
@@ -1911,385 +1738,106 @@ mod tests {
 
     #[test]
     fn context_instructions_run_global_then_local_and_can_be_cleared() {
-        let db = open(":memory:").expect("db");
-        let context = insert_context_returning(
-            &db,
-            "Support",
-            None,
-            None,
-            None,
-            Some("Use the team's style."),
-            false,
-        )
-        .expect("context");
-        update_context_settings_with_override(
-            &db,
-            EVERYWHERE_CONTEXT_ID,
-            None,
-            None,
-            None,
-            Some("Be concise."),
-            None,
-        )
-        .expect("global instructions");
-        assert_eq!(
-            query_effective_context_instructions(&db, context.id)
-                .unwrap()
-                .as_deref(),
-            Some("Be concise.\n\nUse the team's style.")
-        );
-        update_context_settings_with_override(&db, context.id, None, None, None, None, None)
-            .expect("clear local instructions");
-        assert_eq!(
-            query_effective_context_instructions(&db, context.id)
-                .unwrap()
-                .as_deref(),
-            Some("Be concise.")
-        );
+        let db = open(":memory:").unwrap();
+        let context = insert_context_returning(&db, "Support", None, None, None, Some("Use the team's style."), false).unwrap();
+        let set = |id, instructions: Option<&str>| {
+            update_context_settings_with_override_and_delivery(&db, id, None, None, None, instructions, None, None).unwrap()
+        };
+        let effective = || query_effective_context_instructions(&db, context.id).unwrap();
+        set(EVERYWHERE_CONTEXT_ID, Some("Be concise."));
+        assert_eq!(effective().as_deref(), Some("Be concise.\n\nUse the team's style."));
+        set(context.id, None);
+        assert_eq!(effective().as_deref(), Some("Be concise."));
     }
 
     #[test]
     fn removing_a_dictionary_assignment_purges_only_that_context_mapping_and_evidence() {
-        let db = open(":memory:").expect("db");
-        let first = insert_context_returning(&db, "Development", None, None, None, None, false)
-            .expect("first context");
-        let second = insert_context_returning(&db, "Writing", None, None, None, None, false)
-            .expect("second context");
-
-        insert_dictionary_entry_auto_learned_for_context(
-            &db,
-            first.id,
-            "Kubernetes",
-            Some("kubernetez"),
-            "high",
-        )
-        .expect("first mapping");
-        let dictionary_id = query_dictionary(&db)
-            .expect("dictionary")
-            .into_iter()
-            .find(|entry| entry.term == "Kubernetes")
-            .expect("canonical entry")
-            .id;
-        insert_dictionary_entry_auto_learned_for_context(
-            &db,
-            second.id,
-            "Kubernetes",
-            Some("kubernetez"),
-            "high",
-        )
-        .expect("second mapping");
-
-        {
-            let conn = lock_conn(&db).expect("lock");
-            conn.execute(
-                "INSERT INTO pending_corrections (context_id, wrong_word, correct_word)
-                 VALUES (?1, 'kubernetez', 'Kubernetes'), (?2, 'kubernetez', 'Kubernetes')",
-                params![first.id, second.id],
-            )
-            .expect("pending evidence");
-            conn.execute(
-                "INSERT INTO auto_learn_candidates
-                   (context_id, wrong_word, correct_word, confidence_sum, confidence_avg, seen_count)
-                 VALUES (?1, 'kubernetez', 'Kubernetes', 0.9, 0.9, 1),
-                        (?2, 'kubernetez', 'Kubernetes', 0.9, 0.9, 1)",
-                params![first.id, second.id],
-            )
-            .expect("candidate evidence");
+        let db = open(":memory:").unwrap();
+        let first = group(&db, "Development");
+        let second = group(&db, "Writing");
+        for context in [&first, &second] {
+            learn(&db, context.id, "Kubernetes", "kubernetez");
+            add_evidence(&db, context.id, "kubernetez", "Kubernetes");
         }
+        let dictionary_id = query_dictionary(&db).unwrap()[0].id;
 
-        set_dictionary_context_assignment(&db, first.id, dictionary_id, false)
-            .expect("remove first assignment");
+        set_dictionary_context_assignment(&db, first.id, dictionary_id, false).unwrap();
 
-        assert!(query_dictionary_for_context(&db, first.id)
-            .expect("first dictionary")
-            .is_empty());
-        let second_entry = query_dictionary_for_context(&db, second.id)
-            .expect("second dictionary")
-            .into_iter()
-            .find(|entry| entry.id == dictionary_id)
-            .expect("second mapping remains");
-        assert_eq!(second_entry.corrections.len(), 1);
-
-        let conn = lock_conn(&db).expect("lock");
-        let first_pending: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pending_corrections WHERE context_id = ?1",
-                params![first.id],
-                |row| row.get(0),
-            )
-            .expect("first pending count");
-        let second_pending: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pending_corrections WHERE context_id = ?1",
-                params![second.id],
-                |row| row.get(0),
-            )
-            .expect("second pending count");
-        assert_eq!(first_pending, 0);
-        assert_eq!(second_pending, 1);
+        assert!(query_dictionary_for_context(&db, first.id).unwrap().is_empty());
+        assert_eq!(entry_in(&db, second.id, dictionary_id).corrections.len(), 1);
+        assert_eq!(evidence(&db, first.id), (0, 0));
+        assert_eq!(evidence(&db, second.id), (1, 1));
     }
 
     #[test]
     fn rejecting_a_mapping_is_scoped_to_its_context_and_mapping_id() {
-        let db = open(":memory:").expect("db");
-        let first = insert_context_returning(&db, "Development", None, None, None, None, false)
-            .expect("first context");
-        let second = insert_context_returning(&db, "Writing", None, None, None, None, false)
-            .expect("second context");
-
-        insert_dictionary_entry_auto_learned_for_context(
-            &db,
-            first.id,
-            "Groq",
-            Some("grockx"),
-            "high",
-        )
-        .expect("first mapping");
-        insert_dictionary_entry_auto_learned_for_context(
-            &db,
-            second.id,
-            "Groq",
-            Some("rockz"),
-            "high",
-        )
-        .expect("second mapping");
-        let dictionary_id = query_dictionary(&db)
-            .expect("dictionary")
-            .into_iter()
-            .find(|entry| entry.term == "Groq")
-            .expect("canonical entry")
-            .id;
-        let first_mapping_id = query_dictionary_for_context(&db, first.id)
-            .expect("first dictionary")
-            .into_iter()
-            .find(|entry| entry.id == dictionary_id)
-            .and_then(|entry| entry.corrections.into_iter().next())
-            .expect("first correction")
-            .id;
-        let second_mapping_id = query_dictionary_for_context(&db, second.id)
-            .expect("second dictionary")
-            .into_iter()
-            .find(|entry| entry.id == dictionary_id)
-            .and_then(|entry| entry.corrections.into_iter().next())
-            .expect("second correction")
-            .id;
-
-        {
-            let conn = lock_conn(&db).expect("lock");
-            conn.execute(
-                "INSERT INTO pending_corrections (context_id, wrong_word, correct_word)
-                 VALUES (?1, 'grockx', 'Groq'), (?2, 'rockz', 'Groq')",
-                params![first.id, second.id],
-            )
-            .expect("pending evidence");
-            conn.execute(
-                "INSERT INTO auto_learn_candidates
-                   (context_id, wrong_word, correct_word, confidence_sum, confidence_avg, seen_count)
-                 VALUES (?1, 'grockx', 'Groq', 0.9, 0.9, 1),
-                        (?2, 'rockz', 'Groq', 0.9, 0.9, 1)",
-                params![first.id, second.id],
-            )
-            .expect("candidate evidence");
+        let db = open(":memory:").unwrap();
+        let first = group(&db, "Development");
+        let second = group(&db, "Writing");
+        for (context, mistake) in [(&first, "grockx"), (&second, "rockz")] {
+            learn(&db, context.id, "Groq", mistake);
+            add_evidence(&db, context.id, mistake, "Groq");
         }
+        let dictionary_id = query_dictionary(&db).unwrap()[0].id;
+        let mapping_id = |context_id| entry_in(&db, context_id, dictionary_id).corrections[0].id;
+        let (first_mapping_id, second_mapping_id) = (mapping_id(first.id), mapping_id(second.id));
 
+        assert_eq!(delete_auto_learned_corrections_by_ids(&db, first.id, &[first_mapping_id]).unwrap(), 1);
         assert_eq!(
-            delete_auto_learned_corrections_by_ids(&db, first.id, &[first_mapping_id])
-                .expect("reject first mapping"),
-            1
-        );
-        assert_eq!(
-            delete_auto_learned_corrections_by_ids(&db, first.id, &[second_mapping_id])
-                .expect("wrong-context rejection is ignored"),
-            0
+            delete_auto_learned_corrections_by_ids(&db, first.id, &[second_mapping_id]).unwrap(),
+            0,
+            "a rejection from another context is ignored"
         );
 
-        let first_entry = query_dictionary_for_context(&db, first.id)
-            .expect("first dictionary after rejection")
-            .into_iter()
-            .find(|entry| entry.id == dictionary_id)
-            .expect("canonical row remains assigned");
+        let first_entry = entry_in(&db, first.id, dictionary_id);
         assert!(first_entry.corrections.is_empty());
         assert!(first_entry.mistake.is_none());
-
-        let second_entry = query_dictionary_for_context(&db, second.id)
-            .expect("second dictionary after rejection")
-            .into_iter()
-            .find(|entry| entry.id == dictionary_id)
-            .expect("second mapping remains");
+        let second_entry = entry_in(&db, second.id, dictionary_id);
         assert_eq!(second_entry.corrections.len(), 1);
         assert_eq!(second_entry.corrections[0].id, second_mapping_id);
         assert_eq!(second_entry.corrections[0].mistake, "rockz");
-
-        let conn = lock_conn(&db).expect("lock");
-        let first_candidates: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM auto_learn_candidates WHERE context_id = ?1",
-                params![first.id],
-                |row| row.get(0),
-            )
-            .expect("first candidates");
-        let second_candidates: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM auto_learn_candidates WHERE context_id = ?1",
-                params![second.id],
-                |row| row.get(0),
-            )
-            .expect("second candidates");
-        assert_eq!(first_candidates, 0);
-        assert_eq!(second_candidates, 1);
+        assert_eq!(evidence(&db, first.id), (0, 0));
+        assert_eq!(evidence(&db, second.id), (1, 1));
     }
 
     #[test]
     fn rejecting_the_last_auto_mapping_removes_only_its_orphaned_canonical() {
-        let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Development", None, None, None, None, false)
-            .expect("context");
-        insert_dictionary_entry_auto_learned_for_context(
-            &db,
-            context.id,
-            "Kubernetes",
-            Some("kubernetez"),
-            "high",
-        )
-        .expect("auto mapping");
-        let entry = query_dictionary_for_context(&db, context.id)
-            .expect("context dictionary")
-            .into_iter()
-            .next()
-            .expect("entry");
-        let correction_id = entry.corrections[0].id;
+        let db = open(":memory:").unwrap();
+        let context = group(&db, "Development");
+        learn(&db, context.id, "Kubernetes", "kubernetez");
+        add_evidence(&db, context.id, "kubernetez", "Kubernetes");
+        let correction_id = query_dictionary_for_context(&db, context.id).unwrap()[0].corrections[0].id;
 
-        {
-            let conn = lock_conn(&db).expect("lock");
-            conn.execute(
-                "INSERT INTO pending_corrections (context_id, wrong_word, correct_word)
-                 VALUES (?1, 'kubernetez', 'Kubernetes')",
-                params![context.id],
-            )
-            .expect("pending evidence");
-            conn.execute(
-                "INSERT INTO auto_learn_candidates
-                   (context_id, wrong_word, correct_word, confidence_sum, confidence_avg, seen_count)
-                 VALUES (?1, 'kubernetez', 'Kubernetes', 0.9, 0.9, 1)",
-                params![context.id],
-            )
-            .expect("candidate evidence");
-        }
-
-        assert_eq!(
-            delete_auto_learned_corrections_by_ids(&db, context.id, &[correction_id])
-                .expect("reject mapping"),
-            1
-        );
-        assert!(query_dictionary(&db)
-            .expect("global dictionary")
-            .into_iter()
-            .all(|entry| entry.term != "Kubernetes"));
-
-        let conn = lock_conn(&db).expect("lock");
-        let pending: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pending_corrections WHERE context_id = ?1",
-                params![context.id],
-                |row| row.get(0),
-            )
-            .expect("pending count");
-        let candidates: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM auto_learn_candidates WHERE context_id = ?1",
-                params![context.id],
-                |row| row.get(0),
-            )
-            .expect("candidate count");
-        assert_eq!(pending, 0);
-        assert_eq!(candidates, 0);
+        assert_eq!(delete_auto_learned_corrections_by_ids(&db, context.id, &[correction_id]).unwrap(), 1);
+        assert!(query_dictionary(&db).unwrap().iter().all(|entry| entry.term != "Kubernetes"));
+        assert_eq!(evidence(&db, context.id), (0, 0));
     }
 
     #[test]
     fn manual_mapping_is_context_local_and_protected_from_auto_learn() {
-        let db = open(":memory:").expect("db");
-        let manual_context =
-            insert_context_returning(&db, "Writing", None, None, None, None, false)
-                .expect("manual context");
-        let auto_context =
-            insert_context_returning(&db, "Development", None, None, None, None, false)
-                .expect("auto context");
+        let db = open(":memory:").unwrap();
+        let manual_context = group(&db, "Writing");
+        let auto_context = group(&db, "Development");
+        add_evidence(&db, manual_context.id, "user typo", "Kubernetes");
 
-        {
-            let conn = lock_conn(&db).expect("lock");
-            conn.execute(
-                "INSERT INTO pending_corrections (context_id, wrong_word, correct_word)
-                 VALUES (?1, 'user typo', 'Kubernetes')",
-                params![manual_context.id],
-            )
-            .expect("pending evidence");
-            conn.execute(
-                "INSERT INTO auto_learn_candidates
-                   (context_id, wrong_word, correct_word, confidence_sum, confidence_avg, seen_count)
-                 VALUES (?1, 'user typo', 'Kubernetes', 0.9, 0.9, 1)",
-                params![manual_context.id],
-            )
-            .expect("candidate evidence");
-        }
-
-        let manual = insert_dictionary_entry_returning(
-            &db,
-            "Kubernetes",
-            Some("user typo"),
-            Some(manual_context.id),
-        )
-        .expect("manual mapping");
-        let conn = lock_conn(&db).expect("lock");
-        let stale_evidence: i64 = conn
-            .query_row(
-                "SELECT (SELECT COUNT(*) FROM pending_corrections WHERE context_id = ?1)
-                        + (SELECT COUNT(*) FROM auto_learn_candidates WHERE context_id = ?1)",
-                params![manual_context.id],
-                |row| row.get(0),
-            )
-            .expect("stale evidence count");
-        assert_eq!(stale_evidence, 0);
-        drop(conn);
+        let manual = insert_dictionary_entry_returning(&db, "Kubernetes", Some("user typo"), Some(manual_context.id)).unwrap();
+        assert_eq!(evidence(&db, manual_context.id), (0, 0));
         assert!(!insert_dictionary_entry_auto_learned_for_context(
-            &db,
-            manual_context.id,
-            "Kubernetes",
-            Some("user typo"),
-            "high",
-        )
-        .expect("same-context auto attempt"));
-        insert_dictionary_entry_auto_learned_for_context(
-            &db,
-            auto_context.id,
-            "Kubernetes",
-            Some("koobernetes"),
-            "high",
-        )
-        .expect("other-context auto mapping");
+            &db, manual_context.id, "Kubernetes", Some("user typo"), "high",
+        ).unwrap());
+        learn(&db, auto_context.id, "Kubernetes", "koobernetes");
 
-        let manual_entry = query_dictionary_for_context(&db, manual_context.id)
-            .expect("manual dictionary")
-            .into_iter()
-            .find(|entry| entry.id == manual.id)
-            .expect("manual entry");
+        let manual_entry = entry_in(&db, manual_context.id, manual.id);
         assert_eq!(manual_entry.corrections.len(), 1);
         assert!(!manual_entry.corrections[0].auto_learned);
         assert_eq!(manual_entry.corrections[0].mistake, "user typo");
         assert_eq!(
-            delete_auto_learned_corrections_by_ids(
-                &db,
-                manual_context.id,
-                &[manual_entry.corrections[0].id],
-            )
-            .expect("manual rejection is ignored"),
-            0
+            delete_auto_learned_corrections_by_ids(&db, manual_context.id, &[manual_entry.corrections[0].id]).unwrap(),
+            0,
+            "a manual mapping cannot be rejected"
         );
 
-        let auto_entry = query_dictionary_for_context(&db, auto_context.id)
-            .expect("auto dictionary")
-            .into_iter()
-            .find(|entry| entry.id == manual.id)
-            .expect("shared canonical entry");
+        let auto_entry = entry_in(&db, auto_context.id, manual.id);
         assert_eq!(auto_entry.corrections.len(), 1);
         assert!(auto_entry.corrections[0].auto_learned);
         assert_eq!(auto_entry.corrections[0].mistake, "koobernetes");
@@ -2298,8 +1846,7 @@ mod tests {
     #[test]
     fn duplicate_comma_variants_materialize_as_one_mapping() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Development", None, None, None, None, false)
-            .expect("context");
+        let context = group(&db, "Development");
         let entry = insert_dictionary_entry_returning(
             &db,
             "Kubernetes",
@@ -2318,82 +1865,37 @@ mod tests {
     }
 
     #[test]
-    fn target_resolution_returns_one_context_and_falls_back_to_everywhere() {
-        let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Writing", None, None, None, None, false)
-            .expect("context");
-        assign_context_target(&db, context.id, "Code.EXE").expect("target");
-
-        assert_eq!(
-            resolve_context_for_target(&db, "code.exe", None)
-                .expect("resolve")
-                .id,
-            context.id
-        );
-        assert_eq!(
-            resolve_context_for_target(&db, "unknown.exe", None)
-                .expect("fallback")
-                .id,
-            EVERYWHERE_CONTEXT_ID
-        );
-    }
-
-    #[test]
-    fn stale_target_rebinds_to_close_replacement_with_same_developer() {
-        let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Coding", None, None, None, None, false)
-            .expect("context");
-        assign_context_target_with_metadata(
-            &db,
-            context.id,
-            "t3-code-nightly-20260830.exe",
-            Some("T3 Code (nightly) 0.0.37-nightly.20260830"),
-            Some("T3 Tools"),
-        )
-        .expect("target");
-
-        let apps = vec![crate::system::apps::InstalledApp {
-            name: "T3 Code (nightly) 0.0.38-nightly.20260901".to_string(),
-            exe: "t3-code-nightly-20260901.exe".to_string(),
-            developer: Some("T3 Tools".to_string()),
-        }];
-        assert!(reconcile_context_targets(&db, &apps).expect("reconcile"));
-        let targets = query_context_targets(&db, Some(context.id)).expect("targets");
-        assert_eq!(targets[0].executable, "t3-code-nightly-20260901.exe");
-        assert_eq!(targets[0].developer.as_deref(), Some("T3 Tools"));
-    }
-
-    #[test]
-    fn stale_target_rejects_close_name_from_different_developer() {
-        let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Coding", None, None, None, None, false)
-            .expect("context");
-        assign_context_target_with_metadata(
-            &db,
-            context.id,
-            "t3-code-nightly-old.exe",
-            Some("T3 Code nightly"),
-            Some("T3 Tools"),
-        )
-        .expect("target");
-
-        let apps = vec![crate::system::apps::InstalledApp {
-            name: "T3 Code nightly".to_string(),
-            exe: "t3-code-nightly-new.exe".to_string(),
-            developer: Some("Unrelated Tools".to_string()),
-        }];
-        assert!(!reconcile_context_targets(&db, &apps).expect("reconcile"));
-        let targets = query_context_targets(&db, Some(context.id)).expect("targets");
-        assert_eq!(targets[0].executable, "t3-code-nightly-old.exe");
+    fn stale_target_rebinds_only_to_a_close_replacement_from_the_same_developer() {
+        for (developer, rebinds) in [("T3 Tools", true), ("Unrelated Tools", false)] {
+            let db = open(":memory:").unwrap();
+            let context = group(&db, "Coding");
+            assign_context_target_with_metadata(
+                &db,
+                context.id,
+                "t3-code-nightly-20260830.exe",
+                Some("T3 Code (nightly) 0.0.37-nightly.20260830"),
+                Some("T3 Tools"),
+            )
+            .unwrap();
+            let apps = [crate::system::apps::InstalledApp {
+                name: "T3 Code (nightly) 0.0.38-nightly.20260901".to_string(),
+                exe: "t3-code-nightly-20260901.exe".to_string(),
+                developer: Some(developer.to_string()),
+            }];
+            assert_eq!(reconcile_context_targets(&db, &apps).unwrap(), rebinds, "{developer}");
+            let target = &query_context_targets(&db, Some(context.id)).unwrap()[0];
+            let expected = if rebinds { "t3-code-nightly-20260901.exe" } else { "t3-code-nightly-20260830.exe" };
+            assert_eq!(target.executable, expected, "{developer}");
+            assert_eq!(target.developer.as_deref(), Some("T3 Tools"), "{developer}");
+        }
     }
 
     #[test]
     fn sub_app_then_website_then_app_then_everywhere_selects_one_group() {
         let db = open(":memory:").expect("db");
-        let app = insert_context_returning(&db, "Browser", None, None, None, None, false).unwrap();
-        let site = insert_context_returning(&db, "Mail", None, None, None, None, false).unwrap();
-        let sub_app_context =
-            insert_context_returning(&db, "Project", None, None, None, None, false).unwrap();
+        let app = group(&db, "Browser");
+        let site = group(&db, "Mail");
+        let sub_app_context = group(&db, "Project");
         assign_context_target(&db, app.id, "chrome.exe").unwrap();
         assign_context_website(&db, site.id, "mail.example").unwrap();
         let sub_app = create_sub_app(
@@ -2410,65 +1912,22 @@ mod tests {
         .unwrap();
         assign_sub_app(&db, sub_app.id, Some(sub_app_context.id)).unwrap();
 
-        assert_eq!(
-            resolve_context_with_sub_app(
-                &db,
-                "chrome.exe",
-                Some("mail.example"),
-                Some("#engineering | Mail")
-            )
-            .unwrap()
-            .0
-            .id,
-            sub_app_context.id
-        );
-        assert_eq!(
-            resolve_context_with_sub_app(
-                &db,
-                "chrome.exe",
-                Some("mail.example"),
-                Some("#general | Mail")
-            )
-            .unwrap()
-            .0
-            .id,
-            site.id
-        );
-        assert_eq!(
-            resolve_context_with_sub_app(&db, "chrome.exe", Some("docs.example"), None)
-                .unwrap()
-                .0
-                .id,
-            app.id
-        );
-        assert_eq!(
-            resolve_context_with_sub_app(&db, "unknown.exe", None, None)
-                .unwrap()
-                .0
-                .id,
-            EVERYWHERE_CONTEXT_ID
-        );
+        let resolve = |executable, domain, title| {
+            resolve_context_with_sub_app(&db, executable, domain, title).unwrap().0.id
+        };
+        assert_eq!(resolve("chrome.exe", Some("mail.example"), Some("#engineering | Mail")), sub_app_context.id);
+        assert_eq!(resolve("chrome.exe", Some("mail.example"), Some("#general | Mail")), site.id);
+        assert_eq!(resolve("Chrome.EXE", Some("docs.example"), None), app.id);
+        assert_eq!(resolve("unknown.exe", None, None), EVERYWHERE_CONTEXT_ID);
 
         assign_sub_app(&db, sub_app.id, None).unwrap();
-        assert_eq!(
-            resolve_context_with_sub_app(
-                &db,
-                "chrome.exe",
-                Some("mail.example"),
-                Some("#engineering | Mail")
-            )
-            .unwrap()
-            .0
-            .id,
-            site.id
-        );
+        assert_eq!(resolve("chrome.exe", Some("mail.example"), Some("#engineering | Mail")), site.id);
     }
 
     #[test]
     fn website_domain_normalizes_pasted_urls() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Work Email", None, None, None, None, false)
-            .expect("context");
+        let context = group(&db, "Work Email");
         let target =
             assign_context_website(&db, context.id, "https://Mail.Google.com/mail/u/0?tab=rm")
                 .expect("assign");
@@ -2478,10 +1937,8 @@ mod tests {
     #[test]
     fn assigning_a_target_replaces_its_previous_context() {
         let db = open(":memory:").expect("db");
-        let first =
-            insert_context_returning(&db, "First", None, None, None, None, false).expect("first");
-        let second =
-            insert_context_returning(&db, "Second", None, None, None, None, false).expect("second");
+        let first = group(&db, "First");
+        let second = group(&db, "Second");
         assign_context_target(&db, first.id, "editor.exe").expect("first target");
         assign_context_target(&db, second.id, "EDITOR.EXE").expect("replacement target");
 
@@ -2493,9 +1950,7 @@ mod tests {
     #[test]
     fn query_context_targets_hides_unresolved_sync_rows() {
         let db = open(":memory:").expect("db");
-        let context =
-            insert_context_returning(&db, "Cross Platform", None, None, None, None, false)
-                .expect("context");
+        let context = group(&db, "Cross Platform");
         assign_context_target(&db, context.id, "editor.exe").expect("resolved target");
         {
             let conn = lock_conn(&db).expect("lock");
@@ -2518,43 +1973,30 @@ mod tests {
     #[test]
     fn deleting_a_context_returns_items_to_everywhere() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Temporary", None, None, None, None, false)
-            .expect("context");
-        insert_dictionary_entry(&db, "Tauri", Some("Tari")).expect("dictionary");
+        let context = group(&db, "Temporary");
+        let dictionary_id = insert_dictionary_entry_returning(&db, "Tauri", Some("Tari"), Some(context.id)).unwrap().id;
         insert_snippet(&db, "sig", "signature", "").expect("snippet");
-        let dictionary_id = query_dictionary(&db).unwrap()[0].id;
         let snippet_id = query_snippets(&db).unwrap()[0].id;
 
-        set_dictionary_context_assignment(&db, context.id, dictionary_id, true).unwrap();
         set_snippet_context_assignment(&db, context.id, snippet_id, true).unwrap();
         assign_context_website(&db, context.id, "mail.google.com").unwrap();
-        set_dictionary_context_assignment(&db, EVERYWHERE_CONTEXT_ID, dictionary_id, false)
-            .unwrap();
         set_snippet_context_assignment(&db, EVERYWHERE_CONTEXT_ID, snippet_id, false).unwrap();
 
         delete_context(&db, context.id).expect("delete context");
 
         assert!(query_context_website_targets(&db, None).unwrap().is_empty());
 
-        assert_eq!(
-            query_dictionary_for_context(&db, EVERYWHERE_CONTEXT_ID)
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            query_snippets_for_context(&db, EVERYWHERE_CONTEXT_ID)
-                .unwrap()
-                .len(),
-            1
-        );
+        let moved = entry_in(&db, EVERYWHERE_CONTEXT_ID, dictionary_id);
+        assert_eq!(moved.mistake.as_deref(), Some("Tari"));
+        assert_eq!(moved.corrections.len(), 1);
+        assert_eq!(moved.corrections[0].context_id, EVERYWHERE_CONTEXT_ID);
+        assert_eq!(query_snippets_for_context(&db, EVERYWHERE_CONTEXT_ID).unwrap().len(), 1);
     }
 
     #[test]
     fn deleting_context_absorbs_pruned_daily_analytics() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Temporary", None, None, None, None, false)
-            .expect("context");
+        let context = group(&db, "Temporary");
         {
             let conn = lock_conn(&db).expect("lock");
             conn.execute(
@@ -2602,8 +2044,7 @@ mod tests {
     #[test]
     fn deleting_last_context_transcription_removes_zero_daily_bucket() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Temporary", None, None, None, None, false)
-            .expect("context");
+        let context = group(&db, "Temporary");
         let transcription = insert_transcription_returning(
             &db,
             "temporary",
@@ -2636,44 +2077,9 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_context_moves_its_correction_mapping_to_everywhere() {
-        let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Temporary", None, None, None, None, false)
-            .expect("context");
-        let dictionary = insert_dictionary_entry_returning(
-            &db,
-            "Kubernetes",
-            Some("kubernetez"),
-            Some(context.id),
-        )
-        .expect("dictionary");
-
-        let before = query_dictionary_for_context(&db, context.id)
-            .expect("context dictionary")
-            .into_iter()
-            .find(|entry| entry.id == dictionary.id)
-            .expect("context entry");
-        assert_eq!(before.corrections.len(), 1);
-        assert_eq!(before.corrections[0].context_id, context.id);
-
-        delete_context(&db, context.id).expect("delete context");
-
-        let after = query_dictionary_for_context(&db, EVERYWHERE_CONTEXT_ID)
-            .expect("Everywhere dictionary")
-            .into_iter()
-            .find(|entry| entry.id == dictionary.id)
-            .expect("moved entry");
-        assert_eq!(after.mistake.as_deref(), Some("kubernetez"));
-        assert_eq!(after.corrections.len(), 1);
-        assert_eq!(after.corrections[0].context_id, EVERYWHERE_CONTEXT_ID);
-        assert_eq!(after.corrections[0].mistake, "kubernetez");
-    }
-
-    #[test]
     fn conflicting_content_reports_and_moves_from_everywhere() {
         let db = open(":memory:").expect("db");
-        let context =
-            insert_context_returning(&db, "Work", None, None, None, None, false).expect("context");
+        let context = group(&db, "Work");
         let dictionary = insert_dictionary_entry_returning(&db, "Grok", Some("Glock"), None)
             .expect("dictionary");
         let snippet =
@@ -2771,25 +2177,18 @@ mod tests {
     #[test]
     fn duplicated_context_names_are_unique() {
         let db = open(":memory:").expect("db");
-        let source = insert_context_returning(&db, "Writing", None, None, None, None, false)
-            .expect("source");
-        insert_context_returning(&db, "Writing copy", None, None, None, None, false).expect("copy");
+        let source = group(&db, "Writing");
+        group(&db, "Writing copy");
 
         let duplicate = duplicate_context(&db, source.id).expect("numbered copy");
         assert_eq!(duplicate.name, "Writing copy 2");
-    }
-
-    #[test]
-    fn everywhere_context_cannot_be_duplicated() {
-        let db = open(":memory:").expect("db");
         assert!(duplicate_context(&db, EVERYWHERE_CONTEXT_ID).is_err());
     }
 
     #[test]
     fn adding_existing_content_to_a_context_does_not_overwrite_everywhere() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "Writing", None, None, None, None, false)
-            .expect("context");
+        let context = group(&db, "Writing");
         insert_dictionary_entry_returning(&db, "Verenu", Some("Vernu"), None).expect("dictionary");
         insert_snippet_returning(&db, "sig", "signature", "", None).expect("snippet");
 
@@ -2805,9 +2204,7 @@ mod tests {
             query_dictionary_for_context(&db, context.id).expect("context dictionary");
         assert_eq!(context_dictionary.len(), 1);
         assert_eq!(context_dictionary[0].mistake.as_deref(), Some("Verano"));
-        assert!(query_snippets_for_context(&db, context.id)
-            .unwrap()
-            .is_empty());
+        assert!(query_snippets_for_context(&db, context.id).unwrap().is_empty());
 
         assert!(
             insert_dictionary_entry_returning(&db, "Verenu", Some("Verano"), Some(context.id))
@@ -2816,14 +2213,8 @@ mod tests {
         );
         insert_snippet_returning(&db, "sig", "signature", "", Some(context.id))
             .expect("assign existing snippet");
-        assert_eq!(
-            query_dictionary_for_context(&db, context.id).unwrap().len(),
-            1
-        );
-        assert_eq!(
-            query_snippets_for_context(&db, context.id).unwrap().len(),
-            1
-        );
+        assert_eq!(query_dictionary_for_context(&db, context.id).unwrap().len(), 1);
+        assert_eq!(query_snippets_for_context(&db, context.id).unwrap().len(), 1);
     }
 
     #[test]
@@ -2841,8 +2232,7 @@ mod tests {
     #[test]
     fn context_rejects_duplicate_mistranscription_variants() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "AI tools", None, None, None, None, false)
-            .expect("context");
+        let context = group(&db, "AI tools");
 
         insert_dictionary_entry_returning(&db, "@bot", Some("grok bot"), Some(context.id))
             .expect("first dictionary entry");
@@ -2853,17 +2243,13 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("Often mistranscribed as"));
         assert!(message.contains("@bot"));
-        assert_eq!(
-            query_dictionary_for_context(&db, context.id).unwrap().len(),
-            1
-        );
+        assert_eq!(query_dictionary_for_context(&db, context.id).unwrap().len(), 1);
     }
 
     #[test]
     fn editing_an_entry_checks_all_contexts_for_duplicate_variants() {
         let db = open(":memory:").expect("db");
-        let context = insert_context_returning(&db, "AI tools", None, None, None, None, false)
-            .expect("context");
+        let context = group(&db, "AI tools");
         let first =
             insert_dictionary_entry_returning(&db, "@bot", Some("grok bot"), Some(context.id))
                 .expect("first dictionary entry");
@@ -2892,38 +2278,6 @@ mod tests {
             .expect_err("editing a missing entry should fail");
 
         assert_eq!(error.to_string(), "Dictionary entry 999 was not found");
-    }
-
-    #[test]
-    fn assigning_an_existing_entry_shares_only_canonical_identity() {
-        let db = open(":memory:").expect("db");
-        let source =
-            insert_context_returning(&db, "Source", None, None, None, None, false).expect("source");
-        let target =
-            insert_context_returning(&db, "Target", None, None, None, None, false).expect("target");
-        insert_dictionary_entry_returning(&db, "@bot", Some("grok bot"), Some(target.id))
-            .expect("target dictionary entry");
-        let second =
-            insert_dictionary_entry_returning(&db, "Boot", Some("grok bot"), Some(source.id))
-                .expect("source dictionary entry");
-
-        set_dictionary_context_assignment(&db, target.id, second.id, true)
-            .expect("canonical assignment should not copy source mapping");
-        assert_eq!(
-            query_dictionary_for_context(&db, target.id).unwrap().len(),
-            2
-        );
-        assert_eq!(
-            query_dictionary_for_context(&db, source.id).unwrap().len(),
-            1
-        );
-        let target_entry = query_dictionary_for_context(&db, target.id)
-            .unwrap()
-            .into_iter()
-            .find(|entry| entry.id == second.id)
-            .expect("shared canonical entry");
-        assert!(target_entry.corrections.is_empty());
-        assert!(target_entry.mistake.is_none());
     }
 }
 

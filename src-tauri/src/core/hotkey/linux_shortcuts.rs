@@ -1,14 +1,11 @@
-use std::{fs, path::PathBuf};
+use crate::core::hyprland::{bindings_path, replace_managed_block};
+use std::fs;
 
 pub(super) const START: &str = "-- >>> Verenu copy last dictation (do not edit) <<<";
 pub(super) const END: &str = "-- <<< End Verenu copy last dictation >>>";
 
 pub(super) fn ensure_copy_binding(portal_id: &str, chord: &str) -> Result<(), String> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .ok_or("XDG config directory is unavailable")?;
-    let path = config.join("hypr/bindings.lua");
+    let path = bindings_path()?;
     let current = fs::read_to_string(&path).map_err(|e| format!("cannot read bindings: {e}"))?;
     let next = copy_config(&current, portal_id, chord)?;
     if next != current {
@@ -44,45 +41,26 @@ fn copy_config(current: &str, portal_id: &str, chord: &str) -> Result<String, St
     let block = format!(
         "{START}\n_verenu_copy_binding = hl.bind({chord}, hl.dsp.global({id}), {{ description = \"Verenu copy last dictation\", submap_universal = true }})\n{END}"
     );
-    match (current.find(START), current.find(END)) {
-        (Some(a), Some(b)) if a < b => Ok(format!(
-            "{}{}{}",
-            &current[..a],
-            block,
-            &current[b + END.len()..]
-        )),
-        (None, None) => Ok(format!("{}\n\n{block}\n", current.trim_end())),
-        _ => Err("Verenu copy shortcut block has incomplete markers".into()),
-    }
+    replace_managed_block(current, START, END, &block)
+        .map_err(|_| "Verenu copy shortcut block has incomplete markers".into())
 }
 
 pub(super) fn remove_block(start: &str, end: &str) -> Result<(), String> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .ok_or("XDG config directory is unavailable")?;
-    let path = config.join("hypr/bindings.lua");
+    let path = bindings_path()?;
     let current = fs::read_to_string(&path).map_err(|_| "Cannot read desktop bindings")?;
-    if current.contains(start) != current.contains(end) {
-        return Err("Incomplete Verenu shortcut block".into());
+    if !current.contains(start) && !current.contains(end) {
+        return Ok(());
     }
-    if let (Some(a), Some(b)) = (current.find(start), current.find(end)) {
-        if a >= b {
-            return Err("Incomplete Verenu shortcut block".into());
-        }
-        let next = format!("{}{}", &current[..a], &current[b + end.len()..]);
-        let tmp = path.with_extension("lua.verenu-remove.tmp");
-        fs::write(&tmp, next).map_err(|_| "Cannot update desktop bindings")?;
-        fs::rename(tmp, path).map_err(|_| "Cannot replace desktop bindings")?;
-        let output = std::process::Command::new("hyprctl")
-            .arg("reload")
-            .output()
-            .map_err(|_| "Cannot reload desktop bindings")?;
-        if !output.status.success() {
-            return Err("Cannot reload desktop bindings".into());
-        }
-    }
-    Ok(())
+    let next = replace_managed_block(&current, start, end, "")
+        .map_err(|_| "Incomplete Verenu shortcut block")?;
+    let tmp = path.with_extension("lua.verenu-remove.tmp");
+    fs::write(&tmp, next).map_err(|_| "Cannot update desktop bindings")?;
+    fs::rename(tmp, path).map_err(|_| "Cannot replace desktop bindings")?;
+    let output = std::process::Command::new("hyprctl")
+        .arg("reload")
+        .output()
+        .map_err(|_| "Cannot reload desktop bindings")?;
+    output.status.success().then_some(()).ok_or_else(|| "Cannot reload desktop bindings".into())
 }
 
 fn lua_string(value: &str) -> String {

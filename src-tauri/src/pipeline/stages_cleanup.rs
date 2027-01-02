@@ -5,30 +5,6 @@ const CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS: u64 = 3;
 const CLEANUP_FAST_ATTEMPTS: u8 = 2;
 pub(super) const CLEANUP_PROMPT_VERSION: &str = "dictation-v12";
 
-fn cleanup_failure_notice(is_dev_session: bool, in_app: impl FnOnce(), desktop: impl FnOnce()) {
-    in_app();
-    if !is_dev_session {
-        desktop();
-    }
-}
-
-#[cfg(test)]
-mod notice_tests {
-    use super::cleanup_failure_notice;
-    use std::cell::Cell;
-
-    #[test]
-    fn development_sessions_keep_in_app_notice_without_desktop_notification() {
-        for (dev_session, expected_desktop) in [(true, false), (false, true)] {
-            let in_app = Cell::new(false);
-            let desktop = Cell::new(false);
-            cleanup_failure_notice(dev_session, || in_app.set(true), || desktop.set(true));
-            assert!(in_app.get());
-            assert_eq!(desktop.get(), expected_desktop);
-        }
-    }
-}
-
 fn cleanup_soft_timeout_error(provider: &str, model: &str, timeout_secs: u64) -> anyhow::Error {
     anyhow::anyhow!(
         "CLEANUP_SOFT_TIMEOUT provider={provider} model={model} timeout_secs={timeout_secs}"
@@ -758,13 +734,20 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
     let mut used_cache_key = String::new();
     let mut used_cache_result_hash = String::new();
     let mut cleanup_api_used = String::new();
+    let uncleaned = || {
+        let text = snippets::apply_cleanup_instruction_overrides(&expanded, &snippet_instructions);
+        if cfg.cleanup_enabled && cfg.cleanup_intensity != "none" {
+            crate::system::text::strip_filler_hesitations(&text)
+        } else {
+            text
+        }
+    };
     let needs_transcript_fusion = cfg.cleanup_intensity == "none" && alternate.is_some();
     let final_text = if should_run_cleanup_llm(
         cfg.cleanup_enabled,
         has_cleanup_key_in_chain(cfg),
         pure_expansion.is_none() || has_user_overrides,
         &cfg.cleanup_intensity,
-        profile,
         needs_transcript_fusion,
     ) {
         let mut prompt_context = user_overrides.clone();
@@ -792,7 +775,7 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
         } else {
             cache_plan.key.clone()
         };
-        if protected_instruction.is_none() && !cache_key.is_empty() {
+        if !cache_key.is_empty() {
             used_cache_key = cache_key.clone();
             if let Some((overridden, result_hash)) = cleanup_cache_hit_text(
                 db_handle,
@@ -893,20 +876,15 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
                 }
                 telemetry.cleanup_unavailable();
             }
-        }
-        if guarded.is_none() {
             if let Some(app) = app {
-                cleanup_failure_notice(
-                    crate::is_dev_session(),
-                    || {
-                        app.emit(
-                            "verenu:model-notice",
-                            "Cleanup was unavailable. Your transcript was preserved.",
-                        )
-                        .ok();
-                    },
-                    || crate::system::notify::notify_cleanup_failed(app),
-                );
+                app.emit(
+                    "verenu:model-notice",
+                    "Cleanup was unavailable. Your transcript was preserved.",
+                )
+                .ok();
+                if !crate::is_dev_session() {
+                    crate::system::notify::notify_cleanup_failed(app);
+                }
             }
         }
         match guarded {
@@ -924,25 +902,17 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
                 }
                 let use_default_style =
                     cfg.cleanup_intensity != "none" && !cfg.has_style_instructions(profile);
-                let cleaned = if !use_default_style {
-                    cleaned
-                } else {
-                    crate::system::text::strip_unspoken_em_dashes(&expanded, &cleaned)
-                };
                 let cleaned = if use_default_style {
-                    crate::system::text::strip_filler_hesitations(&cleaned)
-                } else {
-                    cleaned
-                };
-                let cleaned = if !use_default_style {
-                    cleaned
-                } else {
+                    let cleaned = crate::system::text::strip_unspoken_em_dashes(&expanded, &cleaned);
+                    let cleaned = crate::system::text::strip_filler_hesitations(&cleaned);
                     ensure_terminal_punctuation(&cleaned, profile, &cfg.cleanup_intensity)
+                } else {
+                    cleaned
                 };
-                let cleaned = cfg.t3_skill_catalog.as_ref().map_or_else(
-                    || cleaned.clone(),
-                    |catalog| catalog.normalize_mentions(&cleaned),
-                );
+                let cleaned = match &cfg.t3_skill_catalog {
+                    Some(catalog) => catalog.normalize_mentions(&cleaned),
+                    None => cleaned,
+                };
                 let overridden =
                     snippets::apply_cleanup_instruction_overrides(&cleaned, &snippet_instructions);
                 if !cache_key.is_empty() {
@@ -976,13 +946,7 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
             None if !provider_succeeded && saw_soft_timeout => {
                 log::warn!("pipeline: cleanup stalled twice, delivering pre-cleanup transcription");
                 cleanup_api_used.clear();
-                let text =
-                    snippets::apply_cleanup_instruction_overrides(&expanded, &snippet_instructions);
-                if cfg.cleanup_enabled && cfg.cleanup_intensity != "none" {
-                    crate::system::text::strip_filler_hesitations(&text)
-                } else {
-                    text
-                }
+                uncleaned()
             }
             None if !provider_succeeded && last_cleanup_err.is_some() => {
                 cleanup_api_used.clear();
@@ -990,22 +954,11 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
             }
             None => {
                 cleanup_api_used.clear();
-                let text =
-                    snippets::apply_cleanup_instruction_overrides(&expanded, &snippet_instructions);
-                if cfg.cleanup_enabled && cfg.cleanup_intensity != "none" {
-                    crate::system::text::strip_filler_hesitations(&text)
-                } else {
-                    text
-                }
+                uncleaned()
             }
         }
     } else {
-        let text = snippets::apply_cleanup_instruction_overrides(&expanded, &snippet_instructions);
-        if cfg.cleanup_enabled && cfg.cleanup_intensity != "none" {
-            crate::system::text::strip_filler_hesitations(&text)
-        } else {
-            text
-        }
+        uncleaned()
     };
 
     Ok((final_text, dict_entries, used_cache_key, used_cache_result_hash, cleanup_api_used, snippet_expansions))

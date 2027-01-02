@@ -9,7 +9,7 @@
   import CompactSelect from '../CompactSelect.svelte';
   import Dropdown from '../Dropdown.svelte';
   import { phone } from '../../phone/phone.svelte';
-  import { loadSettingsSnapshot, saveSetting, type HistoryRetention } from '../../settings';
+  import { booleanSettingHandler, loadSettingsSnapshot, saveSetting, type HistoryRetention } from '../../settings';
   import { setServiceChecksEnabled } from '../../serviceStatus';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import SettingsFold from './SettingsFold.svelte';
@@ -119,41 +119,9 @@
 
   let analyticsError = $state(false);
 
-  async function handleAnalytics(value: boolean) {
-    const previous = analyticsEnabled;
-    analyticsEnabled = value;
-    try {
-      await saveSetting('analytics_enabled', value);
-    } catch (err) {
-      analyticsEnabled = previous;
-      analyticsError = true;
-      console.error('save analytics_enabled failed:', err);
-    }
-  }
-
-  async function handleModelDetails(value: boolean) {
-    const previous = modelDetailsOnline;
-    modelDetailsOnline = value;
-    try {
-      await saveSetting('model_details_online', value);
-    } catch (err) {
-      modelDetailsOnline = previous;
-      modelDetailsError = true;
-      console.error('save model_details_online failed:', err);
-    }
-  }
-
-  async function handleLocalModelDownloads(value: boolean) {
-    const previous = localModelDownloads;
-    localModelDownloads = value;
-    try {
-      await saveSetting('local_model_downloads_enabled', value);
-    } catch (err) {
-      localModelDownloads = previous;
-      localModelDownloadsError = true;
-      console.error('save local_model_downloads_enabled failed:', err);
-    }
-  }
+  const handleAnalytics = booleanSettingHandler('analytics_enabled', (value) => analyticsEnabled = value, () => analyticsError = true);
+  const handleModelDetails = booleanSettingHandler('model_details_online', (value) => modelDetailsOnline = value, () => modelDetailsError = true);
+  const handleLocalModelDownloads = booleanSettingHandler('local_model_downloads_enabled', (value) => localModelDownloads = value, () => localModelDownloadsError = true);
 
   async function clearCleanupCache() {
     if (clearingCleanupCache || savingCleanupCache) return;

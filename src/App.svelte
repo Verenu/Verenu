@@ -58,6 +58,7 @@
   import { startBack } from './lib/phone/back';
   import { onShowSync, setNativeTheme } from './lib/phone/native';
   import { isObserverLoopNotice } from './lib/frontendLog';
+  import { createListenerScope } from './lib/listenerScope';
   import { startPill } from './lib/phone/pill';
   import { phone } from './lib/phone/phone.svelte';
   import WindowControls from './lib/components/layout/WindowControls.svelte';
@@ -364,27 +365,9 @@
   keepPage();
 
   onMount(() => {
-    const stopGithubRefresh = startGithubRefresh();
-    const stopT3Refresh = startT3Refresh();
-    const stopFailureTracking = startDictationFailureTracking();
+    const stops = [startGithubRefresh(), startT3Refresh(), startDictationFailureTracking()];
+    const listeners = createListenerScope();
     let mounted = true;
-    let cleanupFn: (() => void) | undefined;
-    let stopNotificationClickListener: (() => void) | undefined;
-    let stopConnectivityRecheckListener: (() => void) | undefined;
-    let stopRecoveryWriteListener: (() => void) | undefined;
-    let stopSettingsImportedListener: (() => void) | undefined;
-    let stopAutomaticUpdateChecks: (() => void) | undefined;
-    let stopLocalSttListeners: (() => void) | undefined;
-    let stopLocalLlmListeners: (() => void) | undefined;
-    let stopDownloadManagerListeners: (() => void) | undefined;
-    let stopProviderStatusChecks: (() => void) | undefined;
-    let stopSyncListeners: (() => void) | undefined;
-    let stopTitleBarMetricsListener: (() => void) | undefined;
-    let stopFullscreenListener: (() => void) | undefined;
-    let stopModelNoticeListener: (() => void) | undefined;
-    let stopConsentListener: (() => void) | undefined;
-    let stopAgentContextsListener: (() => void) | undefined;
-    let stopAgentSettingsListener: (() => void) | undefined;
     function refreshAgentAppearance() {
       const version = ++appStore.appearanceChangeVersion;
       if (themeEditor.open) {
@@ -419,9 +402,8 @@
         .then(value => { if (mounted && version === appStore.nightlyArtChangeVersion) appStore.nightlyArtEnabled = value ?? true; })
         .catch(error => console.error('read nightly art setting failed', error));
     }
-    void listen('verenu:agent-contexts-changed', () => { void loadContexts(true); })
-      .then(unlisten => { if (!mounted) unlisten(); else stopAgentContextsListener = unlisten; });
-    void listen<string[] | null>('verenu:agent-settings-changed', (event) => {
+    void listeners.track(listen('verenu:agent-contexts-changed', () => { void loadContexts(true); }));
+    void listeners.track(listen<string[] | null>('verenu:agent-settings-changed', (event) => {
       if (!event.payload || event.payload.includes('cleanup_enabled')) appStore.cleanupChangeVersion++;
       if (!event.payload || event.payload.some(key => ['appearance_mode', 'accent_color', 'custom_theme', 'custom_themes'].includes(key))) refreshAgentAppearance();
       if (!event.payload || event.payload.includes('interface_font')) refreshInterfaceFont();
@@ -443,12 +425,12 @@
           if (mounted && version === appStore.cleanupChangeVersion && typeof value === 'boolean') appStore.cleanupEnabled = value;
         }).catch(error => console.error('refresh cleanup setting failed', error));
       }
-    }).then(unlisten => { if (!mounted) unlisten(); else stopAgentSettingsListener = unlisten; });
-    void listen<string>('verenu:model-notice', (event) => {
+    }));
+    void listeners.track(listen<string>('verenu:model-notice', (event) => {
       modelNotice = [modelNotice, event.payload].filter(Boolean).join(' ');
       clearTimeout(modelNoticeTimer);
       modelNoticeTimer = setTimeout(() => { modelNotice = ''; }, 12000);
-    }).then(unlisten => { if (!mounted) unlisten(); else stopModelNoticeListener = unlisten; });
+    }));
     const onSettingsSaveError = (event: Event) => {
       const message = (event as CustomEvent<unknown>).detail;
       showErrorToast(typeof message === 'string' ? message : '');
@@ -471,8 +453,7 @@
 
     if ((isWindows || isLinuxDesktop) && isTauriRuntime()) {
       // A reopened window may get its title bar while the page starts, so listen before asking.
-      listen<NativeTitleBarMetrics>('verenu:native-titlebar-metrics', (event) => applyNativeTitleBarMetrics(event.payload))
-        .then((unlisten) => { stopTitleBarMetricsListener = unlisten; })
+      listeners.track(listen<NativeTitleBarMetrics>('verenu:native-titlebar-metrics', (event) => applyNativeTitleBarMetrics(event.payload)))
         .catch((error) => console.error('Failed to listen for native title bar metrics:', error))
         .then(() => invoke<NativeTitleBarMetrics>('get_native_titlebar_metrics'))
         .then(applyNativeTitleBarMetrics)
@@ -486,8 +467,7 @@
         .catch((error) => console.error('Failed to read full screen state:', error));
       void readFullscreen();
       // Tauri also sends this when a full screen change has finished.
-      mainWindow.onResized(readFullscreen)
-        .then((unlisten) => { if (mounted) stopFullscreenListener = unlisten; else unlisten(); })
+      listeners.track(mainWindow.onResized(readFullscreen))
         .catch((error) => console.error('Failed to listen for full screen changes:', error));
     }
 
@@ -550,78 +530,48 @@
     (async () => {
       await Promise.all([reloadGlobalSettings(), loadConsent()]);
       if (!mounted) return;
-      try { stopSyncListeners = startSyncListeners(); }
+      try { stops.push(startSyncListeners()); }
       catch (error) { console.error('Failed to start sync listeners:', error); }
 
-      const unlisten = await listen<string>('verenu:error', (ev) => {
+      await listeners.track(listen<string>('verenu:error', (ev) => {
         // Setup shows what went wrong with its test right where it happened.
         if (!setupTest.active) showErrorToast(ev.payload ?? '');
-      });
-      cleanupFn = unlisten;
+      }));
       await hearWhatWaited();
     })();
 
-    listen('verenu:settings-imported', () => {
+    listeners.track(listen('verenu:settings-imported', () => {
       void reloadGlobalSettings();
-    })
-      .then((unlisten) => {
-        if (!mounted) {
-          unlisten();
-          return;
-        }
-        stopSettingsImportedListener = unlisten;
-      })
+    }))
       .catch((error) => { console.warn('Failed to listen for settings-imported events:', error); });
 
-    listen<string>('verenu:notification-clicked', (event) => {
+    listeners.track(listen<string>('verenu:notification-clicked', (event) => {
       openNotificationDestination(event.payload);
-    })
-      .then((unlisten) => {
-        if (!mounted) {
-          unlisten();
-          return;
-        }
-        stopNotificationClickListener = unlisten;
-      })
+    }))
       .catch((error) => { console.warn('Failed to listen for notification clicks:', error); });
 
-    startConsentListener()
-      .then((unlisten) => { if (!mounted) unlisten(); else stopConsentListener = unlisten; })
+    listeners.track(startConsentListener())
       .catch((error) => { console.warn('Failed to listen for new terms:', error); });
 
-    listen('verenu:recheck-connectivity', () => void pingConnectivity())
-      .then((unlisten) => {
-        if (!mounted) {
-          unlisten();
-          return;
-        }
-        stopConnectivityRecheckListener = unlisten;
-      })
+    listeners.track(listen('verenu:recheck-connectivity', () => void pingConnectivity()))
       .catch((error) => { console.warn('Failed to listen for connectivity rechecks:', error); });
 
-    listen('verenu:storage-full', () => {
+    listeners.track(listen('verenu:storage-full', () => {
       appStore.recoveryStorageWarning = true;
-    })
-      .then((unlisten) => {
-        if (!mounted) {
-          unlisten();
-          return;
-        }
-        stopRecoveryWriteListener = unlisten;
-      })
+    }))
       .catch((error) => { console.warn('Failed to listen for storage-full events:', error); });
 
     try {
-      if (!isBrowserDevSession()) stopAutomaticUpdateChecks = startAutomaticUpdateChecks();
+      if (!isBrowserDevSession()) stops.push(startAutomaticUpdateChecks());
     } catch (error) {
       console.error('Failed to start automatic update checks:', error);
     }
 
     try {
-      stopLocalSttListeners = startLocalSttListeners();
-      stopLocalLlmListeners = startLocalLlmListeners();
-      stopDownloadManagerListeners = startDownloadManagerListeners();
-      stopProviderStatusChecks = startProviderStatusChecks();
+      stops.push(startLocalSttListeners());
+      stops.push(startLocalLlmListeners());
+      stops.push(startDownloadManagerListeners());
+      stops.push(startProviderStatusChecks());
     } catch (error) {
       console.error('Failed to start listeners and status checks:', error);
     }
@@ -639,27 +589,24 @@
       await loadContexts();
       contextsStore.subAppSheet = { mode: 'capture', capture };
     };
-    const stopSubAppListeners: Array<() => void> = [];
     if (isTauriRuntime()) {
-      void listen<SubAppCapture>(SUB_APP_CAPTURED_EVENT, () => {
+      void listeners.track(listen<SubAppCapture>(SUB_APP_CAPTURED_EVENT, () => {
         void invoke<SubAppCapture | null>('take_pending_sub_app_capture').then(openSubAppCapture);
-      }).then((unlisten) => stopSubAppListeners.push(unlisten));
-      void listen<string>(SUB_APP_CAPTURE_FAILED_EVENT, (event) => {
+      }));
+      void listeners.track(listen<string>(SUB_APP_CAPTURE_FAILED_EVENT, (event) => {
         showErrorToast(event.payload || 'Nothing to capture.');
-      }).then((unlisten) => stopSubAppListeners.push(unlisten));
+      }));
       void invoke<SubAppCapture | null>('take_pending_sub_app_capture')
         .then(openSubAppCapture)
         .catch(() => {});
     }
 
-    let stopOmarchyTheme: (() => void) | undefined;
     if (isLinuxDesktop && isTauriRuntime()) {
       const setOmarchyTheme = (value: unknown) => {
         appStore.omarchyTheme = isOmarchyTheme(value) ? value : null;
       };
       invoke<OmarchyTheme | null>('get_omarchy_theme').then(setOmarchyTheme).catch(() => {});
-      void listen<OmarchyTheme | null>(OMARCHY_THEME_EVENT, (event) => setOmarchyTheme(event.payload))
-        .then((unlisten) => { stopOmarchyTheme = unlisten; });
+      void listeners.track(listen<OmarchyTheme | null>(OMARCHY_THEME_EVENT, (event) => setOmarchyTheme(event.payload)));
     }
 
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -719,39 +666,19 @@
     }
 
     return () => {
-      stopGithubRefresh();
-      stopT3Refresh();
-      stopFailureTracking();
+      for (const stop of stops) stop();
       mounted = false;
       window.removeEventListener('verenu:refresh-agent-appearance', refreshAgentAppearance);
       stopInsets();
       stopBack();
       stopShowSync();
       stopPill();
-      if (cleanupFn) cleanupFn();
-      if (stopNotificationClickListener) stopNotificationClickListener();
-      if (stopConnectivityRecheckListener) stopConnectivityRecheckListener();
-      if (stopRecoveryWriteListener) stopRecoveryWriteListener();
-      if (stopSettingsImportedListener) stopSettingsImportedListener();
-      if (stopAutomaticUpdateChecks) stopAutomaticUpdateChecks();
-      if (stopLocalSttListeners) stopLocalSttListeners();
-      if (stopLocalLlmListeners) stopLocalLlmListeners();
-      if (stopDownloadManagerListeners) stopDownloadManagerListeners();
-      if (stopProviderStatusChecks) stopProviderStatusChecks();
-      if (stopSyncListeners) stopSyncListeners();
-      if (stopTitleBarMetricsListener) stopTitleBarMetricsListener();
-      stopFullscreenListener?.();
-      stopModelNoticeListener?.();
-      stopConsentListener?.();
-      stopAgentContextsListener?.();
-      stopAgentSettingsListener?.();
+      listeners.dispose();
       clearTimeout(modelNoticeTimer);
       window.removeEventListener(SETTINGS_SAVE_ERROR_EVENT, onSettingsSaveError);
       window.removeEventListener('error', onWindowError);
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
       media?.removeEventListener?.('change', onSystemThemeChange);
-      stopOmarchyTheme?.();
-      for (const stop of stopSubAppListeners) stop();
       connectivityPoll.stop();
       stopViewport();
     };

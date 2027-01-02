@@ -3,6 +3,7 @@
   import { fly } from 'svelte/transition';
   import { expoOut } from 'svelte/easing';
   import { invoke, listen } from '../tauri';
+  import { createListenerScope } from '../listenerScope';
   import { startPolling } from '../polling';
   import { isMac } from '../platform';
   import { motionMs, unfold } from '../motion';
@@ -111,7 +112,7 @@
   let permissionPoll: ReturnType<typeof startPolling> | null = null;
   let restartTimeout: ReturnType<typeof setTimeout> | null = null;
   let refreshAnimationTimeout: ReturnType<typeof setTimeout> | null = null;
-  let unlistenError: (() => void) | null = null;
+  const listeners = createListenerScope();
   let active = true;
   let refreshGeneration = 0;
   let refreshInFlight = 0;
@@ -399,17 +400,11 @@
     void refreshMacPermissions();
     startWatch();
     window.addEventListener('focus', onWindowFocus);
-    listen<string>('verenu:error', (ev) => {
+    void listeners.track(listen<string>('verenu:error', (ev) => {
       if (active && typeof ev.payload === 'string' && looksLikePermissionError(ev.payload)) {
         void refreshMacPermissions(true);
       }
-    }).then((un) => {
-      if (active) {
-        unlistenError = un;
-      } else {
-        un();
-      }
-    });
+    }));
   });
 
   onDestroy(() => {
@@ -418,7 +413,7 @@
     if (restartTimeout) clearTimeout(restartTimeout);
     if (refreshAnimationTimeout) clearTimeout(refreshAnimationTimeout);
     if (isMac) window.removeEventListener('focus', onWindowFocus);
-    unlistenError?.();
+    listeners.dispose();
   });
 </script>
 

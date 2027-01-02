@@ -91,7 +91,7 @@ async fn controls_accept_free_keys_without_stealing_modified_desktop_bindings() 
     for (index, key) in ["Escape", "Space"].iter().enumerate() {
         let input_key = if *key == "Space" { "space" } else { key };
         let before = conflicts::bindings("key-probe").unwrap();
-        assert!(conflicts::free(&before, &[key.to_string(), format!("SUPER + {key}")], false), "test keys must be free in the isolated desktop");
+        assert!(conflicts::free(&before, &[key.to_string(), format!("SUPER + {key}")]), "test keys must be free in the isolated desktop");
         let name = format!("key_probe_{}_{}", std::process::id(), index);
         cleanup.0.push(name.clone());
         let other_id = listing.lines().find_map(|line| {

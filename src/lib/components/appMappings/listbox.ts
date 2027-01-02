@@ -21,25 +21,15 @@ export function moveListboxFocus(event: KeyboardEvent, menuId: string) {
   if (options.length === 0) return;
 
   const activeIndex = Math.max(0, options.indexOf(document.activeElement as HTMLElement));
-  if (event.key === 'Home') {
-    event.preventDefault();
-    options[0].focus();
-    return;
-  }
-  if (event.key === 'End') {
-    event.preventDefault();
-    options[options.length - 1].focus();
-    return;
-  }
-  if (event.key === 'ArrowDown') {
-    event.preventDefault();
-    options[(activeIndex + 1) % options.length].focus();
-    return;
-  }
-  if (event.key === 'ArrowUp') {
-    event.preventDefault();
-    options[(activeIndex - 1 + options.length) % options.length].focus();
-  }
+  const next =
+    event.key === 'Home' ? 0
+    : event.key === 'End' ? options.length - 1
+    : event.key === 'ArrowDown' ? (activeIndex + 1) % options.length
+    : event.key === 'ArrowUp' ? (activeIndex - 1 + options.length) % options.length
+    : -1;
+  if (next < 0) return;
+  event.preventDefault();
+  options[next].focus();
 }
 
 export function handleListboxOptionKeydown(

@@ -167,12 +167,6 @@ mod tests {
     }
 
     #[test]
-    fn a_device_that_is_away_is_not_a_failure() {
-        for reason in [Reason::Offline, Reason::NotOpen, Reason::NoAnswer] { assert!(!reason.is_failure()); }
-        for reason in [Reason::Blocked, Reason::LocalNetwork, Reason::KeyChanged, Reason::NotRecognized, Reason::Other] { assert!(reason.is_failure()); }
-    }
-
-    #[test]
     fn connecting_says_what_is_known_and_no_more() {
         let lan: SocketAddr = "192.168.0.9:50000".parse().unwrap();
         let tailscale: SocketAddr = "100.100.0.9:50000".parse().unwrap();

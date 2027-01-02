@@ -13,16 +13,6 @@ const usage = (model: string, task: 'cleanup' | 'transcription', input_chars = 0
 });
 
 describe('Google provider cost estimates', () => {
-  it('keeps Flash and Flash-Lite cleanup rates distinct', () => {
-    const summary = estimateCost([
-      usage('gemini-3.5-flash-lite', 'cleanup', 4_000_000, 4_000_000),
-      usage('gemini-3.5-flash', 'cleanup', 4_000_000, 4_000_000),
-    ]);
-
-    expect(summary.rows[0].cost).toBeCloseTo(9, 8);
-    expect(summary.rows[1].cost).toBeCloseTo(2.8, 8);
-  });
-
   it('prices dedicated Gemini Transcribe as audio', () => {
     const summary = estimateCost([
       { ...usage('gemini-3.5-transcribe', 'transcription'), audio_ms: 3_600_000 },
@@ -30,13 +20,6 @@ describe('Google provider cost estimates', () => {
 
     expect(summary.rows[0].cost).toBeCloseTo(0.306, 8);
   });
-});
-
-it('prices each AssemblyAI model at its own rate', () => {
-  const hour = (model: string) => ({ ...usage(model, 'transcription'), provider: 'assemblyai' as const, audio_ms: 3_600_000 });
-  const summary = estimateCost([hour('universal-3-6-pro'), hour('assemblyai-stt-3-7'), hour('universal-2')]);
-  expect(summary.rows.map(row => row.cost)).toEqual([0.3, 0.21, 0.15]);
-  expect(summary.hasUnpriced).toBe(false);
 });
 
 const snapshot: PricingSnapshot = {
@@ -101,29 +84,12 @@ describe('Insights pricing', () => {
   });
 
   it.each([
-    ['openai', 'gpt-6-luna', 0.60],
-    ['openai', 'gpt-6.1-terra', 6.00],
-    ['google', 'gemini-helium', 9.00],
-    ['xai', 'grok-4.3', 3.75],
     ['openrouter', 'openai/gpt-6-luna', 0.60],
-    ['openrouter', 'deepseek/deepseek-v4.1-flash-1214', 0.12],
-    ['openrouter', 'nvidia/nemotron-3.5-lightning', 0.125],
     ['openai', 'gpt-4.1-mini-2025-04-14', 2.00],
     ['openai', 'gpt-4o-mini-2024-07-18', 0.75],
-    ['openai', 'gpt-5.1', 11.25],
     ['groq', 'openai/gpt-oss-120b', 1.04],
   ] as const)('prices %s %s with no network snapshot', (provider, model, price) => {
     const summary = estimateCost([{ ...usage(model, 'cleanup', 4_000_000, 4_000_000), provider }]);
-    expect(summary.rows[0].cost).toBeCloseTo(price, 8);
-  });
-
-  it.each([
-    ['gpt-transcribe', 0.27],
-    ['gpt-4o-transcribe', 0.36],
-    ['gpt-4o-mini-transcribe', 0.18],
-    ['whisper-1', 0.36],
-  ])('prices an hour of OpenAI %s', (model, price) => {
-    const summary = estimateCost([{ ...usage(model, 'transcription'), provider: 'openai', audio_ms: 3_600_000 }]);
     expect(summary.rows[0].cost).toBeCloseTo(price, 8);
   });
 

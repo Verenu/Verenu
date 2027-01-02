@@ -315,29 +315,12 @@ describe('rowForSelection', () => {
 describe('unavailableSelections', () => {
   const selected = ['groq/whisper-large-v3', 'openai/gpt-transcribe'];
 
-  it('stays silent when the last fetch failed', () => {
-    const cache: ModelCatalogCache = {
-      groq: providerCache({ ids: [], lastError: 'offline', missing: missed('groq/whisper-large-v3') }),
-    };
-    expect(unavailableSelections('transcription', selected, ctx({ cache }))).toEqual([]);
-  });
-
-  it('stays silent when no fetch has ever succeeded', () => {
-    const cache: ModelCatalogCache = {
-      groq: providerCache({ lastSuccessAt: 0, missing: missed('groq/whisper-large-v3') }),
-    };
-    expect(unavailableSelections('transcription', selected, ctx({ cache }))).toEqual([]);
-  });
-
-  it('stays silent on a single miss', () => {
-    const cache: ModelCatalogCache = {
-      groq: providerCache({
-        ids: [],
-        everSeen: ['whisper-large-v3'],
-        missing: { 'groq/whisper-large-v3': { count: 1, lastCountedAt: T0 } },
-      }),
-    };
-    expect(unavailableSelections('transcription', selected, ctx({ cache }))).toEqual([]);
+  it.each<[string, Partial<ProviderCache>]>([
+    ['the last fetch failed', { lastError: 'offline', missing: missed('groq/whisper-large-v3') }],
+    ['no fetch has ever succeeded', { lastSuccessAt: 0, missing: missed('groq/whisper-large-v3') }],
+    ['it was missed once', { everSeen: ['whisper-large-v3'], missing: { 'groq/whisper-large-v3': { count: 1, lastCountedAt: T0 } } }],
+  ])('stays silent when %s', (_case, groq) => {
+    expect(unavailableSelections('transcription', selected, ctx({ cache: { groq: providerCache(groq) } }))).toEqual([]);
   });
 
   it('flags a confirmed miss and suggests a live sibling', () => {
@@ -461,9 +444,5 @@ describe('firstRunnable', () => {
     };
     const chain = ['groq/whisper-large-v3', 'openai/gpt-transcribe'];
     expect(firstRunnable(chain, ctx({ cache }))).toBe('openai/gpt-transcribe');
-  });
-
-  it('returns null when nothing in the chain is usable', () => {
-    expect(firstRunnable([], ctx())).toBeNull();
   });
 });

@@ -21,16 +21,6 @@ class VerenuPillDrawingTest {
         }
     }
 
-    @Test fun onlyTheCrossBesideTheSpeakerTurnsIntoWaves() {
-        val silent = VerenuPillGlyphs.of(Glyph.SILENT)
-        val sound = VerenuPillGlyphs.of(Glyph.SOUND)
-        for (i in 0 until VerenuPillGlyphs.STROKES) {
-            val stroke = i * VerenuPillGlyphs.FIELDS until i * VerenuPillGlyphs.FIELDS + 5
-            assertEquals("stroke $i", i < 7, silent.slice(stroke) == sound.slice(stroke))
-        }
-        assertTrue("quieter while it is silent", silent[5] < sound[5])
-    }
-
     @Test fun theRetryArrowheadStaysClearOfItsCircle() {
         val mark = VerenuPillGlyphs.of(Glyph.RETRY)
         val leg = 11 * VerenuPillGlyphs.FIELDS

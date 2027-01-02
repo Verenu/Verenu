@@ -65,7 +65,7 @@ enum UpdateTarget {
     Unsupported,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum VersionPart {
     Numeric(u64),
     Text(String),
@@ -143,13 +143,7 @@ pub fn is_authorized_release_asset_url(url: &str) -> bool {
         return false;
     };
 
-    let is_expected_repo = |expected_repo_path: &str| {
-        let mut expected = expected_repo_path.split('/');
-        let expected_owner = expected.next().unwrap_or_default();
-        let expected_repo = expected.next().unwrap_or_default();
-        owner.eq_ignore_ascii_case(expected_owner) && repo.eq_ignore_ascii_case(expected_repo)
-    };
-    if !is_expected_repo(RELEASE_REPO)
+    if !format!("{owner}/{repo}").eq_ignore_ascii_case(RELEASE_REPO)
         || !releases.eq_ignore_ascii_case("releases")
         || !download.eq_ignore_ascii_case("download")
     {
@@ -224,7 +218,7 @@ async fn look(channel: UpdateChannel, require_newer: bool) -> anyhow::Result<Loo
     } else {
         install_mode
     };
-    if !should_offer_release(&display_version, &current, require_newer) {
+    if require_newer && !may_be_newer(&display_version, &current) {
         return Ok(Look { newest: found.newest, update: None });
     }
     let install_hint = match target {
@@ -263,9 +257,11 @@ impl Found {
 
     fn add(&mut self, release: &GhRelease, channel: UpdateChannel, target: UpdateTarget) {
         release.assets.iter().filter_map(|asset| installer_version(&asset.name)).for_each(|version| self.saw(version));
-        let Some((_, asset, mode)) = select_compatible_release(std::slice::from_ref(release), channel, target) else { return };
-        let version = installer_version(&asset.name).unwrap_or_default();
-        if self.offered().is_none_or(|offered| compare_versions(&version, &offered).is_gt()) { self.offer = Some((asset.clone(), mode)); }
+        if !release_matches_channel(release, channel) { return; }
+        let Some((asset, mode)) = select_release_asset_for_target(&release.assets, target) else { return };
+        let Some(version) = installer_version(&asset.name) else { return };
+        if is_authorized_release_asset_url(&asset.browser_download_url)
+            && self.offered().is_none_or(|offered| compare_versions(&version, &offered).is_gt()) { self.offer = Some((asset.clone(), mode)); }
     }
 }
 
@@ -314,7 +310,7 @@ impl Source {
         let mut after = None;
         for _ in 0..FEED_PAGES {
             let entries = self.feed(after.as_deref()).await?;
-            let mut versions: Vec<_> = entries.iter().filter(|entry| is_beta_release_tag(&entry.tag) || release_name_indicates_beta(&entry.title))
+            let mut versions: Vec<_> = entries.iter().filter(|entry| is_beta_version(&entry.tag) || release_name_indicates_beta(&entry.title))
                 .filter_map(|entry| Some((release_version(&entry.tag)?, entry))).collect();
             versions.sort_by(|(left, _), (right, _)| compare_versions(right, left));
             let mut up_to_date = false;
@@ -455,28 +451,14 @@ fn listed_assets(tag: &str, sums: &str) -> Vec<GhAsset> {
 
 /// Whether a release may hold something newer than `current`, going by its tag. Its files decide.
 pub(crate) fn may_be_newer(version: &str, current: &str) -> bool {
-    is_newer(version, current) || compare_versions(version, current) == std::cmp::Ordering::Greater
-}
-
-fn select_compatible_release(
-    releases: &[GhRelease],
-    channel: UpdateChannel,
-    target: UpdateTarget,
-) -> Option<(&GhRelease, &GhAsset, InstallMode)> {
-    releases
-        .iter()
-        .enumerate()
-        .filter(|(_, release)| release_matches_channel(release, channel))
-        .filter_map(|(index, release)| {
-            let (asset, mode) = select_release_asset_for_target(&release.assets, target)?;
-            let version = installer_version(&asset.name)?;
-            is_authorized_release_asset_url(&asset.browser_download_url)
-                .then_some((index, release, asset, mode, version))
-        })
-        .max_by(|(li, _, _, _, lv), (ri, _, _, _, rv)| {
-            compare_versions(lv, rv).then_with(|| ri.cmp(li))
-        })
-        .map(|(_, release, asset, mode, _)| (release, asset, mode))
+    let (Some(version), Some(current)) = (read_version(version), read_version(current)) else { return false };
+    version.core > current.core
+        || version.core == current.core
+            && match (&version.prerelease, &current.prerelease) {
+                (None, None) => false,
+                (Some(version), Some(current)) => version > current,
+                _ => true,
+            }
 }
 
 #[cfg(target_os = "linux")]
@@ -528,32 +510,6 @@ fn checksum_for_asset(sums: &str, name: &str) -> Option<String> {
     }
 }
 
-#[cfg(test)]
-fn select_release(releases: &[GhRelease], channel: UpdateChannel) -> Option<&GhRelease> {
-    releases
-        .iter()
-        .enumerate()
-        .filter(|(_, release)| release_matches_channel(release, channel))
-        .filter_map(|(index, release)| {
-            release_installer_version(release).map(|version| (index, release, version))
-        })
-        .max_by(
-            |(left_index, _, left_version), (right_index, _, right_version)| {
-                compare_versions(left_version, right_version)
-                    .then_with(|| right_index.cmp(left_index))
-            },
-        )
-        .map(|(_, release, _)| release)
-}
-
-#[cfg(test)]
-fn release_installer_version(release: &GhRelease) -> Option<String> {
-    release
-        .assets
-        .iter()
-        .find_map(|asset| installer_version(&asset.name))
-}
-
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub(crate) fn installer_version(asset_name: &str) -> Option<String> {
     if let Some(version) = asset_name
@@ -584,7 +540,7 @@ pub(crate) fn installer_version(asset_name: &str) -> Option<String> {
 fn release_matches_channel(release: &GhRelease, channel: UpdateChannel) -> bool {
     let beta_name = release_is_explicitly_beta(release);
     match channel {
-        UpdateChannel::Beta => release.prerelease || is_beta_release_tag(&release.tag_name) || beta_name,
+        UpdateChannel::Beta => release.prerelease || is_beta_version(&release.tag_name) || beta_name,
         UpdateChannel::Stable => !release.prerelease && !beta_name,
     }
 }
@@ -600,16 +556,12 @@ fn release_is_explicitly_beta(release: &GhRelease) -> bool {
         .name
         .as_deref()
         .map(release_name_indicates_beta)
-        .unwrap_or_else(|| is_beta_release_tag(&release.tag_name))
+        .unwrap_or_else(|| is_beta_version(&release.tag_name))
 }
 
 pub fn is_beta_version(version: &str) -> bool {
     let version = version.to_ascii_lowercase();
     version.contains("-beta") || version.contains("-nightly") || version.contains("-dev")
-}
-
-fn is_beta_release_tag(tag: &str) -> bool {
-    is_beta_version(tag)
 }
 
 pub(crate) fn release_version(tag: &str) -> Option<String> {
@@ -625,125 +577,59 @@ pub(crate) fn release_version(tag: &str) -> Option<String> {
         .collect::<Result<_, _>>()
         .ok()?;
 
-    match parts.as_slice() {
-        [major, minor, patch] => Some(format!(
-            "{major}.{minor}.{patch}{}",
-            &version_and_suffix[suffix_start..]
-        )),
-        _ => None,
-    }
+    let [major, minor, patch] = parts[..] else { return None };
+    Some(format!("{major}.{minor}.{patch}{}", &version_and_suffix[suffix_start..]))
 }
 
 pub fn current_package_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
-fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
-    let left = release_version(left).unwrap_or_else(|| normalize_version(left));
-    let right = release_version(right).unwrap_or_else(|| normalize_version(right));
-    let Some(left) = parse_version(&left) else {
-        return std::cmp::Ordering::Equal;
-    };
-    let Some(right) = parse_version(&right) else {
-        return std::cmp::Ordering::Equal;
-    };
+fn full_version(version: &str) -> String {
+    release_version(version).unwrap_or_else(|| normalize_version(version))
+}
 
+fn read_version(version: &str) -> Option<ParsedVersion> {
+    parse_version(&full_version(version))
+}
+
+fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    let (Some(left), Some(right)) = (read_version(left), read_version(right)) else {
+        return std::cmp::Ordering::Equal;
+    };
     left.core
         .cmp(&right.core)
         .then_with(|| match (&left.prerelease, &right.prerelease) {
-            (None, None) => std::cmp::Ordering::Equal,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (Some(left), Some(right)) => compare_prerelease_parts(left, right),
+            (Some(left), Some(right)) => left.cmp(right),
+            (left, right) => left.is_none().cmp(&right.is_none()),
         })
 }
 
 fn parse_version(version: &str) -> Option<ParsedVersion> {
-    let suffix_start = version.find(['-', '+']).unwrap_or(version.len());
-    let core = version[..suffix_start]
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<Vec<u64>, _>>()
-        .ok()?;
-    let core = match core.as_slice() {
-        [major, minor, patch] => (*major, *minor, *patch),
-        _ => return None,
-    };
-
-    let prerelease = if version.as_bytes().get(suffix_start) == Some(&b'-') {
-        let prerelease_start = suffix_start + 1;
-        let prerelease_end = version[prerelease_start..]
-            .find('+')
-            .map(|offset| prerelease_start + offset)
-            .unwrap_or(version.len());
-        Some(parse_prerelease_parts(
-            &version[prerelease_start..prerelease_end],
-        ))
-    } else {
-        None
-    };
-
-    Some(ParsedVersion { core, prerelease })
+    let (core, suffix) = version.split_at(version.find(['-', '+']).unwrap_or(version.len()));
+    let core: Vec<u64> = core.split('.').map(str::parse).collect::<Result<_, _>>().ok()?;
+    let [major, minor, patch] = core[..] else { return None };
+    let prerelease = suffix
+        .strip_prefix('-')
+        .map(|suffix| parse_prerelease_parts(suffix.split_once('+').map_or(suffix, |(prerelease, _)| prerelease)));
+    Some(ParsedVersion { core: (major, minor, patch), prerelease })
 }
 
 fn parse_prerelease_parts(value: &str) -> Vec<VersionPart> {
-    let mut parts = Vec::new();
-    let mut buffer = String::new();
-    let mut buffer_is_numeric: Option<bool> = None;
-
-    for character in value.chars() {
-        if !character.is_ascii_alphanumeric() {
-            push_version_part(&mut parts, &mut buffer);
-            buffer_is_numeric = None;
-            continue;
-        }
-
-        let is_numeric = character.is_ascii_digit();
-        if buffer_is_numeric.is_some_and(|previous| previous != is_numeric) {
-            push_version_part(&mut parts, &mut buffer);
-        }
-        buffer_is_numeric = Some(is_numeric);
-        buffer.push(character);
-    }
-    push_version_part(&mut parts, &mut buffer);
-    parts
-}
-
-fn push_version_part(parts: &mut Vec<VersionPart>, buffer: &mut String) {
-    if buffer.is_empty() {
-        return;
-    }
-    if buffer.chars().all(|character| character.is_ascii_digit()) {
-        if let Ok(value) = buffer.parse() {
-            parts.push(VersionPart::Numeric(value));
-        } else {
-            parts.push(VersionPart::Text(buffer.clone()));
-        }
-    } else {
-        parts.push(VersionPart::Text(buffer.clone()));
-    }
-    buffer.clear();
-}
-
-fn compare_prerelease_parts(left: &[VersionPart], right: &[VersionPart]) -> std::cmp::Ordering {
-    for (left, right) in left.iter().zip(right) {
-        let ordering = match (left, right) {
-            (VersionPart::Numeric(left), VersionPart::Numeric(right)) => left.cmp(right),
-            (VersionPart::Numeric(_), VersionPart::Text(_)) => std::cmp::Ordering::Less,
-            (VersionPart::Text(_), VersionPart::Numeric(_)) => std::cmp::Ordering::Greater,
-            (VersionPart::Text(left), VersionPart::Text(right)) => left.cmp(right),
-        };
-        if ordering != std::cmp::Ordering::Equal {
-            return ordering;
-        }
-    }
-    left.len().cmp(&right.len())
+    value
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .flat_map(|word| word.as_bytes().chunk_by(|left, right| left.is_ascii_digit() == right.is_ascii_digit()))
+        .map(|part| {
+            let part = String::from_utf8_lossy(part);
+            part.parse::<u64>().map_or_else(|_| VersionPart::Text(part.to_string()), VersionPart::Numeric)
+        })
+        .collect()
 }
 
 fn normalize_version(tag: &str) -> String {
     let parts: Vec<u32> = tag
         .split(|c: char| !c.is_ascii_digit())
-        .filter_map(|s| if s.is_empty() { None } else { s.parse().ok() })
+        .filter_map(|s| s.parse().ok())
         .take(3)
         .collect();
 
@@ -802,33 +688,7 @@ pub(crate) fn is_older_release(candidate: &str, current: &str) -> bool {
 /// `true` for two spellings of one version, such as `v0.21.0` and `0.21.0`.
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub(crate) fn same_version(left: &str, right: &str) -> bool {
-    let normal = |version: &str| release_version(version).unwrap_or_else(|| normalize_version(version));
-    normal(left) == normal(right)
-}
-
-fn is_newer(latest: &str, current: &str) -> bool {
-    let latest = release_version(latest).unwrap_or_else(|| normalize_version(latest));
-    let current = release_version(current).unwrap_or_else(|| normalize_version(current));
-    let (Some(latest), Some(current)) = (parse_version(&latest), parse_version(&current)) else {
-        return false;
-    };
-
-    match latest.core.cmp(&current.core) {
-        std::cmp::Ordering::Greater => true,
-        std::cmp::Ordering::Less => false,
-        std::cmp::Ordering::Equal => match (&latest.prerelease, &current.prerelease) {
-            (Some(_), None) => true,
-            (None, Some(_)) => true,
-            (Some(latest), Some(current)) => {
-                compare_prerelease_parts(latest, current) == std::cmp::Ordering::Greater
-            }
-            _ => false,
-        },
-    }
-}
-
-fn should_offer_release(latest: &str, current: &str, require_newer: bool) -> bool {
-    !require_newer || is_newer(latest, current)
+    full_version(left) == full_version(right)
 }
 
 fn current_update_target() -> UpdateTarget {
@@ -891,23 +751,19 @@ fn select_release_asset_for_target(
                     && installer_version(&asset.name).is_some()
             })
             .map(|asset| (asset, InstallMode::Install)),
-        UpdateTarget::LinuxAppImage | UpdateTarget::LinuxDownload => assets
-            .iter()
-            .find(|asset| {
-                asset.name.starts_with("Verenu_") && asset.name.ends_with("_amd64.AppImage")
-                    || asset.name.starts_with("Verenu_") && asset.name.ends_with("_x86_64.AppImage")
-            })
-            .map(|asset| {
-                (
-                    asset,
-                    if target == UpdateTarget::LinuxAppImage {
-                        InstallMode::Install
-                    } else {
-                        InstallMode::Download
-                    },
-                )
-            }),
-        UpdateTarget::Windows => select_windows_asset(assets),
+        UpdateTarget::LinuxAppImage | UpdateTarget::LinuxDownload => {
+            let mode = if target == UpdateTarget::LinuxAppImage { InstallMode::Install } else { InstallMode::Download };
+            assets
+                .iter()
+                .find(|asset| {
+                    asset.name.starts_with("Verenu_")
+                        && (asset.name.ends_with("_amd64.AppImage") || asset.name.ends_with("_x86_64.AppImage"))
+                })
+                .map(|asset| (asset, mode))
+        }
+        UpdateTarget::Windows => find_asset_with_suffix(assets, "-setup.exe")
+            .map(|asset| (asset, InstallMode::Install))
+            .or_else(|| find_asset_with_suffix(assets, ".msi").map(|asset| (asset, InstallMode::Download))),
         // A setup file would add a second copy next to the one from the MSI.
         UpdateTarget::WindowsMsi => find_asset_with_suffix(assets, ".msi").map(|asset| (asset, InstallMode::Download)),
         UpdateTarget::MacOsAppleSilicon => {
@@ -922,78 +778,35 @@ fn select_release_asset_for_target(
     }
 }
 
-fn select_windows_asset(assets: &[GhAsset]) -> Option<(&GhAsset, InstallMode)> {
-    find_asset_with_suffix(assets, "-setup.exe")
-        .or_else(|| find_asset_with_suffix(assets, ".msi"))
-        .map(|asset| {
-            let mode = if asset.name.to_ascii_lowercase().ends_with("-setup.exe") {
-                InstallMode::Install
-            } else {
-                InstallMode::Download
-            };
-            (asset, mode)
-        })
-}
-
 fn select_macos_asset<'a>(
     assets: &'a [GhAsset],
     arch_hints: &[&str],
     exclude_hints: &[&str],
 ) -> Option<(&'a GhAsset, InstallMode)> {
-    find_asset_with_suffix_and_hints(assets, ".dmg", arch_hints)
-        .or_else(|| {
-            assets.iter().find(|asset| {
-                let name = asset.name.to_ascii_lowercase();
-                name.ends_with(".dmg")
-                    && !exclude_hints
-                        .iter()
-                        .any(|hint| name.contains(&hint.to_ascii_lowercase()))
-            })
+    let find = |wanted: &dyn Fn(&str) -> bool| {
+        assets.iter().find(|asset| {
+            let name = asset.name.to_ascii_lowercase();
+            name.ends_with(".dmg") && wanted(&name)
         })
+    };
+    find(&|name| arch_hints.iter().any(|hint| name.contains(hint)))
+        .or_else(|| find(&|name| !exclude_hints.iter().any(|hint| name.contains(hint))))
         .map(|asset| (asset, InstallMode::Download))
 }
 
 fn find_asset_with_suffix<'a>(assets: &'a [GhAsset], suffix: &str) -> Option<&'a GhAsset> {
-    assets.iter().find(|asset| {
-        asset
-            .name
-            .to_ascii_lowercase()
-            .ends_with(&suffix.to_ascii_lowercase())
-    })
-}
-
-fn find_asset_with_suffix_and_hints<'a>(
-    assets: &'a [GhAsset],
-    suffix: &str,
-    hints: &[&str],
-) -> Option<&'a GhAsset> {
-    let suffix = suffix.to_ascii_lowercase();
-    assets.iter().find(|asset| {
-        let name = asset.name.to_ascii_lowercase();
-        name.ends_with(&suffix)
-            && hints
-                .iter()
-                .any(|hint| name.contains(&hint.to_ascii_lowercase()))
-    })
+    assets.iter().find(|asset| asset.name.to_ascii_lowercase().ends_with(suffix))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{highlights, is_older_release, same_version};
-    use super::{checksum_for_asset, select_compatible_release, update_status_error_message};
-    use super::{
-        find_asset_with_suffix, installer_version,
-        is_authorized_release_asset_url, is_beta_version, is_newer, normalize_version,
-        parse_prerelease_parts, release_version, select_release, select_release_asset_for_target,
-        should_offer_release, GhAsset, GhRelease, InstallMode, UpdateChannel, UpdateTarget,
-        VersionPart,
-    };
+    use super::*;
 
     /// A GitHub on this computer. A release is its tag, its title, and the names of its files.
     /// One without files is a tag that was never released.
     type Releases = Vec<(String, String, Vec<String>)>;
 
-    async fn github(latest: Option<&str>, releases: Releases) -> (super::Source, impl Fn() -> Vec<String>) {
+    async fn github(latest: Option<&str>, releases: Releases) -> (Source, impl Fn() -> Vec<String>) {
         use crate::api::fetch::tests::{answer, server};
         let latest = latest.map(str::to_owned);
         let page = |releases: &[(String, String, Vec<String>)]| {
@@ -1021,7 +834,7 @@ mod tests {
             }
         }).await;
         let asked = move || heads.lock().unwrap().drain(..).map(|head| head.split_whitespace().nth(1).unwrap()["/file/releases".len()..].to_owned()).collect();
-        (super::Source { base: url, folder: None }, asked)
+        (Source { base: url, folder: None }, asked)
     }
 
     fn hash(file: &str) -> String { format!("{:064x}", file.len()) }
@@ -1034,8 +847,8 @@ mod tests {
     const APPIMAGE: &str = "_amd64.AppImage";
     const APK: &str = "_android_arm64-v8a.apk";
 
-    async fn offer(source: &super::Source, channel: UpdateChannel, target: UpdateTarget, current: &str) -> (Option<String>, Option<String>) {
-        let found = source.find(channel, target, &|version| super::may_be_newer(version, current), false).await.unwrap();
+    async fn offer(source: &Source, channel: UpdateChannel, target: UpdateTarget, current: &str) -> (Option<String>, Option<String>) {
+        let found = source.find(channel, target, &|version| may_be_newer(version, current), false).await.unwrap();
         (found.newest, found.offer.map(|(asset, _)| asset.name))
     }
 
@@ -1084,14 +897,14 @@ mod tests {
             let (source, _) = github(Some("Verenu-0.21.0"), vec![stable(file), beta.clone()]).await;
             assert_eq!(offer(&source, UpdateChannel::Stable, UpdateTarget::AndroidArm64, "0.21.0-nightly.20261227").await.1.as_deref(), Some(expected));
         }
-        assert!(is_newer("0.21.0", "0.21.0-nightly.20261228"), "a nightly is offered the stable build of its version");
+        assert!(may_be_newer("0.21.0", "0.21.0-nightly.20261228"), "a nightly is offered the stable build of its version");
     }
 
     #[tokio::test]
     async fn an_install_reads_the_checksum_again_and_only_takes_the_current_offer() {
         let (source, asked) = github(None, vec![nightly(20261231, &[APPIMAGE]), nightly(20261230, &[APPIMAGE])]).await;
         let url = |day: u32| format!("https://github.com/Verenu/Verenu/releases/download/Verenu-0.21.0-nightly.{day}/Verenu_0.21.0-nightly.{day}_amd64.AppImage");
-        let install = |url: String| { let source = &source; async move { super::verified(source, &url, UpdateChannel::Beta, UpdateTarget::LinuxAppImage).await } };
+        let install = |url: String| { let source = &source; async move { verified(source, &url, UpdateChannel::Beta, UpdateTarget::LinuxAppImage).await } };
         offer(&source, UpdateChannel::Beta, UpdateTarget::LinuxAppImage, "0.20.0").await;
         asked();
         let name = "Verenu_0.21.0-nightly.20261231_amd64.AppImage";
@@ -1107,11 +920,11 @@ mod tests {
         use crate::api::fetch::tests::{answer, server};
         for status in ["429 Too Many Requests", "403 Forbidden"] {
             let (base, _) = server(move |_| answer(status, "Retry-After: 2400\r\n", 0, b"")).await;
-            let source = super::Source { base, folder: None };
+            let source = Source { base, folder: None };
             for channel in [UpdateChannel::Beta, UpdateChannel::Stable] {
                 let error = source.find(channel, UpdateTarget::LinuxAppImage, &|_| true, false).await.unwrap_err();
                 let text = "Your network has asked GitHub too often. Try again in 40 minutes.";
-                assert_eq!(crate::api::user_facing_error(&super::in_words(error)), text);
+                assert_eq!(crate::api::user_facing_error(&in_words(error)), text);
             }
         }
     }
@@ -1129,17 +942,17 @@ mod tests {
     fn notes_read_the_same_from_the_feed() {
         let notes = "<h1>Verenu</h1><ul><li>not this</li></ul><h2>What’s new in 1.2.0</h2><ul><li><strong>Voice commands</strong> - Added commands</li>\
             <li><a href=\"x\"><tt>f060bd8</tt></a> Make the <code>verenu</code> package start (<a href=\"x\">#701</a>)</li><li>Keep <strong>this</strong> line</li></ul>";
-        assert_eq!(highlights(&super::notes_as_text(notes)), ["Voice commands", "Make the verenu package start", "Keep this line"]);
+        assert_eq!(highlights(&notes_as_text(notes)), ["Voice commands", "Make the verenu package start", "Keep this line"]);
     }
 
     #[test]
     fn only_plain_tags_and_files_become_addresses() {
-        let tag = |tag: &str| super::tag_in(&format!("https://github.com/Verenu/Verenu/releases/tag/{tag}"));
+        let tag = |tag: &str| tag_in(&format!("https://github.com/Verenu/Verenu/releases/tag/{tag}"));
         assert_eq!(tag("v0.21.0").as_deref(), Some("v0.21.0"));
         for bad in ["", "..", "a/../b", "a%2f", "a?b", "a#b", "a b"] { assert_eq!(tag(bad), None, "{bad}"); }
         let sum = "a".repeat(64);
         let sums = format!("{sum}  Verenu_1.0.0_amd64.AppImage\n{sum} *good.exe\n{sum}  ../bad.exe\nshort  bad.exe\n{sum}  twice.exe\n{sum}  twice.exe\n");
-        let files = super::listed_assets("v1.0.0", &sums);
+        let files = listed_assets("v1.0.0", &sums);
         assert_eq!(files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["Verenu_1.0.0_amd64.AppImage", "good.exe"]);
         assert!(files.iter().all(|file| is_authorized_release_asset_url(&file.browser_download_url) && file.sha256 == sum));
     }
@@ -1178,13 +991,37 @@ mod tests {
     }
 
     #[test]
-    fn an_msi_install_is_offered_the_msi() {
-        let asset = |name: &str| GhAsset { name: name.into(), browser_download_url: String::new(), sha256: String::new() };
-        let assets = [asset("Verenu_1.0.0_x64-setup.exe"), asset("Verenu_1.0.0_x64_en-US.msi")];
-        let (chosen, mode) = select_release_asset_for_target(&assets, UpdateTarget::WindowsMsi).unwrap();
-        assert!(chosen.name.ends_with(".msi") && mode == InstallMode::Download);
-        let (chosen, mode) = select_release_asset_for_target(&assets, UpdateTarget::Windows).unwrap();
-        assert!(chosen.name.ends_with("-setup.exe") && mode == InstallMode::Install);
+    fn each_device_gets_its_own_installer() {
+        use InstallMode::{Download, Install};
+        const SETUP: &str = "Verenu_0.15.0_x64-setup.exe";
+        const MSI: &str = "Verenu_0.15.0_x64_en-US.msi";
+        const INTEL: &str = "Verenu_0.15.0_Intel.dmg";
+        const SILICON: &str = "Verenu_0.15.0_Apple_Silicon.dmg";
+        const ARM: &str = "Verenu_0.20.0_aarch64.AppImage";
+        const PORTABLE: &str = "Verenu_0.20.0_amd64.AppImage";
+        const ARCH: &str = "verenu-0.20.0-1-x86_64.pkg.tar.zst";
+        let cases: &[(UpdateTarget, &[&str], Option<(&str, InstallMode)>)] = &[
+            (UpdateTarget::Windows, &[MSI, SETUP], Some((SETUP, Install))),
+            (UpdateTarget::Windows, &["Verenu_0.15.0_X64-SETUP.EXE"], Some(("Verenu_0.15.0_X64-SETUP.EXE", Install))),
+            (UpdateTarget::Windows, &["Verenu-portable.exe", MSI], Some((MSI, Download))),
+            (UpdateTarget::WindowsMsi, &[SETUP, MSI], Some((MSI, Download))),
+            (UpdateTarget::MacOsAppleSilicon, &[INTEL, SILICON], Some((SILICON, Download))),
+            (UpdateTarget::MacOsAppleSilicon, &[INTEL], Some((INTEL, Download))),
+            (UpdateTarget::MacOsIntel, &[SILICON, INTEL], Some((INTEL, Download))),
+            (UpdateTarget::MacOsIntel, &["Verenu_0.15.0.dmg"], Some(("Verenu_0.15.0.dmg", Download))),
+            (UpdateTarget::MacOsIntel, &[SILICON], None),
+            (UpdateTarget::LinuxArch, &[ARM, PORTABLE, ARCH], Some((ARCH, Install))),
+            (UpdateTarget::LinuxArch, &[ARM, PORTABLE], None),
+            (UpdateTarget::LinuxAppImage, &[ARM, PORTABLE, ARCH], Some((PORTABLE, Install))),
+            (UpdateTarget::LinuxAppImage, &[ARM], None),
+            (UpdateTarget::LinuxDownload, &[ARM, PORTABLE, ARCH], Some((PORTABLE, Download))),
+            (UpdateTarget::Unsupported, &[SETUP], None),
+        ];
+        for (target, files, expected) in cases {
+            let assets: Vec<_> = files.iter().map(|file| asset(file)).collect();
+            let selected = select_release_asset_for_target(&assets, *target);
+            assert_eq!(selected.map(|(asset, mode)| (asset.name.as_str(), mode)), *expected, "{target:?} {files:?}");
+        }
     }
 
     #[test]
@@ -1208,393 +1045,97 @@ mod tests {
     }
 
     #[test]
-    fn android_ignores_desktop_only_releases_and_obeys_channels() {
-        let make_release = |prerelease, name: &str| GhRelease {
-            tag_name: if prerelease { "v0.21.0-nightly.20261006" } else { "v0.21.0" }.into(),
-            name: None,
-            prerelease, assets: vec![official_asset(name)],
-        };
-        let desktop = [make_release(false, "Verenu_9.0.0_x64-setup.exe")];
-        assert!(select_compatible_release(&desktop, UpdateChannel::Stable, UpdateTarget::AndroidArm64).is_none());
-        let releases = [
-            make_release(true, "Verenu_0.21.0-nightly.20261006_android_arm64-v8a.apk"),
-            make_release(false, "Verenu_0.21.0_android_arm64-v8a.apk"),
-        ];
-        assert_eq!(select_compatible_release(&releases, UpdateChannel::Beta, UpdateTarget::AndroidArm64).unwrap().1.name, releases[0].assets[0].name);
-        assert_eq!(select_compatible_release(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).unwrap().1.name, releases[1].assets[0].name);
-    }
-
-    #[test]
-    fn linux_assets_follow_installation_type_and_architecture() {
-        let assets = [
-            asset("Verenu_0.20.0_aarch64.AppImage"),
-            asset("Verenu_0.20.0_amd64.AppImage"),
-            asset("verenu-0.20.0-1-x86_64.pkg.tar.zst"),
-        ];
-        let arch = select_release_asset_for_target(&assets, UpdateTarget::LinuxArch).unwrap();
-        assert_eq!(arch.0.name, "verenu-0.20.0-1-x86_64.pkg.tar.zst");
-        assert_eq!(arch.1, InstallMode::Install);
-        let portable =
-            select_release_asset_for_target(&assets, UpdateTarget::LinuxAppImage).unwrap();
-        assert_eq!(portable.0.name, "Verenu_0.20.0_amd64.AppImage");
-        assert_eq!(portable.1, InstallMode::Install);
-        assert_eq!(
-            select_release_asset_for_target(&assets, UpdateTarget::LinuxDownload)
-                .unwrap()
-                .1,
-            InstallMode::Download
-        );
-        assert!(
-            select_release_asset_for_target(&assets[..1], UpdateTarget::LinuxAppImage).is_none()
-        );
-        assert!(select_release_asset_for_target(&assets[..2], UpdateTarget::LinuxArch).is_none());
-    }
-
-    #[test]
-    fn arch_package_versions_preserve_nightly_ordering() {
-        assert_eq!(
-            installer_version("verenu-0.20.0_nightly.20261005-1-x86_64.pkg.tar.zst"),
-            Some("0.20.0-nightly.20261005".into())
-        );
-        assert_eq!(
-            installer_version("verenu-0.20.0_nightly.20261005.1-1-x86_64.pkg.tar.zst"),
-            Some("0.20.0-nightly.20261005.1".into())
-        );
-        assert_eq!(
-            installer_version("verenu-0.20.0-beta.1-2-x86_64.pkg.tar.zst"),
-            Some("0.20.0-beta.1".into())
-        );
-        assert_eq!(
-            installer_version("verenu-0.20.0-0-x86_64.pkg.tar.zst"),
-            None
-        );
-        assert_eq!(
-            installer_version("verenu-0.20.0-1-aarch64.pkg.tar.zst"),
-            None
-        );
-        assert_eq!(
-            installer_version("Verenu_0.20.0-nightly.20261005_amd64.AppImage"),
-            Some("0.20.0-nightly.20261005".into())
-        );
-    }
-
-    #[test]
-    fn compatible_release_ignores_incomplete_newer_and_unsafe_releases() {
-        let mut newest = release("Verenu-0.99.0");
-        newest.assets = vec![official_asset("Verenu_0.99.0_x64-setup.exe")];
-        let mut linux = release("Verenu-0.20.1");
-        linux.assets = vec![official_asset("Verenu_0.20.1_amd64.AppImage")];
-        let mut unsafe_release = release("Verenu-9.0.0");
-        unsafe_release.assets = vec![asset("Verenu_9.0.0_amd64.AppImage")];
-        let releases = [newest, linux, unsafe_release];
-        let (_, selected, _) = select_compatible_release(
-            &releases,
-            UpdateChannel::Stable,
-            UpdateTarget::LinuxAppImage,
-        )
-        .unwrap();
-        assert_eq!(selected.name, "Verenu_0.20.1_amd64.AppImage");
-        assert!(select_compatible_release(
-            &releases,
-            UpdateChannel::Beta,
-            UpdateTarget::LinuxAppImage
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn compatible_release_prefers_latest_endpoint_on_equal_installer_versions() {
-        let mut latest = release("Verenu-0.20.0");
-        latest.assets = vec![official_asset("verenu-0.20.0-2-x86_64.pkg.tar.zst")];
-        let mut older_page_entry = release("Verenu-0.20.0");
-        older_page_entry.assets = vec![official_asset("verenu-0.20.0-1-x86_64.pkg.tar.zst")];
-        let releases = [latest, older_page_entry];
-
-        let (_, selected, _) =
-            select_compatible_release(&releases, UpdateChannel::Stable, UpdateTarget::LinuxArch)
-                .unwrap();
-
-        assert_eq!(selected.name, "verenu-0.20.0-2-x86_64.pkg.tar.zst");
-    }
-
-    #[test]
-    fn github_update_errors_use_resource_neutral_messages_without_provider_key_claims() {
-        for (status, expected) in [
-            (
-                401,
-                "GitHub could not provide the requested update resource",
-            ),
-            (
-                403,
-                "GitHub could not provide the requested update resource",
-            ),
-            (429, "GitHub is limiting update requests"),
-            (503, "GitHub's update service is temporarily unavailable"),
+    fn installer_names_hold_the_version() {
+        for (name, version) in [
+            ("verenu-0.20.0_nightly.20261005-1-x86_64.pkg.tar.zst", Some("0.20.0-nightly.20261005")),
+            ("verenu-0.20.0_nightly.20261005.1-1-x86_64.pkg.tar.zst", Some("0.20.0-nightly.20261005.1")),
+            ("verenu-0.20.0-beta.1-2-x86_64.pkg.tar.zst", Some("0.20.0-beta.1")),
+            ("verenu-0.20.0-0-x86_64.pkg.tar.zst", None),
+            ("verenu-0.20.0-1-aarch64.pkg.tar.zst", None),
+            ("Verenu_0.20.0-nightly.20261005_amd64.AppImage", Some("0.20.0-nightly.20261005")),
+            ("Verenu_0.18.0_x64-setup.exe", Some("0.18.0")),
+            ("Verenu_0.15.0.dmg", Some("0.15.0")),
         ] {
-            let message = update_status_error_message(status);
-            assert!(message.contains(expected));
-            assert!(!message.contains("metadata"));
-            assert!(!message.to_ascii_lowercase().contains("api key"));
-            assert!(!message.contains("provider"));
+            assert_eq!(installer_version(name).as_deref(), version, "{name}");
         }
+    }
+
+    #[test]
+    fn the_offer_is_the_highest_version_this_device_can_install() {
+        let release = |tag: &str, file: &str| GhRelease {
+            tag_name: tag.into(),
+            name: None,
+            prerelease: false,
+            assets: vec![official_asset(file)],
+        };
+        let offer = |releases: &[GhRelease], target| {
+            let mut found = Found::default();
+            releases.iter().for_each(|release| found.add(release, UpdateChannel::Stable, target));
+            found.offer.unwrap().0.name
+        };
+        let mut unsafe_release = release("Verenu-9.0.0", "Verenu_9.0.0_amd64.AppImage");
+        unsafe_release.assets[0].browser_download_url = "https://example.invalid/Verenu_9.0.0_amd64.AppImage".into();
+        let releases = [
+            release("Verenu-0.99.0", "Verenu_0.99.0_x64-setup.exe"),
+            release("Verenu-0.17.5", "Verenu_0.17.5_amd64.AppImage"),
+            release("Verenu-0.17.0", "Verenu_0.18.0_amd64.AppImage"),
+            unsafe_release,
+        ];
+        assert_eq!(offer(&releases, UpdateTarget::LinuxAppImage), "Verenu_0.18.0_amd64.AppImage");
+        let same_version = [
+            release("Verenu-0.20.0", "verenu-0.20.0-2-x86_64.pkg.tar.zst"),
+            release("Verenu-0.20.0", "verenu-0.20.0-1-x86_64.pkg.tar.zst"),
+        ];
+        assert_eq!(offer(&same_version, UpdateTarget::LinuxArch), "verenu-0.20.0-2-x86_64.pkg.tar.zst");
     }
 
     #[test]
     fn checksum_manifest_requires_one_exact_valid_entry() {
         let hash = "a".repeat(64);
         let name = "Verenu_0.20.0_amd64.AppImage";
-        assert_eq!(
-            checksum_for_asset(&format!("{hash}  {name}\n"), name),
-            Some(hash.clone())
-        );
-        assert_eq!(
-            checksum_for_asset(&format!("{hash} *{name}\r\n"), name),
-            Some(hash.clone())
-        );
-        let uppercase_hash = "A".repeat(64);
-        assert_eq!(
-            checksum_for_asset(&format!("{uppercase_hash}  {name}\n"), name),
-            Some(hash.clone())
-        );
-        assert!(checksum_for_asset(&format!("{hash}  {name}.bad\n"), name).is_none());
-        assert!(checksum_for_asset(&format!("{hash}  {name}\n{hash}  {name}\n"), name).is_none());
-        assert!(checksum_for_asset(&format!("invalid  {name}\n"), name).is_none());
-    }
-
-    fn release(tag_name: &str) -> GhRelease { release_with_prerelease(tag_name, false) }
-
-    fn release_with_prerelease(
-        tag_name: &str,
-        prerelease: bool,
-    ) -> GhRelease {
-        let assets = release_version(tag_name)
-            .map(|version| vec![asset(&format!("Verenu_{version}_x64-setup.exe"))])
-            .unwrap_or_default();
-        GhRelease {
-            tag_name: tag_name.to_string(),
-            name: Some(tag_name.to_string()),
-            prerelease,
-            assets,
+        for (sums, expected) in [
+            (format!("{hash}  {name}\n"), Some(&hash)),
+            (format!("{hash} *{name}\r\n"), Some(&hash)),
+            (format!("{}  {name}\n", "A".repeat(64)), Some(&hash)),
+            (format!("{hash}  {name}.bad\n"), None),
+            (format!("{hash}  {name}\n{hash}  {name}\n"), None),
+            (format!("invalid  {name}\n"), None),
+        ] {
+            assert_eq!(checksum_for_asset(&sums, name).as_ref(), expected, "{sums}");
         }
     }
 
-    fn release_with_name(
-        tag_name: &str,
-        name: &str,
-        prerelease: bool,
-    ) -> GhRelease {
-        let mut release = release_with_prerelease(tag_name, prerelease);
-        release.name = Some(name.to_string());
-        release
+    #[test]
+    fn channels_follow_the_title_before_the_tag() {
+        for (tag, title, prerelease, stable, beta) in [
+            ("Verenu-0.15.0", Some("Verenu-0.15.0"), false, true, false),
+            ("Verenu-0.15.1-beta", Some("Verenu-0.15.1-beta"), true, false, true),
+            ("Verenu-0.16.2-beta", Some("Verenu-0.16.2-beta"), false, false, true),
+            ("Verenu-0.18.0-beta", Some("Verenu 0.18.0 - Colors!"), false, true, true),
+            ("Verenu-0.15.0", Some("Verenu 0.15.0 beta"), false, false, true),
+            ("v0.21.0", None, false, true, false),
+            ("v0.21.0-nightly.20261006", None, true, false, true),
+        ] {
+            let release = GhRelease { tag_name: tag.into(), name: title.map(str::to_owned), prerelease, assets: vec![] };
+            let channels = (release_matches_channel(&release, UpdateChannel::Stable), release_matches_channel(&release, UpdateChannel::Beta));
+            assert_eq!(channels, (stable, beta), "{tag} {title:?}");
+        }
     }
 
     #[test]
-    fn release_channels_follow_the_prerelease_mark() {
-        let releases = [
-            release("Verenu-0.15.0"),
-            release_with_prerelease("Verenu-0.15.1-beta", true),
-        ];
-
-        assert_eq!(
-            select_release(&releases, UpdateChannel::Stable)
-                .expect("stable release")
-                .tag_name,
-            "Verenu-0.15.0"
-        );
-        assert_eq!(
-            select_release(&releases, UpdateChannel::Beta)
-                .expect("beta release")
-                .tag_name,
-            "Verenu-0.15.1-beta"
-        );
-    }
-
-    #[test]
-    fn release_channel_picks_the_highest_version() {
-        let releases = [
-            release_with_prerelease("Verenu-0.15.1-beta", true),
-            release_with_prerelease("Verenu-0.16.0-beta", true),
-            release("Verenu-9.0.0"),
-        ];
-
-        assert_eq!(
-            select_release(&releases, UpdateChannel::Beta)
-                .expect("highest beta release")
-                .tag_name,
-            "Verenu-0.16.0-beta"
-        );
-    }
-
-    #[test]
-    fn non_prerelease_beta_tags_are_selected_for_beta_channel() {
-        let release = release_with_prerelease("Verenu-0.16.2-beta", false);
-        assert_eq!(
-            select_release(&[release], UpdateChannel::Beta)
-                .expect("beta tag release")
-                .tag_name,
-            "Verenu-0.16.2-beta"
-        );
-    }
-
-    #[test]
-    fn beta_suffixes_are_not_selected_for_stable_channel() {
-        let releases = [
-            release_with_prerelease("Verenu-0.99.0-beta", false),
-            release_with_prerelease("Verenu-0.16.0", false),
-        ];
-        assert_eq!(
-            select_release(&releases, UpdateChannel::Stable)
-                .expect("stable release")
-                .tag_name,
-            "Verenu-0.16.0"
-        );
-    }
-
-    #[test]
-    fn stable_channel_accepts_a_non_prerelease_release_with_a_stale_beta_tag() {
-        let release = release_with_name(
-            "Verenu-0.18.0-beta",
-            "Verenu 0.18.0 - Colors!",
-            false,
-        );
-
-        assert_eq!(
-            select_release(&[release], UpdateChannel::Stable)
-                .expect("stable release with legacy tag")
-                .tag_name,
-            "Verenu-0.18.0-beta"
-        );
-
-        let release = release_with_name(
-            "Verenu-0.18.0-beta",
-            "Verenu 0.18.0 - Colors!",
-            false,
-        );
-        assert_eq!(
-            select_release(&[release], UpdateChannel::Beta)
-                .expect("beta-compatible release with legacy tag")
-                .tag_name,
-            "Verenu-0.18.0-beta"
-        );
-    }
-
-    #[test]
-    fn explicitly_named_beta_releases_stay_out_of_stable_channel() {
-        let release =
-            release_with_name("Verenu-0.15.0-beta", "Verenu 0.15.0 beta", false);
-
-        assert!(select_release(&[release], UpdateChannel::Stable).is_none());
-    }
-
-    #[test]
-    fn explicitly_named_beta_releases_are_selected_for_beta_channel() {
-        let release = release_with_name("Verenu-0.15.0", "Verenu 0.15.0 beta", false);
-
-        assert_eq!(
-            select_release(&[release], UpdateChannel::Beta)
-                .expect("beta release")
-                .tag_name,
-            "Verenu-0.15.0"
-        );
-    }
-
-    #[test]
-    fn installer_filename_version_ignores_stale_release_tag() {
-        let release = release_with_name(
-            "Verenu-0.18.0-beta",
-            "Verenu 0.18.0 - Colors!",
-            false,
-        );
-        let installer = "Verenu_0.18.0_x64-setup.exe";
-
-        assert_eq!(installer_version(installer), Some("0.18.0".into()));
-        assert!(!is_newer("0.18.0", "0.18.0"));
-        assert_eq!(release.assets[0].name, "Verenu_0.18.0-beta_x64-setup.exe");
-
-        let mut release = release;
-        release.assets = vec![asset(installer)];
-        assert_eq!(
-            select_release(&[release], UpdateChannel::Stable)
-                .expect("stable release")
-                .assets[0]
-                .name,
-            installer
-        );
-    }
-
-    #[test]
-    fn release_selection_uses_installer_version_over_release_tag() {
-        let mut current_release = release("Verenu-0.17.0");
-        current_release.assets = vec![asset("Verenu_0.18.0_x64-setup.exe")];
-        let other = release("Verenu-0.17.5");
-
-        assert_eq!(
-            select_release(&[current_release, other], UpdateChannel::Stable)
-                .expect("stable release")
-                .tag_name,
-            "Verenu-0.17.0"
-        );
-    }
-
-    #[test]
-    fn malformed_release_tags_are_not_selected() {
-        let releases = [
-            release("Verenu-013.0"),
-            release("Verenu-0.12.1"),
-        ];
-
-        assert_eq!(
-            select_release(&releases, UpdateChannel::Stable)
-                .expect("valid stable release")
-                .tag_name,
-            "Verenu-0.12.1"
-        );
-        assert_eq!(release_version("Verenu-013.0-beta"), None);
-        assert_eq!(
-            release_version("Verenu-0.15.1-beta"),
-            Some("0.15.1-beta".into())
-        );
-    }
-
-    #[test]
-    fn numeric_prerelease_suffixes_are_accepted() {
-        assert_eq!(
-            release_version("Verenu-0.15.1-beta.1"),
-            Some("0.15.1-beta.1".into())
-        );
-        assert_eq!(
-            release_version("Verenu-0.15.1-beta2"),
-            Some("0.15.1-beta2".into())
-        );
-        assert_eq!(
-            release_version("Verenu-0.15.1-rc1"),
-            Some("0.15.1-rc1".into())
-        );
-        assert_eq!(
-            release_version("Verenu-0.15.1+build.2"),
-            Some("0.15.1+build.2".into())
-        );
-    }
-
-    #[test]
-    fn numeric_suffixes_cannot_fill_missing_patch_versions() {
-        assert_eq!(release_version("Verenu-1.0-beta.2"), None);
-        assert_eq!(release_version("v2.0-rc1"), None);
-    }
-
-    #[test]
-    fn equal_normalized_versions_keep_the_newest_release_first() {
-        let releases = [
-            release_with_prerelease("Verenu-0.15.1-beta.2", true),
-            release_with_prerelease("Verenu-0.15.1-beta.1", true),
-        ];
-
-        assert_eq!(
-            select_release(&releases, UpdateChannel::Beta)
-                .expect("beta release")
-                .tag_name,
-            "Verenu-0.15.1-beta.2"
-        );
+    fn release_tags_need_three_numbers() {
+        for (tag, version) in [
+            ("Verenu-0.15.1-beta", Some("0.15.1-beta")),
+            ("Verenu-0.15.1-beta.1", Some("0.15.1-beta.1")),
+            ("Verenu-0.15.1-beta2", Some("0.15.1-beta2")),
+            ("Verenu-0.15.1-rc1", Some("0.15.1-rc1")),
+            ("Verenu-0.15.1+build.2", Some("0.15.1+build.2")),
+            ("Verenu-013.0", None),
+            ("Verenu-1.0-beta.2", None),
+            ("v2.0-rc1", None),
+        ] {
+            assert_eq!(release_version(tag).as_deref(), version, "{tag}");
+        }
     }
 
     #[test]
@@ -1605,52 +1146,24 @@ mod tests {
     }
 
     #[test]
-    fn newer_version_uses_normalized_comparison() {
-        assert!(is_newer("v0.15.0", "0.14.1"));
-        assert!(!is_newer("v0.14.1", "0.14.1"));
-        assert!(!is_newer("0.14.0", "0.14.1"));
-    }
-
-    #[test]
-    fn reinstall_mode_offers_the_selected_channel_even_when_versions_match() {
-        assert!(!should_offer_release("0.16.0", "0.16.0", true));
-        assert!(should_offer_release("0.16.0", "0.16.0", false));
-        assert!(should_offer_release("0.16.1", "0.16.0", true));
-    }
-
-    #[test]
-    fn dated_nightly_versions_compare_by_date() {
-        assert!(is_newer("0.16.0-nightly.20260814.1", "0.16.0-nightly.20260814"));
-        assert!(is_newer("0.16.0-nightly.20260814.2", "0.16.0-nightly.20260814.1"));
-        assert!(is_newer("0.16.0-nightly.20260815", "0.16.0-nightly.20260814.2"));
-        assert!(!is_newer(
-            "0.16.0-nightly.20260814",
-            "0.16.0-nightly.20260814"
-        ));
-        assert!(is_newer(
-            "0.16.0-nightly.20260815",
-            "0.16.0-nightly.20260814"
-        ));
-        assert!(!is_newer(
-            "0.16.0-nightly.20260814",
-            "0.16.0-nightly.20260815"
-        ));
-        assert!(is_newer("0.16.0-nightly.20260814", "0.16.0"));
-        assert!(should_offer_release(
-            "0.16.0-nightly.20260814",
-            "0.16.0",
-            true
-        ));
-        assert!(is_newer(
-            "0.16.1-nightly.20260814",
-            "0.16.0-nightly.20260815"
-        ));
-    }
-
-    #[test]
-    fn stable_release_supersedes_same_core_prerelease() {
-        assert!(is_newer("0.16.2", "0.16.2-beta.1"));
-        assert!(is_newer("0.16.2-beta.1", "0.16.2"));
+    fn newer_versions_are_recognized() {
+        for (version, current, newer) in [
+            ("v0.15.0", "0.14.1", true),
+            ("v0.14.1", "0.14.1", false),
+            ("0.14.0", "0.14.1", false),
+            ("0.15.1-beta.2", "0.15.1-beta.1", true),
+            ("0.16.0-nightly.20260814.1", "0.16.0-nightly.20260814", true),
+            ("0.16.0-nightly.20260814.2", "0.16.0-nightly.20260814.1", true),
+            ("0.16.0-nightly.20260815", "0.16.0-nightly.20260814.2", true),
+            ("0.16.0-nightly.20260815", "0.16.0-nightly.20260814", true),
+            ("0.16.0-nightly.20260814", "0.16.0-nightly.20260814", false),
+            ("0.16.0-nightly.20260814", "0.16.0-nightly.20260815", false),
+            ("0.16.1-nightly.20260814", "0.16.0-nightly.20260815", true),
+            ("0.16.0-nightly.20260814", "0.16.0", true),
+            ("0.16.2", "0.16.2-beta.1", true),
+        ] {
+            assert_eq!(may_be_newer(version, current), newer, "{version} after {current}");
+        }
     }
 
     #[test]
@@ -1670,84 +1183,6 @@ mod tests {
                 VersionPart::Text("18446744073709551616".into()),
             ]
         );
-    }
-
-    #[test]
-    fn windows_prefers_nsis_setup_then_offers_msi_as_download() {
-        let assets = [
-            asset("Verenu_0.15.0_x64_en-US.msi"),
-            asset("Verenu_0.15.0_x64-setup.exe"),
-        ];
-        let selected =
-            select_release_asset_for_target(&assets, UpdateTarget::Windows).expect("windows asset");
-        assert_eq!(selected.0.name, "Verenu_0.15.0_x64-setup.exe");
-        assert_eq!(selected.1, InstallMode::Install);
-
-        let fallback_assets = [asset("Verenu_0.15.0_x64_en-US.msi")];
-        let fallback = select_release_asset_for_target(&fallback_assets, UpdateTarget::Windows)
-            .expect("windows msi fallback");
-        assert_eq!(fallback.0.name, "Verenu_0.15.0_x64_en-US.msi");
-        assert_eq!(fallback.1, InstallMode::Download);
-    }
-
-    #[test]
-    fn windows_does_not_try_to_silently_install_an_arbitrary_exe() {
-        let assets = [
-            asset("Verenu-portable.exe"),
-            asset("Verenu_0.15.0_x64_en-US.msi"),
-        ];
-        let selected = select_release_asset_for_target(&assets, UpdateTarget::Windows)
-            .expect("MSI download fallback");
-        assert_eq!(selected.0.name, "Verenu_0.15.0_x64_en-US.msi");
-        assert_eq!(selected.1, InstallMode::Download);
-    }
-
-    #[test]
-    fn macos_apple_silicon_prefers_matching_dmg() {
-        let assets = [
-            asset("Verenu_0.15.0_Intel.dmg"),
-            asset("Verenu_0.15.0_Apple_Silicon.dmg"),
-        ];
-        let selected = select_release_asset_for_target(&assets, UpdateTarget::MacOsAppleSilicon)
-            .expect("arm dmg");
-        assert_eq!(selected.0.name, "Verenu_0.15.0_Apple_Silicon.dmg");
-        assert_eq!(selected.1, InstallMode::Download);
-    }
-
-    #[test]
-    fn macos_intel_prefers_matching_dmg() {
-        let assets = [
-            asset("Verenu_0.15.0_Apple_Silicon.dmg"),
-            asset("Verenu_0.15.0_Intel.dmg"),
-        ];
-        let selected =
-            select_release_asset_for_target(&assets, UpdateTarget::MacOsIntel).expect("intel dmg");
-        assert_eq!(selected.0.name, "Verenu_0.15.0_Intel.dmg");
-    }
-
-    #[test]
-    fn macos_falls_back_to_any_dmg() {
-        let assets = [asset("Verenu_0.15.0.dmg")];
-        let selected = select_release_asset_for_target(&assets, UpdateTarget::MacOsIntel)
-            .expect("generic dmg");
-        assert_eq!(selected.0.name, "Verenu_0.15.0.dmg");
-    }
-
-    #[test]
-    fn macos_intel_does_not_fall_back_to_apple_silicon_dmg() {
-        let assets = [asset("Verenu_0.15.0_Apple_Silicon.dmg")];
-        assert!(
-            select_release_asset_for_target(&assets, UpdateTarget::MacOsIntel).is_none(),
-            "Intel must not install an Apple Silicon-only DMG"
-        );
-    }
-
-    #[test]
-    fn macos_apple_silicon_falls_back_to_intel_dmg() {
-        let assets = [asset("Verenu_0.15.0_Intel.dmg")];
-        let selected = select_release_asset_for_target(&assets, UpdateTarget::MacOsAppleSilicon)
-            .expect("rosetta fallback");
-        assert_eq!(selected.0.name, "Verenu_0.15.0_Intel.dmg");
     }
 
     #[test]
@@ -1783,31 +1218,5 @@ mod tests {
                 "should reject: {url}"
             );
         }
-    }
-
-    #[test]
-    fn path_segments_preserve_percent_encoding() {
-        let parsed =
-            reqwest::Url::parse("https://github.com/o/r/releases/download/v1/..%2f..%5cx%2e%2e")
-                .unwrap();
-        let segments: Vec<&str> = parsed.path_segments().unwrap().collect();
-        assert_eq!(segments.last().copied(), Some("..%2f..%5cx%2e%2e"));
-    }
-
-    #[test]
-    fn unsupported_target_skips_updates() {
-        let assets = [asset("Verenu_0.15.0_x64-setup.exe")];
-        assert!(select_release_asset_for_target(&assets, UpdateTarget::Unsupported).is_none());
-    }
-
-    #[test]
-    fn suffix_match_is_case_insensitive() {
-        let assets = [asset("Verenu_0.15.0_X64-SETUP.EXE")];
-        assert_eq!(
-            find_asset_with_suffix(&assets, ".exe")
-                .expect("case insensitive match")
-                .name,
-            "Verenu_0.15.0_X64-SETUP.EXE"
-        );
     }
 }

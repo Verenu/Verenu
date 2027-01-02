@@ -58,7 +58,7 @@ export function decide(attempts, maxAttempts = MAX_ATTEMPTS) {
 
 const code = text => `\`${text.replaceAll('`', "'")}\``;
 
-export function failureIssue({ run, jobs }) {
+function failureIssue({ run, jobs }) {
   const [first] = jobs;
   const cause = job => job.starved ? 'GitHub had no runner for it' : job.failures.map(code).join(', ') || (job.step ? `step ${code(job.step)}` : 'no test named in the log');
   const short = first.starved ? 'no runner' : first.failures[0]?.split(' (')[0] ?? first.step ?? 'failed';

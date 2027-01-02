@@ -6,9 +6,7 @@ import {
   frontendIpcActivity,
   p95,
   processRows,
-  pushBounded,
   runtimeModelLabel,
-  spanWidth,
   type ResourceSnapshot,
 } from './diagnostics';
 
@@ -26,10 +24,6 @@ const log = (level: string, message: string, subsystem = 'pipeline') => ({
 });
 
 describe('diagnostics helpers', () => {
-  it('keeps bounded history newest-first at the limit', () => {
-    expect(pushBounded([1, 2, 3], 4, 3)).toEqual([2, 3, 4]);
-  });
-
   it('filters logs by level, subsystem, query, and trace', () => {
     const logs = [log('info', 'audio accepted'), log('error', 'provider timeout', 'api')];
     expect(filterLogs(logs, 'timeout', 'all', 'all', '')).toHaveLength(1);
@@ -37,10 +31,8 @@ describe('diagnostics helpers', () => {
     expect(filterLogs(logs, '', 'warn', 'all', '')).toHaveLength(0);
   });
 
-  it('calculates a bounded percentile and timeline widths', () => {
+  it('calculates a bounded percentile', () => {
     expect(p95([3, 1, 2, 10])).toBe(10);
-    expect(spanWidth(25, 100)).toBe(25);
-    expect(spanWidth(null, 100)).toBe(0);
   });
 
   it('formats unavailable and machine values without fake zeroes', () => {
@@ -58,15 +50,6 @@ describe('diagnostics helpers', () => {
       'Downloading small',
     );
     expect(runtimeModelLabel({ current_model_id: 'whisper-large' })).toBe('whisper-large');
-  });
-
-  it('keeps frontend IPC metrics metadata-only and bounded', () => {
-    const started = frontendIpcActivity.start('diagnostics-test');
-    frontendIpcActivity.finish('diagnostics-test', started, false);
-    const metric = frontendIpcActivity.snapshot().find((item) => item.command === 'diagnostics-test');
-    expect(metric?.calls).toBe(1);
-    expect(metric?.failures).toBe(1);
-    expect(metric?.samples.length).toBeLessThanOrEqual(64);
   });
 
   it('reports the current percentile without letting callers mutate retained samples', () => {

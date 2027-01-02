@@ -110,7 +110,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 /* ---------- Choices in a sheet ---------- */
 
 .ph-options { display: grid; }
-.ph-options-head { margin: 20px 0 4px; color: var(--ink-mute); font-size: 14px; font-weight: 500; }
 .ph-option { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; margin: 0; padding: 8px 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 17px; font-weight: 500; text-align: left; transition: opacity 140ms; }
 .ph-option > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ph-option small { display: block; margin-top: 2px; color: var(--ink-mute); font-size: 14px; font-weight: 400; line-height: 1.4; }
@@ -157,19 +156,19 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] :is(.sheet-tall, .picker-card, .prompt-modal-card) { height: calc(100dvh - 72px); }
 :root[data-phone='true'][data-android][data-keyboard='open'] :is(.sheet-tall, .picker-card, .prompt-modal-card) { height: calc(100dvh - 44px); }
 
-:root[data-phone='true'] :is(.ui-modal-head, .modal-header, .context-modal .ui-modal-head) { flex: none; align-items: baseline; padding: 6px 20px 10px; border: 0; touch-action: none; }
+:root[data-phone='true'] :is(.ui-modal-head, .context-modal .ui-modal-head) { flex: none; align-items: baseline; padding: 6px 20px 10px; border: 0; touch-action: none; }
 :root[data-phone='true'] :is(.ui-modal-title, .modal-title, .context-modal .ui-modal-title) { font-size: 22px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; overflow-wrap: anywhere; }
 :root[data-phone='true'] .dialog-desc { margin-top: 2px; text-wrap: pretty; color: var(--ink-mute); font-size: 14px; }
 /* The handle, the dimmed page and the back gesture all close a sheet. The button stays for screen readers. A step back stays visible. */
-:root[data-phone='true'] :is(.ui-modal-head, .modal-header) > .icon-btn:not(.dialog-back),
-:root[data-phone='true'] :is(.prompt-modal-close, .picker-close, .dlog-close) { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
-:root[data-phone='true'] :is(.ui-modal-body, .modal-body, .dialog-body) { flex: 1 1 auto; min-height: 0; padding: 0 20px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
-:root[data-phone='true'] :is(.ui-modal-body, .modal-body)::-webkit-scrollbar { display: none; }
+:root[data-phone='true'] .ui-modal-head > .icon-btn:not(.dialog-back),
+:root[data-phone='true'] :is(.prompt-modal-close, .picker-close) { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+:root[data-phone='true'] :is(.ui-modal-body, .dialog-body) { flex: 1 1 auto; min-height: 0; padding: 0 20px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+:root[data-phone='true'] .ui-modal-body::-webkit-scrollbar { display: none; }
 :root[data-phone='true'] :is(.ui-modal-copy) { font-size: 16px; line-height: 1.5; }
 
 :root[data-phone='true'][data-android] :is(.ui-modal-foot, .modal-footer) { flex: none; padding: 10px calc(12px + var(--pill-right)) calc(4px + var(--pill-lift)) calc(12px + var(--pill-left)); border: 0; background: none; }
-:root[data-phone='true'] :is(.ui-modal-actions, .footer-actions, .pair-actions) { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
-:root[data-phone='true'] :is(.ui-modal-actions, .footer-actions, .pair-actions) > button { flex: 1 1 0; min-width: 0; min-height: 52px; padding-inline: 12px; border-radius: 14px; font-size: 16px; font-weight: 600; }
+:root[data-phone='true'] .ui-modal-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+:root[data-phone='true'] .ui-modal-actions > button { flex: 1 1 0; min-width: 0; min-height: 52px; padding-inline: 12px; border-radius: 14px; font-size: 16px; font-weight: 600; }
 
 /* The keyboard leaves little room, so the title and what it says share a line. */
 :root[data-phone='true'][data-keyboard='open'] .sheet-tall .dialog-head > div { display: flex; flex: 1; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -259,7 +258,7 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] .settings-body .more-row .btn-quiet { padding: 0; color: var(--ink); }
 :root[data-phone='true'][data-android] .settings-body :is(.size, .task-tile) { padding: 14px 0; border: 0; border-radius: 0; background: none; }
 :root[data-phone='true'][data-android] .settings-body :is(.size-name, .task-tile .label) { font-size: 16px; }
-:root[data-phone='true'][data-android] .settings-body :is(.size-desc, .size-facts, .using, .test-result, .task-tile .desc, .fallback-chip-item, .fineprint, .after, .route-detail) { font-size: 14px; }
+:root[data-phone='true'][data-android] .settings-body :is(.size-desc, .size-facts, .using, .test-result, .task-tile .desc, .fallback-chip-item, .fineprint, .after) { font-size: 14px; }
 :root[data-phone='true'][data-android] .settings-body .tile-actions { gap: 0 16px; padding-left: 40px; }
 :root[data-phone='true'][data-android] .settings-body .tile-actions > button { padding: 0; background: none; color: var(--ink); }
 :root[data-phone='true'][data-android] .settings-body .tile-actions > .btn-ghost { order: -1; }
@@ -465,7 +464,7 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 @supports (animation-timeline: scroll()) {
   :root[data-phone='true'] .stack > .page::before,
   :root[data-phone='true'] .ph-head::after { animation: edge-show linear both; animation-timeline: scroll(nearest); animation-range: 0 28px; }
-  :root[data-phone='true'] :is(.ui-modal-body, .modal-body, .dialog-body, .picker-list) {
+  :root[data-phone='true'] :is(.ui-modal-body, .dialog-body, .picker-list) {
     mask-image: linear-gradient(transparent, #000 var(--edge-top), #000 calc(100% - var(--edge-end)), transparent);
     animation: edge-top linear both, edge-end linear both;
     animation-timeline: scroll(self), scroll(self);

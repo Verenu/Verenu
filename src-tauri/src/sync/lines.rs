@@ -4,6 +4,7 @@
 use std::future::Future;
 use std::net::SocketAddrV4;
 use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
 
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot};
@@ -293,7 +294,7 @@ impl SyncManager {
         let links = &self.inner.links;
         if !links.lines.is_open() || links.lines.on_detour(peer) { return None; }
         let key = self.line_key(peer)?;
-        let addresses: Vec<SocketAddr> = unique_routes(links.last_address(peer).into_iter().chain(addresses.iter().copied()).filter(SocketAddr::is_ipv4).collect());
+        let addresses: Vec<SocketAddr> = unique_routes(links.last_address(peer).into_iter().chain(addresses.iter().copied()).filter(SocketAddr::is_ipv4));
         if addresses.is_empty() { return None; }
         let recall = links.lines.recalls.lock().expect("recalls lock").remove(peer);
         let (tell, told) = oneshot::channel();

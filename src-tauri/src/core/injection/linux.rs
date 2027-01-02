@@ -179,7 +179,7 @@ mod chunk_native_tests {
     #[tokio::test]
     #[ignore = "Requires an isolated Hyprland/Wayland clipboard"]
     async fn restored_clipboard_survives_an_interrupted_reader() {
-        let _lock = super::super::injection_lock().lock().await;
+        let _lock = super::super::INJECTION_LOCK.lock().await;
         let original = snapshot_clipboard().await.unwrap();
         let bytes = vec![b'x'; 1024 * 1024];
         restore_clipboard(vec![MimeSource {
@@ -218,7 +218,7 @@ mod chunk_native_tests {
     #[ignore = "Requires an owned terminal fixture on Hyprland/Wayland"]
     async fn paste_chunks_native_terminal_preserves_clipboard() {
         let address = std::env::var("VERENU_CHUNK_FIXTURE_ADDRESS").expect("owned terminal address");
-        let _lock = super::super::injection_lock().lock().await;
+        let _lock = super::super::INJECTION_LOCK.lock().await;
         let window = crate::core::hyprland::window_by_address(&address).expect("fixture window");
         assert_eq!(window.class_name, "foot.verenu-paste-chunks-fixture");
         crate::core::hyprland::focus(&address).unwrap();
@@ -247,7 +247,7 @@ pub(super) async fn inject_text(
     press_enter: bool,
     quiet: &super::Quiet<'_>,
 ) -> anyhow::Result<InjectionOutcome> {
-    let _guard = super::injection_lock().lock().await;
+    let _guard = super::INJECTION_LOCK.lock().await;
     let linux_target = target.linux.as_ref().ok_or_else(|| anyhow::anyhow!(
         "No Hyprland target was captured. Focus the app and start dictation again."
     ))?;

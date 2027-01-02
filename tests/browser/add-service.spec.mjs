@@ -35,7 +35,6 @@ async function answerKeys(page, result) {
 test.describe('More providers and servers of your own', () => {
   let before;
   test.beforeEach(async ({ session }) => { before = (await session.invoke('get_all_settings')).custom_providers ?? []; });
-  test.afterEach(async ({ session }) => { await session.invoke('save_setting', { key: 'custom_providers', value: before }); });
 
   test('lists providers by what they do, and search finds one', async ({ page }) => {
     const dialog = await openPicker(page);
@@ -137,68 +136,57 @@ test.describe('More providers and servers of your own', () => {
     await expect(row).toBeFocused();
   });
 
-  for (const [kind, speech, cleanup] of [['speech only', 'test-speech', ''], ['cleanup only', '', 'test-chat'], ['both', 'test-speech', 'test-chat']]) {
-    test(`a server of your own needs one model of either kind: ${kind}`, async ({ page, session }) => {
+  test('a server of your own needs one model of either kind', async ({ page, session }) => {
+    for (const [name, speech, cleanup] of [['Speech only', 'test-speech', ''], ['Cleanup only', '', 'test-chat'], ['Both kinds', 'test-speech', 'test-chat']]) {
       const dialog = await openOwn(page);
       await expect(dialog.getByRole('radio', { name: 'Both', exact: true })).toBeChecked();
-      await dialog.getByLabel('Name', { exact: true }).fill('One model');
+      await dialog.getByLabel('Name', { exact: true }).fill(name);
       await dialog.getByLabel('Address').fill('http://localhost:9/v1');
+      if (name === 'Speech only') {
+        await dialog.getByRole('button', { name: 'Add provider' }).click();
+        await expect(dialog.getByText('Add at least one model.')).toHaveCount(1);
+        await expect(dialog.getByLabel('Speech model')).toBeFocused();
+        expect((await session.invoke('get_all_settings')).custom_providers ?? []).toHaveLength(before.length);
+      }
       if (speech) await dialog.getByLabel('Speech model').fill(speech);
       if (cleanup) await dialog.getByLabel('Cleanup model').fill(cleanup);
       await dialog.getByRole('button', { name: 'Add provider' }).click();
       await expect(dialog).toHaveCount(0);
-      const saved = (await session.invoke('get_all_settings')).custom_providers.find(item => item.name === 'One model');
-      expect(saved).toMatchObject({
+      const saved = (await session.invoke('get_all_settings')).custom_providers.find(item => item.name === name);
+      expect(saved, name).toMatchObject({
         supports_transcription: !!speech, transcription_models: speech ? [speech] : [],
         supports_cleanup: !!cleanup, cleanup_models: cleanup ? [cleanup] : [],
       });
-    });
-  }
-
-  test('a server of your own asks for a model when both kinds are empty', async ({ page, session }) => {
-    const dialog = await openOwn(page);
-    await dialog.getByLabel('Name', { exact: true }).fill('No model');
-    await dialog.getByLabel('Address').fill('http://localhost:9/v1');
-    await dialog.getByRole('button', { name: 'Add provider' }).click();
-    await expect(dialog.getByText('Add at least one model.')).toHaveCount(1);
-    await expect(dialog.getByLabel('Speech model')).toBeFocused();
-    expect((await session.invoke('get_all_settings')).custom_providers ?? []).toHaveLength(before.length);
+      await page.reload();
+    }
   });
 
   test('editing a provider down to one kind moves the other kind to its backup', async ({ page, session }) => {
-    const keys = ['transcription_default_model', 'transcription_fallback_models', 'cleanup_default_model', 'cleanup_fallback_models', 'model_picker'];
-    const chosen = await session.invoke('get_all_settings');
     const id = 'custom:12345678-1234-1234-8234-123456789013';
-    const save = (key, value) => session.invoke('save_setting', { key, value });
-    try {
-      await save('custom_providers', [{
+    await session.save({
+      custom_providers: [{
         id, name: 'Two kinds', protocol: 'openai', base_url: 'http://localhost:9/v1', requires_key: false, supports_transcription: true, supports_cleanup: true,
         auth_header: null, extra_headers: {}, body_overrides: null, transcription_models: ['test-speech'], cleanup_models: ['test-chat'],
-      }]);
-      await save('transcription_default_model', `${id}/test-speech`);
-      await save('transcription_fallback_models', []);
-      await save('cleanup_default_model', `${id}/test-chat`);
-      await save('cleanup_fallback_models', ['groq/qwen/qwen3.8-27b']);
-      await page.reload();
-      await openModels(page);
-      await page.locator(`[data-row="${id}"] .hit`).click();
-      await page.getByRole('dialog', { name: 'Two kinds', exact: true }).getByRole('button', { name: 'Edit', exact: true }).click();
-      await expect(page.getByRole('dialog')).toHaveCount(1);
-      const dialog = page.getByRole('dialog');
-      await dialog.getByRole('button', { name: 'Remove test-chat' }).click();
-      await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(dialog).toHaveCount(0);
-      const saved = await session.invoke('get_all_settings');
-      expect(saved.custom_providers.find(item => item.id === id)).toMatchObject({ supports_transcription: true, supports_cleanup: false, cleanup_models: [] });
-      expect(saved).toMatchObject({
-        transcription_default_model: `${id}/test-speech`,
-        cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: [],
-      });
-      // Opening the page again must not count the backup as picked by hand.
-      await expect.poll(async () => (await session.invoke('get_all_settings')).model_picker?.picked).not.toContain('cleanup');
-    } finally {
-      for (const key of keys) await save(key, chosen[key] ?? (key === 'model_picker' ? null : key.endsWith('_models') ? [] : key.startsWith('cleanup') ? 'groq/qwen/qwen3.8-27b' : 'groq/whisper-large-v3-turbo'));
-    }
+      }],
+      transcription_default_model: `${id}/test-speech`, transcription_fallback_models: [], cleanup_default_model: `${id}/test-chat`, cleanup_fallback_models: ['groq/qwen/qwen3.8-27b'],
+    });
+    await page.reload();
+    await openModels(page);
+    await page.locator(`[data-row="${id}"] .hit`).click();
+    await page.getByRole('dialog', { name: 'Two kinds', exact: true }).getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Remove test-chat' }).click();
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const saved = await session.invoke('get_all_settings');
+    expect(saved.custom_providers.find(item => item.id === id)).toMatchObject({ supports_transcription: true, supports_cleanup: false, cleanup_models: [] });
+    expect(saved).toMatchObject({
+      transcription_default_model: `${id}/test-speech`,
+      cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: [],
+    });
+    // Opening the page again must not count the backup as picked by hand.
+    await expect.poll(async () => (await session.setting('model_picker'))?.picked).not.toContain('cleanup');
   });
 
   test('Cohere needs only a key', async ({ page, session }) => {

@@ -49,7 +49,7 @@ function refreshFromStorage() {
   window.dispatchEvent(new Event('verenu:refresh-agent-appearance'));
 }
 
-async function readStoredLook() {
+export async function readStoredLook() {
   const [appearance_mode, accent_color, custom_theme, custom_themes] = await Promise.all([
     invoke('get_setting', { key: 'appearance_mode' }),
     invoke('get_setting', { key: 'accent_color' }),

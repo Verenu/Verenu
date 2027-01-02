@@ -243,7 +243,7 @@ impl Bench {
             }
             "link" => match self.sync.link_through(&text("uuid")) { Ok(()) => json!({ "at": now_us() }), Err(error) => json!({ "error": format!("{error:#}") }) },
             "decline" => match self.sync.decline_link(&text("uuid")) { Ok(()) => json!({}), Err(error) => json!({ "error": format!("{error:#}") }) },
-            "remove" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) { Ok(()) => json!({}), Err(error) => json!({ "error": format!("{error:#}") }) },
+            "remove" | "unpair" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) { Ok(()) => json!({}), Err(error) => json!({ "error": format!("{error:#}") }) },
             "address" => match self.sync.set_peer_address(&text("uuid"), &text("address")) {
                 Ok(()) => json!({}),
                 Err(error) => json!({ "error": format!("{error:#}") }),
@@ -342,10 +342,6 @@ impl Bench {
             }
             // A click on the pill that says who muted this device.
             "unmute" => { self.sync.overrule_mutes(Instant::now()); json!({}) }
-            "unpair" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) {
-                Ok(()) => json!({}),
-                Err(error) => json!({ "error": format!("{error:#}") }),
-            },
             other => panic!("unknown bench command {other}"),
         }
     }

@@ -1,9 +1,8 @@
 use crate::data::db::{self, Db};
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
-#[derive(Clone)]
 struct Match {
     start: usize,
     end: usize,
@@ -65,7 +64,6 @@ fn parse_triggers(trigger: &str) -> impl Iterator<Item = &str> {
         .filter(|t| !t.is_empty())
 }
 
-#[derive(Clone)]
 struct PreparedAlias {
     needle: String,
     normalized: String,
@@ -79,10 +77,6 @@ struct PreparedSnippetTriggers {
 struct PreparedTarget {
     needle: String,
     snippet_idx: usize,
-}
-
-struct PreparedSnippetCache {
-    entries: Vec<(u64, Arc<PreparedSnippetTriggers>)>,
 }
 
 const PREPARED_SNIPPET_CACHE_CAPACITY: usize = 8;
@@ -103,22 +97,11 @@ fn snippets_fingerprint(snippets: &[db::Snippet]) -> u64 {
 }
 
 fn prepare_snippets(snippets: &[db::Snippet]) -> Arc<PreparedSnippetTriggers> {
-    static CACHE: OnceLock<Mutex<PreparedSnippetCache>> = OnceLock::new();
+    static CACHE: Mutex<Vec<(u64, Arc<PreparedSnippetTriggers>)>> = Mutex::new(Vec::new());
 
     let fingerprint = snippets_fingerprint(snippets);
-    let mut cache = CACHE
-        .get_or_init(|| {
-            Mutex::new(PreparedSnippetCache {
-                entries: Vec::new(),
-            })
-        })
-        .lock()
-        .expect("prepared snippet cache lock");
-    if let Some((_, prepared)) = cache
-        .entries
-        .iter()
-        .find(|(cached, _)| *cached == fingerprint)
-    {
+    let mut cache = CACHE.lock().expect("prepared snippet cache lock");
+    if let Some((_, prepared)) = cache.iter().find(|(cached, _)| *cached == fingerprint) {
         return Arc::clone(prepared);
     }
 
@@ -133,7 +116,6 @@ fn prepare_snippets(snippets: &[db::Snippet]) -> Arc<PreparedSnippetTriggers> {
                     needle,
                 }
             })
-            .filter(|alias| !alias.needle.is_empty())
             .collect::<Vec<_>>();
         targets.extend(aliases.iter().map(|alias| PreparedTarget {
             needle: alias.needle.clone(),
@@ -147,10 +129,10 @@ fn prepare_snippets(snippets: &[db::Snippet]) -> Arc<PreparedSnippetTriggers> {
         aliases_by_snippet,
         targets,
     });
-    if cache.entries.len() >= PREPARED_SNIPPET_CACHE_CAPACITY {
-        cache.entries.remove(0);
+    if cache.len() >= PREPARED_SNIPPET_CACHE_CAPACITY {
+        cache.remove(0);
     }
-    cache.entries.push((fingerprint, Arc::clone(&prepared)));
+    cache.push((fingerprint, Arc::clone(&prepared)));
     prepared
 }
 
@@ -165,21 +147,11 @@ fn collect_trigger_matches(text: &str, prepared: &PreparedSnippetTriggers) -> Ve
         let mut search_from = 0;
         while let Some(pos) = haystack[search_from..].find(needle.as_str()) {
             let abs = search_from + pos;
-            let before_ok = abs == 0
-                || !haystack[..abs]
-                    .chars()
-                    .next_back()
-                    .map(is_word_char)
-                    .unwrap_or(false);
-            let after_ok = abs + needle.len() >= haystack.len()
-                || !haystack[abs + needle.len()..]
-                    .chars()
-                    .next()
-                    .map(is_word_char)
-                    .unwrap_or(false);
-            if before_ok && after_ok {
+            let end_lower = abs + needle.len();
+            let before = haystack[..abs].chars().next_back();
+            let after = haystack[end_lower..].chars().next();
+            if !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char) {
                 let start = source_map[abs];
-                let end_lower = abs + needle.len();
                 let mut end = if end_lower >= haystack.len() {
                     text.len()
                 } else {
@@ -195,7 +167,7 @@ fn collect_trigger_matches(text: &str, prepared: &PreparedSnippetTriggers) -> Ve
                     snippet_idx,
                 });
             }
-            search_from = abs + needle.len();
+            search_from = end_lower;
         }
     }
 
@@ -251,19 +223,11 @@ pub fn try_pure_snippet_expand_from(
 ) -> Option<String> {
     let normalized = strip_punctuation_for_matching(&text.to_lowercase());
     let prepared = prepare_snippets(snippets);
-    let (snippet_idx, _) =
-        prepared
-            .aliases_by_snippet
-            .iter()
-            .enumerate()
-            .find_map(|(snippet_idx, aliases)| {
-                aliases
-                    .iter()
-                    .find(|alias| alias.normalized == normalized)
-                    .map(|alias| (snippet_idx, alias))
-            })?;
-    let matched = &snippets[snippet_idx];
-    let _ = db::increment_snippet_use(db, matched.id);
+    let matched = &snippets[prepared
+        .aliases_by_snippet
+        .iter()
+        .position(|aliases| aliases.iter().any(|alias| alias.normalized == normalized))?];
+    let _ = db::increment_snippet_use_counts(db, &[(matched.id, 1)]);
     Some(matched.expansion.clone())
 }
 
@@ -271,7 +235,7 @@ pub fn collect_snippet_instructions_from(text: &str, snippets: &[db::Snippet]) -
     let text_lower = text.to_lowercase();
     let text_stripped = strip_punctuation_for_matching(&text_lower);
     let prepared = prepare_snippets(snippets);
-    let mut active_instructions: Vec<String> = Vec::new();
+    let mut active_instructions: Vec<&str> = Vec::new();
 
     for (snippet_idx, snippet) in snippets.iter().enumerate() {
         let found = prepared.aliases_by_snippet[snippet_idx]
@@ -281,37 +245,15 @@ pub fn collect_snippet_instructions_from(text: &str, snippets: &[db::Snippet]) -
                     || (!alias.normalized.is_empty() && text_stripped.contains(&alias.normalized))
             });
         if found && !snippet.instructions.is_empty() {
-            active_instructions.push(snippet.instructions.clone());
+            active_instructions.push(&snippet.instructions);
         }
     }
 
-    if active_instructions.is_empty() {
-        String::new()
-    } else {
-        active_instructions.join("\n")
-    }
+    active_instructions.join("\n")
 }
 
 pub fn expand_snippets_from(text: &str, snippets: &mut [db::Snippet], db: &Db) -> String {
-    let mut result = text.to_string();
-    let prepared = prepare_snippets(snippets);
-    let selected = collect_trigger_matches(&result, &prepared);
-    let mut usage_counts: HashMap<i64, i64> = HashMap::new();
-
-    for m in selected.iter().rev() {
-        let snippet = &mut snippets[m.snippet_idx];
-        snippet.use_count += 1;
-        *usage_counts.entry(snippet.id).or_insert(0) += 1;
-        result.replace_range(m.start..m.end, &snippets[m.snippet_idx].expansion);
-    }
-
-    if !usage_counts.is_empty() {
-        let mut batched_counts: Vec<(i64, i64)> = usage_counts.into_iter().collect();
-        batched_counts.sort_by_key(|(id, _)| *id);
-        let _ = db::increment_snippet_use_counts(db, &batched_counts);
-    }
-
-    result
+    expand_snippets_with_spoken_transform(text, snippets, db, true, |spoken, _| spoken.to_string())
 }
 
 pub(crate) fn expand_snippets_with_spoken_transform(
@@ -376,26 +318,29 @@ pub fn apply_cleanup_instruction_overrides(text: &str, instructions: &str) -> St
         return text.to_string();
     }
 
-    let mut result = text.to_string();
     let normalized = instructions.to_lowercase();
+    let no_final_period = wants_no_final_period(&normalized);
+    let final_exclamation = wants_final_exclamation(&normalized);
+    let mut result = text.to_string();
 
     if wants_all_caps(&normalized) {
         result = result.to_uppercase();
     }
-
-    if wants_no_final_period(&normalized) {
-        result = strip_final_periods(&result);
+    if no_final_period {
+        result = replace_ending(&result, &['.'], "");
     }
-
-    if wants_final_exclamation(&normalized) {
-        result = ensure_final_exclamation(&result);
+    if final_exclamation {
+        result = replace_ending(&result, &['.', '!', '?'], "!");
     }
-
-    if !wants_final_exclamation(&normalized) && !wants_no_final_period(&normalized) {
-        result = dedup_trailing_periods(&result);
+    if !no_final_period && !final_exclamation && result.trim_end().ends_with('.') {
+        result = replace_ending(&result, &['.'], ".");
     }
-
     result
+}
+
+fn replace_ending(text: &str, marks: &[char], ending: &str) -> String {
+    let body = text.trim_end();
+    format!("{}{ending}{}", body.trim_end_matches(marks), &text[body.len()..])
 }
 
 fn wants_all_caps(instructions: &str) -> bool {
@@ -406,80 +351,39 @@ fn wants_all_caps(instructions: &str) -> bool {
 }
 
 fn wants_no_final_period(instructions: &str) -> bool {
-    let has_no_period = instructions.contains("no period")
-        || instructions.contains("no periods")
-        || instructions.contains("never add a period")
-        || instructions.contains("do not add a period")
-        || instructions.contains("don't add a period")
-        || instructions.contains("don't end with a period")
-        || instructions.contains("do not end with a period")
-        || instructions.contains("never end with a period")
-        || instructions.contains("don't use periods")
-        || instructions.contains("do not use periods")
-        || instructions.contains("never use periods")
-        || instructions.contains("don't add periods")
-        || instructions.contains("do not add periods")
-        || instructions.contains("without a period")
-        || instructions.contains("without periods")
-        || instructions.contains("no trailing period")
-        || instructions.contains("no final period")
-        || instructions.contains("omit the period")
-        || instructions.contains("remove the period")
-        || instructions.contains("no punctuation at the end");
-    has_no_period && !instructions.contains("always add a period")
+    [
+        "no period",
+        "never add a period",
+        "do not add a period",
+        "don't add a period",
+        "don't end with a period",
+        "do not end with a period",
+        "never end with a period",
+        "don't use periods",
+        "do not use periods",
+        "never use periods",
+        "don't add periods",
+        "do not add periods",
+        "without a period",
+        "without periods",
+        "no trailing period",
+        "no final period",
+        "omit the period",
+        "remove the period",
+        "no punctuation at the end",
+    ]
+    .iter()
+    .any(|phrase| instructions.contains(phrase))
+        && !instructions.contains("always add a period")
 }
 
 fn wants_final_exclamation(instructions: &str) -> bool {
-    (instructions.contains("always end with an exclamation")
-        || instructions.contains("end with an exclamation")
+    (instructions.contains("end with an exclamation")
         || instructions.contains("end with !")
         || instructions.contains("ends with !"))
         && !instructions.contains("do not end with an exclamation")
         && !instructions.contains("don't end with an exclamation")
         && !instructions.contains("never end with an exclamation")
-}
-
-fn strip_final_periods(text: &str) -> String {
-    let trimmed_len = text.trim_end().len();
-    let trailing_ws = &text[trimmed_len..];
-    let mut body = text[..trimmed_len].to_string();
-
-    while body.ends_with('.') {
-        body.pop();
-    }
-
-    format!("{body}{trailing_ws}")
-}
-
-fn dedup_trailing_periods(text: &str) -> String {
-    let trimmed_len = text.trim_end().len();
-    let trailing_ws = &text[trimmed_len..];
-    let mut body = text[..trimmed_len].to_string();
-
-    let mut period_count = 0usize;
-    while body.ends_with('.') {
-        body.pop();
-        period_count += 1;
-    }
-    if period_count > 0 {
-        body.push('.');
-    }
-
-    format!("{body}{trailing_ws}")
-}
-
-fn ensure_final_exclamation(text: &str) -> String {
-    let trimmed_len = text.trim_end().len();
-    let trailing_ws = &text[trimmed_len..];
-    let mut body = text[..trimmed_len].to_string();
-
-    while matches!(body.chars().last(), Some('.') | Some('!') | Some('?')) {
-        body.pop();
-    }
-
-    body.push('!');
-    body.push_str(trailing_ws);
-    body
 }
 
 #[cfg(test)]
@@ -490,17 +394,25 @@ mod tests {
     };
     use crate::data::db;
 
-    #[test]
-    fn alternate_expands_only_primary_snippets_and_keeps_other_triggers_as_barriers() {
-        let snippets = vec![db::Snippet {
+    fn snippet(trigger: &str, expansion: &str) -> db::Snippet {
+        db::Snippet {
+            id: 1,
+            trigger: trigger.into(),
+            expansion: expansion.into(),
+            instructions: String::new(),
+            use_count: 0,
+            created_at: String::new(),
             inherited_from_everywhere: false,
             assigned_to_context: false,
-            id: 1,
-            trigger: "signoff, new paragraph".into(),
-            expansion: "Thanks! scratch that".into(),
+        }
+    }
+
+    #[test]
+    fn alternate_expands_only_primary_snippets_and_keeps_other_triggers_as_barriers() {
+        let snippets = [db::Snippet {
             instructions: "all capitals, no final period".into(),
             use_count: 7,
-            created_at: String::new(),
+            ..snippet("signoff, new paragraph", "Thanks! scratch that")
         }];
         let transform = |spoken: &str, _prefix: &str| spoken.to_uppercase();
         assert_eq!(
@@ -525,146 +437,46 @@ mod tests {
     }
 
     #[test]
-    fn uppercase_override_applies_to_entire_output() {
-        let output =
-            apply_cleanup_instruction_overrides("Hello from Verenu.", "use all capital letters");
-
-        assert_eq!(output, "HELLO FROM VERENU.");
+    fn cleanup_instruction_overrides_apply_in_order() {
+        for (text, instructions, expected) in [
+            ("Hello from Verenu.", "use all capital letters", "HELLO FROM VERENU."),
+            ("Please ship this.", "never add a period", "Please ship this"),
+            ("Please ship this.", "always end with an exclamation mark", "Please ship this!"),
+            (
+                "Please ship this.",
+                "use all capital letters\nnever add a period\nalways end with an exclamation mark",
+                "PLEASE SHIP THIS!",
+            ),
+        ] {
+            assert_eq!(apply_cleanup_instruction_overrides(text, instructions), expected, "{instructions}");
+        }
     }
 
     #[test]
     fn prepared_trigger_cache_reuses_alias_search_structures() {
-        let snippets = vec![db::Snippet {
-            id: 1,
-            trigger: "email sig, signature".to_string(),
-            expansion: "Best regards".to_string(),
-            instructions: String::new(),
-            use_count: 0,
-            created_at: String::new(),
-            inherited_from_everywhere: false,
-            assigned_to_context: false,
-        }];
-
-        let first = prepare_snippets(&snippets);
-        let second = prepare_snippets(&snippets);
-        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        let snippets = [snippet("email sig, signature", "Best regards")];
+        assert!(std::sync::Arc::ptr_eq(&prepare_snippets(&snippets), &prepare_snippets(&snippets)));
     }
 
     #[test]
-    fn no_period_override_removes_final_period() {
-        let output = apply_cleanup_instruction_overrides("Please ship this.", "never add a period");
-
-        assert_eq!(output, "Please ship this");
-    }
-
-    #[test]
-    fn exclamation_override_forces_final_exclamation_mark() {
-        let output = apply_cleanup_instruction_overrides(
-            "Please ship this.",
-            "always end with an exclamation mark",
-        );
-
-        assert_eq!(output, "Please ship this!");
-    }
-
-    #[test]
-    fn compatible_overrides_apply_in_order() {
-        let output = apply_cleanup_instruction_overrides(
-            "Please ship this.",
-            "use all capital letters\nnever add a period\nalways end with an exclamation mark",
-        );
-
-        assert_eq!(output, "PLEASE SHIP THIS!");
-    }
-
-    #[test]
-    fn snippet_does_not_match_inside_apostrophe_word() {
+    fn snippet_does_not_match_inside_a_longer_word() {
         let db = db::open(":memory:").expect("test db");
-        let mut snippets = vec![db::Snippet {
-            id: 1,
-            trigger: "cant".to_string(),
-            expansion: "cannot".to_string(),
-            instructions: String::new(),
-            use_count: 0,
-            created_at: String::new(),
-            inherited_from_everywhere: false,
-            assigned_to_context: false,
-        }];
-
-        let out = expand_snippets_from("I can't do that", &mut snippets, &db);
-        assert_eq!(out, "I can't do that");
+        for (trigger, text) in [("cant", "I can't do that"), ("test", "pre-test run")] {
+            let mut snippets = [snippet(trigger, "expanded")];
+            assert_eq!(expand_snippets_from(text, &mut snippets, &db), text, "{trigger}");
+        }
     }
 
     #[test]
-    fn snippet_does_not_match_inside_hyphenated_word() {
-        let db = db::open(":memory:").expect("test db");
-        let mut snippets = vec![db::Snippet {
-            id: 1,
-            trigger: "test".to_string(),
-            expansion: "exam".to_string(),
-            instructions: String::new(),
-            use_count: 0,
-            created_at: String::new(),
-            inherited_from_everywhere: false,
-            assigned_to_context: false,
-        }];
-
-        let out = expand_snippets_from("pre-test run", &mut snippets, &db);
-        assert_eq!(out, "pre-test run");
-    }
-
-    #[test]
-    fn word_count_ignores_standalone_snippet_triggers() {
-        let snippets = vec![db::Snippet {
-            id: 1,
-            trigger: "email sig, signature".to_string(),
-            expansion: "A long email signature with many words".to_string(),
-            instructions: String::new(),
-            use_count: 0,
-            created_at: String::new(),
-            inherited_from_everywhere: false,
-            assigned_to_context: false,
-        }];
-
-        let count = count_words_without_snippet_triggers("please add email sig thanks", &snippets);
-
-        assert_eq!(count, 3);
-    }
-
-    #[test]
-    fn word_count_ignores_pure_snippet_with_terminal_punctuation() {
-        let snippets = vec![db::Snippet {
-            id: 1,
-            trigger: "sig".to_string(),
-            expansion: "A long email signature with many words".to_string(),
-            instructions: String::new(),
-            use_count: 0,
-            created_at: String::new(),
-            inherited_from_everywhere: false,
-            assigned_to_context: false,
-        }];
-
-        let count = count_words_without_snippet_triggers("sig.", &snippets);
-
-        assert_eq!(count, 0);
-    }
-
-    #[test]
-    fn word_count_keeps_snippet_trigger_inside_hyphenated_word() {
-        let snippets = vec![db::Snippet {
-            id: 1,
-            trigger: "test".to_string(),
-            expansion: "exam".to_string(),
-            instructions: String::new(),
-            use_count: 0,
-            created_at: String::new(),
-            inherited_from_everywhere: false,
-            assigned_to_context: false,
-        }];
-
-        let count = count_words_without_snippet_triggers("pre-test run", &snippets);
-
-        assert_eq!(count, 2);
+    fn word_count_ignores_only_standalone_snippet_triggers() {
+        for (trigger, text, expected) in [
+            ("email sig, signature", "please add email sig thanks", 3),
+            ("sig", "sig.", 0),
+            ("test", "pre-test run", 2),
+        ] {
+            let snippets = [snippet(trigger, "expanded")];
+            assert_eq!(count_words_without_snippet_triggers(text, &snippets), expected, "{text}");
+        }
     }
 
     #[test]

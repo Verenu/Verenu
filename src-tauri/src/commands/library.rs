@@ -332,17 +332,6 @@ pub async fn get_auto_learn_status_summary(
     .await
 }
 
-#[tauri::command]
-pub async fn get_recent_auto_learn_activity(
-    app: AppHandle,
-    limit: Option<i64>,
-) -> Result<Vec<db::AutoLearnEvent>, String> {
-    run_db(&app, "get_recent_auto_learn_activity", move |db| {
-        db::get_recent_auto_learn_activity(db, limit.unwrap_or(20))
-    })
-    .await
-}
-
 fn emit_dictionary_updated(app: &AppHandle, context_id: Option<i64>, dictionary_id: i64) {
     let _ = app.emit(
         "verenu:dictionary-updated",

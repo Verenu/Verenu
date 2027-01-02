@@ -11,7 +11,7 @@ import LegalConsentScreen from './LegalConsentScreen.svelte';
 import PrivacyConsentSettings from './PrivacyConsentSettings.svelte';
 import ConsentHint from './ConsentHint.svelte';
 import { consentStore, loadConsent, resetConsentStoreForTests } from './consentStore.svelte';
-import { PRIVACY_URL, TERMS_URL, type ConsentState, type ConsentStatus } from './consent';
+import type { ConsentState, ConsentStatus } from './consent';
 
 const INSTALL_ID = 'inst-1234';
 function state(status: ConsentStatus, extra: Partial<ConsentState> = {}): ConsentState {
@@ -51,13 +51,12 @@ describe('onboarding consent screen', () => {
     render(LegalConsentScreen);
     const terms = screen.getByRole('link', { name: 'Terms of Service' });
     const privacy = screen.getByRole('link', { name: 'Privacy Policy' });
-    expect(terms.getAttribute('href')).toBe(TERMS_URL);
-    expect(privacy.getAttribute('href')).toBe(PRIVACY_URL);
-    expect(TERMS_URL).toContain('2026-11-03');
+    expect(terms.getAttribute('href')).toBe('https://verenu.com/legal/terms/2026-11-03');
+    expect(privacy.getAttribute('href')).toBe('https://verenu.com/legal/privacy/2026-11-03.1');
     expect(document.body.textContent).toContain('your own AI providers, model downloads, sync, and updates keep working');
     expect(document.body.textContent).toContain('Settings → Privacy');
     await fireEvent.click(terms);
-    await waitFor(() => expect(openShell).toHaveBeenCalledWith(TERMS_URL));
+    await waitFor(() => expect(openShell).toHaveBeenCalledWith('https://verenu.com/legal/terms/2026-11-03'));
   });
 
   it('accept calls accept_legal and stores the accepted state', async () => {
@@ -82,12 +81,6 @@ describe('onboarding consent screen', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Accept and continue' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Accept and continue' }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it('re-prompt mode explains that the terms changed', () => {
-    render(LegalConsentScreen, { mode: 'update' });
-    expect(screen.getByText('Our terms and privacy policy changed')).toBeTruthy();
-    expect(document.querySelector('[data-mode="update"]')).toBeTruthy();
   });
 });
 

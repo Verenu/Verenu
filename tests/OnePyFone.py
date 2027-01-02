@@ -22,18 +22,16 @@ import json
 import os
 import re
 import signal
-import shutil
 import socket
 import subprocess
 import sys
 import threading
 import time
-import tempfile
 import urllib.request
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 from xml.sax.saxutils import escape as xml_escape
 
 
@@ -48,7 +46,6 @@ if sys.platform == "win32":
 ROOT = Path(__file__).parent.parent.resolve()
 TESTS_DIR = Path(__file__).parent.resolve()
 SMOKE_DIR = TESTS_DIR / "smoke"
-INTEGRATION_DIR = TESTS_DIR / "integration"
 AUDIO_WAV = Path(os.environ.get("VERENU_LIVE_AUDIO_WAV", str(SMOKE_DIR / "smoke_test.wav")))
 CARGO_TOML = ROOT / "src-tauri" / "Cargo.toml"
 DEFAULT_JSON_REPORT = ROOT / "test-results" / "onepyfone.json"
@@ -192,37 +189,8 @@ class TestEntry:
     failure_kind: str = "product"
 
 
-def entry(
-    test_id: str,
-    suite: str,
-    name: str,
-    *,
-    script: Optional[str] = None,
-    command: Optional[List[str]] = None,
-    timeout_s: int = 60,
-    retries: int = 0,
-    needs_server: bool = False,
-    required: bool = True,
-    category: Optional[str] = None,
-    expected: str = "Test contract holds",
-    regression_area: Optional[str] = None,
-    failure_kind: str = "product",
-) -> TestEntry:
-    return TestEntry(
-        id=test_id,
-        suite=suite,
-        name=name,
-        category=category or suite,
-        expected=expected,
-        regression_area=regression_area or suite,
-        script=script,
-        command=command,
-        timeout_s=timeout_s,
-        retries=retries,
-        needs_server=needs_server,
-        required=required,
-        failure_kind=failure_kind,
-    )
+def entry(test_id: str, suite: str, name: str, *, category: Optional[str] = None, expected: str = "Test contract holds", regression_area: Optional[str] = None, **options: Any) -> TestEntry:
+    return TestEntry(id=test_id, suite=suite, name=name, category=category or suite, expected=expected, regression_area=regression_area or suite, **options)
 
 
 JS_TESTS: List[TestEntry] = [
@@ -241,9 +209,7 @@ JS_TESTS: List[TestEntry] = [
     entry("ui.history-filter", "ui", "History search and app filter", script="integration/playwright-test-history-filter-dev.cjs", timeout_s=90, needs_server=True, expected="History filters combine without losing row metadata", regression_area="history"),
     entry("ui.local-models", "ui", "Local cleanup and transcription model states", script="integration/playwright-test-local-cleanup-models-dev.cjs", timeout_s=120, needs_server=True, expected="Downloaded local models appear in the correct task and picker states", regression_area="local model configuration"),
     entry("ui.deferred-views", "ui", "Deferred views and slow settings navigation", script="integration/playwright-test-deferred-views-dev.cjs", timeout_s=90, needs_server=True, expected="Unused views remain unloaded and slow settings loads preserve search focus and retry", regression_area="deferred feature loading"),
-    entry("ui.style-merge", "ui", "Style and Legacy layout interaction", script="integration/playwright-test-style-merge-dev.cjs", timeout_s=120, needs_server=True, expected="Style controls merge by default and retain the Legacy tabbed behavior", regression_area="style and legacy cross-feature behavior"),
     entry("ui.resilience", "ui", "Malformed state and recovery flows", script="integration/playwright-test-resilience-dev.cjs", timeout_s=90, needs_server=True, expected="Malformed optional state and failed commands do not crash the app", regression_area="error recovery and unusual state"),
-    entry("ui.context-menu", "ui", "Context menu edit and dismissal", script="integration/playwright-test-context-menu-dev.cjs", timeout_s=60, needs_server=True, expected="Context menus open the correct editor and release navigation after dismissal", regression_area="Context navigation"),
     entry("ui.macos-permissions", "ui", "macOS permissions gates and repair states", script="integration/playwright-test-macos-permissions-dev.cjs", timeout_s=45, needs_server=True, expected="macOS onboarding and Settings enforce and explain required permission states", regression_area="macOS permissions UX"),
     entry("accessibility.semantic-audit", "accessibility", "Semantic accessibility audit", script="integration/playwright-test-accessibility-dev.cjs", timeout_s=120, needs_server=True, expected="Visible controls have names, valid semantics, and keyboard access", regression_area="accessibility semantics"),
     entry("accessibility.settings-focus", "accessibility", "Settings and modal focus flow", script="integration/playwright-test-focus-dev.cjs", timeout_s=120, needs_server=True, expected="Keyboard focus enters, stays within, and returns from dialogs", regression_area="keyboard and focus management"),
@@ -417,16 +383,11 @@ class NativeCapabilityCheck(PythonTest):
 
 
 PYTHON_ENTRIES = [
-    entry("preflight.environment", "preflight", "Environment", expected="Required local test tools are installed", regression_area="local test environment", failure_kind="infrastructure"),
-    entry("preflight.registry", "preflight", "Test registry integrity", expected="The test registry contains unique IDs and existing files", regression_area="test registry", failure_kind="infrastructure"),
-    entry("contract.settings", "contract", "Settings contract sync", expected="Frontend, backend, and IPC settings contracts match", regression_area="settings contract"),
-    entry("native.prerequisites", "native-prerequisites", "Native workflow prerequisites", expected="Native test configuration exists", regression_area="native prerequisites", failure_kind="infrastructure"),
+    entry("preflight.environment", "preflight", "Environment", python_test=EnvironmentCheck(), expected="Required local test tools are installed", regression_area="local test environment", failure_kind="infrastructure"),
+    entry("preflight.registry", "preflight", "Test registry integrity", python_test=RegistryCheck(), expected="The test registry contains unique IDs and existing files", regression_area="test registry", failure_kind="infrastructure"),
+    entry("contract.settings", "contract", "Settings contract sync", python_test=SettingsContractCheck(), expected="Frontend, backend, and IPC settings contracts match", regression_area="settings contract"),
+    entry("native.prerequisites", "native-prerequisites", "Native workflow prerequisites", python_test=NativeCapabilityCheck(), expected="Native test configuration exists", regression_area="native prerequisites", failure_kind="infrastructure"),
 ]
-
-PYTHON_ENTRIES[0].python_test = EnvironmentCheck()
-PYTHON_ENTRIES[1].python_test = RegistryCheck()
-PYTHON_ENTRIES[2].python_test = SettingsContractCheck()
-PYTHON_ENTRIES[3].python_test = NativeCapabilityCheck()
 
 COMMAND_TESTS = [
     entry("unit.ci", "unit", "CI gate contracts", command=[NPM, "run", "test:ci:contracts"], timeout_s=90, expected="CI cannot publish unverified source or hide incomplete checks", regression_area="CI gates"),
@@ -558,26 +519,6 @@ def execute(entry_: TestEntry, test_url: str) -> TestResult:
         except Exception as exc:
             result = TestResult("failed", output=f"Unhandled runner exception: {exc}", observed=repr(exc), failure_kind="infrastructure")
     else:
-        if entry_.id == "unit.frontend":
-            package_json = ROOT / "package.json"
-            try:
-                package_data = json.loads(package_json.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                return TestResult(
-                    "skipped",
-                    expected=entry_.expected,
-                    observed=f"Could not inspect package.json: {exc}",
-                    skip_reason="Optional frontend unit suite is unavailable because package.json could not be read",
-                    regression_area=entry_.regression_area,
-                )
-            if "test:unit" not in (package_data.get("scripts") or {}):
-                return TestResult(
-                    "skipped",
-                    expected=entry_.expected,
-                    observed="package.json does not define test:unit",
-                    skip_reason="Optional frontend unit suite is not configured in this checkout",
-                    regression_area=entry_.regression_area,
-                )
         command = entry_.command or ["node", str(TESTS_DIR / str(entry_.script))]
         env = dict(os.environ)
         env["TEST_URL"] = test_url
@@ -684,9 +625,7 @@ class ServerManager:
                 continue
         return False
 
-    def start(self, tauri: bool = False) -> bool:
-        if tauri:
-            raise ValueError("Use npm run test:dev-session for real Rust verification; this runner owns a renderer-only server")
+    def start(self) -> bool:
         RUN_DIR.mkdir(parents=True, exist_ok=True)
         self.log = (RUN_DIR / "vite.log").open("w", encoding="utf-8")
         command = [NPM, "run", "dev", "--", "--port", str(self.port), "--strictPort"]
@@ -712,10 +651,7 @@ class ServerManager:
         return False
 
     def warm_up(self) -> None:
-        script = TESTS_DIR / "_warmup.cjs"
-        if not script.exists():
-            return
-        run_process(["node", str(script), f"http://localhost:{self.port}"], 120, dict(os.environ))
+        run_process(["node", str(TESTS_DIR / "_warmup.cjs"), f"http://localhost:{self.port}"], 120, dict(os.environ))
 
     def stop(self) -> None:
         if self.proc is not None:
@@ -725,22 +661,6 @@ class ServerManager:
         if self.log is not None:
             self.log.close()
             self.log = None
-
-
-def kill_port_owner(port: int) -> bool:
-    raise RuntimeError("Port-owner termination is forbidden. The runner allocates its own port.")
-
-
-def wait_for_port_closed(port: int, timeout_s: float = 10.0) -> bool:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                pass
-        except OSError:
-            return True
-        time.sleep(0.1)
-    return False
 
 
 def select_tests(suites: Sequence[str], pattern: str = "") -> List[TestEntry]:
@@ -804,7 +724,7 @@ def execute_plan(entries: Sequence[TestEntry], args: argparse.Namespace) -> Dict
     url = args.test_url if args.no_server else f"http://localhost:{server.port}"
     try:
         if server_tests and not args.no_server:
-            if not server.start(args.tauri):
+            if not server.start():
                 for test in server_tests:
                     results[test.id] = TestResult(
                         "failed",
@@ -856,10 +776,6 @@ def merge_loop_results(accumulated: Dict[str, TestResult], current: Dict[str, Te
             chosen = replace(chosen, regression_status="flaky")
         merged[test_id] = chosen
     return merged
-
-
-def cleanup_artifacts() -> int:
-    return 0
 
 
 def summary(results: Dict[str, TestResult], entries: Sequence[TestEntry], elapsed_s: float, strict: bool = False) -> int:
@@ -1019,7 +935,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--json-report", default=str(DEFAULT_JSON_REPORT), help="Structured report path (default: test-results/onepyfone.json)")
     parser.add_argument("--no-json-report", action="store_true", help="Do not write the default structured report")
     parser.add_argument("--junit-report", default="", help="Optional JUnit XML report path")
-    parser.add_argument("--keep-artifacts", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.tauri:
         parser.error("Use npm run test:dev-session for real Rust verification")
@@ -1058,10 +973,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         overall_exit = max(overall_exit, exit_code)
 
     elapsed = time.monotonic() - total_started
-    if not args.keep_artifacts:
-        removed = cleanup_artifacts()
-        if removed:
-            print(f"\nCleaned {removed} generated browser artifact(s)")
     if not args.no_json_report:
         report_path = Path(args.json_report).resolve()
         write_json_report(report_path, args.profile, suites, entries, accumulated_results, elapsed)

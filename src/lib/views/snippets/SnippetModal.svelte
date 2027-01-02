@@ -6,6 +6,7 @@
   import Dialog from '../../components/Dialog.svelte';
   import FormField from '../contexts/FormField.svelte';
   import { EVERYWHERE_ID } from '../../contextsStore.svelte';
+  import { nameContexts, type ContextAssignment } from '../../contextTargets';
   import { autoGrow, countCodePoints, normalizeText, requireCreatedRecordMeta, TRIGGER_LIMIT } from './helpers';
 
   let {
@@ -34,12 +35,6 @@
   let expansionEl = $state<HTMLTextAreaElement | null>(null);
   let instructionsEl = $state<HTMLTextAreaElement | null>(null);
 
-  type ContextAssignment = {
-    id: number;
-    name: string;
-    is_everywhere: boolean;
-  };
-
   const hasEverywhereConflict = $derived(
     mode === 'add'
       && contextId != null
@@ -48,12 +43,7 @@
       && conflictContexts.some((context) => context.is_everywhere),
   );
 
-  function conflictLocation() {
-    const names = conflictContexts.map((context) => context.is_everywhere ? 'Everywhere' : context.name);
-    if (names.length <= 1) return names[0] ?? '';
-    if (names.length === 2) return `${names[0]} and ${names[1]}`;
-    return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
-  }
+  const conflictLocation = () => nameContexts(conflictContexts);
 
   function findConflictContexts(trigger: string): Promise<ContextAssignment[]> {
     return invoke<ContextAssignment[]>('get_snippet_entry_contexts', { trigger });

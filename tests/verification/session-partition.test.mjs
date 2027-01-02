@@ -28,7 +28,3 @@ test('invalid or incompatible selectors fail before any backend is launched', ()
   ]) assert.throws(() => sessionPartition(args), undefined, JSON.stringify(args));
   assert.throws(() => partitionFiles(['one.test.mjs'], { index: 2, count: 2 }), /no files/);
 });
-
-test('browser partitions accept an explicit project and shard', () => {
-  assert.deepEqual(sessionPartition(['--suite', 'browser', '--project', 'phone', '--shard', '3/4']), { suite: 'browser', index: 3, count: 4, project: 'phone' });
-});

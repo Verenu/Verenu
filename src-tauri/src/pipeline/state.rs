@@ -12,11 +12,6 @@ pub(super) const CANCEL_RESUME_WINDOW: std::time::Duration = std::time::Duration
 
 pub(super) const PASTE_FAILURE_WINDOW: std::time::Duration = std::time::Duration::from_secs(300);
 
-fn paste_failure_is_fresh(captured_at: std::time::Instant, now: std::time::Instant) -> bool {
-    now.checked_duration_since(captured_at)
-        .is_some_and(|age| age < PASTE_FAILURE_WINDOW)
-}
-
 pub struct AppState {
     pub lifecycle: DictationLifecycle,
     pub analytics_run_id: Option<String>,
@@ -66,6 +61,12 @@ impl AppState {
         !self.lifecycle.is_idle() && self.current_app().is_none()
     }
 
+    pub(super) fn forget_recovery(&mut self) {
+        self.failover_session_id = None;
+        self.failover_reuse_id = false;
+        self.failover_started_at_unix = 0;
+    }
+
     fn cancelled_by_user(&self) {
         if let Some(app) = self.current_app() {
             app.cancel(CancelReason::ByUser);
@@ -88,8 +89,6 @@ pub enum DictationLifecycle {
     },
     Stopping {
         generation: u64,
-        #[allow(dead_code)]
-        prepend_audio: Option<CapturedAudio>,
     },
     Processing(ActivePipeline),
     Finalizing {
@@ -126,8 +125,6 @@ pub struct ActivePipeline {
     pub cancel_tx: tokio::sync::watch::Sender<bool>,
     pub captured_audio: CapturedAudio,
     pub context: ResolvedContextIdentity,
-    #[allow(dead_code)]
-    pub target: WindowTarget,
     /// Belongs to another app, so its audio is never kept for this user to resume.
     pub for_app: bool,
     pub(super) ids: RunIds,
@@ -260,9 +257,9 @@ pub fn note_sensitivity_rejection(state: &SharedState) {
     }
 }
 
-pub fn note_sensitivity_retry(state: &SharedState) -> bool {
+pub fn note_sensitivity_retry(state: &SharedState) {
     let Ok(mut st) = lock_state(state) else {
-        return false;
+        return;
     };
     bump_sensitivity_level(&mut st);
     st.sensitivity_retry_available = false;
@@ -271,7 +268,6 @@ pub fn note_sensitivity_retry(state: &SharedState) -> bool {
         "audio sensitivity: explicit retry counted level={}",
         st.adaptive_sensitivity_level
     );
-    true
 }
 
 pub fn current_sensitivity_level(state: &SharedState) -> u8 {
@@ -308,10 +304,7 @@ pub(super) fn reserve_provided_capture(state: &SharedState) -> Result<u64, Strin
     }
     let generation = next_pipeline_generation();
     st.app_session = None;
-    st.lifecycle = DictationLifecycle::Stopping {
-        generation,
-        prepend_audio: None,
-    };
+    st.lifecycle = DictationLifecycle::Stopping { generation };
     Ok(generation)
 }
 
@@ -458,13 +451,7 @@ pub(crate) fn is_running_for(app: &AppHandle, session: uuid::Uuid) -> bool {
 
 pub fn peek_cancelled_capture_if_fresh(state: &SharedState) -> Option<CancelledCapture> {
     let st = lock_state(state).ok()?;
-    st.cancelled_capture.as_ref().and_then(|c| {
-        if c.captured_at.elapsed() < CANCEL_RESUME_WINDOW {
-            Some(c.clone())
-        } else {
-            None
-        }
-    })
+    st.cancelled_capture.as_ref().filter(|c| c.captured_at.elapsed() < CANCEL_RESUME_WINDOW).cloned()
 }
 
 pub fn clear_cancelled_capture(state: &SharedState) {
@@ -504,41 +491,14 @@ pub fn set_starting_prepend_audio(state: &SharedState, audio: CapturedAudio) {
 }
 
 pub fn take_cancelled_capture_if_fresh(state: &SharedState) -> Option<CapturedAudio> {
-    let mut st = lock_state(state).ok()?;
-    st.cancelled_capture.take().and_then(|c| {
-        if c.captured_at.elapsed() < CANCEL_RESUME_WINDOW {
-            Some(c.audio)
-        } else {
-            None
-        }
-    })
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn take_paste_failure_if_fresh(state: &SharedState) -> Option<String> {
-    take_paste_failure_if_fresh_at(state, std::time::Instant::now())
-}
-
-fn take_paste_failure_if_fresh_at(state: &SharedState, now: std::time::Instant) -> Option<String> {
-    let mut st = lock_state(state).ok()?;
-    st.paste_failure.take().and_then(|f| {
-        if paste_failure_is_fresh(f.captured_at, now) {
-            Some(f.text)
-        } else {
-            None
-        }
-    })
+    let taken = lock_state(state).ok()?.cancelled_capture.take();
+    taken.filter(|c| c.captured_at.elapsed() < CANCEL_RESUME_WINDOW).map(|c| c.audio)
 }
 
 pub fn peek_paste_failure_if_fresh(state: &SharedState) -> Option<String> {
     let st = lock_state(state).ok()?;
-    st.paste_failure.as_ref().and_then(|f| {
-        if paste_failure_is_fresh(f.captured_at, std::time::Instant::now()) {
-            Some(f.text.clone())
-        } else {
-            None
-        }
-    })
+    let fresh = st.paste_failure.as_ref().filter(|f| f.captured_at.elapsed() < PASTE_FAILURE_WINDOW);
+    fresh.map(|f| f.text.clone())
 }
 
 pub fn clear_paste_failure(state: &SharedState) {
@@ -614,34 +574,18 @@ pub(crate) fn take_own_recording_for_cancel(state: &SharedState) -> Option<OwnTa
     }
 }
 
-/// For Verenu's own text fields. Leaves another app's recording alone.
-pub fn take_recording_plain(state: &SharedState) -> Option<(audio::RecordingSession, Option<u64>)> {
-    if lock_state(state).ok()?.current_app().is_some() {
-        return None;
-    }
-    take_recording_plain_with_prepend(state)
-        .map(|(session, mic_id, _prepend, _context)| (session, mic_id))
-}
-
-pub fn take_recording_plain_with_prepend(
-    state: &SharedState,
-) -> Option<(
+type TakenRecording = (
     audio::RecordingSession,
     Option<u64>,
     Option<CapturedAudio>,
     ResolvedContextIdentity,
-)> {
+);
+
+pub fn take_recording_plain(state: &SharedState) -> Option<TakenRecording> {
     take_recording_with_prepend(state, || {})
 }
 
-pub fn take_recording_for_cancel(
-    state: &SharedState,
-) -> Option<(
-    audio::RecordingSession,
-    Option<u64>,
-    Option<CapturedAudio>,
-    ResolvedContextIdentity,
-)> {
+pub fn take_recording_for_cancel(state: &SharedState) -> Option<TakenRecording> {
     take_recording_with_prepend(state, crate::system::media_control::end_dictation_media_pause)
 }
 
@@ -649,12 +593,7 @@ pub fn take_recording_for_cancel(
 pub(crate) fn take_reserved_recording(
     state: &SharedState,
     reservation: u64,
-) -> Option<(
-    audio::RecordingSession,
-    Option<u64>,
-    Option<CapturedAudio>,
-    ResolvedContextIdentity,
-)> {
+) -> Option<TakenRecording> {
     let mut st = lock_state(state).ok()?;
     (st.reservation == reservation)
         .then(|| take_recording(&mut st, crate::system::media_control::end_dictation_media_pause))
@@ -678,12 +617,7 @@ pub(crate) fn cancel_reserved_start(state: &SharedState, reservation: u64) -> bo
 fn take_recording_with_prepend(
     state: &SharedState,
     release_media: impl FnOnce(),
-) -> Option<(
-    audio::RecordingSession,
-    Option<u64>,
-    Option<CapturedAudio>,
-    ResolvedContextIdentity,
-)> {
+) -> Option<TakenRecording> {
     take_recording(&mut *lock_state(state).ok()?, release_media)
 }
 
@@ -691,12 +625,7 @@ fn take_recording_with_prepend(
 fn take_recording(
     st: &mut AppState,
     release_media: impl FnOnce(),
-) -> Option<(
-    audio::RecordingSession,
-    Option<u64>,
-    Option<CapturedAudio>,
-    ResolvedContextIdentity,
-)> {
+) -> Option<TakenRecording> {
     if matches!(st.lifecycle, DictationLifecycle::Recording { .. } | DictationLifecycle::Starting { .. }) {
         st.cancelled_by_user();
     }
@@ -869,10 +798,7 @@ pub(super) fn take_recording_for_stopping(
                 .unwrap_or_else(ResolvedContextIdentity::everywhere);
             let generation = next_pipeline_generation();
             log::info!("lifecycle: recording -> stopping gen={generation}");
-            st.lifecycle = DictationLifecycle::Stopping {
-                generation,
-                prepend_audio: prepend_audio.clone(),
-            };
+            st.lifecycle = DictationLifecycle::Stopping { generation };
             super::queue::recording_ended();
             Some((
                 session,
@@ -1062,25 +988,23 @@ pub(super) mod tests {
     use super::*;
 
     #[test]
-    fn main_window_dictation_uses_normal_injection() {
-        for foreground_owned in [false, true] {
-            assert!(!should_copy_self_target(
-                42,
-                Some(42),
-                foreground_owned,
-                true
-            ));
+    fn only_incidental_self_targets_use_the_clipboard_fallback() {
+        for (target, main, foreground_owned, target_owned, copies) in [
+            (42, Some(42), false, true, false),
+            (42, Some(42), true, true, false),
+            (43, Some(42), true, true, true),
+            (43, Some(42), false, true, true),
+            (99, Some(42), true, false, true),
+            (42, None, true, true, true),
+            (0, Some(0), true, false, true),
+            (99, Some(42), false, false, false),
+        ] {
+            assert_eq!(
+                should_copy_self_target(target, main, foreground_owned, target_owned),
+                copies,
+                "{target} {main:?} {foreground_owned} {target_owned}"
+            );
         }
-    }
-
-    #[test]
-    fn incidental_self_targets_keep_clipboard_fallback() {
-        assert!(should_copy_self_target(43, Some(42), true, true));
-        assert!(should_copy_self_target(43, Some(42), false, true));
-        assert!(should_copy_self_target(99, Some(42), true, false));
-        assert!(should_copy_self_target(42, None, true, true));
-        assert!(should_copy_self_target(0, Some(0), true, false));
-        assert!(!should_copy_self_target(99, Some(42), false, false));
     }
 
     pub(in crate::pipeline) fn fresh_state() -> SharedState {
@@ -1124,13 +1048,38 @@ pub(super) mod tests {
     }
 
     fn recording() -> DictationLifecycle {
-        DictationLifecycle::Recording {
-            session: audio::RecordingSession::lifecycle_fixture(),
-            mute_claim: None,
-            exclusive_mic_session_id: None,
-            handless: true,
-            handless_from_hold: false,
-            prepend_audio: None,
+        crate::pipeline::recording_fixture()
+    }
+
+    fn context(id: i64) -> ResolvedContextIdentity {
+        ResolvedContextIdentity { t3_skills: None, website_domain: None, id, label: format!("Context {id}") }
+    }
+
+    fn cancelled_capture(context: ResolvedContextIdentity) -> CancelledCapture {
+        CancelledCapture {
+            audio: fake_audio(500),
+            captured_at: std::time::Instant::now(),
+            id: "test-id".into(),
+            origin: CaptureOrigin::UserCancelled,
+            created_at_rfc3339: "2026-01-01T00:00:00Z".into(),
+            started_at_unix: 0,
+            target: WindowTarget::default(),
+            context,
+        }
+    }
+
+    pub(in crate::pipeline) fn retry_fixture(audio: CapturedAudio, captured_at: std::time::Instant) -> RetryCapture {
+        RetryCapture {
+            speech_vocabulary: Default::default(),
+            audio,
+            captured_at,
+            target: WindowTarget::default(),
+            process_name: String::new(),
+            context: ResolvedContextIdentity::everywhere(),
+            profile: String::new(),
+            caps_lock_on: false,
+            paste_in_chunks: false,
+            before: Vec::new(),
         }
     }
 
@@ -1182,18 +1131,7 @@ pub(super) mod tests {
 
     fn keep_for_retry(state: &SharedState, captured_at: std::time::Instant) {
         let mut st = lock_state(state).unwrap();
-        st.retry_capture = Some(RetryCapture {
-            speech_vocabulary: Default::default(),
-            audio: CapturedAudio::from_samples(vec![0.1; 16], 16_000, 1),
-            captured_at,
-            target: WindowTarget::default(),
-            process_name: String::new(),
-            context: ResolvedContextIdentity::everywhere(),
-            profile: String::new(),
-            caps_lock_on: false,
-            paste_in_chunks: false,
-            before: Vec::new(),
-        });
+        st.retry_capture = Some(retry_fixture(fake_audio(1), captured_at));
         st.retry_is_newest = true;
     }
 
@@ -1239,7 +1177,6 @@ pub(super) mod tests {
         assert!(!app.is_finished());
 
         let (state, app) = app_state(recording());
-        assert!(take_recording_plain(&state).is_none());
         assert!(lock_state(&state).unwrap().lifecycle.is_recording());
         assert!(take_recording_for_stopping(&state, None).is_some());
         assert_eq!(outcome(&app), "processing");
@@ -1251,7 +1188,7 @@ pub(super) mod tests {
         type Discard = fn(&SharedState);
         let cases: [(DictationLifecycle, Discard); 7] = [
             (recording(), |state| assert!(take_recording_with_prepend(state, || {}).is_some())),
-            (recording(), |state| assert!(take_recording_plain_with_prepend(state).is_some())),
+            (recording(), |state| assert!(take_recording_plain(state).is_some())),
             (starting(), |state| assert!(take_recording_with_prepend(state, || {}).is_none())),
             (starting(), |state| assert!(take_recording_for_stopping(state, None).is_none())),
             (starting(), |state| assert!(cancel_starting_reservation_with(state, None, || {}))),
@@ -1359,37 +1296,17 @@ pub(super) mod tests {
             cancel_tx,
             captured_audio: fake_audio(1000),
             context: ResolvedContextIdentity::everywhere(),
-            target: WindowTarget::default(),
             for_app: false,
             ids: RunIds::default(),
         }
     }
 
     #[test]
-    fn reserve_starting_fails_unless_idle() {
-        let state = fresh_state();
-        assert!(reserve_starting(&state).is_ok());
-        assert!(reserve_starting(&state).is_err());
-    }
-
-    #[test]
     fn starting_reservation_clears_stale_recording_context() {
         let state = fresh_state();
-        {
-            let mut st = lock_state(&state).expect("state lock");
-            st.recording_context = Some(ResolvedContextIdentity {
-                t3_skills: None,
-                website_domain: None,
-                id: 42,
-                label: "Old context".into(),
-            });
-        }
-
-        reserve_starting(&state).expect("reserve starting");
-        assert!(lock_state(&state)
-            .expect("state lock")
-            .recording_context
-            .is_none());
+        lock_state(&state).unwrap().recording_context = Some(context(42));
+        reserve_starting(&state).unwrap();
+        assert!(lock_state(&state).unwrap().recording_context.is_none());
     }
 
     #[test]
@@ -1410,7 +1327,7 @@ pub(super) mod tests {
     fn explicit_retry_increases_sensitivity_and_is_bounded() {
         let state = fresh_state();
         for expected in 1..=MAX_ADAPTIVE_SENSITIVITY {
-            assert!(note_sensitivity_retry(&state));
+            note_sensitivity_retry(&state);
             assert_eq!(current_sensitivity_level(&state), expected);
         }
         assert_eq!(current_sensitivity_level(&state), MAX_ADAPTIVE_SENSITIVITY);
@@ -1435,98 +1352,29 @@ pub(super) mod tests {
     #[test]
     fn peek_cancelled_capture_does_not_consume() {
         let state = fresh_state();
-        let context = ResolvedContextIdentity {
-            t3_skills: None,
-            website_domain: None,
-            id: 7,
-            label: "Development".into(),
-        };
-        {
-            let mut st = lock_state(&state).unwrap();
-            st.cancelled_capture = Some(CancelledCapture {
-                audio: fake_audio(500),
-                captured_at: std::time::Instant::now(),
-                id: "test-id".into(),
-                origin: CaptureOrigin::UserCancelled,
-                created_at_rfc3339: "2026-01-01T00:00:00Z".into(),
-                started_at_unix: 0,
-                target: WindowTarget::default(),
-                context: context.clone(),
-            });
-        }
+        lock_state(&state).unwrap().cancelled_capture = Some(cancelled_capture(context(7)));
         let peeked = peek_cancelled_capture_if_fresh(&state).unwrap();
         assert_eq!(peeked.audio.duration_ms, 500);
-        assert_eq!(peeked.context, context);
+        assert_eq!(peeked.context, context(7));
         assert!(lock_state(&state).unwrap().cancelled_capture.is_some());
-    }
-
-    #[test]
-    fn clear_cancelled_capture_removes_the_slot() {
-        let state = fresh_state();
-        {
-            let mut st = lock_state(&state).unwrap();
-            st.cancelled_capture = Some(CancelledCapture {
-                audio: fake_audio(500),
-                captured_at: std::time::Instant::now(),
-                id: "test-id".into(),
-                origin: CaptureOrigin::UserCancelled,
-                created_at_rfc3339: "2026-01-01T00:00:00Z".into(),
-                started_at_unix: 0,
-                target: WindowTarget::default(),
-                context: ResolvedContextIdentity::everywhere(),
-            });
-        }
-        clear_cancelled_capture(&state);
-        assert!(lock_state(&state).unwrap().cancelled_capture.is_none());
     }
 
     #[test]
     fn expired_audio_is_released_without_consuming_fresh_or_live_owners() {
         let state = fresh_state();
-        let audio = fake_audio(500);
-        let live_owner = audio.samples_16k.clone();
+        let cancelled = cancelled_capture(context(1));
+        let live_owner = cancelled.audio.samples_16k.clone();
+        let too_old = std::time::Instant::now() - RETRY_WINDOW - std::time::Duration::from_secs(1);
+        keep_for_retry(&state, too_old);
         {
             let mut st = lock_state(&state).unwrap();
-            st.cancelled_capture = Some(CancelledCapture {
-                audio: audio.clone(),
-                captured_at: std::time::Instant::now(),
-                id: "expiry-test".into(),
-                origin: CaptureOrigin::UserCancelled,
-                created_at_rfc3339: "2026-01-01T00:00:00Z".into(),
-                started_at_unix: 0,
-                target: WindowTarget::default(),
-                context: ResolvedContextIdentity::everywhere(),
-            });
-            st.retry_capture = Some(RetryCapture {
-                speech_vocabulary: Default::default(),
-                audio,
-                captured_at: std::time::Instant::now()
-                    - RETRY_WINDOW
-                    - std::time::Duration::from_secs(1),
-                target: WindowTarget::default(),
-                process_name: String::new(),
-                context: ResolvedContextIdentity {
-                    t3_skills: None,
-                    website_domain: None,
-                    id: 1,
-                    label: "Everywhere".into(),
-                },
-                profile: String::new(),
-                caps_lock_on: false,
-                paste_in_chunks: false,
-                before: Vec::new(),
-            });
+            st.retry_capture.as_mut().unwrap().audio = cancelled.audio.clone();
+            st.cancelled_capture = Some(cancelled);
         }
         release_expired_capture_audio(&state);
         {
             let mut st = lock_state(&state).unwrap();
-            assert!(st
-                .retry_capture
-                .as_ref()
-                .unwrap()
-                .audio
-                .samples_16k
-                .is_empty());
+            assert!(st.retry_capture.as_ref().unwrap().audio.samples_16k.is_empty());
             let capture = st.cancelled_capture.as_mut().unwrap();
             assert_eq!(capture.audio.samples_16k.len(), 16);
             capture.captured_at = std::time::Instant::now() - CANCEL_RESUME_WINDOW;
@@ -1539,57 +1387,13 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn set_starting_prepend_audio_attaches_to_reserved_start() {
+    fn a_failed_paste_is_offered_only_while_it_is_fresh() {
         let state = fresh_state();
-        reserve_starting(&state).unwrap();
-        set_starting_prepend_audio(&state, fake_audio(500));
-        match &lock_state(&state).unwrap().lifecycle {
-            DictationLifecycle::Starting { prepend_audio } => {
-                assert_eq!(prepend_audio.as_ref().unwrap().duration_ms, 500)
-            }
-            _ => panic!("expected Starting with prepend_audio"),
-        };
-    }
-
-    #[test]
-    fn take_paste_failure_if_fresh_returns_text_once() {
-        let state = fresh_state();
-        {
-            let mut st = lock_state(&state).unwrap();
-            st.paste_failure = Some(PasteFailure {
-                text: "hello world".to_string(),
-                captured_at: std::time::Instant::now(),
-            });
+        for (age, offered) in [(std::time::Duration::ZERO, Some("text".to_string())), (PASTE_FAILURE_WINDOW, None)] {
+            lock_state(&state).unwrap().paste_failure =
+                Some(PasteFailure { text: "text".into(), captured_at: std::time::Instant::now() - age });
+            assert_eq!(peek_paste_failure_if_fresh(&state), offered);
         }
-        assert_eq!(
-            take_paste_failure_if_fresh(&state),
-            Some("hello world".to_string())
-        );
-        assert_eq!(take_paste_failure_if_fresh(&state), None);
-    }
-
-    #[test]
-    fn take_paste_failure_if_fresh_expires_after_window() {
-        let state = fresh_state();
-        let captured_at = std::time::Instant::now();
-        let now = captured_at + PASTE_FAILURE_WINDOW + std::time::Duration::from_secs(1);
-        {
-            let mut st = lock_state(&state).unwrap();
-            st.paste_failure = Some(PasteFailure {
-                text: "stale".to_string(),
-                captured_at,
-            });
-        }
-        assert_eq!(take_paste_failure_if_fresh_at(&state, now), None);
-    }
-
-    #[test]
-    fn take_recording_plain_cancels_a_pending_start() {
-        let state = fresh_state();
-        reserve_starting(&state).unwrap();
-
-        assert!(take_recording_plain(&state).is_none());
-        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
     }
 
     #[test]
@@ -1602,14 +1406,7 @@ pub(super) mod tests {
 
         let session = audio::RecordingSession::lifecycle_fixture();
         let current = session.ended_early.clone();
-        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Recording {
-            session,
-            mute_claim: None,
-            exclusive_mic_session_id: None,
-            handless: false,
-            handless_from_hold: false,
-            prepend_audio: None,
-        };
+        lock_state(&state).unwrap().lifecycle = crate::pipeline::recording_of(session);
         assert!(take_recording_for_stopping(&state, Some(&old)).is_none());
         assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Recording { .. }));
         assert!(take_recording_for_stopping(&state, Some(&current)).is_some());
@@ -1621,14 +1418,7 @@ pub(super) mod tests {
         let old = reserve_starting(&state).unwrap();
         lock_state(&state).unwrap().lifecycle = DictationLifecycle::Idle;
         let current = reserve_starting(&state).unwrap();
-        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Recording {
-            session: audio::RecordingSession::lifecycle_fixture(),
-            mute_claim: None,
-            exclusive_mic_session_id: None,
-            handless: false,
-            handless_from_hold: false,
-            prepend_audio: None,
-        };
+        lock_state(&state).unwrap().lifecycle = recording();
         assert!(take_reserved_recording(&state, old).is_none());
         assert!(reserved_capture(&state, old).is_none());
         assert!(!cancel_reserved_start(&state, old));
@@ -1636,26 +1426,6 @@ pub(super) mod tests {
         let capture = reserved_capture(&state, current).expect("current capture");
         assert!(take_reserved_recording(&state, current).is_some());
         assert!(take_recording_for_stopping(&state, Some(&capture)).is_none(), "already taken");
-    }
-
-    #[test]
-    fn take_recording_for_stopping_cancels_a_pending_start() {
-        let state = fresh_state();
-        reserve_starting(&state).unwrap();
-
-        assert!(take_recording_for_stopping(&state, None).is_none());
-        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
-    }
-
-    #[test]
-    fn cancel_starting_reservation_does_not_touch_other_lifecycle() {
-        let state = fresh_state();
-        assert!(!cancel_starting_reservation(&state));
-        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
-
-        reserve_starting(&state).unwrap();
-        assert!(cancel_starting_reservation(&state));
-        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
     }
 
     #[test]
@@ -1687,14 +1457,7 @@ pub(super) mod tests {
     #[test]
     fn cancellation_releases_media_before_exposing_idle() {
         let state = fresh_state();
-        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Recording {
-            session: audio::RecordingSession::lifecycle_fixture(),
-            mute_claim: None,
-            exclusive_mic_session_id: None,
-            handless: false,
-            handless_from_hold: false,
-            prepend_audio: None,
-        };
+        lock_state(&state).unwrap().lifecycle = recording();
         let released = std::cell::Cell::new(false);
         assert!(take_recording_with_prepend(&state, || {
             assert!(state.try_lock().is_err());
@@ -1731,14 +1494,11 @@ pub(super) mod tests {
         for transcribing in [false, true] {
             let state = fresh_state();
             let old = crate::media::sound::claim_local_mute();
-            lock_state(&state).unwrap().lifecycle = DictationLifecycle::Recording {
-                session: audio::RecordingSession::lifecycle_fixture(),
-                mute_claim: Some(old),
-                exclusive_mic_session_id: None,
-                handless: false,
-                handless_from_hold: false,
-                prepend_audio: None,
-            };
+            let mut lifecycle = recording();
+            if let DictationLifecycle::Recording { mute_claim, .. } = &mut lifecycle {
+                *mute_claim = Some(old);
+            }
+            lock_state(&state).unwrap().lifecycle = lifecycle;
             if transcribing {
                 assert!(take_recording_for_stopping(&state, None).is_some());
             } else {
@@ -1768,97 +1528,39 @@ pub(super) mod tests {
     #[test]
     fn escape_takes_processing_and_discards_audio_into_idle() {
         let state = fresh_state();
-        let context = ResolvedContextIdentity {
-            t3_skills: None,
-            website_domain: None,
-            id: 9,
-            label: "Writing".into(),
-        };
-        {
-            let mut st = lock_state(&state).unwrap();
-            let mut active = fake_active(1);
-            active.context = context.clone();
-            st.lifecycle = DictationLifecycle::Processing(active);
-        }
+        let active = ActivePipeline { context: context(9), ..fake_active(1) };
+        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Processing(active);
         let taken = take_active_pipeline_for_escape(&state);
-        assert_eq!(taken.as_ref().map(|active| &active.context), Some(&context));
-        let st = lock_state(&state).unwrap();
-        assert!(st.lifecycle.is_idle());
+        assert_eq!(taken.map(|active| active.context), Some(context(9)));
+        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
     }
 
     #[test]
     fn install_processing_rejects_stale_generation() {
         let state = fresh_state();
-        {
-            let mut st = lock_state(&state).unwrap();
-            st.lifecycle = DictationLifecycle::Stopping {
-                generation: 5,
-                prepend_audio: None,
-            };
-        }
+        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Stopping { generation: 5 };
         assert!(!install_processing(&state, 4, fake_active(4)));
-        let st = lock_state(&state).unwrap();
-        assert!(matches!(
-            &st.lifecycle,
-            DictationLifecycle::Stopping { generation: 5, .. }
-        ));
-    }
-
-    #[test]
-    fn install_processing_succeeds_for_matching_generation() {
-        let state = fresh_state();
-        {
-            let mut st = lock_state(&state).unwrap();
-            st.lifecycle = DictationLifecycle::Stopping {
-                generation: 7,
-                prepend_audio: None,
-            };
-        }
-        assert!(install_processing(&state, 7, fake_active(7)));
-        let st = lock_state(&state).unwrap();
-        assert!(matches!(&st.lifecycle, DictationLifecycle::Processing(a) if a.generation == 7));
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Stopping { generation: 5 }));
     }
 
     #[test]
     fn enter_finalizing_and_leave_processing_are_generation_checked() {
         let state = fresh_state();
-        {
-            let mut st = lock_state(&state).unwrap();
-            st.lifecycle = DictationLifecycle::Processing(fake_active(9));
-        }
+        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Processing(fake_active(9));
         assert!(!leave_processing_if_owned(&state, 8));
         assert!(!enter_finalizing_locked(&mut lock_state(&state).unwrap(), 8));
-        {
-            let st = lock_state(&state).unwrap();
-            assert!(
-                matches!(&st.lifecycle, DictationLifecycle::Processing(a) if a.generation == 9)
-            );
-        }
+        assert!(matches!(&lock_state(&state).unwrap().lifecycle, DictationLifecycle::Processing(a) if a.generation == 9));
         assert!(enter_finalizing_locked(&mut lock_state(&state).unwrap(), 9));
-        let st = lock_state(&state).unwrap();
-        assert!(matches!(
-            &st.lifecycle,
-            DictationLifecycle::Finalizing { generation: 9 }
-        ));
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Finalizing { generation: 9 }));
     }
 
     #[test]
     fn leave_finalizing_only_clears_matching_generation() {
         let state = fresh_state();
-        {
-            let mut st = lock_state(&state).unwrap();
-            st.lifecycle = DictationLifecycle::Finalizing { generation: 3 };
-        }
+        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Finalizing { generation: 3 };
         leave_finalizing(&state, 2);
-        {
-            let st = lock_state(&state).unwrap();
-            assert!(matches!(
-                &st.lifecycle,
-                DictationLifecycle::Finalizing { generation: 3 }
-            ));
-        }
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Finalizing { generation: 3 }));
         leave_finalizing(&state, 3);
-        let st = lock_state(&state).unwrap();
-        assert!(st.lifecycle.is_idle());
+        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
     }
 }

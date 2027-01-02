@@ -25,7 +25,7 @@ pub struct MuteReport {
     pub waited: Duration,
 }
 
-pub fn wait_for_mute<F>(timeout: Duration, mute: F) -> MuteReport
+fn wait_for_mute<F>(timeout: Duration, mute: F) -> MuteReport
 where
     F: FnOnce() -> MuteOutcome + Send + 'static,
 {
@@ -76,9 +76,7 @@ where
     let value = start();
     let mute_to_record = mute_settled.elapsed();
     let level = match report.gate {
-        MuteGate::Failed | MuteGate::TimedOut => {
-            log::Level::Warn
-        }
+        MuteGate::Failed | MuteGate::TimedOut => log::Level::Warn,
         _ => log::Level::Info,
     };
     log::log!(
@@ -125,16 +123,6 @@ mod tests {
     }
 
     #[test]
-    fn an_already_muted_output_counts_as_confirmed() {
-        let (_, report) = start_after_mute(
-            Some(|| MuteOutcome::AlreadyMuted),
-            Duration::from_secs(2),
-            || (),
-        );
-        assert!(report.gate.is_confirmed());
-    }
-
-    #[test]
     fn a_stuck_mute_times_out_and_recording_still_starts() {
         let log = events();
         let (mute_log, start_log) = (log.clone(), log.clone());
@@ -165,31 +153,18 @@ mod tests {
     }
 
     #[test]
-    fn a_requested_but_unconfirmable_mute_is_not_confirmed() {
-        let log = events();
-        let start_log = log.clone();
-        let (_, report) = start_after_mute(
-            Some(|| MuteOutcome::Requested),
-            Duration::from_secs(2),
-            move || push(&start_log, "recording-open"),
-        );
-        assert_eq!(report.gate, MuteGate::Unconfirmed);
-        assert!(!report.gate.is_confirmed());
-        assert_eq!(*log.lock().unwrap(), ["recording-open"]);
-    }
-
-    #[test]
-    fn a_failed_mute_does_not_block_recording() {
-        let log = events();
-        let start_log = log.clone();
-        let (_, report) = start_after_mute(
-            Some(|| MuteOutcome::Failed),
-            Duration::from_secs(2),
-            move || push(&start_log, "recording-open"),
-        );
-        assert_eq!(report.gate, MuteGate::Failed);
-        assert!(!report.gate.is_confirmed());
-        assert_eq!(*log.lock().unwrap(), ["recording-open"]);
+    fn only_a_certain_mute_is_confirmed_and_recording_always_starts() {
+        for (outcome, gate, confirmed) in [
+            (MuteOutcome::AlreadyMuted, MuteGate::Confirmed(MuteOutcome::AlreadyMuted), true),
+            (MuteOutcome::Requested, MuteGate::Unconfirmed, false),
+            (MuteOutcome::Failed, MuteGate::Failed, false),
+        ] {
+            let (started, report) =
+                start_after_mute(Some(move || outcome), Duration::from_secs(2), || true);
+            assert!(started);
+            assert_eq!(report.gate, gate);
+            assert_eq!(report.gate.is_confirmed(), confirmed, "{gate:?}");
+        }
     }
 
     #[test]

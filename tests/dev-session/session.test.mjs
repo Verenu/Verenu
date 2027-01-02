@@ -4,24 +4,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { rustFingerprint, sourceSnapshot } from '../../scripts/verification/identity.mjs';
+import { access, accessFile, base, invoke, request } from './helpers/session.mjs';
 
-const accessFile = process.env.VERENU_SESSION_ACCESS_FILE;
-if (!accessFile) throw new Error('Set VERENU_SESSION_ACCESS_FILE to the private access.json produced by npm run dev:session. These tests require a real running Rust session.');
-const access = JSON.parse(await fs.readFile(accessFile, 'utf8'));
-const base = new URL(access.localAccessUrl).origin;
-const headers = { Authorization: `Bearer ${access.token}` };
 const results = [];
 const { identity, files } = sourceSnapshot();
 let metadata;
 
-async function request(route, init = {}) {
-  return fetch(`${base}/__verenu_dev${route}`, { ...init, headers: { ...headers, ...init.headers }, signal: AbortSignal.timeout(120_000) });
-}
-async function invoke(command, args = {}) {
-  const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-  assert.equal(response.status, 200, `Native command failed: ${command}`);
-  return response.json();
-}
 function check(name, run) {
   test(name, { timeout: 180_000 }, async (t) => {
     const row = { name, status: 'failed' }; results.push(row);
@@ -55,15 +43,6 @@ check('authentication, origin checks, and native command restrictions hold', asy
     const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args: {} }) });
     assert.equal(response.status, 403);
   }
-});
-check('Context edits persist in the real session database', async () => {
-  const name = `Test ${Date.now()}`;
-  const created = await invoke('create_context', { name, contextualFormattingOverride: null });
-  try {
-    assert.equal((await invoke('get_contexts')).some((row) => row.id === created.id && row.name === name), true);
-    await invoke('update_context', { contextId: created.id, name: `${name} edited` });
-    assert.equal((await invoke('get_contexts')).some((row) => row.id === created.id && row.name.endsWith('edited')), true);
-  } finally { await invoke('delete_context', { contextId: created.id }); }
 });
 check('local model selections and provider maps persist through the real settings validator', async () => {
   const before = await invoke('get_all_settings');

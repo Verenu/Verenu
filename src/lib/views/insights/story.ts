@@ -175,17 +175,6 @@ export function fmtFutureDay(days: number, from = parseLocalDay(localDay())): st
   });
 }
 
-/** A long novel. Only used to give a word count a size. */
-const NOVEL_WORDS = 80_000;
-
-export function novelsOf(words: number): string | null {
-  const novels = words / NOVEL_WORDS;
-  if (novels < 0.1) return null;
-  if (novels < 0.95) return `${Math.round(novels * 100)}% of a novel`;
-  const value = novels < 10 ? Number(novels.toFixed(1)) : Math.round(novels);
-  return `${value.toLocaleString()} ${value === 1 ? 'novel' : 'novels'}`;
-}
-
 /** Busiest hour, or null when words are spread too thin to call it a habit. */
 export function peakHour(hourly: number[]): { hour: number; share: number } | null {
   const total = hourly.reduce((sum, n) => sum + (n > 0 ? n : 0), 0);

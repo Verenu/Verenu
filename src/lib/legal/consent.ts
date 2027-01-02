@@ -10,8 +10,6 @@ import { invoke } from '../tauri';
  */
 export const TERMS_VERSION = '2026-11-03';
 export const PRIVACY_VERSION = '2026-11-03.1';
-export const TERMS_URL = `https://verenu.com/legal/terms/${TERMS_VERSION}`;
-export const PRIVACY_URL = `https://verenu.com/legal/privacy/${PRIVACY_VERSION}`;
 
 export type ConsentStatus =
   | 'unanswered'
@@ -42,11 +40,6 @@ export const accept = (shown: { termsVersion: string; privacyVersion: string }) 
 export const skip = () => invoke<ConsentState>('skip_legal');
 export const deleteMyData = () => invoke<ConsentState>('delete_my_data');
 export const getInstallId = () => invoke<string>('get_install_id');
-
-/** Analytics and Verenu service requests run only after the current terms are accepted. */
-export function isConsentGranted(state: ConsentState | null): boolean {
-  return state?.status === 'accepted';
-}
 
 /** True when the user must answer before the app is usable. */
 export function needsConsentPrompt(state: ConsentState | null): boolean {

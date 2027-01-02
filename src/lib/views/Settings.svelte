@@ -12,7 +12,7 @@
   import Callout from '../components/Callout.svelte';
   import DeferredView from '../components/DeferredView.svelte';
   import { lazyComponent } from '../lazyComponent.svelte';
-  import { currentProblems, watchDictationHealth } from '../dictationHealthStore.svelte';
+  import { watchDictationHealth } from '../dictationHealthStore.svelte';
   import { navigation } from '../navigation.svelte';
   import AboutSection from '../components/settings/AboutSection.svelte';
   import { isAndroid, isMac } from '../platform';
@@ -122,8 +122,6 @@
   $effect(() => {
     if (appStore.settingsOpen) return untrack(watchDictationHealth);
   });
-  /** The page that explains a problem carries a dot, so it is findable from any other page. */
-  const dictationProblem = $derived(currentProblems()[0]?.level ?? null);
 
   function close() { externalSettingsChange = false; appStore.settingsOpen = false; }
 
@@ -658,8 +656,6 @@
 
     .settings-body :global(.desc) { max-width: none; }
 
-    .settings-body :global(.notification-test-controls),
-    .settings-body :global(.simulation-actions),
     .settings-body :global(.actions) {
       justify-content: flex-start;
     }

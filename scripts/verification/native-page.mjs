@@ -27,7 +27,7 @@ export async function markCurrentNativePage(browser) {
   return marker;
 }
 
-export function nativePageIsReady(snapshot, navigationMarker) {
+function nativePageIsReady(snapshot, navigationMarker) {
   return snapshot?.readyState === 'complete'
     && snapshot.app === true
     && snapshot.bridge === true

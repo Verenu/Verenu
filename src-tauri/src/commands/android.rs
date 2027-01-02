@@ -1,6 +1,4 @@
-use crate::android::{
-    self, AndroidPermission, AndroidPermissionSnapshot, InsertionStrategy, OverlayState,
-};
+use crate::android::{self, AndroidPermission, OverlayState};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(all(
@@ -110,7 +108,6 @@ pub struct AndroidOverlayDecision {
     pub dictation_active: bool,
 }
 
-#[tauri::command]
 pub fn android_on_keyboard_visibility(
     keyboard_visible: bool,
     has_editable_focus: bool,
@@ -127,39 +124,6 @@ pub fn android_on_keyboard_visibility(
         dictation_active: state.is_dictation_active(),
         state,
     }
-}
-
-#[tauri::command]
-pub fn android_decide_insertion(
-    has_editable_focus: bool,
-    supports_set_text: bool,
-) -> InsertionStrategy {
-    android::decide_insertion_strategy(has_editable_focus, supports_set_text)
-}
-
-#[tauri::command]
-pub fn android_context_for_package(package: String) -> serde_json::Value {
-    let (label, is_generic) = android::context_label_for_package(&package);
-    serde_json::json!({ "package": package, "label": label, "isGeneric": is_generic })
-}
-
-#[tauri::command]
-pub fn android_provide_credential(provider: String, key: String) -> Result<(), String> {
-    let (provider, key) = android::credential_input(&provider, &key)?;
-    android::provide_credential(&provider, &key);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn android_clear_credentials() -> Result<(), String> {
-    android::clear_credentials();
-    crate::android::bridge::clear_keystore_rotation();
-    Ok(())
-}
-
-#[tauri::command]
-pub fn android_has_credential(provider: String) -> bool {
-    android::has_cached_credential(&provider)
 }
 
 #[tauri::command]
@@ -185,43 +149,6 @@ pub fn android_permission_rationale() -> Vec<serde_json::Value> {
         })
     })
     .collect()
-}
-
-#[tauri::command]
-pub fn android_evaluate_permissions(snapshot: AndroidPermissionSnapshot) -> serde_json::Value {
-    serde_json::json!({
-        "functional": snapshot.is_functional(),
-        "missingRequired": snapshot.missing_required(),
-    })
-}
-
-#[tauri::command]
-pub fn android_width_class(width_dp: f32) -> android::WidthClass {
-    android::width_class_for_dp(width_dp)
-}
-
-#[tauri::command]
-pub async fn android_insert_text_result(
-    app: AppHandle,
-    package: String,
-    strategy: InsertionStrategy,
-    success: bool,
-    error: Option<String>,
-) -> Result<(), String> {
-    log::info!(
-        "android insertion package={package} strategy={strategy:?} success={success} error={}",
-        error.as_deref().unwrap_or("-")
-    );
-    let _ = app.emit(
-        "verenu:android-insertion-result",
-        serde_json::json!({
-            "package": package,
-            "strategy": strategy,
-            "success": success,
-            "error": error,
-        }),
-    );
-    Ok(())
 }
 
 #[tauri::command]
@@ -364,50 +291,16 @@ mod tests {
     }
 
     #[test]
-    fn insertion_command_prefers_direct() {
-        assert_eq!(
-            android_decide_insertion(true, true),
-            InsertionStrategy::DirectAccessibility
-        );
-        assert_eq!(
-            android_decide_insertion(true, false),
-            InsertionStrategy::ClipboardFallback
-        );
-    }
-
-    #[test]
-    fn credential_commands_round_trip_in_memory_only() {
-        let _serial = crate::android::test_serial();
-        android::clear_credentials();
-        assert!(!android_has_credential("groq".to_string()));
-        android_provide_credential("groq".to_string(), "gsk-test".to_string()).unwrap();
-        assert!(android_has_credential("groq".to_string()));
-        assert!(android_provide_credential("".to_string(), "x".to_string()).is_err());
-        android_clear_credentials().unwrap();
-        assert!(!android_has_credential("groq".to_string()));
-    }
-
-    #[test]
     fn keystore_save_stages_rotation() {
         let _serial = crate::android::test_serial();
         crate::android::clear_credentials();
         crate::android::bridge::clear_keystore_rotation_for_tests();
         android_keystore_save("google".to_string(), "AIza-test".to_string()).unwrap();
-        assert!(android_has_credential("google".to_string()));
+        assert!(android::has_cached_credential("google"));
         assert!(crate::android::bridge::has_keystore_rotation());
         android_keystore_save("google".to_string(), "".to_string()).unwrap();
-        assert!(!android_has_credential("google".to_string()));
+        assert!(!android::has_cached_credential("google"));
         assert!(crate::android::bridge::has_keystore_rotation());
         crate::android::bridge::clear_keystore_rotation_for_tests();
-    }
-
-    #[test]
-    fn rationale_lists_required_first() {
-        let rationale = android_permission_rationale();
-        assert_eq!(rationale.len(), 4);
-        assert_eq!(rationale[0]["id"], "microphone");
-        assert_eq!(rationale[0]["required"], true);
-        assert_eq!(rationale[2]["id"], "battery_exemption");
-        assert_eq!(rationale[2]["required"], false);
     }
 }

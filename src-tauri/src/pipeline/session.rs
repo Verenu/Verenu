@@ -13,7 +13,7 @@ fn primary_local_model(id: &str) -> Option<String> {
 /// The prompt the next on-device cleanup will start with, or `None` when this
 /// dictation will not send one.
 fn local_cleanup_prompt(cfg: &store::PipelineConfig, profile: &str, model: &str) -> Option<String> {
-    should_run_cleanup_llm(cfg.cleanup_enabled, true, true, &cfg.cleanup_intensity, profile, false)
+    should_run_cleanup_llm(cfg.cleanup_enabled, true, true, &cfg.cleanup_intensity, false)
         .then(|| {
             prompts::get_cleanup_prompt_with_extras(
                 store::LOCAL,
@@ -54,9 +54,16 @@ fn recording_is_current(
         if Arc::ptr_eq(&session.active, active) && active.load(Ordering::Acquire))
 }
 
+fn recording_check(
+    state: SharedState,
+    active: Arc<std::sync::atomic::AtomicBool>,
+) -> impl Fn() -> bool + Clone + Send + Sync + 'static {
+    move || lock_state(&state).is_ok_and(|st| recording_is_current(&st.lifecycle, &active))
+}
+
 /// Where this dictation will be sent first, once per service.
 fn cloud_origins(cfg: &store::PipelineConfig) -> Vec<&'static str> {
-    let cleans = should_run_cleanup_llm(cfg.cleanup_enabled, true, true, &cfg.cleanup_intensity, "", false);
+    let cleans = should_run_cleanup_llm(cfg.cleanup_enabled, true, true, &cfg.cleanup_intensity, false);
     let cleanup = cleans.then_some(cfg.cleanup_default_model.as_str());
     let mut origins = Vec::new();
     for (id, speech) in [(Some(cfg.transcription_default_model.as_str()), true), (cleanup, false)] {
@@ -74,8 +81,7 @@ fn cloud_origins(cfg: &store::PipelineConfig) -> Vec<&'static str> {
 
 /// Connects to the cloud services while the user is still talking.
 fn spawn_early_connections(app: AppHandle, state: SharedState, active: Arc<std::sync::atomic::AtomicBool>) {
-    let recording_state = state.clone();
-    let recording = move || lock_state(&recording_state).is_ok_and(|st| recording_is_current(&st.lifecycle, &active));
+    let recording = recording_check(state.clone(), active);
     tauri::async_runtime::spawn(async move {
         // A quick tap by mistake contacts nobody.
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
@@ -96,11 +102,10 @@ fn spawn_local_preload(
     state: SharedState,
     active: Arc<std::sync::atomic::AtomicBool>,
 ) {
+    let recording = recording_check(state.clone(), active);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(LOCAL_PRELOAD_DELAY).await;
-        let still_recording = lock_state(&state)
-            .is_ok_and(|st| recording_is_current(&st.lifecycle, &active));
-        if !still_recording {
+        if !recording() {
             return;
         }
         let Ok(settings) = store::settings_snapshot(&app) else {
@@ -111,21 +116,14 @@ fn spawn_local_preload(
             if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
                 let manager = manager.inner().clone();
                 let app = app.clone();
-                let state = state.clone();
-                let active = active.clone();
+                let recording = recording.clone();
                 tauri::async_runtime::spawn(async move {
-                    loop {
-                        if !lock_state(&state).is_ok_and(|st| recording_is_current(&st.lifecycle, &active)) {
-                            break;
-                        }
+                    while recording() {
                         let manager = manager.clone();
                         let app = app.clone();
                         let model = model.clone();
-                        let preload_state = state.clone();
-                        let preload_active = active.clone();
-                        match tauri::async_runtime::spawn_blocking(move || manager.preload_if_idle(&app, &model, || {
-                            lock_state(&preload_state).is_ok_and(|st| recording_is_current(&st.lifecycle, &preload_active))
-                        })).await {
+                        let recording = recording.clone();
+                        match tauri::async_runtime::spawn_blocking(move || manager.preload_if_idle(&app, &model, recording)).await {
                             Ok(Ok(true)) => break,
                             Ok(Ok(false)) => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
                             Ok(Err(error)) => { log::warn!("local-stt: background preload failed: {error}"); break; }
@@ -146,15 +144,9 @@ fn spawn_local_preload(
                 };
                 let app = app.clone();
                 let state = state.clone();
-                let active = active.clone();
                 tauri::async_runtime::spawn(async move {
-                    loop {
-                        if !lock_state(&state).is_ok_and(|st| recording_is_current(&st.lifecycle, &active)) {
-                            break;
-                        }
-                        match manager.preload_if_idle(&app, &model, prompt.as_deref(), || {
-                            lock_state(&state).is_ok_and(|st| recording_is_current(&st.lifecycle, &active))
-                        }, || {
+                    while recording() {
+                        match manager.preload_if_idle(&app, &model, prompt.as_deref(), &recording, || {
                             // A normal stop keeps the lifecycle busy until the text is delivered.
                             lock_state(&state).is_ok_and(|st| !st.lifecycle.is_idle())
                         }).await {
@@ -272,14 +264,7 @@ mod local_preload_tests {
     fn stopped_or_replaced_recording_cannot_trigger_preload() {
         let session = audio::RecordingSession::lifecycle_fixture();
         let active = session.active.clone();
-        let recording = DictationLifecycle::Recording {
-            session,
-            mute_claim: None,
-            exclusive_mic_session_id: None,
-            handless: false,
-            handless_from_hold: false,
-            prepend_audio: None,
-        };
+        let recording = crate::pipeline::recording_of(session);
         assert!(recording_is_current(&recording, &active));
         assert!(!recording_is_current(&DictationLifecycle::Idle, &active));
         let replacement = audio::RecordingSession::lifecycle_fixture();
@@ -332,8 +317,6 @@ pub enum CaptureEnd {
     Insert,
     /// Finish it and return the text through events only.
     EventOnly,
-    /// Keep it until the caller that started it stops it.
-    LeaveToCaller,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -356,15 +339,11 @@ pub fn start_recording_session(
     pill_state: &str,
     handless: bool,
 ) {
-    let start_cue_delay_ms = if start_stop_sounds_enabled(app) {
-        Some(if handless {
-            crate::media::sound::START_CUE_HANDSFREE_DELAY_MS
-        } else {
-            crate::media::sound::START_CUE_NORMAL_DELAY_MS
-        })
+    let start_cue_delay_ms = start_stop_sounds_enabled(app).then_some(if handless {
+        crate::media::sound::START_CUE_HANDSFREE_DELAY_MS
     } else {
-        None
-    };
+        crate::media::sound::START_CUE_NORMAL_DELAY_MS
+    });
 
     if let Err(e) = start_recording_session_ex(
         app,
@@ -409,6 +388,12 @@ pub fn start_recording_session_ex(
     options: RecordingStartOptions,
 ) -> Result<(), String> {
     start_recording_session_ex_with_context(app, state, pill_state, handless, options, None)
+}
+
+pub(super) fn release_exclusive_mic(session_id: Option<u64>) {
+    if let Some(session_id) = session_id {
+        crate::system::volume::release_mic(session_id);
+    }
 }
 
 fn reserved_by(state: &AppState, app_session: Option<uuid::Uuid>) -> bool {
@@ -514,12 +499,8 @@ fn open_recording(
         smooth_down: true,
         smooth_up: audio_config.duck_fade_up_smooth,
     });
-    let exclusive_mic_session_id =
-        if cfg!(target_os = "macos") && exclusive_mic && use_default_input_device {
-            Some(crate::system::volume::register_session())
-        } else {
-            None
-        };
+    let exclusive_mic_session_id = (cfg!(target_os = "macos") && exclusive_mic && use_default_input_device)
+        .then(crate::system::volume::register_session);
 
     let target = lock_state(state).map(|st| st.target.clone()).unwrap_or_default();
     // Apps that build their accessibility tree on demand get the length of the recording to do it.
@@ -554,9 +535,7 @@ fn open_recording(
         let mut st = match lock_state(state) {
             Ok(st) => st,
             Err(e) => {
-                if let Some(session_id) = exclusive_mic_session_id {
-                    crate::system::volume::release_mic(session_id);
-                }
+                release_exclusive_mic(exclusive_mic_session_id);
                 release_starting_reservation_for_claim(state, None, options.app_session);
                 return Err(e.to_string());
             }
@@ -568,9 +547,7 @@ fn open_recording(
                     "start_recording_session_ex: lifecycle was not Starting when installing Recording"
                 );
                 drop(st);
-                if let Some(session_id) = exclusive_mic_session_id {
-                    crate::system::volume::release_mic(session_id);
-                }
+                release_exclusive_mic(exclusive_mic_session_id);
                 return Err(START_CANCELLED.to_string());
             }
         };
@@ -586,16 +563,11 @@ fn open_recording(
             };
             st.failover_session_id = Some(id.clone());
             if st.failover_started_at_unix == 0 {
-                st.failover_started_at_unix = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
+                st.failover_started_at_unix = super::failover::now_unix();
             }
             Some(id)
         } else {
-            st.failover_session_id = None;
-            st.failover_reuse_id = false;
-            st.failover_started_at_unix = 0;
+            st.forget_recovery();
             None
         };
         let mute_claim = mute_audio.then(crate::media::sound::claim_local_mute);
@@ -679,9 +651,7 @@ fn open_recording(
                         if let Some(claim) = mute_claim {
                             claim.release();
                         }
-                        if let Some(session_id) = exclusive_mic_session_id {
-                            crate::system::volume::release_mic(session_id);
-                        }
+                        release_exclusive_mic(exclusive_mic_session_id);
                         abandon_recovery();
                         return Err(e.to_string());
                     }
@@ -698,9 +668,7 @@ fn open_recording(
                     if let Some(claim) = mute_claim {
                         claim.release();
                     }
-                    if let Some(session_id) = exclusive_mic_session_id {
-                        crate::system::volume::release_mic(session_id);
-                    }
+                    release_exclusive_mic(exclusive_mic_session_id);
                     abandon_recovery();
                     return Err(START_CANCELLED.to_string());
                 }
@@ -807,9 +775,7 @@ fn open_recording(
             Ok(())
         }
         Err(e) => {
-            if let Some(session_id) = exclusive_mic_session_id {
-                crate::system::volume::release_mic(session_id);
-            }
+            release_exclusive_mic(exclusive_mic_session_id);
             abandon_recovery();
             release_starting_reservation_for_claim(state, mute_claim, options.app_session);
             if let Some(claim) = mute_claim {
@@ -910,9 +876,7 @@ pub(crate) async fn discard_recording(
     let for_app = session.for_app;
     let stopped = tokio::task::spawn_blocking(move || {
         let _ = session.stop();
-        if let Some(session_id) = exclusive_mic_session_id {
-            crate::system::volume::release_mic(session_id);
-        }
+        release_exclusive_mic(exclusive_mic_session_id);
     })
     .await;
     if stopped.is_err() {
@@ -1000,7 +964,7 @@ async fn keep_cancelled_recording(
         }
     }
 
-    let min_rms = recording_gate_rms(active_gain);
+    let min_rms = recording_gate_rms_for_sensitivity(active_gain, 0);
     let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
 
     if stream_error
@@ -1074,10 +1038,7 @@ pub fn stash_cancelled_capture(
                 let started_at_unix = if st.failover_started_at_unix != 0 {
                     st.failover_started_at_unix
                 } else {
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs() as i64)
-                        .unwrap_or(0)
+                    super::failover::now_unix()
                 };
                 let kind = match origin {
                     CaptureOrigin::UserCancelled => super::failover::FailoverKind::Cancelled,
@@ -1109,9 +1070,7 @@ pub fn stash_cancelled_capture(
                             StashOutcome::SessionActive
                         } else {
                             st.cancelled_capture = Some(capture.clone());
-                            st.failover_session_id = None;
-                            st.failover_reuse_id = false;
-                            st.failover_started_at_unix = 0;
+                            st.forget_recovery();
                             StashOutcome::Stashed { capture, quiet: st.current_app().is_some() }
                         }
                     }
@@ -1234,9 +1193,6 @@ fn spawn_capture_end_watcher(
     active: Arc<std::sync::atomic::AtomicBool>,
     on_capture_end: CaptureEnd,
 ) {
-    if on_capture_end == CaptureEnd::LeaveToCaller {
-        return;
-    }
     tauri::async_runtime::spawn(async move {
         loop {
             // Read before the reasons: each is set before `active` is cleared.

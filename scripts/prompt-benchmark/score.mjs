@@ -24,7 +24,7 @@ const LIGHT = new Set(('a an the and or so but um uh er ah hmm like well just re
   + 'to of in on at for is are was were be been am do does did have has had will would it that this i you we they he she me us my your our '
   + 'can could should with as if then there here kind sort mean actually sorry know think').split(' '));
 
-export const WEIGHTS = { critical: 3, content: 1, light: 0.25 };
+const WEIGHTS = { critical: 3, content: 1, light: 0.25 };
 export const PASS = { meaning: 0.9, invented: 0.95, formatting: 0.8 };
 
 const WORD = /\p{N}{1,3}(?:,\p{N}{3})+(?:\.\p{N}+)?|[\p{L}\p{N}_]+(?:['’.\-/@:][\p{L}\p{N}_]+)*/gu;

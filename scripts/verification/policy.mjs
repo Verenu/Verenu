@@ -1,5 +1,5 @@
 export const categories = ['static', 'unit', 'rust', 'renderer', 'session', 'pipeline', 'native', 'native-integration', 'migration', 'inspection', 'ci', 'android'];
-export const nativeScopes = ['shortcuts', 'insertion', 'clipboard', 'focus', 'permissions', 'microphone', 'focused-text', 'window-identity', 'media-control'];
+const nativeScopes = ['shortcuts', 'insertion', 'clipboard', 'focus', 'permissions', 'microphone', 'focused-text', 'window-identity', 'media-control'];
 export function incompleteUnlessFailed(status) { return status === 'failed' ? 'failed' : 'incomplete'; }
 export function requirements(files, extra = []) {
   const required = new Set();

@@ -25,9 +25,9 @@ const IPC_MS = 4;
 const SPRING = 85;
 /** PipeWire hands the app 1024 samples at a time on this setup. */
 const CALLBACK = 1024;
-export const CLIPS = join(homedir(), '.cache/verenu/pill-motion/clips');
+const CLIPS = join(homedir(), '.cache/verenu/pill-motion/clips');
 
-export function readWav(path: string): { rate: number; samples: Float32Array } {
+function readWav(path: string): { rate: number; samples: Float32Array } {
   const bytes = readFileSync(path);
   const rate = bytes.readUInt32LE(24);
   const at = bytes.indexOf('data', 12, 'latin1') + 8;
@@ -261,7 +261,7 @@ export function total(results: Result[]) {
 }
 
 const voices = new Map<string, Voice>();
-export function voiceOf(dir: string, clip: string): Voice {
+function voiceOf(dir: string, clip: string): Voice {
   const file = join(dir, 'vad', `${clip}.json`);
   if (!voices.has(file)) voices.set(file, JSON.parse(readFileSync(file, 'utf8')));
   return voices.get(file)!;

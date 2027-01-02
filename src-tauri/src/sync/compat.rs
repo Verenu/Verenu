@@ -163,7 +163,7 @@ pub(super) fn keep_unknown_op(conn: &Connection, op: &SyncOp) -> Result<bool> {
     if previous.is_some_and(|previous| op.stamp() <= previous.stamp()) { return Ok(false); }
     conn.execute_cached("INSERT OR REPLACE INTO sync_unknown_ops(table_name,row_uuid,op) VALUES (?1,?2,?3)",
         params![op.table, op.row_uuid, serde_json::to_string(op)?])?;
-    if synced_fields(&op.table).is_none() { sync_store::append_op(conn, op, op.ts_ms, &op.origin, op.origin_seq)?; }
+    if synced_fields(&op.table).is_none() { sync_store::append_op(conn, op)?; }
     Ok(true)
 }
 

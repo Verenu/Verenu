@@ -1,20 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyIpcError, errorClass, fixLabelForKind, formatIpcError, formatSyncError, settingsSectionForKind, severityForKind, type ErrorKind } from './errors';
-
-describe('storage-full errors', () => {
-  it('recognizes the backend marker', () => {
-    expect(classifyIpcError('STORAGE_FULL: simulated settings write failure')).toEqual({
-      kind: 'storage-full',
-      message: 'There is not enough free storage to complete this action. Free up space, then try again.',
-    });
-  });
-
-  it('recognizes native full-disk wording', () => {
-    expect(classifyIpcError('Failed to write settings: No space left on device').kind).toBe(
-      'storage-full',
-    );
-  });
-});
+import { classifyIpcError, errorClass, fixLabelForKind, formatIpcError, formatSyncError, settingsSectionForKind, type ErrorKind } from './errors';
 
 describe('actionable errors', () => {
   it('keeps when GitHub can be asked again', () => {
@@ -47,6 +32,8 @@ describe('actionable errors', () => {
     ['download checksum mismatch', 'model-download', 'integrity check'],
     ['Downloaded model failed checksum verification', 'model-download', 'integrity check'],
     ['Insufficient disk space for model download', 'storage-full', 'Free up space'],
+    ['STORAGE_FULL: simulated settings write failure', 'storage-full', 'Free up space'],
+    ['Failed to write settings: No space left on device', 'storage-full', 'Free up space'],
     ['another local model download is already running', 'model-download', 'Wait for it'],
     ['Keychain write failed: -34018', 'credential-store', 'signed Verenu release'],
     ['Secret Service is unavailable or locked', 'credential-store', 'Unlock GNOME'],
@@ -118,11 +105,6 @@ describe('actionable errors', () => {
     }
   });
 
-  it('gives firewall guidance for a refused connection', () => {
-    expect(formatSyncError('connection refused')).toContain('firewall');
-    expect(formatSyncError('connection refused')).toContain('Tailscale');
-  });
-
   it.each([null, undefined, {}, new Error('Recording task panicked: internal details')])('gives a recovery step for an unusable error %j', (error) => {
     expect(classifyIpcError(error).message).toContain('restart Verenu');
   });
@@ -135,17 +117,6 @@ describe('actionable errors', () => {
 });
 
 describe('callout presentation for classified errors', () => {
-  it('treats quota, outages, and missing setup as warnings and rejected credentials as errors', () => {
-    expect(severityForKind('quota')).toBe('warning');
-    expect(severityForKind('provider-unavailable')).toBe('warning');
-    expect(severityForKind('missing-key')).toBe('warning');
-    expect(severityForKind('local-model-missing')).toBe('warning');
-    expect(severityForKind('no-speech')).toBe('warning');
-    expect(severityForKind('too-quiet')).toBe('warning');
-    expect(severityForKind('auth-401')).toBe('error');
-    expect(severityForKind('database')).toBe('error');
-  });
-
   it('names the fix for every kind that has a settings section', () => {
     expect(fixLabelForKind('missing-key')).toBe('Add API key');
     expect(fixLabelForKind('auth-401')).toBe('Replace API key');

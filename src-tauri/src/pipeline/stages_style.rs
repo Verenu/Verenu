@@ -36,6 +36,10 @@ pub(super) fn announce_cleanup(app: &AppHandle, cfg: &store::PipelineConfig) {
     super::emit_pill_cleanup(app, if cfg.cleanup_enabled { effective_intensity(cfg) } else { "none" });
 }
 
+fn filled(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
 pub(super) fn apply_app_style_overrides(
     cfg: &mut store::PipelineConfig,
     mapping: Option<&AppMapping>,
@@ -47,39 +51,21 @@ pub(super) fn apply_app_style_overrides(
     let global_context = context
         .filter(|value| value.is_everywhere)
         .or(everywhere_context);
-    let context_intensity = context
-        .filter(|value| !value.is_everywhere)
-        .and_then(|c| c.cleanup_intensity.as_deref())
-        .map(str::trim)
-        .filter(|i| !i.is_empty());
-    let mapping_intensity = mapping
-        .and_then(|m| m.cleanup_intensity.as_deref())
-        .map(str::trim)
-        .filter(|i| !i.is_empty());
-    let everywhere_intensity = global_context
-        .and_then(|c| c.cleanup_intensity.as_deref())
-        .map(str::trim)
-        .filter(|i| !i.is_empty());
+    let context_intensity = filled(specific_context.and_then(|c| c.cleanup_intensity.as_deref()));
+    let mapping_intensity = filled(mapping.and_then(|m| m.cleanup_intensity.as_deref()));
+    let everywhere_intensity = filled(global_context.and_then(|c| c.cleanup_intensity.as_deref()));
     if let Some(intensity) = context_intensity
         .or(mapping_intensity)
         .or(everywhere_intensity)
     {
         cfg.cleanup_intensity = intensity.to_owned();
     }
+    let formatting_disabled = |context: &db::Context| {
+        context.contextual_formatting_override.or(context.contextual_formatting_disabled.then_some(true))
+    };
     let formatting_disabled_override = specific_context
-        .and_then(|value| value.contextual_formatting_override)
-        .or_else(|| {
-            specific_context
-                .filter(|value| value.contextual_formatting_disabled)
-                .map(|_| true)
-        })
-        .or_else(|| {
-            global_context.and_then(|value| {
-                value
-                    .contextual_formatting_override
-                    .or_else(|| value.contextual_formatting_disabled.then_some(true))
-            })
-        });
+        .and_then(formatting_disabled)
+        .or_else(|| global_context.and_then(formatting_disabled));
     if let Some(disabled) = formatting_disabled_override {
         cfg.contextual_formatting_enabled = !disabled;
     }
@@ -91,15 +77,9 @@ pub(super) fn apply_app_style_overrides(
         cfg.send_phrase_enabled = store::SEND_PHRASE_SUPPORTED && enabled;
     }
 
-    let context_tone = specific_context
-        .and_then(|c| c.tone.as_deref())
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
-    let mapping_profile = mapping.map(|m| m.profile.trim()).filter(|p| !p.is_empty());
-    let everywhere_tone = global_context
-        .and_then(|c| c.tone.as_deref())
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
+    let context_tone = filled(specific_context.and_then(|c| c.tone.as_deref()));
+    let mapping_profile = filled(mapping.map(|m| m.profile.as_str()));
+    let everywhere_tone = filled(global_context.and_then(|c| c.tone.as_deref()));
     context_tone
         .or(mapping_profile)
         .or(everywhere_tone)

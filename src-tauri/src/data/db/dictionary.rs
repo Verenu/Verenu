@@ -64,7 +64,8 @@ fn dictionary_entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Dictio
     })
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[cfg(test)]
+#[derive(Debug)]
 pub struct AutoLearnEvent {
     pub id: i64,
     pub event_type: String,
@@ -85,26 +86,6 @@ pub struct AutoLearnStatusSummary {
     pub promotions: i64,
     pub duplicate_monitor_skips: i64,
     pub timeout_finishes: i64,
-}
-
-#[derive(Debug)]
-struct LegacyDictionaryFields {
-    term: String,
-    replacement_confidence: String,
-    mistake: Option<String>,
-    auto_learned: bool,
-    correction_count: i64,
-    confidence_tier: String,
-    last_seen_at: Option<String>,
-    created_at: String,
-}
-
-struct CorrectionMappingSeed<'a> {
-    mistake: Option<&'a str>,
-    auto_learned: bool,
-    correction_count: i64,
-    confidence_tier: &'a str,
-    last_seen_at: Option<&'a str>,
 }
 
 pub struct AutoLearnEventFields<'a> {
@@ -179,11 +160,7 @@ fn query_effective_dictionary_for_context_conn(
         inherited
             .corrections
             .retain(|correction| !local_variants.contains(&correction.mistake.to_lowercase()));
-        inherited.mistake = None;
-        inherited.auto_learned = false;
-        inherited.correction_count = 0;
-        inherited.confidence_tier = "manual".to_string();
-        inherited.last_seen_at = None;
+        clear_dictionary_entry_correction_summary(&mut inherited);
         refresh_dictionary_entry_correction_summary(&mut inherited);
         inherited.inherited_from_everywhere = true;
         inherited.assigned_to_context = false;
@@ -220,38 +197,39 @@ fn merge_dictionary_corrections(
     merged
 }
 
+fn clear_dictionary_entry_correction_summary(entry: &mut DictionaryEntry) {
+    entry.mistake = None;
+    entry.auto_learned = false;
+    entry.correction_count = 0;
+    entry.confidence_tier = "manual".to_string();
+    entry.last_seen_at = None;
+}
+
 fn refresh_dictionary_entry_correction_summary(entry: &mut DictionaryEntry) {
-    if entry.corrections.is_empty() {
+    let corrections = &entry.corrections;
+    if corrections.is_empty() {
         return;
     }
     let mut seen = HashSet::new();
-    entry.mistake = Some(
-        entry
-            .corrections
-            .iter()
-            .filter(|correction| seen.insert(correction.mistake.to_lowercase()))
-            .map(|correction| correction.mistake.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    entry.auto_learned = entry
-        .corrections
+    let mistake = corrections
         .iter()
-        .any(|correction| correction.auto_learned);
-    entry.correction_count = entry
-        .corrections
+        .filter(|correction| seen.insert(correction.mistake.to_lowercase()))
+        .map(|correction| correction.mistake.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    entry.mistake = (!mistake.is_empty()).then_some(mistake);
+    entry.auto_learned = corrections.iter().any(|correction| correction.auto_learned);
+    entry.correction_count = corrections
         .iter()
         .map(|correction| correction.correction_count)
         .sum();
-    entry.confidence_tier = entry
-        .corrections
+    entry.confidence_tier = corrections
         .iter()
         .filter(|correction| correction.auto_learned)
         .max_by_key(|correction| confidence_tier_rank(&correction.confidence_tier))
         .map(|correction| correction.confidence_tier.clone())
         .unwrap_or_else(|| "manual".to_string());
-    entry.last_seen_at = entry
-        .corrections
+    entry.last_seen_at = corrections
         .iter()
         .filter_map(|correction| correction.last_seen_at.clone())
         .max();
@@ -277,41 +255,20 @@ fn query_dictionary_conn(
             AND NOT EXISTS (SELECT 1 FROM vocabulary_expiration_marks m LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=m.item_uuid WHERE m.item_uuid=d.uuid AND MAX(d.created_at,COALESCE(u.last_used_at,'')) <= m.cutoff)
           ORDER BY d.created_at DESC"
     };
-    let canonical_rows: Vec<(i64, LegacyDictionaryFields)> = conn
+    let entries = conn
         .prepare_cached(canonical_sql)?
-        .query_map(params![context_id], |row| {
-            Ok((
-                row.get(0)?,
-                LegacyDictionaryFields {
-                    term: row.get(1)?,
-                    replacement_confidence: row.get(8)?,
-                    mistake: row.get(2)?,
-                    auto_learned: row.get::<_, i64>(3)? != 0,
-                    correction_count: row.get(4)?,
-                    confidence_tier: row.get(5)?,
-                    last_seen_at: row.get(6)?,
-                    created_at: row.get(7)?,
-                },
-            ))
-        })?
+        .query_map(params![context_id], dictionary_entry_from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    let correction_sql = if context_id.is_some() {
+    let mut correction_stmt = conn.prepare_cached(&format!(
         "SELECT c.id, c.dictionary_id, c.context_id, c.mistake, c.auto_learned,
                 c.correction_count, c.confidence_tier, c.last_seen_at, c.created_at, c.uuid
            FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id
-          WHERE c.context_id = ?1
+          WHERE {}
             AND NOT EXISTS (SELECT 1 FROM vocabulary_expiration_marks m LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=m.item_uuid WHERE m.item_uuid=d.uuid AND MAX(d.created_at,COALESCE(u.last_used_at,''))<=m.cutoff)
-          ORDER BY c.auto_learned, c.created_at DESC, COALESCE(c.uuid,'') DESC"
-    } else {
-        "SELECT c.id, c.dictionary_id, c.context_id, c.mistake, c.auto_learned,
-                c.correction_count, c.confidence_tier, c.last_seen_at, c.created_at, c.uuid
-           FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id
-          WHERE ?1 IS NULL
-            AND NOT EXISTS (SELECT 1 FROM vocabulary_expiration_marks m LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=m.item_uuid WHERE m.item_uuid=d.uuid AND MAX(d.created_at,COALESCE(u.last_used_at,''))<=m.cutoff)
-          ORDER BY c.auto_learned, c.created_at DESC, COALESCE(c.uuid,'') DESC"
-    };
-    let mut correction_stmt = conn.prepare_cached(correction_sql)?;
+          ORDER BY c.auto_learned, c.created_at DESC, COALESCE(c.uuid,'') DESC",
+        if context_id.is_some() { "c.context_id = ?1" } else { "?1 IS NULL" },
+    ))?;
     let correction_rows = correction_stmt.query_map(params![context_id], |row| {
         Ok((DictionaryCorrection {
             id: row.get(0)?,
@@ -349,85 +306,20 @@ fn query_dictionary_conn(
             .push(correction);
     }
 
-    Ok(canonical_rows
+    Ok(entries
         .into_iter()
-        .map(|(id, mut legacy)| {
-            let mut corrections = corrections_by_dictionary.remove(&id).unwrap_or_default();
+        .map(|mut entry| {
+            let mut corrections = corrections_by_dictionary.remove(&entry.id).unwrap_or_default();
             corrections.sort_by_key(|correction| (correction.context_id, correction.id));
-            if context_id.is_some() || (corrections.is_empty() && suppressed.contains(&id)) {
-                legacy.mistake = None;
-                legacy.auto_learned = false;
-                legacy.correction_count = 0;
-                legacy.confidence_tier = "manual".to_string();
-                legacy.last_seen_at = None;
+            if context_id.is_some() || (corrections.is_empty() && suppressed.contains(&entry.id)) {
+                clear_dictionary_entry_correction_summary(&mut entry);
             }
-            materialize_dictionary_entry(id, legacy, corrections)
+            entry.context_corrections = corrections.clone();
+            entry.corrections = corrections;
+            refresh_dictionary_entry_correction_summary(&mut entry);
+            entry
         })
         .collect())
-}
-
-fn materialize_dictionary_entry(
-    id: i64,
-    legacy: LegacyDictionaryFields,
-    corrections: Vec<DictionaryCorrection>,
-) -> DictionaryEntry {
-    if corrections.is_empty() {
-        return DictionaryEntry {
-            id,
-            term: legacy.term,
-            replacement_confidence: legacy.replacement_confidence,
-            mistake: legacy.mistake,
-            auto_learned: legacy.auto_learned,
-            correction_count: legacy.correction_count,
-            confidence_tier: legacy.confidence_tier,
-            last_seen_at: legacy.last_seen_at,
-            created_at: legacy.created_at,
-            context_corrections: corrections.clone(),
-            corrections,
-            inherited_from_everywhere: false,
-            assigned_to_context: false,
-        };
-    }
-
-    let mut seen = HashSet::new();
-    let mistake = corrections
-        .iter()
-        .filter(|correction| seen.insert(correction.mistake.to_lowercase()))
-        .map(|correction| correction.mistake.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let auto_learned = corrections.iter().any(|correction| correction.auto_learned);
-    let correction_count = corrections
-        .iter()
-        .map(|correction| correction.correction_count)
-        .sum();
-    let confidence_tier = corrections
-        .iter()
-        .filter(|correction| correction.auto_learned)
-        .max_by_key(|correction| confidence_tier_rank(&correction.confidence_tier))
-        .map(|correction| correction.confidence_tier.clone())
-        .unwrap_or_else(|| "manual".to_string());
-    let last_seen_at = corrections
-        .iter()
-        .filter_map(|correction| correction.last_seen_at.as_ref())
-        .max()
-        .cloned();
-
-    DictionaryEntry {
-        id,
-        term: legacy.term,
-        replacement_confidence: legacy.replacement_confidence,
-        mistake: (!mistake.is_empty()).then_some(mistake),
-        auto_learned,
-        correction_count,
-        confidence_tier,
-        last_seen_at,
-        created_at: legacy.created_at,
-        context_corrections: corrections.clone(),
-        corrections,
-        inherited_from_everywhere: false,
-        assigned_to_context: false,
-    }
 }
 
 fn confidence_tier_rank(tier: &str) -> u8 {
@@ -571,7 +463,7 @@ pub fn remove_dictionary_corrections_for_context_conn(
     conn: &rusqlite::Connection,
     context_id: i64,
     dictionary_id: i64,
-) -> Result<usize> {
+) -> Result<()> {
     let term: Option<String> = conn
         .query_row(
             "SELECT term FROM dictionary WHERE id = ?1",
@@ -579,32 +471,78 @@ pub fn remove_dictionary_corrections_for_context_conn(
             |row| row.get(0),
         )
         .optional()?;
-    let mappings: Vec<(String, String)> = conn
-        .prepare(
-            "SELECT c.mistake, d.term
-               FROM dictionary_corrections c
-               INNER JOIN dictionary d ON d.id = c.dictionary_id
-              WHERE c.context_id = ?1 AND c.dictionary_id = ?2",
-        )?
-        .query_map(params![context_id, dictionary_id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-
-    for (mistake, term) in mappings {
-        for variant in dictionary_mistake_variants(&mistake) {
-            purge_auto_learn_evidence_for_pair_conn(conn, context_id, variant, &term)?;
-        }
+    if let Some(term) = term {
+        purge_auto_learn_evidence_for_term_conn(conn, context_id, &term)?;
     }
-    if let Some(term) = term.as_deref() {
-        purge_auto_learn_evidence_for_term_conn(conn, context_id, term)?;
-    }
+    delete_dictionary_corrections_conn(conn, context_id, dictionary_id)
+}
 
-    Ok(conn.execute(
-        "DELETE FROM dictionary_corrections
-           WHERE context_id = ?1 AND dictionary_id = ?2",
+fn delete_dictionary_corrections_conn(
+    conn: &rusqlite::Connection,
+    context_id: i64,
+    dictionary_id: i64,
+) -> Result<()> {
+    conn.execute(
+        "DELETE FROM dictionary_corrections WHERE context_id = ?1 AND dictionary_id = ?2",
         params![context_id, dictionary_id],
-    )?)
+    )?;
+    Ok(())
+}
+
+pub(super) fn require_context_conn(conn: &rusqlite::Connection, context_id: i64) -> Result<()> {
+    if !row_exists(conn, "SELECT 1 FROM contexts WHERE id = ?1", [context_id])? {
+        anyhow::bail!("Context {context_id} was not found");
+    }
+    Ok(())
+}
+
+fn dictionary_assigned_conn(
+    conn: &rusqlite::Connection,
+    context_id: i64,
+    dictionary_id: i64,
+) -> Result<bool> {
+    row_exists(
+        conn,
+        "SELECT 1 FROM dictionary_contexts WHERE context_id = ?1 AND dictionary_id = ?2",
+        [context_id, dictionary_id],
+    )
+}
+
+fn assign_dictionary_conn(
+    conn: &rusqlite::Connection,
+    context_id: i64,
+    dictionary_id: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id) VALUES (?1, ?2)",
+        [context_id, dictionary_id],
+    )?;
+    Ok(())
+}
+
+fn dictionary_context_ids_conn(
+    conn: &rusqlite::Connection,
+    dictionary_id: i64,
+) -> Result<Vec<i64>> {
+    query_all(
+        conn,
+        "SELECT context_id FROM dictionary_contexts WHERE dictionary_id = ?1 ORDER BY context_id",
+        [dictionary_id],
+        |row| row.get(0),
+    )
+}
+
+fn normalize_dictionary_values(
+    term: &str,
+    mistake: Option<&str>,
+) -> Result<(String, Option<String>)> {
+    let term = require_nonempty_trimmed("Term", term)?;
+    let mistake = normalize_optional_trimmed(mistake);
+    validate_char_limit("Term", &term, DICTIONARY_ENTRY_CHAR_LIMIT)?;
+    if let Some(mistake) = mistake.as_deref() {
+        validate_char_limit("Often mistranscribed as", mistake, DICTIONARY_ENTRY_CHAR_LIMIT)?;
+    }
+    Ok((term, mistake))
 }
 
 fn purge_auto_learn_evidence_for_pair_conn(
@@ -839,7 +777,7 @@ fn find_dictionary_mistake_conflict(
     }
 
     let mut stmt = conn.prepare(
-        "SELECT d.id, d.term, c.mistake, c.uuid
+        "SELECT d.term, c.mistake, c.uuid
            FROM dictionary_corrections c
            INNER JOIN dictionary d ON d.id = c.dictionary_id
           WHERE c.context_id = ?1
@@ -848,18 +786,17 @@ fn find_dictionary_mistake_conflict(
     )?;
     let rows = stmt.query_map(params![context_id, dictionary_id], |row| {
         Ok((
-            row.get::<_, i64>(0)?,
+            row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<String>>(3)?,
         ))
     })?;
 
     let history_suppressed = suppressed_correction_history(conn)?;
     for row in rows {
-        let (_id, term, existing_mistake, correction_uuid) = row?;
+        let (term, existing_mistake, correction_uuid) = row?;
         if correction_uuid.as_ref().is_some_and(|uuid| history_suppressed.contains(uuid)) { continue; }
-        for variant in dictionary_mistake_variants(existing_mistake.as_deref().unwrap_or("")) {
+        for variant in dictionary_mistake_variants(&existing_mistake) {
             if candidate_variants.contains(&variant.to_lowercase()) {
                 return Ok(Some((variant.to_string(), term)));
             }
@@ -883,30 +820,27 @@ fn insert_correction_mappings_conn(
     conn: &rusqlite::Connection,
     context_id: i64,
     dictionary_id: i64,
-    seed: CorrectionMappingSeed<'_>,
-) -> Result<usize> {
-    let variants = normalized_mistake_list(seed.mistake);
-    let mut inserted = 0;
-    for (index, variant) in variants.iter().enumerate() {
-        let changed = conn.execute(
+    mistake: Option<&str>,
+    auto_learned: bool,
+    correction_count: i64,
+    confidence_tier: &str,
+) -> Result<()> {
+    for (index, variant) in normalized_mistake_list(mistake).iter().enumerate() {
+        conn.execute(
             "INSERT INTO dictionary_corrections
-               (uuid, context_id, dictionary_id, mistake, auto_learned,
-                correction_count, confidence_tier, last_seen_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+               (context_id, dictionary_id, mistake, auto_learned, correction_count, confidence_tier)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
-                None::<String>,
                 context_id,
                 dictionary_id,
                 variant,
-                seed.auto_learned as i64,
-                if index == 0 { seed.correction_count } else { 0 },
-                seed.confidence_tier,
-                seed.last_seen_at,
+                auto_learned,
+                if index == 0 { correction_count } else { 0 },
+                confidence_tier,
             ],
         )?;
-        inserted += changed;
     }
-    Ok(inserted)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -928,29 +862,18 @@ pub fn insert_dictionary_entry_returning(
     Ok(created)
 }
 
-pub(crate) fn insert_dictionary_entry_returning_conn(
+fn insert_dictionary_entry_returning_conn(
     tx: &rusqlite::Connection,
     term: &str,
     mistake: Option<&str>,
     context_id: Option<i64>,
 ) -> Result<CreatedRecordMeta> {
-    let normalized_term = require_nonempty_trimmed("Term", term)?;
-    let normalized_mistake = normalize_optional_trimmed(mistake);
-    validate_char_limit("Term", &normalized_term, DICTIONARY_ENTRY_CHAR_LIMIT)?;
-    if let Some(m) = normalized_mistake.as_deref() {
-        validate_char_limit("Often mistranscribed as", m, DICTIONARY_ENTRY_CHAR_LIMIT)?;
-    }
+    let (normalized_term, normalized_mistake) = normalize_dictionary_values(term, mistake)?;
+    let normalized_mistake = normalized_mistake.as_deref();
 
     let everywhere_id = ensure_everywhere_context_conn(tx)?;
     let target_context = context_id.unwrap_or(everywhere_id);
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)",
-        params![target_context],
-        |row| row.get(0),
-    )?;
-    if !exists {
-        anyhow::bail!("Context {target_context} was not found");
-    }
+    require_context_conn(tx, target_context)?;
     let existing: Option<i64> = tx
         .query_row(
             "SELECT id FROM dictionary WHERE term = ?1",
@@ -958,7 +881,7 @@ pub(crate) fn insert_dictionary_entry_returning_conn(
             |row| row.get(0),
         )
         .optional()?;
-    if let Some(id) = existing {
+    let id = if let Some(id) = existing {
         let expired: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM dictionary d JOIN vocabulary_expiration_marks m ON m.item_uuid=d.uuid LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=m.item_uuid WHERE d.id=?1 AND MAX(d.created_at,COALESCE(u.last_used_at,''))<=m.cutoff)", [id], |row| row.get(0))?;
         if expired {
             let uuid: String = tx.query_row("SELECT uuid FROM dictionary WHERE id=?1", [id], |row| row.get(0))?;
@@ -966,13 +889,10 @@ pub(crate) fn insert_dictionary_entry_returning_conn(
             tx.execute("INSERT INTO vocabulary_expiration_usage(item_uuid,last_used_at) VALUES (?1,datetime('now')) ON CONFLICT(item_uuid) DO UPDATE SET last_used_at=MAX(last_used_at,excluded.last_used_at)", [&uuid])?;
             crate::sync::engine::append_self_log(tx, "vocabulary_expiration_usage", &uuid, "upsert")?;
             crate::sync::engine::reconcile_vocabulary_identities(tx, &uuid)?;
-            let assigned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM dictionary_contexts WHERE context_id=?1 AND dictionary_id=?2)", params![target_context,id], |row| row.get(0))?;
-            if context_id.is_none() || assigned {
-                if !assigned {
-                    tx.execute("INSERT OR IGNORE INTO dictionary_contexts(context_id,dictionary_id) VALUES (?1,?2)", params![target_context,id])?;
-                }
+            if context_id.is_none() || dictionary_assigned_conn(tx, target_context, id)? {
+                assign_dictionary_conn(tx, target_context, id)?;
                 if normalized_mistake.is_some() {
-                    update_dictionary_entry_for_context_conn(tx, target_context, id, &normalized_term, normalized_mistake.as_deref())?;
+                    update_dictionary_entry_for_context_conn(tx, target_context, id, &normalized_term, normalized_mistake)?;
                 }
                 let created_at = tx.query_row("SELECT created_at FROM dictionary WHERE id=?1", [id], |row| row.get(0))?;
                 return Ok(CreatedRecordMeta { id, created_at });
@@ -981,82 +901,25 @@ pub(crate) fn insert_dictionary_entry_returning_conn(
         if context_id.is_none() {
             anyhow::bail!("\"{normalized_term}\" is already in the dictionary");
         }
-        let already_in_context: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM dictionary_contexts WHERE context_id = ?1 AND dictionary_id = ?2)",
-            params![target_context, id],
-            |row| row.get(0),
-        )?;
-        if already_in_context {
+        if dictionary_assigned_conn(tx, target_context, id)? {
             anyhow::bail!("\"{normalized_term}\" is already in this context");
         }
-        check_dictionary_mistake_conflicts(
-            tx,
-            target_context,
-            Some(id),
-            normalized_mistake.as_deref(),
-        )?;
+        check_dictionary_mistake_conflicts(tx, target_context, Some(id), normalized_mistake)?;
+        id
+    } else {
+        check_dictionary_mistake_conflicts(tx, target_context, None, normalized_mistake)?;
         tx.execute(
-            "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id) VALUES (?1, ?2)",
-            params![target_context, id],
+            "INSERT INTO dictionary (term, mistake, confidence_tier, last_seen_at) VALUES (?1, NULL, 'manual', datetime('now'))",
+            params![normalized_term],
         )?;
-        tx.execute(
-            "UPDATE dictionary SET mistake = NULL WHERE id = ?1 AND mistake IS NOT NULL",
-            params![id],
-        )?;
-        insert_correction_mappings_conn(
-            tx,
-            target_context,
-            id,
-            CorrectionMappingSeed {
-                mistake: normalized_mistake.as_deref(),
-                auto_learned: false,
-                correction_count: 0,
-                confidence_tier: "manual",
-                last_seen_at: None,
-            },
-        )?;
-        if target_context == everywhere_id {
-            tx.execute(
-                "UPDATE dictionary SET mistake = ?2 WHERE id = ?1",
-                params![id, normalized_mistake],
-            )?;
-        }
-        purge_auto_learn_evidence_for_mistake_list_conn(
-            tx,
-            target_context,
-            normalized_mistake.as_deref(),
-            &normalized_term,
-        )?;
-        let created_at = tx.query_row(
-            "SELECT created_at FROM dictionary WHERE id=?1",
-            params![id],
-            |r| r.get(0),
-        )?;
-        return Ok(CreatedRecordMeta { id, created_at });
-    }
-
-    check_dictionary_mistake_conflicts(tx, target_context, None, normalized_mistake.as_deref())?;
+        tx.last_insert_rowid()
+    };
+    assign_dictionary_conn(tx, target_context, id)?;
     tx.execute(
-        "INSERT INTO dictionary (term, mistake, confidence_tier, last_seen_at) VALUES (?1, NULL, 'manual', datetime('now'))",
-        params![normalized_term],
+        "UPDATE dictionary SET mistake = NULL WHERE id = ?1 AND mistake IS NOT NULL",
+        params![id],
     )?;
-    let id = tx.last_insert_rowid();
-    tx.execute(
-        "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id) VALUES (?1, ?2)",
-        params![target_context, id],
-    )?;
-    insert_correction_mappings_conn(
-        tx,
-        target_context,
-        id,
-        CorrectionMappingSeed {
-            mistake: normalized_mistake.as_deref(),
-            auto_learned: false,
-            correction_count: 0,
-            confidence_tier: "manual",
-            last_seen_at: None,
-        },
-    )?;
+    insert_correction_mappings_conn(tx, target_context, id, normalized_mistake, false, 0, "manual")?;
     if target_context == everywhere_id {
         tx.execute(
             "UPDATE dictionary SET mistake = ?2 WHERE id = ?1",
@@ -1066,7 +929,7 @@ pub(crate) fn insert_dictionary_entry_returning_conn(
     purge_auto_learn_evidence_for_mistake_list_conn(
         tx,
         target_context,
-        normalized_mistake.as_deref(),
+        normalized_mistake,
         &normalized_term,
     )?;
     let created_at = tx.query_row(
@@ -1122,115 +985,40 @@ pub fn seed_default_dictionary_entries(db: &Db) -> Result<()> {
     ];
 
     let mut conn = lock_conn(db)?;
-    let existing: Option<i64> = {
-        let mut stmt = conn.prepare("SELECT id FROM dictionary WHERE term = 'Verenu' LIMIT 1")?;
-        let mut rows = stmt.query([])?;
-        match rows.next()? {
-            Some(row) => Some(row.get(0)?),
-            None => None,
-        }
-    };
+    let existing: Option<i64> = conn
+        .query_row("SELECT id FROM dictionary WHERE term = 'Verenu' LIMIT 1", [], |row| row.get(0))
+        .optional()?;
+    if existing.is_none() && row_exists(&conn, "SELECT 1 FROM seeded_defaults WHERE key = ?1", [MARKER])? {
+        return Ok(());
+    }
 
-    match existing {
-        Some(id) => {
-            let tx = conn.transaction()?;
-            let everywhere_id = ensure_everywhere_context_conn(&tx)?;
-            tx.execute(
-                "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id)
-                 VALUES (?1, ?2)",
-                params![everywhere_id, id],
-            )?;
-            for known in KNOWN_VARIANTS {
-                let already_mapped: bool = tx.query_row(
-                    "SELECT EXISTS(
-                       SELECT 1 FROM dictionary_corrections
-                        WHERE context_id = ?1 AND dictionary_id = ?2 AND mistake = ?3
-                     )",
-                    params![everywhere_id, id, known],
-                    |row| row.get(0),
-                )?;
-                if already_mapped {
-                    continue;
-                }
-                let conflicting: bool = tx.query_row(
-                    "SELECT EXISTS(
-                       SELECT 1 FROM dictionary_corrections
-                        WHERE context_id = ?1 AND mistake = ?2 AND dictionary_id != ?3
-                     )",
-                    params![everywhere_id, known, id],
-                    |row| row.get(0),
-                )?;
-                if !conflicting {
-                    tx.execute(
-                        "INSERT INTO dictionary_corrections
-                           (uuid, context_id, dictionary_id, mistake, confidence_tier)
-                         VALUES (?1, ?2, ?3, ?4, 'manual')",
-                        params![None::<String>, everywhere_id, id, known],
-                    )?;
-                }
-            }
-            tx.execute(
-                "UPDATE dictionary SET mistake = NULL WHERE id = ?1",
-                params![id],
-            )?;
-            tx.execute(
-                "INSERT OR IGNORE INTO seeded_defaults (key) VALUES (?1)",
-                params![MARKER],
-            )?;
-            tx.commit()?;
-        }
+    let tx = conn.transaction()?;
+    let everywhere_id = ensure_everywhere_context_conn(&tx)?;
+    let id = match existing {
+        Some(id) => id,
         None => {
-            let already_seeded: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM seeded_defaults WHERE key = ?1",
-                params![MARKER],
-                |r| r.get(0),
-            )?;
-            if already_seeded > 0 {
-                return Ok(());
-            }
-            let mut conn = conn;
-            let tx = conn.transaction()?;
             tx.execute(
                 "INSERT INTO dictionary (term, mistake, confidence_tier) VALUES ('Verenu', NULL, 'manual')",
                 [],
             )?;
-            let id = tx.last_insert_rowid();
-            let everywhere_id = ensure_everywhere_context_conn(&tx)?;
-            tx.execute(
-                "INSERT INTO dictionary_contexts (context_id, dictionary_id) VALUES (?1, ?2)",
-                params![everywhere_id, id],
-            )?;
-            let mut available_variants = Vec::new();
-            for known in KNOWN_VARIANTS {
-                let conflicting: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM dictionary_corrections
-                     WHERE context_id = ?1 AND mistake = ?2)",
-                    params![everywhere_id, known],
-                    |row| row.get(0),
-                )?;
-                if !conflicting {
-                    available_variants.push(known);
-                }
-            }
-            insert_correction_mappings_conn(
-                &tx,
-                everywhere_id,
-                id,
-                CorrectionMappingSeed {
-                    mistake: Some(&available_variants.join(", ")),
-                    auto_learned: false,
-                    correction_count: 0,
-                    confidence_tier: "manual",
-                    last_seen_at: None,
-                },
-            )?;
-            tx.execute(
-                "INSERT INTO seeded_defaults (key) VALUES (?1)",
-                params![MARKER],
-            )?;
-            tx.commit()?;
+            tx.last_insert_rowid()
+        }
+    };
+    assign_dictionary_conn(&tx, everywhere_id, id)?;
+    for known in KNOWN_VARIANTS {
+        if !row_exists(
+            &tx,
+            "SELECT 1 FROM dictionary_corrections WHERE context_id = ?1 AND mistake = ?2",
+            params![everywhere_id, known],
+        )? {
+            insert_correction_mappings_conn(&tx, everywhere_id, id, Some(known), false, 0, "manual")?;
         }
     }
+    if existing.is_some() {
+        tx.execute("UPDATE dictionary SET mistake = NULL WHERE id = ?1", params![id])?;
+    }
+    tx.execute("INSERT OR IGNORE INTO seeded_defaults (key) VALUES (?1)", params![MARKER])?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -1242,36 +1030,24 @@ pub fn insert_dictionary_entry_from_backup_conn(
     confidence_tier: &str,
     correction_count: i64,
 ) -> Result<()> {
-    let normalized_term = require_nonempty_trimmed("Term", term)?;
-    let normalized_mistake = normalize_optional_trimmed(mistake);
-    validate_char_limit("Term", &normalized_term, DICTIONARY_ENTRY_CHAR_LIMIT)?;
-    if let Some(m) = normalized_mistake.as_deref() {
-        validate_char_limit("Often mistranscribed as", m, DICTIONARY_ENTRY_CHAR_LIMIT)?;
-    }
+    let (term, mistake) = normalize_dictionary_values(term, mistake)?;
     conn.execute(
         "INSERT INTO dictionary (term, mistake, auto_learned, correction_count, confidence_tier, last_seen_at) \
          VALUES (?1, NULL, ?2, ?3, ?4, datetime('now'))",
-        params![normalized_term, auto_learned as i64, correction_count, confidence_tier],
+        params![term, auto_learned, correction_count, confidence_tier],
     )?;
     let id = conn.last_insert_rowid();
     let everywhere_id = ensure_everywhere_context_conn(conn)?;
-    conn.execute(
-        "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id) VALUES (?1, ?2)",
-        params![everywhere_id, id],
-    )?;
+    assign_dictionary_conn(conn, everywhere_id, id)?;
     insert_correction_mappings_conn(
         conn,
         everywhere_id,
         id,
-        CorrectionMappingSeed {
-            mistake: normalized_mistake.as_deref(),
-            auto_learned,
-            correction_count,
-            confidence_tier,
-            last_seen_at: None,
-        },
-    )?;
-    Ok(())
+        mistake.as_deref(),
+        auto_learned,
+        correction_count,
+        confidence_tier,
+    )
 }
 
 #[cfg(test)]
@@ -1298,123 +1074,16 @@ pub fn insert_dictionary_entry_auto_learned_for_context(
     mistake: Option<&str>,
     confidence_tier: &str,
 ) -> Result<bool> {
-    let normalized_term = require_nonempty_trimmed("Term", term)?;
-    let normalized_mistake = normalize_optional_trimmed(mistake);
-    validate_char_limit("Term", &normalized_term, DICTIONARY_ENTRY_CHAR_LIMIT)?;
-    if let Some(mistake) = normalized_mistake.as_deref() {
-        validate_char_limit(
-            "Often mistranscribed as",
-            mistake,
-            DICTIONARY_ENTRY_CHAR_LIMIT,
-        )?;
-    }
-
-    let mut conn = lock_conn(db)?;
-    let tx = conn.transaction()?;
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)",
-        params![context_id],
-        |row| row.get(0),
-    )?;
-    if !exists {
-        anyhow::bail!("Context {context_id} was not found");
-    }
-    let id: i64 = match tx
-        .query_row(
-            "SELECT id FROM dictionary WHERE term = ?1",
-            params![normalized_term],
-            |r| r.get(0),
-        )
-        .optional()?
-    {
-        Some(id) => id,
-        None => {
-            tx.execute(
-                "INSERT INTO dictionary (term, mistake, auto_learned, correction_count, confidence_tier)
-                 VALUES (?1, NULL, 1, 0, ?2)",
-                params![normalized_term, confidence_tier],
-            )?;
-            tx.last_insert_rowid()
-        }
-    };
-    let manual_mapping_exists: bool = tx.query_row(
-        "SELECT EXISTS(
-           SELECT 1 FROM dictionary_corrections
-            WHERE context_id = ?1 AND dictionary_id = ?2 AND auto_learned = 0
-         )",
-        params![context_id, id],
-        |row| row.get(0),
-    )?;
-    if manual_mapping_exists {
-        tx.commit()?;
-        return Ok(false);
-    }
-    tx.execute(
-        "UPDATE dictionary SET mistake = NULL WHERE id = ?1 AND mistake IS NOT NULL",
-        params![id],
-    )?;
-    check_dictionary_mistake_conflicts(&tx, context_id, Some(id), normalized_mistake.as_deref())?;
-    tx.execute(
-        "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id) VALUES (?1, ?2)",
-        params![context_id, id],
-    )?;
-
-    let mut changed = false;
-    for variant in normalized_mistake_list(normalized_mistake.as_deref()) {
-        let existing: Option<(i64, bool)> = tx
-            .query_row(
-                "SELECT id, auto_learned FROM dictionary_corrections
-                  WHERE context_id = ?1 AND dictionary_id = ?2 AND mistake = ?3",
-                params![context_id, id, variant],
-                |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
-            )
-            .optional()?;
-        match existing {
-            Some((correction_id, true)) => {
-                tx.execute(
-                    "UPDATE dictionary_corrections
-                        SET correction_count = correction_count + 1,
-                            confidence_tier = ?1,
-                            last_seen_at = datetime('now')
-                      WHERE id = ?2",
-                    params![confidence_tier, correction_id],
-                )?;
-                changed = true;
-            }
-            Some((_correction_id, false)) => {}
-            None => {
-                tx.execute(
-                    "INSERT INTO dictionary_corrections
-                       (uuid, context_id, dictionary_id, mistake, auto_learned,
-                        correction_count, confidence_tier, last_seen_at)
-                     VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, datetime('now'))",
-                    params![
-                        None::<String>,
-                        context_id,
-                        id,
-                        variant,
-                        confidence_tier
-                    ],
-                )?;
-                changed = true;
-            }
-        }
-    }
-    tx.commit()?;
-    Ok(changed)
+    let mistake = mistake.unwrap();
+    upsert_auto_learn_candidate_for_context(db, context_id, mistake, term, 1.0)?;
+    let result = auto_learn_promote_for_context(db, context_id, mistake, term, confidence_tier, 7, 1)?;
+    purge_auto_learn_evidence_for_pair_conn(&*lock_conn(db)?, context_id, mistake, term)?;
+    Ok(result == AutoLearnPromoteResult::Promoted)
 }
 
 pub fn log_auto_learn_event_for_context(
     db: &Db,
     context_id: i64,
-    event: AutoLearnEventFields<'_>,
-) -> Result<()> {
-    log_auto_learn_event_with_context(db, Some(context_id), event)
-}
-
-fn log_auto_learn_event_with_context(
-    db: &Db,
-    context_id: Option<i64>,
     event: AutoLearnEventFields<'_>,
 ) -> Result<()> {
     let conn = lock_conn(db)?;
@@ -1443,14 +1112,7 @@ pub fn upsert_auto_learn_candidate_for_context(
     confidence: f64,
 ) -> Result<f64> {
     let conn = lock_conn(db)?;
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)",
-        params![context_id],
-        |row| row.get(0),
-    )?;
-    if !exists {
-        anyhow::bail!("Context {context_id} was not found");
-    }
+    require_context_conn(&conn, context_id)?;
     conn.query_row(
         "INSERT INTO auto_learn_candidates
          (context_id, wrong_word, correct_word, confidence_sum, confidence_avg, seen_count, last_seen_at)
@@ -1486,25 +1148,15 @@ pub fn auto_learn_promote_for_context(
 ) -> Result<AutoLearnPromoteResult> {
     let mut conn = lock_conn(db)?;
     let tx = conn.transaction()?;
-    let context_exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)",
-        params![context_id],
-        |row| row.get(0),
-    )?;
-    if !context_exists {
-        anyhow::bail!("Context {context_id} was not found");
-    }
+    require_context_conn(&tx, context_id)?;
 
-    let candidate_available: bool = tx.query_row(
-        "SELECT EXISTS(
-             SELECT 1 FROM auto_learn_candidates
-              WHERE context_id = ?1 AND wrong_word = ?2 AND correct_word = ?3
-                AND promoted_at IS NULL
-         )",
+    if !row_exists(
+        &tx,
+        "SELECT 1 FROM auto_learn_candidates
+          WHERE context_id = ?1 AND wrong_word = ?2 AND correct_word = ?3
+            AND promoted_at IS NULL",
         params![context_id, wrong, correct],
-        |r| r.get(0),
-    )?;
-    if !candidate_available {
+    )? {
         tx.commit()?;
         return Ok(AutoLearnPromoteResult::AlreadyPromoted);
     }
@@ -1533,17 +1185,16 @@ pub fn auto_learn_promote_for_context(
         return Ok(AutoLearnPromoteResult::BelowThreshold { pending_count });
     }
 
-    let manual_exists: i64 = tx.query_row(
-        "SELECT COUNT(*)
+    if row_exists(
+        &tx,
+        "SELECT 1
            FROM dictionary_corrections c
            INNER JOIN dictionary d ON d.id = c.dictionary_id
           WHERE c.context_id = ?1
             AND d.term = ?2
             AND c.auto_learned = 0",
         params![context_id, correct],
-        |r| r.get(0),
-    )?;
-    if manual_exists > 0 {
+    )? {
         tx.commit()?;
         return Ok(AutoLearnPromoteResult::Blocked);
     }
@@ -1591,28 +1242,19 @@ pub fn auto_learn_promote_for_context(
         "UPDATE dictionary SET mistake = NULL WHERE id = ?1 AND mistake IS NOT NULL",
         params![dictionary_id],
     )?;
-    tx.execute(
-        "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id) VALUES (?1, ?2)",
-        params![context_id, dictionary_id],
-    )?;
+    assign_dictionary_conn(&tx, context_id, dictionary_id)?;
 
     tx.execute(
         "INSERT INTO dictionary_corrections
-           (uuid, context_id, dictionary_id, mistake, auto_learned,
+           (context_id, dictionary_id, mistake, auto_learned,
             correction_count, confidence_tier, last_seen_at)
-         VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, datetime('now'))
+         VALUES (?1, ?2, ?3, 1, 1, ?4, datetime('now'))
          ON CONFLICT(context_id, dictionary_id, mistake) DO UPDATE SET
            auto_learned = 1,
            correction_count = dictionary_corrections.correction_count + 1,
            confidence_tier = excluded.confidence_tier,
            last_seen_at = datetime('now')",
-        params![
-            None::<String>,
-            context_id,
-            dictionary_id,
-            wrong,
-            confidence_tier
-        ],
+        params![context_id, dictionary_id, wrong, confidence_tier],
     )?;
 
     tx.commit()?;
@@ -1634,21 +1276,17 @@ pub fn get_auto_learn_status_summary(db: &Db) -> Result<AutoLearnStatusSummary> 
         [],
         |r| r.get(0),
     )?;
-    let promotions: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM auto_learn_events WHERE event_type = 'promotion' AND reason_code = 'promoted'",
-        [],
-        |r| r.get(0),
-    )?;
     Ok(AutoLearnStatusSummary {
         monitors_started,
         anchor_misses: count_by("anchor", "anchor_miss")?,
         low_confidence_rejections: count_by("candidate", "low_confidence")?,
-        promotions,
+        promotions: count_by("promotion", "promoted")?,
         duplicate_monitor_skips: count_by("monitor", "duplicate_skip")?,
         timeout_finishes: count_by("monitor", "timeout")?,
     })
 }
 
+#[cfg(test)]
 pub fn get_recent_auto_learn_activity(db: &Db, limit: i64) -> Result<Vec<AutoLearnEvent>> {
     let conn = lock_conn(db)?;
     query_all(
@@ -1686,31 +1324,13 @@ pub fn insert_pending_correction_for_context(
     correct: &str,
 ) -> Result<()> {
     let conn = lock_conn(db)?;
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)",
-        params![context_id],
-        |row| row.get(0),
-    )?;
-    if !exists {
-        anyhow::bail!("Context {context_id} was not found");
-    }
+    require_context_conn(&conn, context_id)?;
     conn.execute(
         "INSERT INTO pending_corrections (context_id, wrong_word, correct_word)
          VALUES (?1, ?2, ?3)",
         params![context_id, wrong, correct],
     )?;
     Ok(())
-}
-
-#[cfg(test)]
-pub fn count_pending_corrections_recent(
-    db: &Db,
-    context_id: i64,
-    wrong: &str,
-    correct: &str,
-    max_age_days: i64,
-) -> Result<i64> {
-    count_pending_corrections_recent_for_context(db, context_id, wrong, correct, max_age_days)
 }
 
 #[cfg(test)]
@@ -1799,12 +1419,7 @@ pub fn update_dictionary_entry_with_confidence(
     if confidence.is_some_and(|value| !matches!(value, "low" | "default" | "high")) {
         anyhow::bail!("Invalid replacement confidence");
     }
-    let normalized_term = require_nonempty_trimmed("Term", term)?;
-    let normalized_mistake = normalize_optional_trimmed(mistake);
-    validate_char_limit("Term", &normalized_term, DICTIONARY_ENTRY_CHAR_LIMIT)?;
-    if let Some(mistake) = normalized_mistake.as_deref() {
-        validate_char_limit("Often mistranscribed as", mistake, DICTIONARY_ENTRY_CHAR_LIMIT)?;
-    }
+    let (normalized_term, normalized_mistake) = normalize_dictionary_values(term, mistake)?;
     let mut conn = lock_conn(db)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let current = match context_id {
@@ -1825,19 +1440,7 @@ pub fn update_dictionary_entry_with_confidence(
     }
     let target = match context_id {
         Some(context_id) => context_id,
-        None => {
-            let ids: Vec<i64> = tx.prepare("SELECT context_id FROM dictionary_contexts WHERE dictionary_id = ?1 ORDER BY context_id")?
-                .query_map(params![id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-            match ids.as_slice() {
-                [] => {
-                    let everywhere = ensure_everywhere_context_conn(&tx)?;
-                    tx.execute("INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id) VALUES (?1, ?2)", params![everywhere, id])?;
-                    everywhere
-                }
-                [only] => *only,
-                _ => anyhow::bail!("Dictionary entry {id} is shared by multiple contexts; edit it from the active Context"),
-            }
-        }
+        None => only_dictionary_context_conn(&tx, id)?,
     };
     update_dictionary_entry_for_context_conn(&tx, target, id, &normalized_term, normalized_mistake.as_deref())?;
     if let Some(confidence) = confidence {
@@ -1855,67 +1458,36 @@ pub(crate) fn update_dictionary_entry_for_context_conn(
     term: &str,
     mistake: Option<&str>,
 ) -> Result<()> {
-    let normalized_term = require_nonempty_trimmed("Term", term)?;
-    let normalized_mistake = normalize_optional_trimmed(mistake);
-    validate_char_limit("Term", &normalized_term, DICTIONARY_ENTRY_CHAR_LIMIT)?;
-    if let Some(mistake) = normalized_mistake.as_deref() {
-        validate_char_limit(
-            "Often mistranscribed as",
-            mistake,
-            DICTIONARY_ENTRY_CHAR_LIMIT,
-        )?;
-    }
-
+    let (normalized_term, normalized_mistake) = normalize_dictionary_values(term, mistake)?;
     let normalized_term = normalized_term.as_str();
     let normalized_mistake = normalized_mistake.as_deref();
-    let context_exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)",
-        params![context_id],
-        |row| row.get(0),
-    )?;
-    if !context_exists {
-        anyhow::bail!("Context {context_id} was not found");
-    }
+    require_context_conn(conn, context_id)?;
     let everywhere_id = ensure_everywhere_context_conn(conn)?;
-    let inherited: bool = context_id != everywhere_id
-        && conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM dictionary_contexts
-                            WHERE context_id = ?1 AND dictionary_id = ?2)",
-            params![everywhere_id, id],
-            |row| row.get(0),
-        )?;
+    let inherited =
+        context_id != everywhere_id && dictionary_assigned_conn(conn, everywhere_id, id)?;
     let canonical: String = conn.query_row(
         "SELECT term FROM dictionary WHERE id = ?1",
         params![id],
         |row| row.get(0),
     )?;
     if normalized_term != canonical {
-        let other_assignments: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM dictionary_contexts WHERE dictionary_id = ?1 AND context_id != ?2)",
-            params![id, context_id], |row| row.get(0),
+        let other_assignments = row_exists(
+            conn,
+            "SELECT 1 FROM dictionary_contexts WHERE dictionary_id = ?1 AND context_id != ?2",
+            [id, context_id],
         )?;
         if inherited || other_assignments {
             anyhow::bail!("Cannot rename vocabulary shared with other Contexts from a scoped edit");
         }
     }
-    let assigned: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM dictionary_contexts
-                        WHERE context_id = ?1 AND dictionary_id = ?2)",
-        params![context_id, id],
-        |row| row.get(0),
-    )?;
-    if !assigned {
+    if !dictionary_assigned_conn(conn, context_id, id)? {
         if !inherited {
             anyhow::bail!("Dictionary entry {id} is not assigned to this context");
         }
         // Saving an edit to inherited vocabulary creates a Context-owned
         // correction override atomically. Opening and cancelling the editor
         // therefore never leaves a redundant local assignment behind.
-        conn.execute(
-            "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id)
-             VALUES (?1, ?2)",
-            params![context_id, id],
-        )?;
+        assign_dictionary_conn(conn, context_id, id)?;
     }
     check_dictionary_mistake_conflicts(conn, context_id, Some(id), normalized_mistake)?;
 
@@ -1926,37 +1498,18 @@ pub(crate) fn update_dictionary_entry_for_context_conn(
     require_row_changed(changed, "Dictionary entry", id)?;
 
     purge_auto_learn_evidence_for_dictionary_conn(conn, context_id, id)?;
+    delete_dictionary_corrections_conn(conn, context_id, id)?;
+    insert_correction_mappings_conn(conn, context_id, id, normalized_mistake, false, 0, "manual")?;
     conn.execute(
-        "DELETE FROM dictionary_corrections WHERE context_id = ?1 AND dictionary_id = ?2",
-        params![context_id, id],
-    )?;
-    insert_correction_mappings_conn(
-        conn,
-        context_id,
-        id,
-        CorrectionMappingSeed {
-            mistake: normalized_mistake,
-            auto_learned: false,
-            correction_count: 0,
-            confidence_tier: "manual",
-            last_seen_at: None,
-        },
-    )?;
-    conn.execute(
-        "UPDATE dictionary
-            SET mistake = CASE WHEN EXISTS(
-                SELECT 1 FROM contexts WHERE id = ?2 AND is_everywhere = 1
-            ) THEN ?3 ELSE NULL END
-          WHERE id = ?1",
-        params![id, context_id, normalized_mistake],
+        "UPDATE dictionary SET mistake = ?2 WHERE id = ?1",
+        params![id, normalized_mistake.filter(|_| context_id == everywhere_id)],
     )?;
     purge_auto_learn_evidence_for_mistake_list_conn(
         conn,
         context_id,
         normalized_mistake,
         normalized_term,
-    )?;
-    Ok(())
+    )
 }
 
 /// Rename the canonical term in every Context without changing its corrections.
@@ -1967,14 +1520,11 @@ pub fn rename_dictionary_entry_global(db: &Db, id: i64, term: &str, expected_ter
     let tx = conn.transaction()?;
     let old_term: String = tx.query_row("SELECT term FROM dictionary WHERE id = ?1", [id], |row| row.get(0))?;
     anyhow::ensure!(old_term == expected_term, "This vocabulary entry changed while you were editing. Read it again before renaming.");
-    let context_ids: Vec<i64> = tx.prepare("SELECT context_id FROM dictionary_contexts WHERE dictionary_id = ?1")?
-        .query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-    for context_id in context_ids {
+    for context_id in dictionary_context_ids_conn(&tx, id)? {
         purge_auto_learn_evidence_for_dictionary_conn(&tx, context_id, id)?;
     }
     if old_term != term {
-        let all_contexts: Vec<i64> = tx.prepare("SELECT id FROM contexts")?
-            .query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let all_contexts: Vec<i64> = query_all(&tx, "SELECT id FROM contexts", [], |row| row.get(0))?;
         for context_id in all_contexts {
             purge_auto_learn_evidence_for_term_conn(&tx, context_id, &old_term)?;
         }
@@ -1985,40 +1535,27 @@ pub fn rename_dictionary_entry_global(db: &Db, id: i64, term: &str, expected_ter
     Ok(())
 }
 
+fn only_dictionary_context_conn(conn: &rusqlite::Connection, id: i64) -> Result<i64> {
+    match dictionary_context_ids_conn(conn, id)?.as_slice() {
+        [] => {
+            if !row_exists(conn, "SELECT 1 FROM dictionary WHERE id = ?1", [id])? {
+                anyhow::bail!("Dictionary entry {id} was not found");
+            }
+            let everywhere_id = ensure_everywhere_context_conn(conn)?;
+            assign_dictionary_conn(conn, everywhere_id, id)?;
+            Ok(everywhere_id)
+        }
+        [only] => Ok(*only),
+        _ => anyhow::bail!(
+            "Dictionary entry {id} is shared by multiple contexts; edit it from the active Context"
+        ),
+    }
+}
+
 pub fn update_dictionary_entry(db: &Db, id: i64, term: &str, mistake: Option<&str>) -> Result<()> {
     let mut conn = lock_conn(db)?;
     let tx = conn.transaction()?;
-    let context_ids: Vec<i64> = tx
-        .prepare("SELECT context_id FROM dictionary_contexts WHERE dictionary_id = ?1 ORDER BY context_id")?
-        .query_map(params![id], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let context_id = if context_ids.is_empty() {
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM dictionary WHERE id = ?1)",
-            params![id],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            anyhow::bail!("Dictionary entry {id} was not found");
-        }
-        let everywhere_id: i64 = tx.query_row(
-            "SELECT id FROM contexts WHERE is_everywhere = 1 ORDER BY id LIMIT 1",
-            [],
-            |row| row.get(0),
-        )?;
-        tx.execute(
-            "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id)
-             VALUES (?1, ?2)",
-            params![everywhere_id, id],
-        )?;
-        everywhere_id
-    } else if context_ids.len() > 1 {
-        anyhow::bail!(
-            "Dictionary entry {id} is shared by multiple contexts; edit it from the active Context"
-        );
-    } else {
-        context_ids[0]
-    };
+    let context_id = only_dictionary_context_conn(&tx, id)?;
     update_dictionary_entry_for_context_conn(&tx, context_id, id, term, mistake)?;
     tx.commit()?;
     Ok(())
@@ -2041,15 +1578,7 @@ pub(crate) fn remove_dictionary_entry_from_context_conn(
     context_id: i64,
     dictionary_id: i64,
 ) -> Result<()> {
-    let assigned: bool = tx.query_row(
-        "SELECT EXISTS(
-             SELECT 1 FROM dictionary_contexts
-              WHERE context_id = ?1 AND dictionary_id = ?2
-         )",
-        params![context_id, dictionary_id],
-        |row| row.get(0),
-    )?;
-    if !assigned {
+    if !dictionary_assigned_conn(tx, context_id, dictionary_id)? {
         anyhow::bail!("Dictionary entry {dictionary_id} is not assigned to this context");
     }
     remove_dictionary_corrections_for_context_conn(tx, context_id, dictionary_id)?;
@@ -2057,8 +1586,7 @@ pub(crate) fn remove_dictionary_entry_from_context_conn(
         "DELETE FROM dictionary_contexts WHERE context_id = ?1 AND dictionary_id = ?2",
         params![context_id, dictionary_id],
     )?;
-    cleanup_orphaned_auto_dictionary_conn(tx, context_id, dictionary_id)?;
-    Ok(())
+    cleanup_orphaned_auto_dictionary_conn(tx, context_id, dictionary_id)
 }
 
 pub fn move_dictionary_entry_to_context(
@@ -2073,57 +1601,29 @@ pub fn move_dictionary_entry_to_context(
 
     let mut conn = lock_conn(db)?;
     let tx = conn.transaction()?;
-    for context_id in [source_context_id, target_context_id] {
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)",
-            params![context_id],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            anyhow::bail!("Context {context_id} was not found");
-        }
-    }
-
-    let source_assigned: bool = tx.query_row(
-        "SELECT EXISTS(
-             SELECT 1 FROM dictionary_contexts
-              WHERE context_id = ?1 AND dictionary_id = ?2
-         )",
-        params![source_context_id, dictionary_id],
-        |row| row.get(0),
-    )?;
-    if !source_assigned {
+    require_context_conn(&tx, source_context_id)?;
+    require_context_conn(&tx, target_context_id)?;
+    if !dictionary_assigned_conn(&tx, source_context_id, dictionary_id)? {
         anyhow::bail!("Dictionary entry {dictionary_id} is not assigned to the source context");
     }
-    let target_assigned: bool = tx.query_row(
-        "SELECT EXISTS(
-             SELECT 1 FROM dictionary_contexts
-              WHERE context_id = ?1 AND dictionary_id = ?2
-         )",
-        params![target_context_id, dictionary_id],
-        |row| row.get(0),
-    )?;
-    if target_assigned {
+    if dictionary_assigned_conn(&tx, target_context_id, dictionary_id)? {
         anyhow::bail!("Dictionary entry {dictionary_id} is already assigned to the target context");
     }
 
-    let source_mistakes: Vec<String> = tx
-        .prepare(
-            "SELECT mistake FROM dictionary_corrections
-              WHERE context_id = ?1 AND dictionary_id = ?2 ORDER BY id",
-        )?
-        .query_map(params![source_context_id, dictionary_id], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let source_mistakes: Vec<String> = query_all(
+        &tx,
+        "SELECT mistake FROM dictionary_corrections
+          WHERE context_id = ?1 AND dictionary_id = ?2 ORDER BY id",
+        [source_context_id, dictionary_id],
+        |row| row.get(0),
+    )?;
     for mistake in &source_mistakes {
-        let conflict: bool = tx.query_row(
-            "SELECT EXISTS(
-                 SELECT 1 FROM dictionary_corrections
-                  WHERE context_id = ?1 AND mistake = ?2 AND dictionary_id != ?3
-             )",
+        if row_exists(
+            &tx,
+            "SELECT 1 FROM dictionary_corrections
+              WHERE context_id = ?1 AND mistake = ?2 AND dictionary_id != ?3",
             params![target_context_id, mistake, dictionary_id],
-            |row| row.get(0),
-        )?;
-        if conflict {
+        )? {
             anyhow::bail!(
                 "Often mistranscribed as \"{mistake}\" already belongs to another entry in the target context"
             );
@@ -2162,23 +1662,20 @@ fn purge_auto_learn_evidence_for_dictionary_conn(
     conn: &rusqlite::Connection,
     context_id: i64,
     dictionary_id: i64,
-) -> Result<usize> {
-    let pairs: Vec<(String, String)> = conn
-        .prepare(
-            "SELECT c.mistake, d.term
-               FROM dictionary_corrections c
-               INNER JOIN dictionary d ON d.id = c.dictionary_id
-              WHERE c.context_id = ?1 AND c.dictionary_id = ?2 AND c.auto_learned = 1",
-        )?
-        .query_map(params![context_id, dictionary_id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut deleted = 0;
+) -> Result<()> {
+    let pairs: Vec<(String, String)> = query_all(
+        conn,
+        "SELECT c.mistake, d.term
+           FROM dictionary_corrections c
+           INNER JOIN dictionary d ON d.id = c.dictionary_id
+          WHERE c.context_id = ?1 AND c.dictionary_id = ?2 AND c.auto_learned = 1",
+        [context_id, dictionary_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     for (mistake, term) in pairs {
-        deleted += purge_auto_learn_evidence_for_pair_conn(conn, context_id, &mistake, &term)?;
+        purge_auto_learn_evidence_for_pair_conn(conn, context_id, &mistake, &term)?;
     }
-    Ok(deleted)
+    Ok(())
 }
 
 pub fn delete_dictionary_entry(db: &Db, id: i64) -> Result<()> {
@@ -2190,48 +1687,21 @@ pub fn delete_dictionary_entry(db: &Db, id: i64) -> Result<()> {
 }
 
 pub(crate) fn delete_dictionary_entry_conn(tx: &rusqlite::Connection, id: i64) -> Result<()> {
-    let info: Option<(String, Option<String>, i64)> = tx
-        .query_row(
-            "SELECT term, mistake, auto_learned FROM dictionary WHERE id=?1",
-            params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
+    let term: Option<String> = tx
+        .query_row("SELECT term FROM dictionary WHERE id=?1", params![id], |r| r.get(0))
         .optional()?;
-    let assigned_contexts: Vec<i64> = tx
-        .prepare("SELECT context_id FROM dictionary_contexts WHERE dictionary_id = ?1")?
-        .query_map(params![id], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut evidence: Vec<(i64, String, String)> = tx
-        .prepare(
-            "SELECT c.context_id, c.mistake, d.term
-               FROM dictionary_corrections c
-               INNER JOIN dictionary d ON d.id = c.dictionary_id
-              WHERE c.dictionary_id = ?1",
-        )?
-        .query_map(params![id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if let Some((term, Some(mistake), _)) = &info {
-        if evidence.is_empty() {
-            evidence.extend(
-                assigned_contexts
-                    .iter()
-                    .copied()
-                    .map(|context_id| (context_id, mistake.clone(), term.clone())),
-            );
+    if let Some(term) = term {
+        for context_id in dictionary_context_ids_conn(tx, id)? {
+            purge_auto_learn_evidence_for_term_conn(tx, context_id, &term)?;
         }
-    }
-
-    if let Some((term, _, _)) = &info {
-        for context_id in &assigned_contexts {
-            purge_auto_learn_evidence_for_term_conn(tx, *context_id, term)?;
-        }
-    }
-
-    for (context_id, mistake, term) in evidence {
-        for variant in dictionary_mistake_variants(&mistake) {
-            purge_auto_learn_evidence_for_pair_conn(tx, context_id, variant, &term)?;
+        let evidence: Vec<(i64, String)> = query_all(
+            tx,
+            "SELECT context_id, mistake FROM dictionary_corrections WHERE dictionary_id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        for (context_id, mistake) in evidence {
+            purge_auto_learn_evidence_for_mistake_list_conn(tx, context_id, Some(&mistake), &term)?;
         }
     }
 
@@ -2240,9 +1710,7 @@ pub(crate) fn delete_dictionary_entry_conn(tx: &rusqlite::Connection, id: i64) -
         params![id],
     )?;
     let changed = tx.execute("DELETE FROM dictionary WHERE id=?1", params![id])?;
-    require_row_changed(changed, "Dictionary entry", id)?;
-
-    Ok(())
+    require_row_changed(changed, "Dictionary entry", id)
 }
 
 pub(crate) fn cleanup_orphaned_auto_dictionary_conn(
@@ -2325,9 +1793,7 @@ pub fn delete_auto_learned_corrections_by_ids(
         deleted += changed;
         dictionary_ids.insert(dictionary_id);
 
-        for variant in dictionary_mistake_variants(&mistake) {
-            purge_auto_learn_evidence_for_pair_conn(&tx, context_id, variant, &term)?;
-        }
+        purge_auto_learn_evidence_for_mistake_list_conn(&tx, context_id, Some(&mistake), &term)?;
     }
     for dictionary_id in dictionary_ids {
         cleanup_orphaned_auto_dictionary_conn(&tx, context_id, dictionary_id)?;
@@ -2339,34 +1805,17 @@ pub fn delete_auto_learned_corrections_by_ids(
 
 #[cfg(test)]
 pub fn delete_auto_learned_entries_by_ids(db: &Db, ids: &[i64]) -> Result<()> {
-    if ids.is_empty() {
-        return Ok(());
+    let mut mapping_ids = Vec::new();
+    for id in ids {
+        mapping_ids.extend(query_all(
+            &*lock_conn(db)?,
+            "SELECT id FROM dictionary_corrections
+              WHERE context_id = ?1 AND dictionary_id = ?2 AND auto_learned = 1",
+            [EVERYWHERE_CONTEXT_ID, *id],
+            |row| row.get::<_, i64>(0),
+        )?);
     }
-    let conn = lock_conn(db)?;
-    let everywhere_id: i64 = conn.query_row(
-        "SELECT id FROM contexts WHERE is_everywhere = 1 ORDER BY id LIMIT 1",
-        [],
-        |row| row.get(0),
-    )?;
-    let mapping_ids: Vec<i64> = {
-        // rusqlite does not expose a portable array parameter. The small
-        // compatibility path can safely inspect each requested id.
-        let mut result = Vec::new();
-        let mut stmt = conn.prepare(
-            "SELECT c.id
-               FROM dictionary_corrections c
-              WHERE c.context_id = ?1 AND c.dictionary_id = ?2 AND c.auto_learned = 1",
-        )?;
-        for id in ids {
-            let rows = stmt
-                .query_map(params![everywhere_id, id], |row| row.get::<_, i64>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            result.extend(rows);
-        }
-        result
-    };
-    drop(conn);
-    delete_auto_learned_corrections_by_ids(db, everywhere_id, &mapping_ids)?;
+    delete_auto_learned_corrections_by_ids(db, EVERYWHERE_CONTEXT_ID, &mapping_ids)?;
     Ok(())
 }
 

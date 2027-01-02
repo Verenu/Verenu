@@ -2,7 +2,7 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 
-use super::CachedStatements as _;
+use super::{query_all, row_exists, CachedStatements as _};
 
 pub(crate) struct CompactedCall<'a> {
     pub uuid: &'a str,
@@ -29,11 +29,7 @@ pub(crate) fn has_conflicting_call_context(conn: &Connection, parent: &str, cont
 }
 
 pub(crate) fn resolve_pending_contexts(conn: &Connection, source_uuid: &str, context_id: i64, context_uuid: &str) -> Result<()> {
-    let pending: Vec<String> = {
-        let mut stmt = conn.prepare("SELECT transcription_uuid FROM pending_transcription_contexts WHERE context_uuid=?1")?;
-        let rows = stmt.query_map([source_uuid], |r| r.get(0))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
+    let pending: Vec<String> = query_all(conn, "SELECT transcription_uuid FROM pending_transcription_contexts WHERE context_uuid=?1", [source_uuid], |r| r.get(0))?;
     for uuid in pending { resolve_pending_context(conn, &uuid, context_id, context_uuid)?; }
     Ok(())
 }
@@ -47,22 +43,15 @@ pub(crate) fn resolve_pending_context(conn: &Connection, uuid: &str, context_id:
     conn.execute("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid,source_name) SELECT ?1,source_uuid,local_uuid,source_name FROM backup_context_aliases WHERE source_uuid=?2 AND local_uuid=?3", params![uuid,source_uuid,context_uuid])?;
     conn.execute("DELETE FROM pending_transcription_contexts WHERE transcription_uuid=?1", [uuid])?;
     hold_ambiguous_retained_hour(conn, uuid, false)?;
-    let calls: Vec<String> = {
-        let mut stmt = conn.prepare("SELECT a.uuid FROM api_calls a JOIN transcriptions t ON t.id=a.transcription_id WHERE t.uuid=?1")?;
-        let rows = stmt.query_map([uuid], |r| r.get(0))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
+    let calls: Vec<String> = query_all(conn, "SELECT a.uuid FROM api_calls a JOIN transcriptions t ON t.id=a.transcription_id WHERE t.uuid=?1", [uuid], |r| r.get(0))?;
     for call in calls { hold_ambiguous_retained_call(conn, &call, false)?; }
-    if conn.query_row("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)", [uuid], |r| r.get::<_, bool>(0))? {
+    if row_exists(conn, "SELECT 1 FROM transcriptions WHERE uuid=?1", [uuid])? {
         crate::sync::engine::append_self_log(conn, "transcriptions", uuid, "upsert")?;
     }
-    let receipt: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND counted=1)", [uuid], |r| r.get(0))?;
-    if receipt { crate::sync::engine::append_self_log(conn, "transcription_receipts", uuid, "upsert")?; }
-    let calls: Vec<String> = {
-        let mut stmt = conn.prepare("SELECT uuid FROM call_receipts WHERE transcription_uuid=?1 AND counted=1")?;
-        let rows = stmt.query_map([uuid], |r| r.get(0))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
+    if row_exists(conn, "SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND counted=1", [uuid])? {
+        crate::sync::engine::append_self_log(conn, "transcription_receipts", uuid, "upsert")?;
+    }
+    let calls: Vec<String> = query_all(conn, "SELECT uuid FROM call_receipts WHERE transcription_uuid=?1 AND counted=1", [uuid], |r| r.get(0))?;
     for call in calls { crate::sync::engine::append_self_log(conn, "call_receipts", &call, "upsert")?; }
     Ok(())
 }
@@ -99,11 +88,7 @@ fn resolve_compacted_context(conn: &Connection, uuid: &str, context_id: i64, con
             }
         }
     }
-    let calls: Vec<PendingCall> = {
-        let mut stmt = conn.prepare("SELECT uuid,day,model,provider,task,audio_ms,input_chars,output_chars FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid IS ?2 AND counted=1")?;
-        let rows = stmt.query_map(params![uuid,source_uuid], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?)))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
+    let calls: Vec<PendingCall> = query_all(conn, "SELECT uuid,day,model,provider,task,audio_ms,input_chars,output_chars FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid IS ?2 AND counted=1", params![uuid,source_uuid], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?)))?;
     let mut overlaps = HashMap::new();
     for (call_uuid,day,model,provider,task,audio,input,output) in calls {
         conn.execute("UPDATE provider_daily_stats SET calls=calls-1,audio_ms=audio_ms-?5,input_chars=input_chars-?6,output_chars=output_chars-?7 WHERE day=?1 AND context_id=0 AND model=?2 AND provider=?3 AND task=?4", params![day,model,provider,task,audio,input,output])?;

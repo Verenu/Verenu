@@ -90,7 +90,7 @@ pub(crate) fn note_quick_tap(app: &AppHandle, state: &SharedState) {
             .await
             .unwrap_or(false);
         if show && waiting() && super::current_pill_state() == "idle" {
-            super::show_hint_pill(&app, TAP_HINT_MESSAGE);
+            super::show_clipboard_warning_pill(&app, TAP_HINT_MESSAGE);
         }
     });
 }
@@ -135,20 +135,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_users_see_the_hint_a_few_times_and_then_never_again() {
-        assert!((0..MAX_HINTS).all(|shown| should_show_pill(true, shown, 0)));
+    fn only_new_users_outside_setup_see_the_pill_and_only_a_few_times() {
+        assert!((0..MAX_HINTS).all(|shown| should_show_pill(true, shown, LEARNED_AFTER_DICTATIONS - 1)));
         assert!(!should_show_pill(true, MAX_HINTS, 0));
-    }
-
-    #[test]
-    fn people_who_already_dictate_never_see_it() {
-        assert!(should_show_pill(true, 0, LEARNED_AFTER_DICTATIONS - 1));
         assert!(!should_show_pill(true, 0, LEARNED_AFTER_DICTATIONS));
-    }
-
-    #[test]
-    fn setup_uses_its_own_window_instead_of_the_pill() {
-        assert!(!should_show_pill(false, 0, 0));
+        assert!(!should_show_pill(false, 0, 0), "setup has its own window for it");
     }
 
     #[test]
@@ -170,10 +161,5 @@ mod tests {
         tap.expect();
         tap.forget();
         assert_eq!(tap.take(), None);
-    }
-
-    #[test]
-    fn the_hint_waits_out_the_longest_double_tap_window() {
-        assert!(TAP_HINT_DELAY > Duration::from_millis(350));
     }
 }

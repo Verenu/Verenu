@@ -618,25 +618,4 @@ mod tests {
         assert!(badges.show("app").is_none() && badges.names().is_empty());
         std::fs::remove_dir_all(&badges.dir).unwrap();
     }
-
-    /// Sizes and looks for a folder of real icons:
-    /// `VERENU_ICONS=in VERENU_BADGES=out cargo test real_icons -- --ignored --nocapture`
-    #[test]
-    #[ignore = "needs a folder of PNG icons"]
-    fn real_icons() {
-        let out = PathBuf::from(std::env::var_os("VERENU_BADGES").expect("an output folder"));
-        let badges = Badges::new(out.join("app-badges"), Nothing, || {}, || {});
-        let mut sizes = Vec::new();
-        for file in std::fs::read_dir(std::env::var_os("VERENU_ICONS").expect("a folder of icons")).unwrap().flatten() {
-            let id = file.path().file_stem().unwrap().to_string_lossy().to_lowercase();
-            let answer = Badge::write(&id, Some(&image::open(file.path()).unwrap().into_rgba8())).unwrap();
-            let icon = Badge::read(&answer).unwrap().icon.unwrap();
-            std::fs::write(out.join(format!("{id}.png")), icon.png().unwrap()).unwrap();
-            sizes.push((answer.len(), icon.colors.len()));
-            badges.learn("phone", &id, answer);
-        }
-        sizes.sort_unstable();
-        let at = |part: usize| sizes[(sizes.len() - 1) * part / 100].0;
-        println!("{} icons: smallest {}, median {}, p90 {}, largest {}; colors {:?}", sizes.len(), at(0), at(50), at(90), at(100), sizes.iter().map(|size| size.1).collect::<Vec<_>>());
-    }
 }

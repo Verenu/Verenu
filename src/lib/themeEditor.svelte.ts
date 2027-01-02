@@ -1,6 +1,7 @@
 import { appStore } from './stores';
 import {
   broadcastAppearance,
+  readStoredLook,
   withAppearanceLock,
   snapshotAppearance,
   type AppearanceSnapshot,
@@ -23,19 +24,8 @@ import { normalizeAccentColor } from './accentTheme';
 import { invoke } from './tauri';
 
 type Draft = { name: string; palette: CustomTheme; accent: string | null };
-type AppearanceSettings = { appearance_mode: unknown; accent_color: unknown; custom_theme: unknown; custom_themes: unknown };
-let settingsBaseline: Promise<AppearanceSettings | null> | null = null;
+let settingsBaseline: Promise<Awaited<ReturnType<typeof readStoredLook>> | null> | null = null;
 let transitionVersion = 0;
-
-async function readAppearanceSettings(): Promise<AppearanceSettings> {
-  const [appearance_mode, accent_color, custom_theme, custom_themes] = await Promise.all([
-    invoke('get_setting', { key: 'appearance_mode' }),
-    invoke('get_setting', { key: 'accent_color' }),
-    invoke('get_setting', { key: 'custom_theme' }),
-    invoke('get_setting', { key: 'custom_themes' }),
-  ]);
-  return { appearance_mode, accent_color, custom_theme, custom_themes };
-}
 
 export const themeEditor = $state({
   open: false,
@@ -102,7 +92,7 @@ export function openThemeEditor(source: { theme: SavedTheme } | { seed: CustomTh
   const baseline = snapshotAppearance();
   const saved = JSON.stringify(appStore.savedThemes);
   const session = themeEditor.session + 1;
-  settingsBaseline = readAppearanceSettings().then(settings => {
+  settingsBaseline = readStoredLook().then(settings => {
     if ((settings.appearance_mode ?? 'system') !== baseline.mode
       || normalizeAccentColor(settings.accent_color) !== baseline.accent
       || JSON.stringify(normalizeCustomTheme(settings.custom_theme)) !== JSON.stringify(baseline.customTheme)

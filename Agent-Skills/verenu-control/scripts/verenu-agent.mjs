@@ -69,7 +69,7 @@ export async function installSkill(selected, { home = os.homedir(), permanent = 
 }
 
 // A saved skill keeps one long-term grant per harness, so later sessions reuse it.
-export async function savedGrantFile(env = process.env) {
+async function savedGrantFile(env = process.env) {
   const home = env.HOME || os.homedir();
   const source = await fs.realpath(skillRoot);
   for (const { id, skills } of harnesses) {

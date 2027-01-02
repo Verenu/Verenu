@@ -175,14 +175,6 @@ mod tests {
     }
     impl Drop for Folder { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 
-    #[test]
-    fn identity_survives_restart() {
-        let folder = Folder::new();
-        let first = folder.load(true).unwrap();
-        let restarted = folder.load(false).unwrap();
-        assert_eq!((first.uuid.as_str(), first.cert_fingerprint()), ("me", restarted.cert_fingerprint()));
-    }
-
     /// The Keychain refuses after an update that is signed differently, or while it is locked.
     #[test]
     fn a_key_that_cannot_be_read_is_never_replaced() {

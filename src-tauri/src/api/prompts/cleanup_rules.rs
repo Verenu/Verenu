@@ -4,7 +4,7 @@ use crate::data::store;
 
 /// The same at every level. The first line only says what counts as a filler, so
 /// saved or spoken instructions to keep them still decide.
-pub(super) const FORMATTING_RULES: &str = r#"Meaningless "like", "you know", "I mean" are fillers; "looks like", "apps like X", "like ten minutes", "was like, no" are not.
+const FORMATTING_RULES: &str = r#"Meaningless "like", "you know", "I mean" are fillers; "looks like", "apps like X", "like ten minutes", "was like, no" are not.
 Split dictations over 100 words into paragraphs at topic changes, blank line between. Make lists only from dictated ones ("first, second")."#;
 
 pub(super) fn intensity_rules(intensity: &str) -> &'static str {
@@ -16,7 +16,7 @@ pub(super) fn intensity_rules(intensity: &str) -> &'static str {
     }
 }
 
-fn tone_rules(profile: &str) -> &'static str {
+pub(super) fn tone_rules(profile: &str) -> &'static str {
     match profile {
         "formal" => "Tone: Formal. Use professional wording and standard grammar within the cleanup budget. Expand contractions where natural. Preserve certainty, directness, profanity, and emphasis. Do not add politeness, greetings, sign-offs, or content.",
         "very_casual" => "Tone: Very Casual. Preserve slang, contractions, profanity, and intentional emphasis. Use mostly lowercase and minimal readable punctuation, preserving proper names, acronyms, and exact technical tokens.",
@@ -24,7 +24,7 @@ fn tone_rules(profile: &str) -> &'static str {
     }
 }
 
-pub(super) fn build_preset_block(profile: &str, intensity: &str, _has_overrides: bool) -> String {
+pub(super) fn build_preset_block(profile: &str, intensity: &str) -> String {
     [intensity_rules(intensity), tone_rules(profile)].join("\n")
 }
 
@@ -55,10 +55,8 @@ fn to_imperative(raw: &str) -> String {
 pub(super) fn snippet_overrides_block(extra_rules: &str) -> String {
     let lines = extra_rules
         .lines()
-        .filter_map(|line| {
-            let line = to_imperative(line);
-            (!line.is_empty()).then_some(line)
-        })
+        .map(to_imperative)
+        .filter(|line| !line.is_empty())
         .enumerate()
         .map(|(index, line)| format!("{}. {}", index + 1, escape_markup(&line)))
         .collect::<Vec<_>>();
@@ -89,11 +87,8 @@ pub(super) fn evidence_block(evidence: &str) -> String {
 
 pub(super) fn render_cleanup_template(
     template: &str,
-    active_app: &str,
     cleanup_preset: &str,
-    formatting_rules: &str,
     snippet_overrides: &str,
-    evidence: &str,
 ) -> String {
     let placeholders = [
         ("{{ cleanup_preset }}", cleanup_preset),
@@ -109,13 +104,12 @@ pub(super) fn render_cleanup_template(
             "{{ cleanup_tone }}",
             cleanup_preset
                 .split_once('\n')
-                .map(|(_, tone)| tone.split("\nPriority:").next().unwrap_or(tone))
-                .unwrap_or(cleanup_preset),
+                .map_or(cleanup_preset, |(_, tone)| tone),
         ),
-        ("{{ formatting_rules }}", formatting_rules),
+        ("{{ formatting_rules }}", FORMATTING_RULES),
         ("{{ snippet_overrides }}", snippet_overrides),
-        ("{{ evidence }}", evidence),
-        ("{{ active_app }}", active_app),
+        ("{{ evidence }}", ""),
+        ("{{ active_app }}", ""),
     ];
     let mut rendered = String::with_capacity(template.len());
     let mut cursor = 0usize;

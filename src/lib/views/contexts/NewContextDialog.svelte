@@ -16,7 +16,7 @@
   import SiteIcon from '../../components/SiteIcon.svelte';
   import SubAppIcon from '../../components/SubAppIcon.svelte';
   import TargetChip from './TargetChip.svelte';
-  import TargetPicker, { appKey, siteKey, type TargetPick } from './TargetPicker.svelte';
+  import TargetPicker, { appKey, type TargetPick } from './TargetPicker.svelte';
 
   let { onclose, onerror }: { onclose: () => void; onerror: (message: string) => void } = $props();
 

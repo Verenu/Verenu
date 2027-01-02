@@ -5,18 +5,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_MAX_LOGS: usize = 4_000;
-const DEFAULT_MAX_FAILURES: usize = 256;
-const DEFAULT_MAX_FAILURE_GROUPS: usize = 128;
-const DEFAULT_MAX_TRACES: usize = 64;
-const DEFAULT_MAX_SPANS_PER_TRACE: usize = 96;
-const DEFAULT_MAX_OPERATIONS: usize = 256;
-const DEFAULT_MAX_DURATION_SAMPLES: usize = 128;
-const DEFAULT_MAX_RESOURCE_SAMPLES: usize = 240;
-const DEFAULT_MAX_CHILD_PROCESSES: usize = 16;
-const DEFAULT_MAX_MEASUREMENTS: usize = 16;
-const DEFAULT_MAX_FLAGS: usize = 16;
-
 const MAX_LABEL_CHARS: usize = 96;
 pub(super) const MAX_MESSAGE_CHARS: usize = 512;
 const MAX_CAUSE_CHARS: usize = 512;
@@ -44,35 +32,17 @@ pub struct DiagnosticsConfig {
 impl Default for DiagnosticsConfig {
     fn default() -> Self {
         Self {
-            max_logs: DEFAULT_MAX_LOGS,
-            max_failures: DEFAULT_MAX_FAILURES,
-            max_failure_groups: DEFAULT_MAX_FAILURE_GROUPS,
-            max_traces: DEFAULT_MAX_TRACES,
-            max_spans_per_trace: DEFAULT_MAX_SPANS_PER_TRACE,
-            max_operations: DEFAULT_MAX_OPERATIONS,
-            max_duration_samples: DEFAULT_MAX_DURATION_SAMPLES,
-            max_resource_samples: DEFAULT_MAX_RESOURCE_SAMPLES,
-            max_child_processes: DEFAULT_MAX_CHILD_PROCESSES,
-            max_measurements: DEFAULT_MAX_MEASUREMENTS,
-            max_flags: DEFAULT_MAX_FLAGS,
-        }
-    }
-}
-
-impl DiagnosticsConfig {
-    fn bounded(&self) -> Self {
-        Self {
-            max_logs: self.max_logs.max(1),
-            max_failures: self.max_failures.max(1),
-            max_failure_groups: self.max_failure_groups.max(1),
-            max_traces: self.max_traces.max(1),
-            max_spans_per_trace: self.max_spans_per_trace.max(1),
-            max_operations: self.max_operations.max(1),
-            max_duration_samples: self.max_duration_samples.max(1),
-            max_resource_samples: self.max_resource_samples.max(1),
-            max_child_processes: self.max_child_processes.max(1),
-            max_measurements: self.max_measurements.max(1),
-            max_flags: self.max_flags.max(1),
+            max_logs: 4_000,
+            max_failures: 256,
+            max_failure_groups: 128,
+            max_traces: 64,
+            max_spans_per_trace: 96,
+            max_operations: 256,
+            max_duration_samples: 128,
+            max_resource_samples: 240,
+            max_child_processes: 16,
+            max_measurements: 16,
+            max_flags: 16,
         }
     }
 }
@@ -106,25 +76,6 @@ pub enum CacheStatus {
     Miss,
     Bypassed,
     Unknown,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct StructuredFields {
-    pub operation: Option<String>,
-    pub stage: Option<String>,
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub trace_id: Option<String>,
-    pub session_id: Option<String>,
-    pub duration_ms: Option<u64>,
-    pub outcome: Option<OperationOutcome>,
-    pub retry_number: Option<u32>,
-    pub fallback_number: Option<u32>,
-    pub cache: Option<CacheStatus>,
-    pub error_category: Option<String>,
-    pub error_fingerprint: Option<String>,
-    pub measurements: BTreeMap<String, f64>,
-    pub flags: BTreeMap<String, bool>,
 }
 
 /// Source file and line of the log call. Agents see a message only through the format
@@ -227,7 +178,7 @@ pub struct PipelineTrace {
     pub spans: Vec<Span>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Span {
     pub span_id: String,
     pub trace_id: String,
@@ -265,7 +216,7 @@ pub struct SpanFinish {
     pub flags: BTreeMap<String, bool>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OperationMetric {
     pub operation: String,
     pub calls: u64,
@@ -427,6 +378,7 @@ struct OperationMetricState {
     call_times: VecDeque<u64>,
 }
 
+#[derive(Default)]
 struct DiagnosticsStore {
     config: DiagnosticsConfig,
     logs: VecDeque<StructuredLogEntry>,
@@ -459,35 +411,7 @@ struct DiagnosticsStore {
 
 impl DiagnosticsStore {
     fn new(config: DiagnosticsConfig) -> Self {
-        Self {
-            config: config.bounded(),
-            logs: VecDeque::new(),
-            failures: VecDeque::new(),
-            failure_groups: Vec::new(),
-            traces: VecDeque::new(),
-            operations: Vec::new(),
-            resource_samples: VecDeque::new(),
-            current_resource: None,
-            profiler_enabled: false,
-            profiling_recording: false,
-            profiler_started_at_ms: None,
-            profiler_started: None,
-            peak_resident_bytes: None,
-            next_resource_sequence: 0,
-            total_logs_recorded: 0,
-            total_failures_recorded: 0,
-            total_traces_started: 0,
-            total_traces_completed: 0,
-            total_operations_recorded: 0,
-            dropped_logs: 0,
-            dropped_failures: 0,
-            dropped_traces: 0,
-            dropped_spans: 0,
-            dropped_resource_samples: 0,
-            collector_samples: 0,
-            collector_duration_us_total: 0,
-            last_event_at_ms: None,
-        }
+        Self { config, ..Self::default() }
     }
 
     fn touch(&mut self, at_ms: u64) {
@@ -496,7 +420,7 @@ impl DiagnosticsStore {
 }
 
 fn store() -> &'static Mutex<DiagnosticsStore> {
-    STORE.get_or_init(|| Mutex::new(DiagnosticsStore::new(DiagnosticsConfig::default())))
+    STORE.get_or_init(|| Mutex::new(DiagnosticsStore::default()))
 }
 
 fn with_store<T>(f: impl FnOnce(&mut DiagnosticsStore) -> T) -> T {
@@ -576,11 +500,6 @@ pub fn init() {
     let _ = store();
 }
 
-#[allow(dead_code)]
-pub fn init_with_config(config: DiagnosticsConfig) {
-    let _ = STORE.get_or_init(|| Mutex::new(DiagnosticsStore::new(config)));
-}
-
 pub fn set_profiler_enabled(enabled: bool) {
     with_store(|state| {
         if state.profiler_enabled == enabled {
@@ -599,16 +518,6 @@ pub fn set_profiler_enabled(enabled: bool) {
     });
 }
 
-#[allow(dead_code)]
-pub fn enable_profiler(enabled: bool) {
-    set_profiler_enabled(enabled);
-}
-
-#[allow(dead_code)]
-pub fn profiler_enabled() -> bool {
-    with_store(|state| state.profiler_enabled)
-}
-
 pub fn set_profiling_recording(enabled: bool) {
     with_store(|state| {
         state.profiling_recording = enabled;
@@ -621,11 +530,6 @@ pub fn set_profiling_recording(enabled: bool) {
     });
 }
 
-#[allow(dead_code)]
-pub fn profiling_recording() -> bool {
-    with_store(|state| state.profiling_recording)
-}
-
 pub fn should_sample_resources() -> bool {
     with_store(|state| state.profiler_enabled || state.profiling_recording)
 }
@@ -635,43 +539,7 @@ pub fn record_log(level: &str, subsystem: &str, message: &str, origin: Origin) -
     if !LOGS_REACH_STORE.load(std::sync::atomic::Ordering::SeqCst) {
         return None;
     }
-    Some(record_log_with_fields(
-        parse_log_level(level),
-        subsystem,
-        message,
-        origin,
-        StructuredFields::default(),
-    ))
-}
-
-pub fn record_log_with_fields(
-    level: LogLevel,
-    subsystem: &str,
-    message: &str,
-    origin: Origin,
-    fields: StructuredFields,
-) -> StructuredLogEntry {
-    let entry = StructuredLogEntry {
-        origin,
-        timestamp_ms: now_ms(),
-        level,
-        subsystem: safe_label(subsystem),
-        operation: safe_option_label(fields.operation),
-        stage: safe_option_label(fields.stage),
-        message: redact_and_limit(message, MAX_MESSAGE_CHARS),
-        trace_id: safe_option_id(fields.trace_id),
-        session_id: safe_option_id(fields.session_id),
-        duration_ms: fields.duration_ms,
-        outcome: fields.outcome,
-        retry_number: fields.retry_number,
-        fallback_number: fields.fallback_number,
-        cache: fields.cache,
-        error_category: safe_option_label(fields.error_category),
-        error_fingerprint: safe_option_id(fields.error_fingerprint),
-        measurements: bound_measurements(fields.measurements, DEFAULT_MAX_MEASUREMENTS),
-        flags: bound_flags(fields.flags, DEFAULT_MAX_FLAGS),
-    };
-    record_log_entry(entry)
+    Some(store_log(parse_log_level(level), subsystem, message, origin))
 }
 
 fn parse_log_level(level: &str) -> LogLevel {
@@ -684,28 +552,29 @@ fn parse_log_level(level: &str) -> LogLevel {
     }
 }
 
-pub fn record_log_entry(mut entry: StructuredLogEntry) -> StructuredLogEntry {
-    entry.timestamp_ms = if entry.timestamp_ms == 0 {
-        now_ms()
-    } else {
-        entry.timestamp_ms
+fn store_log(level: LogLevel, subsystem: &str, message: &str, origin: Origin) -> StructuredLogEntry {
+    let entry = StructuredLogEntry {
+        origin,
+        timestamp_ms: now_ms(),
+        level,
+        subsystem: safe_label(subsystem),
+        operation: None,
+        stage: None,
+        message: redact_and_limit(&redact_and_limit(message, MAX_MESSAGE_CHARS), MAX_MESSAGE_CHARS),
+        trace_id: None,
+        session_id: None,
+        duration_ms: None,
+        outcome: None,
+        retry_number: None,
+        fallback_number: None,
+        cache: None,
+        error_category: None,
+        error_fingerprint: None,
+        measurements: BTreeMap::new(),
+        flags: BTreeMap::new(),
     };
-    entry.subsystem = safe_label(&entry.subsystem);
-    entry.operation = safe_option_label(entry.operation);
-    entry.stage = safe_option_label(entry.stage);
-    entry.message = redact_and_limit(&entry.message, MAX_MESSAGE_CHARS);
-    entry.trace_id = safe_option_id(entry.trace_id);
-    entry.session_id = safe_option_id(entry.session_id);
-    entry.error_category = safe_option_label(entry.error_category);
-    entry.error_fingerprint = safe_option_id(entry.error_fingerprint);
-
     with_store(|state| {
         state.total_logs_recorded = state.total_logs_recorded.saturating_add(1);
-        entry.measurements = bound_measurements(
-            std::mem::take(&mut entry.measurements),
-            state.config.max_measurements,
-        );
-        entry.flags = bound_flags(std::mem::take(&mut entry.flags), state.config.max_flags);
         if state.logs.len() >= state.config.max_logs {
             let _ = state.logs.pop_front();
             state.dropped_logs = state.dropped_logs.saturating_add(1);
@@ -866,20 +735,10 @@ pub fn start_span(
     stage: Option<&str>,
     parent_span_id: Option<&str>,
 ) -> Option<SpanHandle> {
-    start_span_inner(trace_id, operation, stage, parent_span_id, None)
+    start_parallel_span(trace_id, operation, stage, parent_span_id, None)
 }
 
 pub fn start_parallel_span(
-    trace_id: &str,
-    operation: &str,
-    stage: Option<&str>,
-    parent_span_id: Option<&str>,
-    parallel_group: Option<&str>,
-) -> Option<SpanHandle> {
-    start_span_inner(trace_id, operation, stage, parent_span_id, parallel_group)
-}
-
-fn start_span_inner(
     trace_id: &str,
     operation: &str,
     stage: Option<&str>,
@@ -908,18 +767,8 @@ fn start_span_inner(
                 operation: safe_label(operation),
                 stage: stage.map(safe_label),
                 started_at_ms,
-                ended_at_ms: None,
-                duration_ms: None,
                 outcome: OperationOutcome::Running,
-                provider: None,
-                model: None,
-                retry_number: None,
-                fallback_number: None,
-                cache: None,
-                error_category: None,
-                error_fingerprint: None,
-                measurements: BTreeMap::new(),
-                flags: BTreeMap::new(),
+                ..Span::default()
             },
             started,
         });
@@ -1014,7 +863,7 @@ pub fn start_operation(operation: &str) -> OperationHandle {
             metric.metric.currently_running = metric.metric.currently_running.saturating_add(1);
             metric.metric.last_called_at_ms = Some(started_at_ms);
             metric.call_times.push_back(started_at_ms);
-            trim_call_times(metric, started_at_ms, max_duration_samples);
+            trim_call_times(&mut metric.call_times, started_at_ms, max_duration_samples);
             true
         } else {
             false
@@ -1032,77 +881,25 @@ pub fn start_operation(operation: &str) -> OperationHandle {
     }
 }
 
-pub fn finish_operation(handle: OperationHandle, outcome: OperationOutcome) -> bool {
-    if !handle.tracked {
-        return false;
-    }
-    record_operation_duration(
-        &handle.operation,
-        elapsed_ms(handle.started.elapsed()),
-        outcome,
-        true,
-    )
-}
-
-pub fn operation_started(operation: &'static str) -> OperationHandle {
-    start_operation(operation)
-}
-
 impl OperationHandle {
     pub fn finish(self, success: bool) {
-        let _ = finish_operation(
-            self,
-            if success {
-                OperationOutcome::Success
-            } else {
-                OperationOutcome::Failure
-            },
-        );
+        if self.tracked {
+            let outcome = if success { OperationOutcome::Success } else { OperationOutcome::Failure };
+            record_operation_duration(&self.operation, elapsed_ms(self.started.elapsed()), outcome);
+        }
     }
 }
 
-#[allow(dead_code)]
-pub fn record_operation(operation: &str, duration_ms: u64, outcome: OperationOutcome) -> bool {
-    let operation = safe_label(operation);
-    with_store(|state| {
-        let max_duration_samples = state.config.max_duration_samples;
-        let called_at_ms = now_ms();
-        let recorded = if let Some(metric) = operation_metric_mut(state, &operation, true) {
-            metric.metric.calls = metric.metric.calls.saturating_add(1);
-            metric.metric.last_called_at_ms = Some(called_at_ms);
-            metric.call_times.push_back(called_at_ms);
-            trim_call_times(metric, called_at_ms, max_duration_samples);
-            update_operation_metric(metric, duration_ms, outcome, max_duration_samples);
-            true
-        } else {
-            false
-        };
-        if recorded {
-            state.total_operations_recorded = state.total_operations_recorded.saturating_add(1);
-            state.touch(called_at_ms);
-        }
-        recorded
-    })
-}
-
-fn record_operation_duration(
-    operation: &str,
-    duration_ms: u64,
-    outcome: OperationOutcome,
-    was_running: bool,
-) -> bool {
+fn record_operation_duration(operation: &str, duration_ms: u64, outcome: OperationOutcome) {
     with_store(|state| {
         let max_duration_samples = state.config.max_duration_samples;
         let Some(metric) = operation_metric_mut(state, operation, false) else {
-            return false;
+            return;
         };
-        if was_running {
-            metric.metric.currently_running = metric.metric.currently_running.saturating_sub(1);
-        }
+        metric.metric.currently_running = metric.metric.currently_running.saturating_sub(1);
         update_operation_metric(metric, duration_ms, outcome, max_duration_samples);
         state.touch(now_ms());
-        true
-    })
+    });
 }
 
 pub fn record_resource_sample(mut resource: ResourceSnapshot) -> bool {
@@ -1230,52 +1027,27 @@ pub fn query_logs(query: LogQuery) -> Result<serde_json::Value, String> {
 }
 
 pub fn snapshot_for_ui() -> DiagnosticsSnapshot {
+    fn keep_last<T>(items: &mut Vec<T>, count: usize) {
+        items.drain(..items.len().saturating_sub(count));
+    }
     let mut snapshot = snapshot();
-    snapshot.logs = snapshot.logs.into_iter().rev().take(800).collect();
-    snapshot.logs.reverse();
-    snapshot.latest_failures = snapshot
-        .latest_failures
-        .into_iter()
-        .rev()
-        .take(64)
-        .collect();
-    snapshot.latest_failures.reverse();
-    snapshot.resource_samples = snapshot
-        .resource_samples
-        .into_iter()
-        .rev()
-        .take(120)
-        .collect();
-    snapshot.resource_samples.reverse();
-    snapshot.recent_pipelines = snapshot
-        .recent_pipelines
-        .into_iter()
-        .rev()
-        .take(32)
-        .collect();
-    snapshot.recent_pipelines.reverse();
+    keep_last(&mut snapshot.logs, 800);
+    keep_last(&mut snapshot.latest_failures, 64);
+    keep_last(&mut snapshot.resource_samples, 120);
+    keep_last(&mut snapshot.recent_pipelines, 32);
     snapshot
 }
 
-#[allow(dead_code)]
-pub fn reset_for_tests() {
-    with_store(|state| {
-        let config = state.config.clone();
-        let profiler_enabled = state.profiler_enabled;
-        let profiling_recording = state.profiling_recording;
-        let profiler_started_at_ms = state.profiler_started_at_ms;
-        let profiler_started = state.profiler_started;
-        *state = DiagnosticsStore::new(config);
-        state.profiler_enabled = profiler_enabled;
-        state.profiling_recording = profiling_recording;
-        state.profiler_started_at_ms = profiler_started_at_ms;
-        state.profiler_started = profiler_started;
-    });
-}
-
-#[allow(dead_code)]
 pub fn reset() {
-    reset_for_tests();
+    with_store(|state| {
+        *state = DiagnosticsStore {
+            profiler_enabled: state.profiler_enabled,
+            profiling_recording: state.profiling_recording,
+            profiler_started_at_ms: state.profiler_started_at_ms,
+            profiler_started: state.profiler_started,
+            ..DiagnosticsStore::new(state.config.clone())
+        };
+    });
 }
 
 fn snapshot_locked(state: &DiagnosticsStore, now: u64) -> DiagnosticsSnapshot {
@@ -1394,19 +1166,7 @@ fn operation_metric_mut<'a>(
     state.operations.push(OperationMetricState {
         metric: OperationMetric {
             operation: operation.to_owned(),
-            calls: 0,
-            success_count: 0,
-            failure_count: 0,
-            cancelled_count: 0,
-            skipped_count: 0,
-            total_duration_ms: 0,
-            average_duration_ms: None,
-            recent_duration_ms: None,
-            p95_duration_ms: None,
-            max_duration_ms: None,
-            calls_per_minute: 0,
-            currently_running: 0,
-            last_called_at_ms: None,
+            ..OperationMetric::default()
         },
         durations: VecDeque::new(),
         call_times: VecDeque::new(),
@@ -1462,11 +1222,7 @@ fn public_operation_metric(state: &OperationMetricState, now: u64) -> OperationM
     metric
 }
 
-fn trim_call_times(state: &mut OperationMetricState, now: u64, max_samples: usize) {
-    trim_call_times_at(&mut state.call_times, now, max_samples);
-}
-
-fn trim_call_times_at(call_times: &mut VecDeque<u64>, now: u64, max_samples: usize) {
+fn trim_call_times(call_times: &mut VecDeque<u64>, now: u64, max_samples: usize) {
     while call_times
         .front()
         .is_some_and(|at| now.saturating_sub(*at) > ROLLING_CALL_WINDOW_MS)
@@ -1629,8 +1385,7 @@ fn redact_email_and_url_tokens(input: &str) -> String {
             let has_path = token.contains("\\")
                 || token.starts_with("/Users/")
                 || token.starts_with("/home/")
-                || token.starts_with("C:/")
-                || token.starts_with("C:\\");
+                || token.starts_with("C:/");
             if has_email {
                 "[REDACTED_EMAIL]"
             } else if has_url {
@@ -1715,7 +1470,6 @@ fn looks_like_path(value: &str) -> bool {
     value.contains('\\')
         || value.starts_with('/')
         || value.starts_with("C:/")
-        || value.starts_with("C:\\")
         || value.starts_with("[REDACTED_PATH]")
 }
 
@@ -1739,7 +1493,7 @@ fn is_uuid(value: &str) -> bool {
             .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit())
 }
 
-fn fnv1a64(bytes: &[u8]) -> u64 {
+pub(super) fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
     for byte in bytes {
         hash ^= u64::from(*byte);
@@ -1787,7 +1541,7 @@ impl Drop for LogsReachStore {
 #[cfg(test)]
 #[must_use]
 pub(crate) fn reset_for_test() -> LogsReachStore {
-    with_store(|state| *state = DiagnosticsStore::new(DiagnosticsConfig::default()));
+    with_store(|state| *state = DiagnosticsStore::default());
     LOGS_REACH_STORE.store(true, std::sync::atomic::Ordering::SeqCst);
     LogsReachStore
 }
@@ -1817,27 +1571,15 @@ mod tests {
     }
 
     #[test]
-    fn log_ring_and_fields_are_bounded() {
+    fn log_ring_is_bounded() {
         let _guard = TEST_LOCK.lock().expect("test lock");
         reset();
         for index in 0..4 {
-            let mut fields = StructuredFields::default();
-            fields.measurements.insert("one".into(), index as f64);
-            fields.measurements.insert("two".into(), 2.0);
-            fields.flags.insert("one".into(), true);
-            fields.flags.insert("two".into(), false);
-            record_log_with_fields(
-                LogLevel::Info,
-                "pipeline",
-                &format!("event {index}"),
-                None,
-                fields,
-            );
+            store_log(LogLevel::Info, "pipeline", &format!("event {index}"), None);
         }
         let snapshot = snapshot();
         assert_eq!(snapshot.logs.len(), 2);
         assert_eq!(snapshot.logs[0].message, "event 2");
-        assert_eq!(snapshot.logs[0].measurements.len(), 1);
         assert_eq!(snapshot.health.dropped_logs, 2);
     }
 
@@ -1851,7 +1593,7 @@ mod tests {
             (200, LogLevel::Warn, "pipeline"),
             (300, LogLevel::Warn, "audio"),
         ] {
-            record_log_with_fields(level, subsystem, "safe event", None, StructuredFields::default());
+            store_log(level, subsystem, "safe event", None);
             with_store(|state| state.logs.back_mut().unwrap().timestamp_ms = timestamp);
         }
         let result = query_logs(LogQuery {
@@ -1878,12 +1620,11 @@ mod tests {
     fn sensitive_log_text_is_redacted() {
         let _guard = TEST_LOCK.lock().expect("test lock");
         reset();
-        let entry = record_log_with_fields(
+        let entry = store_log(
             LogLevel::Error,
             "provider",
             r#"request_id=abc raw_full="private words" api_key=secret {"api_key":"secret2"} alice@example.com"#,
             None,
-            StructuredFields::default(),
         );
         assert!(!entry.message.contains("private words"));
         assert!(!entry.message.contains("secret"));
@@ -1975,23 +1716,24 @@ mod tests {
         );
     }
 
+    fn run_operation(duration_ms: u64) {
+        let handle = start_operation("commands::read");
+        record_operation_duration(&handle.operation, duration_ms, OperationOutcome::Success);
+    }
+
     #[test]
     fn operation_metrics_keep_recent_samples_and_p95() {
         let _guard = TEST_LOCK.lock().expect("test lock");
         reset();
         for duration in [10, 20, 30, 40, 100] {
-            assert!(record_operation(
-                "commands::read",
-                duration,
-                OperationOutcome::Success
-            ));
+            run_operation(duration);
         }
         let handle = start_operation("commands::read");
         let initial = snapshot();
         assert_eq!(initial.operations[0].calls, 6);
         assert_eq!(initial.operations[0].currently_running, 1);
         assert_eq!(initial.operations[0].p95_duration_ms, Some(100));
-        assert!(finish_operation(handle, OperationOutcome::Success));
+        handle.finish(true);
         let completed_snapshot = snapshot();
         assert_eq!(completed_snapshot.operations[0].currently_running, 0);
         assert_eq!(completed_snapshot.operations[0].success_count, 6);
@@ -2001,11 +1743,7 @@ mod tests {
     fn operation_snapshot_excludes_expired_calls_without_changing_history() {
         let _guard = TEST_LOCK.lock().expect("test lock");
         reset();
-        assert!(record_operation(
-            "commands::read",
-            10,
-            OperationOutcome::Success
-        ));
+        run_operation(10);
         let now = now_ms();
         with_store(|state| {
             state.operations[0].call_times =
@@ -2059,7 +1797,7 @@ mod tests {
         assert!(!record_resource_sample(ResourceSnapshot::default()));
         set_profiling_recording(true);
         assert!(record_resource_sample(ResourceSnapshot::default()));
-        assert!(profiling_recording());
+        assert!(with_store(|state| state.profiling_recording));
         set_profiling_recording(false);
         assert!(!should_sample_resources());
     }

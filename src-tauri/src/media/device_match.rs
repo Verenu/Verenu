@@ -30,17 +30,25 @@ const GENERIC_NORMALIZED: &[&str] = &[
     "primary sound capture driver",
 ];
 
-#[allow(dead_code)]
-pub fn names_match(candidate: &str, desired: &str) -> bool {
-    device_name_match_score(candidate, desired) > SCORE_NONE
-}
-
 pub fn best_score_against(desired: &str, candidates: &[&str]) -> u8 {
     candidates
         .iter()
         .map(|candidate| device_name_match_score(candidate, desired))
         .max()
         .unwrap_or(SCORE_NONE)
+}
+
+pub fn best_match<T>(scored: impl Iterator<Item = (u8, T)>) -> Option<T> {
+    let (mut best, mut best_score) = (None, SCORE_NONE);
+    for (score, item) in scored {
+        if score > best_score {
+            (best, best_score) = (Some(item), score);
+            if score == SCORE_EXACT {
+                break;
+            }
+        }
+    }
+    best
 }
 
 pub fn device_name_match_score(candidate: &str, desired: &str) -> u8 {
@@ -58,7 +66,7 @@ pub fn device_name_match_score(candidate: &str, desired: &str) -> u8 {
     if nc == nd {
         return SCORE_NORMALIZED;
     }
-    if is_generic(&nc) || is_generic(&nd) {
+    if GENERIC_NORMALIZED.contains(&nc.as_str()) || GENERIC_NORMALIZED.contains(&nd.as_str()) {
         return SCORE_NONE;
     }
     let (shorter, longer) = if nc.len() <= nd.len() {
@@ -72,14 +80,10 @@ pub fn device_name_match_score(candidate: &str, desired: &str) -> u8 {
     SCORE_NONE
 }
 
-pub fn normalize_device_name(name: &str) -> String {
-    let collapsed = collapse_ws(&name.to_lowercase());
+fn normalize_device_name(name: &str) -> String {
+    let collapsed = name.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
     let stripped = strip_instance_suffix(&collapsed);
     unwrap_role_wrapper(stripped).to_string()
-}
-
-fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn strip_instance_suffix(s: &str) -> &str {
@@ -107,80 +111,23 @@ fn unwrap_role_wrapper(s: &str) -> &str {
     s
 }
 
-fn is_generic(normalized: &str) -> bool {
-    GENERIC_NORMALIZED.contains(&normalized)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn exact_name_is_highest_score() {
-        assert_eq!(
-            device_name_match_score("Microphone (Yeti Nano)", "Microphone (Yeti Nano)"),
-            SCORE_EXACT
-        );
-    }
-
-    #[test]
-    fn unwraps_microphone_role_prefix() {
-        assert_eq!(
-            device_name_match_score("Microphone (Yeti Nano)", "Yeti Nano"),
-            SCORE_NORMALIZED
-        );
-        assert_eq!(normalize_device_name("Microphone (Yeti Nano)"), "yeti nano");
-    }
-
-    #[test]
-    fn unwraps_headset_microphone_and_instance_suffix() {
-        assert_eq!(
-            device_name_match_score(
-                "Headset Microphone (Jabra Evolve 75) (2)",
-                "Microphone (Jabra Evolve 75)"
-            ),
-            SCORE_NORMALIZED
-        );
-    }
-
-    #[test]
-    fn bluetooth_product_substring_matches() {
-        assert_eq!(
-            device_name_match_score("Headset (WH-1000XM5 Hands-Free AG Audio)", "WH-1000XM5"),
-            SCORE_CONTAINS
-        );
-    }
-
-    #[test]
-    fn generic_usb_audio_does_not_substring_match() {
-        assert_eq!(
-            device_name_match_score(
-                "Microphone (USB Audio Device)",
-                "Microphone (Other USB Audio Device)"
-            ),
-            SCORE_NONE
-        );
-    }
-
-    #[test]
-    fn distinct_mics_do_not_match() {
-        assert_eq!(
-            device_name_match_score("Microphone (Yeti Nano)", "Microphone (Elgato Wave:3)"),
-            SCORE_NONE
-        );
-    }
-
-    #[test]
-    fn case_insensitive_exact() {
-        assert_eq!(
-            device_name_match_score("Yeti Nano", "yeti nano"),
-            SCORE_CASEFOLD
-        );
-    }
-
-    #[test]
-    fn names_match_helper() {
-        assert!(names_match("Microphone (Yeti Nano)", "Yeti Nano"));
-        assert!(!names_match("Microphone (Yeti Nano)", "Shure MV7"));
+    fn device_names_match_across_backends_without_joining_distinct_microphones() {
+        for (candidate, desired, score) in [
+            ("Microphone (Yeti Nano)", "Microphone (Yeti Nano)", SCORE_EXACT),
+            ("Yeti Nano", "yeti nano", SCORE_CASEFOLD),
+            ("Microphone (Yeti Nano)", "Yeti Nano", SCORE_NORMALIZED),
+            ("Headset Microphone (Jabra Evolve 75) (2)", "Microphone (Jabra Evolve 75)", SCORE_NORMALIZED),
+            ("Headset (WH-1000XM5 Hands-Free AG Audio)", "WH-1000XM5", SCORE_CONTAINS),
+            ("Microphone (USB Audio Device)", "Microphone (Other USB Audio Device)", SCORE_NONE),
+            ("Microphone (Yeti Nano)", "Microphone (Elgato Wave:3)", SCORE_NONE),
+            ("Microphone (Yeti Nano)", "Shure MV7", SCORE_NONE),
+        ] {
+            assert_eq!(device_name_match_score(candidate, desired), score, "{candidate} / {desired}");
+        }
     }
 }

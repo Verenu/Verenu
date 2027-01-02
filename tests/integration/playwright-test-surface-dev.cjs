@@ -104,6 +104,7 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings, closeSettings } = requi
     await openSettings(page);
     await page.locator('.settings-nav-item:has-text("Style")').click();
     await page.locator('.settings-page h2.settings-h:has-text("Style")').waitFor({ state: 'visible', timeout: TIMEOUT });
+    if (await page.locator('.changed-by').count()) errors.push('Legacy Style page listed context groups');
     await page.locator('.style-card:has-text("Strong")').click();
     await page.locator('.style-card:has-text("Formal")').click();
 

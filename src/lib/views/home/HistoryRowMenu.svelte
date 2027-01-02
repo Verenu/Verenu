@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import { menuPop } from '../../motion';
+  import { menuKeys } from '../../radioKeys';
 
   /** One menu for the whole list, placed next to the row button that opened it. */
   let { trigger, note = '', keyboard = false, oncopy, onviewlogs, ondelete, onclose }: {
@@ -38,17 +39,7 @@
       close(true);
       return;
     }
-    const items = [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next =
-      event.key === 'ArrowDown' ? (at + 1) % items.length
-      : event.key === 'ArrowUp' ? (at <= 0 ? items.length : at) - 1
-      : event.key === 'Home' ? 0
-      : event.key === 'End' ? items.length - 1
-      : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    items[next].focus();
+    menuKeys(event, menu);
   }
 
   onMount(() => {

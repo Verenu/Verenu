@@ -1,9 +1,4 @@
-use std::sync::OnceLock;
-
-static INJECTION_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-pub(super) fn injection_lock() -> &'static tokio::sync::Mutex<()> {
-    INJECTION_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
-}
+static INJECTION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Knows whether the user is talking. The shortcut keys can be held down then, and the keys
 /// that paste a text could end the recording.
@@ -249,7 +244,7 @@ fn unavailable_injection_probe() -> InjectionContextProbe {
 }
 
 pub async fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
-    let _guard = injection_lock().lock().await;
+    let _guard = INJECTION_LOCK.lock().await;
     #[cfg(windows)]
     {
         return windows::copy_to_clipboard(text).await;
@@ -273,7 +268,7 @@ pub async fn read_current_clipboard_text() -> Option<String> {
     #[cfg(windows)]
     {
         // An earlier dictation may have its text on the clipboard for its paste.
-        let _guard = injection_lock().lock().await;
+        let _guard = INJECTION_LOCK.lock().await;
         windows::read_clipboard_text().await
     }
     #[cfg(not(windows))]

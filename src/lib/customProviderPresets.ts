@@ -80,8 +80,6 @@ export const CUSTOM_PROVIDER_PRESETS: CustomProviderPreset[] = [
   { id: 'blank', name: 'Add your own', mark: '+', group: 'blank', protocol: 'openai', base_url: '', requires_key: true, supports_transcription: true, supports_cleanup: true, transcription_models: [], cleanup_models: [], color: '#6B7280', note: 'Any compatible endpoint.' },
 ];
 
-export const presetById = (id: string) => CUSTOM_PROVIDER_PRESETS.find(p => p.id === id);
-
 export function displayHost(url: string): string {
   try { return new URL(url).host; } catch { return url; }
 }

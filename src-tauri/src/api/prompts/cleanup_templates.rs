@@ -227,11 +227,7 @@ pub fn default_style_template(intensity: &str) -> String {
 }
 
 pub fn default_tone_instructions(tone: &str) -> String {
-    super::cleanup_rules::build_preset_block(tone, "medium", false)
-        .split_once('\n')
-        .unwrap()
-        .1
-        .to_string()
+    super::cleanup_rules::tone_rules(tone).to_string()
 }
 
 pub fn with_style_instructions(

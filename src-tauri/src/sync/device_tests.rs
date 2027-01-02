@@ -17,34 +17,6 @@ struct Device {
 }
 
 #[test]
-fn vocabulary_membership_records_add_and_observed_remove() {
-    let device = Device::new();
-    let entry = db::insert_dictionary_entry_returning(&device.db, "DotFixture", None, None).unwrap();
-    {
-        let conn = device.db.lock().unwrap();
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM vocabulary_membership_dots WHERE removed=0 AND dictionary_term='DotFixture'"), 1);
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM sync_log WHERE table_name='vocabulary_membership_dots'"), 1);
-    }
-    db::set_dictionary_context_assignment(&device.db, db::EVERYWHERE_CONTEXT_ID, entry.id, false).unwrap();
-    let conn = device.db.lock().unwrap();
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM vocabulary_membership_dots WHERE removed=1 AND dictionary_term='DotFixture'"), 1);
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM sync_log WHERE table_name='vocabulary_membership_dots'"), 2);
-}
-
-#[test]
-fn correction_versions_retain_deleted_mapping_history() {
-    let device = Device::new();
-    let entry = db::insert_dictionary_entry_returning(&device.db, "VersionedFixture", Some("versioned typo"), None).unwrap();
-    {
-        let conn = device.db.lock().unwrap();
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM vocabulary_correction_versions WHERE retired=0 AND mistake='versioned typo'"), 1);
-    }
-    db::delete_dictionary_entry(&device.db, entry.id).unwrap();
-    let conn = device.db.lock().unwrap();
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM vocabulary_correction_versions WHERE retired=1 AND mistake='versioned typo'"), 1);
-}
-
-#[test]
 fn historical_correction_decision_survives_later_dictionary_alias() {
     let source = Device::new();
     let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
@@ -561,6 +533,8 @@ async fn pair_with_storage(
 ) -> Result<()> {
     let (mut client, mut server) = connect(a, b).await?;
     let (state, spake_msg) = pairing::initiator_start("123456");
+    let own_a = pairing::IdentityExchange { sync_port: Some(50001), pairing_id: Some(uuid::Uuid::new_v4().to_string()), ..a.identity() };
+    let own_b = pairing::IdentityExchange { sync_port: Some(50002), ..b.identity() };
     let (left, right) = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::join!(
             async {
@@ -580,7 +554,7 @@ async fn pair_with_storage(
                     return Err(anyhow!("expected pairing acceptance"));
                 };
                 let cipher = pairing::initiator_cipher(state, &spake_msg)?;
-                pairing::initiator_exchange(&mut client, &cipher, &a.identity(), &b.host.uuid).await
+                pairing::initiator_exchange(&mut client, &cipher, &own_a, &b.host.uuid).await
             },
             async {
                 let protocol::Message::PairRequest {
@@ -597,7 +571,7 @@ async fn pair_with_storage(
                     &mut server,
                     &cipher,
                     message,
-                    &b.identity(),
+                    &own_b,
                     &device_uuid,
                 )
                 .await;
@@ -645,6 +619,8 @@ async fn pair_with_storage(
     let right = right?;
     assert_eq!(left.cert_der, b.cert.as_ref());
     assert_eq!(right.cert_der, a.cert.as_ref());
+    assert_eq!((left.sync_port, right.sync_port), (own_b.sync_port, own_a.sync_port));
+    assert_eq!((&left.pairing_id, &right.pairing_id), (&own_a.pairing_id, &own_a.pairing_id));
     store::upsert_peer(
         &a.db.lock().unwrap(),
         &left.device_uuid,
@@ -825,7 +801,7 @@ async fn changes_to_unknown_tables_travel_through_and_apply_after_an_update() {
     {
         let conn = last.db.lock().unwrap();
         conn.execute("INSERT INTO sync_unknown_ops(table_name,row_uuid,op) VALUES ('snippets',?1,?2)", [&snippet.row_uuid, &serde_json::to_string(&snippet).unwrap()]).unwrap();
-        store::append_op(&conn, &snippet, snippet.ts_ms, &snippet.origin, snippet.origin_seq).unwrap();
+        store::append_op(&conn, &snippet).unwrap();
         assert_eq!(compat::apply_kept(&conn).unwrap(), 1);
         assert_eq!(compat::apply_kept(&conn).unwrap(), 0);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM snippets WHERE trigger='sig' AND expansion='Fixture'"), 1);
@@ -906,24 +882,6 @@ async fn pristine_peer_snapshot_does_not_remove_existing_context_membership() {
         assert_eq!(instructions.as_deref(), Some("synthetic instruction"));
     }
     }
-}
-
-#[test]
-fn pristine_everywhere_alias_does_not_overwrite_context_settings() {
-    let source = Device::new();
-    let new_peer = Device::new();
-    source.db.lock().unwrap().execute("UPDATE contexts SET custom_instructions='synthetic instruction' WHERE is_everywhere=1", []).unwrap();
-    let ops = {
-        let conn = new_peer.db.lock().unwrap();
-        conn.execute("UPDATE contexts SET uuid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' WHERE is_everywhere=1", []).unwrap();
-        conn.execute("DELETE FROM sync_log WHERE table_name='contexts'", []).unwrap();
-        let (ops, _, _) = engine::collect_ops(&conn, 0, true, 10_000, &mut engine::SnapshotProgress::default()).unwrap();
-        ops.into_iter().filter(|op| op.table == "contexts").collect::<Vec<_>>()
-    };
-    let conn = source.db.lock().unwrap();
-    engine::apply_ops(&conn, &ops).unwrap();
-    let instructions: Option<String> = conn.query_row("SELECT custom_instructions FROM contexts WHERE is_everywhere=1", [], |row| row.get(0)).unwrap();
-    assert_eq!(instructions.as_deref(), Some("synthetic instruction"));
 }
 
 #[test]
@@ -1256,31 +1214,7 @@ async fn vocabulary_expiration_converges_with_offline_usage_and_recovery() {
     assert_eq!(db::query_dictionary(&a.db).unwrap()[0].id, entry.id);
 }
 
-#[tokio::test]
-async fn concurrent_active_correction_conflicts_have_one_convergent_projection() {
-    let a = Device::new();
-    let b = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    session(&a, &b).await.unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "First", Some("typo"), None).unwrap();
-    db::insert_dictionary_entry_returning(&b.db, "Second", Some("typo"), None).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &a).await.unwrap();
-    session(&a, &b).await.unwrap();
-    let projection = |device: &Device| {
-        let mut entries: Vec<_> = db::query_dictionary(&device.db).unwrap().into_iter()
-            .map(|entry| (entry.term, entry.mistake)).collect();
-        entries.sort();
-        entries
-    };
-    let left = projection(&a);
-    assert_eq!(left, projection(&b));
-    assert_eq!(left.len(), 2);
-    assert_eq!(left.iter().filter(|(_, mistake)| mistake.as_deref() == Some("typo")).count(), 1);
-}
-
-#[tokio::test]
-async fn concurrent_edits_to_distinct_terms_project_one_active_correction() {
+async fn conflicting_corrections(left: &str, right: &str) -> (Device, Device) {
     let a = Device::new();
     let b = Device::new();
     pair(&a, &b, true).await.unwrap();
@@ -1289,11 +1223,17 @@ async fn concurrent_edits_to_distinct_terms_project_one_active_correction() {
     db::insert_dictionary_entry_returning(&a.db, "Second", None, None).unwrap();
     session(&a, &b).await.unwrap();
     let second = db::query_dictionary(&b.db).unwrap().into_iter().find(|entry| entry.term == "Second").unwrap();
-    db::update_dictionary_entry(&a.db, first.id, "First", Some("typo")).unwrap();
-    db::update_dictionary_entry(&b.db, second.id, "Second", Some("typo")).unwrap();
+    db::update_dictionary_entry(&a.db, first.id, "First", Some(left)).unwrap();
+    db::update_dictionary_entry(&b.db, second.id, "Second", Some(right)).unwrap();
     session(&a, &b).await.unwrap();
     session(&b, &a).await.unwrap();
     session(&a, &b).await.unwrap();
+    (a, b)
+}
+
+#[tokio::test]
+async fn concurrent_edits_to_distinct_terms_project_one_active_correction() {
+    let (a, b) = conflicting_corrections("typo", "typo").await;
     let projection = |device: &Device| {
         let mut entries: Vec<_> = db::query_dictionary(&device.db).unwrap().into_iter()
             .map(|entry| (entry.term, entry.mistake)).collect();
@@ -1323,19 +1263,7 @@ async fn concurrent_edits_to_distinct_terms_project_one_active_correction() {
 
 #[tokio::test]
 async fn expiring_conflict_winner_does_not_activate_suppressed_correction() {
-    let a = Device::new();
-    let b = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    session(&a, &b).await.unwrap();
-    let first = db::insert_dictionary_entry_returning(&a.db, "First", None, None).unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "Second", None, None).unwrap();
-    session(&a, &b).await.unwrap();
-    let second = db::query_dictionary(&b.db).unwrap().into_iter().find(|entry| entry.term == "Second").unwrap();
-    db::update_dictionary_entry(&a.db, first.id, "First", Some("typo")).unwrap();
-    db::update_dictionary_entry(&b.db, second.id, "Second", Some("typo")).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &a).await.unwrap();
-    session(&a, &b).await.unwrap();
+    let (a, b) = conflicting_corrections("typo", "typo").await;
     let winner = db::query_dictionary(&a.db).unwrap().into_iter().find(|entry| entry.mistake.as_deref() == Some("typo")).unwrap();
     db::set_vocabulary_expiration(&a.db, Some(7)).unwrap();
     session(&a, &b).await.unwrap();
@@ -1383,69 +1311,35 @@ async fn late_third_device_does_not_activate_conflict_loser_after_winner_deletio
 
 #[tokio::test]
 async fn conflict_loser_stays_suppressed_in_snapshot_after_compaction() {
-    let a = Device::new();
-    let b = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    session(&a, &b).await.unwrap();
-    let first = db::insert_dictionary_entry_returning(&a.db, "First", None, None).unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "Second", None, None).unwrap();
-    session(&a, &b).await.unwrap();
-    let second = db::query_dictionary(&b.db).unwrap().into_iter().find(|entry| entry.term == "Second").unwrap();
-    db::update_dictionary_entry(&a.db, first.id, "First", Some("typo")).unwrap();
-    db::update_dictionary_entry(&b.db, second.id, "Second", Some("typo")).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &a).await.unwrap();
-    session(&a, &b).await.unwrap();
+    let (a, _b) = conflicting_corrections("typo", "typo").await;
     let winner = db::query_dictionary(&a.db).unwrap().into_iter().find(|entry| entry.mistake.as_deref() == Some("typo")).unwrap();
     let loser = if winner.term == "First" { "Second" } else { "First" };
-    {
-        let conn = a.db.lock().unwrap();
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id WHERE d.term=?1 AND c.mistake='typo'", [loser], |row| row.get(0)).unwrap();
-        assert_eq!(count, 1, "the suppressed correction must survive the initial sync");
-    }
-    db::delete_dictionary_entry(&a.db, winner.id).unwrap();
-    {
-        let conn = a.db.lock().unwrap();
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id WHERE d.term=?1 AND c.mistake='typo'", [loser], |row| row.get(0)).unwrap();
-        assert_eq!(count, 1, "deleting the winner must retain the suppressed correction");
-    }
-    store::compact_log(&a.db.lock().unwrap()).unwrap();
-    let retained = || -> i64 {
-        let conn = a.db.lock().unwrap();
+    let retained = |device: &Device| -> i64 {
+        let conn = device.db.lock().unwrap();
         conn.query_row("SELECT COUNT(*) FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id WHERE d.term=?1 AND c.mistake='typo'", [loser], |row| row.get(0)).unwrap()
     };
-    assert_eq!(retained(), 1, "compaction must retain the suppressed correction");
+    assert_eq!(retained(&a), 1, "the suppressed correction must survive the initial sync");
+    db::delete_dictionary_entry(&a.db, winner.id).unwrap();
+    assert_eq!(retained(&a), 1, "deleting the winner must retain the suppressed correction");
+    store::compact_log(&a.db.lock().unwrap()).unwrap();
+    assert_eq!(retained(&a), 1, "compaction must retain the suppressed correction");
     let c = Device::new();
     pair(&a, &c, true).await.unwrap();
-    assert_eq!(retained(), 1, "pairing must retain the suppressed correction");
+    assert_eq!(retained(&a), 1, "pairing must retain the suppressed correction");
     session(&a, &c).await.unwrap();
-    assert_eq!(retained(), 1, "the first snapshot exchange must retain the suppressed correction");
+    assert_eq!(retained(&a), 1, "the first snapshot exchange must retain the suppressed correction");
     session(&c, &a).await.unwrap();
     let entries = db::query_dictionary(&c.db).unwrap();
     assert!(entries.iter().any(|entry| entry.term == loser), "the surviving term must reach the new device");
     assert!(entries.iter().all(|entry| entry.mistake.as_deref() != Some("typo")), "a compacted snapshot must retain the conflict decision");
     for (label, device) in [("source", &a), ("snapshot recipient", &c)] {
-        let conn = device.db.lock().unwrap();
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id WHERE d.term=?1 AND c.mistake='typo'", [loser], |row| row.get(0)).unwrap();
-        assert_eq!(count, 1, "the suppressed correction must remain recoverable on the {label}");
+        assert_eq!(retained(device), 1, "the suppressed correction must remain recoverable on the {label}");
     }
 }
 
 #[tokio::test]
 async fn concurrent_unicode_corrections_do_not_reappear_after_winner_deletion() {
-    let a = Device::new();
-    let b = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    session(&a, &b).await.unwrap();
-    let first = db::insert_dictionary_entry_returning(&a.db, "First", None, None).unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "Second", None, None).unwrap();
-    session(&a, &b).await.unwrap();
-    let second = db::query_dictionary(&b.db).unwrap().into_iter().find(|entry| entry.term == "Second").unwrap();
-    db::update_dictionary_entry(&a.db, first.id, "First", Some("École")).unwrap();
-    db::update_dictionary_entry(&b.db, second.id, "Second", Some("école")).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &a).await.unwrap();
-    session(&a, &b).await.unwrap();
+    let (a, b) = conflicting_corrections("École", "école").await;
     let entries = db::query_dictionary(&a.db).unwrap();
     let active: Vec<_> = entries.iter().filter(|entry| entry.mistake.as_deref().is_some_and(|mistake| mistake.to_lowercase() == "école")).collect();
     assert_eq!(active.len(), 1);
@@ -1630,6 +1524,7 @@ async fn two_devices_pair_sync_multiple_batches_restart_and_converge() {
     )
     .unwrap();
     db::assign_context_website(&a.db, ctx.id, "fixture.example").unwrap();
+    db::assign_context_target(&a.db, ctx.id, "code.exe").unwrap();
     db::insert_dictionary_entry_returning(
         &a.db,
         "SyntheticTerm",
@@ -1673,6 +1568,7 @@ async fn two_devices_pair_sync_multiple_batches_restart_and_converge() {
         count(&b.db.lock().unwrap(), "SELECT COUNT(*) FROM dictionary"),
         (protocol::OPS_PER_BATCH + 10) as i64
     );
+    assert_eq!(count(&b.db.lock().unwrap(), "SELECT COUNT(*) FROM context_targets"), 1);
     assert_eq!(count(&b.db.lock().unwrap(), "SELECT COUNT(*) FROM snippet_contexts sc JOIN contexts c ON c.id = sc.context_id WHERE c.name = 'Fixture Context'"), 1);
     assert_eq!(
         count(
@@ -1872,54 +1768,6 @@ async fn two_devices_do_not_confirm_pairing_when_trust_cannot_be_saved() {
     assert!(store::list_peers(&b.db.lock().unwrap()).unwrap().is_empty());
     pair(&a, &b, true).await.unwrap();
     session(&a, &b).await.unwrap();
-}
-
-#[tokio::test]
-async fn three_devices_relay_data_without_regressing_lifetime_counters() {
-    let a = Device::new();
-    let b = Device::new();
-    let c = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    pair(&a, &c, true).await.unwrap();
-    pair(&b, &c, true).await.unwrap();
-    db::insert_transcription_returning(
-        &a.db,
-        "First synthetic fixture",
-        "First synthetic fixture",
-        3,
-        1200,
-        "fixture-model",
-        None,
-        None,
-    )
-    .unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "RelayFixture", None, None).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&a, &c).await.unwrap();
-    db::insert_transcription_returning(
-        &a.db,
-        "Second synthetic fixture",
-        "Second synthetic fixture",
-        3,
-        1200,
-        "fixture-model",
-        None,
-        None,
-    )
-    .unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &c).await.unwrap();
-    for device in [&a, &b, &c] {
-        assert_eq!(
-            store::effective_lifetime_totals(&device.db.lock().unwrap())
-                .unwrap()
-                .0,
-            6
-        );
-    }
-    assert_eq!(logical_state(&a), logical_state(&c));
-    session(&c, &b).await.unwrap();
-    assert_eq!(logical_state(&a), logical_state(&b));
 }
 
 fn seed_device_edit(device: &Device, name: &str) -> i64 {

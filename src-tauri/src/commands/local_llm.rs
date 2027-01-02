@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 
 use super::*;
-use tauri_plugin_shell::ShellExt;
 
 #[tauri::command]
 pub async fn list_local_llm_models(
@@ -45,16 +44,6 @@ pub async fn delete_local_llm_model(
     manager
         .delete_model(&app, &model_id)
         .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn open_local_models_folder(app: AppHandle) -> Result<(), String> {
-    let root = crate::local_llm::LocalLlmManager::shared_models_root();
-    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    #[allow(deprecated)]
-    app.shell()
-        .open(root.to_string_lossy().to_string(), None)
         .map_err(|e| e.to_string())
 }
 

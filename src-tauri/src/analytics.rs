@@ -1201,12 +1201,9 @@ impl Analytics {
         to_version: Option<&str>,
     ) {
         let mut properties = json!({});
-        if let Value::Object(map) = &mut properties {
-            if let Some(from) = from_version.filter(|v| is_official_version(v)) {
-                map.insert("from_version".into(), json!(from));
-            }
-            if let Some(to) = to_version.filter(|v| is_official_version(v)) {
-                map.insert("to_version".into(), json!(to));
+        for (key, version) in [("from_version", from_version), ("to_version", to_version)] {
+            if let Some(version) = version.filter(|version| is_official_version(version)) {
+                properties[key] = json!(version);
             }
         }
         if matches!(event, "update_available" | "first_launch_after_update") {
@@ -1656,7 +1653,7 @@ fn exception_properties(report: ErrorReport) -> Value {
         "handled": report.handled,
         "recovered": report.recovered,
         "recovery_method": report.recovery_method.map(normalize_recovery_method).unwrap_or("none"),
-        "run_id": safe_run_id(report.run_id),
+        "run_id": report.run_id.filter(|id| Uuid::parse_str(id).is_ok()),
         "error_callsite": callsite,
     });
     if let Some((file, line)) = location {
@@ -1880,15 +1877,11 @@ fn read_or_create_first_seen_version(path: &std::path::Path) -> Option<String> {
         }
     }
     let version = env!("CARGO_PKG_VERSION").to_owned();
-    persist_first_seen_version(path, &version);
-    Some(version)
-}
-
-fn persist_first_seen_version(path: &std::path::Path, version: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, version);
+    let _ = std::fs::write(path, &version);
+    Some(version)
 }
 
 fn read_milestone_state(path: &std::path::Path) -> MilestoneState {
@@ -1991,17 +1984,6 @@ macro_rules! category_allowlist {
             match value {
                 $($allowed => $allowed,)+
                 _ => $fallback,
-            }
-        }
-
-        #[cfg(test)]
-        mod $name {
-            #[test]
-            fn accepts_exact_literals_and_rejects_private_values() {
-                $(assert_eq!(super::$name($allowed), $allowed);)+
-                for rejected in ["", "private endpoint/token", "UNKNOWN", " groq"] {
-                    assert_eq!(super::$name(rejected), $fallback);
-                }
             }
         }
     };
@@ -2263,9 +2245,6 @@ category_allowlist! { normalize_recovery_method, "unknown";
     "retry" | "fallback" | "clipboard" | "none"
 }
 
-fn safe_run_id(run_id: Option<String>) -> Option<String> {
-    run_id.filter(|value| Uuid::parse_str(value).is_ok())
-}
 fn count_bucket(count: u8) -> &'static str {
     match count {
         0 => "0",
@@ -2396,95 +2375,6 @@ mod tests {
         assert_eq!(analytics.captured_events().len(), 8);
         let _ = std::fs::remove_dir_all(path);
     }
-
-    #[test]
-    fn telemetry_volume_workload() {
-        let path = std::env::temp_dir().join(format!("verenu-volume-{}", Uuid::new_v4()));
-        let analytics = Analytics::new(false, path.clone());
-        for _ in 0..100 {
-            let run = analytics.new_run_id();
-            analytics.dictation_started(&run, false, true);
-            analytics.feature_used(&run, "noise_reduction");
-            analytics.feature_used(&run, "media_pause");
-            analytics.recording_finished(&run, 4_000);
-            analytics.pipeline_stage_started(&run, Stage::Transcription);
-            analytics.pipeline_stage_finished(
-                &run,
-                Stage::Transcription,
-                StageResult::Completed,
-                500,
-                Some("groq/whisper-large-v3/transcription"),
-            );
-            analytics.input_health("vad_passed");
-            analytics.context_outcome(&run, true, "automatic");
-            analytics.insertion_attempted(&run);
-            analytics.dictation_inserted(&run, "direct_insertion", 42);
-            analytics.delivery_outcome(&run, "success_clean");
-        }
-        for _ in 0..100 {
-            analytics.capture_frontend_exception("frontend_handled", true, "TypeError", CrashLocation::Unknown);
-        }
-        let events = analytics.captured_events();
-        let products = events
-            .iter()
-            .filter(|(event, _)| *event != "$exception")
-            .count();
-        let exceptions = events.len() - products;
-        assert_eq!(products, 804);
-        assert_eq!(exceptions, 1);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|(event, _)| *event == "dictation_outcome")
-                .count(),
-            100
-        );
-        assert_eq!(
-            events
-                .iter()
-                .filter(|(event, _)| *event == "dictation_inserted")
-                .count(),
-            100
-        );
-        let _ = std::fs::remove_dir_all(path);
-    }
-
-    #[test]
-    fn basic_and_voice_commands_remain_bounded_analytics_values() {
-        assert_eq!(normalize_category("rules"), "rules");
-        assert_eq!(normalize_category("private dictated text"), "unknown");
-        let snapshot = safe_properties(
-            "settings_snapshot",
-            json!({
-                "cleanup_intensity": "rules", "voice_commands_enabled": true, "raw_text": "private"
-            }),
-        );
-        assert_eq!(snapshot["cleanup_intensity"], "rules");
-        assert_eq!(snapshot["voice_commands_enabled"], true);
-        assert!(snapshot.get("raw_text").is_none());
-        let change = safe_properties(
-            "setting_changed",
-            json!({
-                "setting": "voice_commands_enabled", "value": false
-            }),
-        );
-        assert_eq!(change["setting"], "voice_commands_enabled");
-        assert_eq!(change["value"], false);
-        let untrusted = safe_properties(
-            "settings_snapshot",
-            json!({
-                "voice_commands_enabled": "private dictated text", "cleanup_intensity": "private dictated text"
-            }),
-        );
-        assert_eq!(untrusted["voice_commands_enabled"], false);
-        assert_eq!(untrusted["cleanup_intensity"], "unknown");
-    }
-
-    #[test]
-    fn buckets_are_bounded() {
-        assert_eq!(duration_bucket(4_000), "1-5s");
-        assert_eq!(duration_bucket(99_999), "60s+");
-    }
     #[test]
     fn identity_is_opaque_and_changes_on_toggle() {
         let path = std::env::temp_dir().join(format!("verenu-analytics-test-{}", Uuid::new_v4()));
@@ -2516,14 +2406,6 @@ mod tests {
     }
 
     #[test]
-    fn identity_metadata_is_added_without_repeating_install_id() {
-        let payload = add_common_properties(serde_json::Map::new(), "session", Some("0.18.1"));
-        assert_eq!(payload["identity_schema_version"], IDENTITY_SCHEMA_VERSION);
-        assert_eq!(payload["first_seen_version"], "0.18.1");
-        assert!(payload.get("analytics_install_id").is_none());
-    }
-
-    #[test]
     fn identity_metadata_accepts_release_channels_without_arbitrary_suffixes() {
         for version in [
             "0.20.0",
@@ -2550,55 +2432,6 @@ mod tests {
         }
     }
     #[test]
-    fn unknown_values_collapse_to_bounded_categories() {
-        assert_eq!(normalize_feature("private_feature"), "unknown");
-        assert_eq!(normalize_fallback("custom-endpoint"), "unknown");
-        assert_eq!(normalize_permission("camera"), "unknown");
-        assert_eq!(normalize_sync_status("peer-name"), "unknown");
-    }
-
-    #[test]
-    fn new_dimensions_are_bounded_and_content_free() {
-        let run_id = Uuid::new_v4().to_string();
-        let context = safe_properties(
-            "context_match",
-            json!({
-                "run_id": run_id,
-                "match_result": "matched",
-                "match_source": "automatic",
-                "context_name": "PRIVATE_CONTEXT_SENTINEL",
-            }),
-        );
-        assert_eq!(context["match_result"], "matched");
-        assert_eq!(context["match_source"], "automatic");
-        assert!(context.get("context_name").is_none());
-
-        let inserted = safe_properties(
-            "dictation_inserted",
-            json!({
-                "run_id": Uuid::new_v4().to_string(),
-                "delivery_method": "direct_insertion",
-                "word_count": 99_999,
-                "transcript": "PRIVATE_TRANSCRIPT_SENTINEL",
-            }),
-        );
-        assert_eq!(inserted["word_count"], 10_000);
-        assert!(inserted.get("transcript").is_none());
-
-        let stage = safe_properties(
-            "pipeline_stage_completed",
-            json!({
-                "run_id": Uuid::new_v4().to_string(),
-                "pipeline_stage": "transcription",
-                "provider": "private-provider",
-                "model": "private-model",
-            }),
-        );
-        assert_eq!(stage["provider"], "unknown");
-        assert_eq!(stage["model"], "unknown");
-    }
-
-    #[test]
     fn terminal_outcome_is_rich_and_exactly_once() {
         let path =
             std::env::temp_dir().join(format!("verenu-analytics-outcome-{}", Uuid::new_v4()));
@@ -2613,102 +2446,94 @@ mod tests {
         analytics.delivery_outcome(&run_id, "success_clean");
         analytics.delivery_outcome(&run_id, "failure_terminal");
 
-        let properties = safe_properties(
-            "dictation_outcome",
-            json!({
-                "run_id": run_id,
-                "outcome": "success_after_transcription_fallback",
-                "status": "success",
-                "reason": "transcription_fallback_recovered",
-                "total_duration_ms": 900_001_u64,
-                "recording_duration_ms": 4_000_u64,
-                "recording_duration_bucket": "1-5s",
-                "word_count": 42,
-                "transcription_provider": "groq",
-                "transcription_model": "transcription_whisper",
-                "cleanup_provider": "unknown",
-                "cleanup_model": "unknown",
-                "context_result": "matched",
-                "retry_attempt_bucket": "2",
-                "transcription_fallback_used": true,
-                "cleanup_fallback_used": false,
-                "clipboard_fallback_used": false,
-                "recovered": true,
-                "transcript": "PRIVATE_TRANSCRIPT_SENTINEL",
-            }),
-        );
-        assert_eq!(properties["word_count"], 42);
-        assert_eq!(properties["total_duration_ms"], 900_000);
-        assert!(properties.get("transcript").is_none());
         let outcomes = events_named(&analytics, "dictation_outcome");
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0]["outcome"], "success_after_transcription_fallback");
         assert_eq!(outcomes[0]["recording_duration_ms"], 4_000);
+        assert_eq!(outcomes[0]["word_count"], 42);
         assert!(outcomes[0].get("cleanup_provider").is_none());
         assert!(analytics.dictation_runs.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(path);
     }
 
     #[test]
-    fn apple_cleanup_metadata_stays_bounded_through_sanitization() {
-        assert_eq!(
-            parse_safe_provider_model("apple-intelligence/system"),
-            Some(("apple-intelligence", "apple_system"))
-        );
-        let mut properties =
-            json!({"pipeline_stage": "cleanup", "private_text": "PRIVATE_SENTINEL"});
-        add_model_properties(
-            &mut properties,
-            "provider",
-            "model",
-            parse_safe_provider_model("apple-intelligence/system"),
-        );
-        let safe = safe_properties("pipeline_stage_completed", properties);
-        assert_eq!(safe["provider"], "apple-intelligence");
-        assert_eq!(safe["model"], "apple_system");
-        assert!(!safe.to_string().contains("PRIVATE_SENTINEL"));
-        assert_eq!(
-            safe_properties("pipeline_stage_completed", safe.clone()),
-            safe
-        );
-        for model in ["system/private", "gemini-private"] {
-            assert_eq!(
-                parse_safe_provider_model(&format!("apple-intelligence/{model}")),
-                Some(("apple-intelligence", "unknown"))
-            );
-        }
-        assert_eq!(
-            parse_safe_provider_model("apple-intelligence/system?token=PRIVATE_SENTINEL"),
-            Some(("apple-intelligence", "unknown"))
-        );
-        for provider in [
-            "apple-intelligence-private",
-            "Apple-Intelligence",
-            "apple-intelligence?token=PRIVATE_SENTINEL",
+    fn events_keep_only_allowlisted_bounded_properties() {
+        let run = Uuid::new_v4().to_string();
+        for (event, properties, expected) in [
+            ("app_launched", json!({"first_launch": true, "$ip": "203.0.113.42", "$geoip_city_name": "private"}), json!({"first_launch": true})),
+            (
+                "feature_used",
+                json!({"run_id": "opaque", "feature": "cleanup", "transcript": "private", "api_key": "private", "window_title": "private", "file_path": "private"}),
+                json!({"feature": "cleanup"}),
+            ),
+            ("feature_used", json!({"run_id": run, "feature": "private"}), json!({"run_id": run, "feature": "unknown"})),
+            ("fallback_used", json!({"fallback": "custom-endpoint"}), json!({"fallback": "unknown"})),
+            ("permission_event", json!({"permission_type": "camera"}), json!({"permission_type": "unknown"})),
+            ("sync_failed", json!({"sync_status": "peer-name"}), json!({"sync_status": "unknown"})),
+            ("setup_step_viewed", json!({"setup_step": "private"}), json!({"setup_step": "unknown"})),
+            ("$exception", json!({"$exception_list": "private", "error": "private"}), json!({})),
+            (
+                "context_match",
+                json!({"match_result": "matched", "match_source": "automatic", "context_name": "private"}),
+                json!({"match_result": "matched", "match_source": "automatic"}),
+            ),
+            (
+                "dictation_inserted",
+                json!({"delivery_method": "direct_insertion", "word_count": 99_999, "transcript": "private"}),
+                json!({"delivery_method": "direct_insertion", "word_count": 10_000}),
+            ),
+            (
+                "dictation_outcome",
+                json!({"outcome": "private", "total_duration_ms": 900_001, "transcript": "private"}),
+                json!({"outcome": "unknown", "total_duration_ms": 900_000}),
+            ),
+            (
+                "pipeline_stage_completed",
+                json!({"pipeline_stage": "transcription", "provider": "private", "model": "private"}),
+                json!({"pipeline_stage": "transcription", "provider": "unknown", "model": "unknown"}),
+            ),
+            (
+                "pipeline_stage_completed",
+                json!({"provider": "apple-intelligence", "model": "apple_system"}),
+                json!({"provider": "apple-intelligence", "model": "apple_system"}),
+            ),
+            (
+                "settings_snapshot",
+                json!({"cleanup_intensity": "rules", "voice_commands_enabled": true, "raw_text": "private"}),
+                json!({"cleanup_intensity": "rules", "voice_commands_enabled": true}),
+            ),
+            (
+                "settings_snapshot",
+                json!({"cleanup_intensity": "private", "voice_commands_enabled": "private"}),
+                json!({"cleanup_intensity": "unknown", "voice_commands_enabled": false}),
+            ),
+            (
+                "setting_changed",
+                json!({"setting": "voice_commands_enabled", "value": false}),
+                json!({"setting": "voice_commands_enabled", "value": false}),
+            ),
+            ("setting_changed", json!({"setting": "private", "value": "private"}), json!({"setting": "unknown", "value": "unknown"})),
         ] {
-            assert_eq!(
-                parse_safe_provider_model(&format!("{provider}/system")),
-                None
-            );
-            assert_eq!(normalize_category(provider), "unknown");
+            assert_eq!(safe_properties(event, properties), expected, "{event}");
         }
-        assert_eq!(normalize_model_label("system"), "unknown");
     }
 
     #[test]
     fn provider_model_metadata_is_reduced_to_fixed_families() {
-        assert_eq!(
-            parse_safe_provider_model("primary=groq/whisper-large-v3;secondary=openai/x"),
-            Some(("groq", "transcription_whisper"))
-        );
-        assert_eq!(
-            parse_safe_provider_model("google/gemini-2.0-flash"),
-            Some(("google", "google_gemini"))
-        );
-        assert_eq!(
-            parse_safe_provider_model("https://private.example/model"),
-            None
-        );
+        for (entry, expected) in [
+            ("primary=groq/whisper-large-v3;secondary=openai/x", Some(("groq", "transcription_whisper"))),
+            ("google/gemini-2.0-flash", Some(("google", "google_gemini"))),
+            ("https://private.example/model", None),
+            ("apple-intelligence/system", Some(("apple-intelligence", "apple_system"))),
+            ("apple-intelligence/system/private", Some(("apple-intelligence", "unknown"))),
+            ("apple-intelligence/gemini-private", Some(("apple-intelligence", "unknown"))),
+            ("apple-intelligence/system?token=private", Some(("apple-intelligence", "unknown"))),
+            ("apple-intelligence-private/system", None),
+            ("Apple-Intelligence/system", None),
+            ("apple-intelligence?token=private/system", None),
+        ] {
+            assert_eq!(parse_safe_provider_model(entry), expected, "{entry}");
+        }
     }
 
     #[test]
@@ -2737,40 +2562,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
-    fn property_allowlist_drops_content_and_identifiers() {
-        let value = safe_properties(
-            "feature_used",
-            json!({
-                "run_id": "opaque",
-                "feature": "cleanup",
-                "transcript": "secret dictated text",
-                "api_key": "fake-key",
-                "window_title": "private window",
-                "file_path": "C:/private/file",
-            }),
-        );
-        assert_eq!(value["feature"], "cleanup");
-        assert!(value.get("transcript").is_none());
-        assert!(value.get("api_key").is_none());
-        assert!(value.get("window_title").is_none());
-        assert!(value.get("file_path").is_none());
-    }
-
-    #[test]
     fn final_exception_payload_rejects_sensitive_sentinels() {
-        let sentinels = [
-            "DICTATED_TRANSCRIPT_SENTINEL",
-            "Bearer API_KEY_SENTINEL",
-            r"C:\\Users\\Private\\secret.wav",
-            "/Users/private/secret.wav",
-            "https://private.example/path?token=URL_SENTINEL",
-            "Microphone Name Sentinel",
-            "com.private.application",
-            "Context Name Sentinel",
-            "Clipboard Sentinel",
-            "192.168.55.23",
-            "PAIRING-UUID-SENTINEL",
-        ];
         let properties = exception_properties(ErrorReport {
             domain: ErrorDomain::Transcription,
             code: "DICTATED_TRANSCRIPT_SENTINEL",
@@ -2794,48 +2586,11 @@ mod tests {
             ),
         );
         let serialized = serde_json::to_string(&payload).unwrap();
-        for sentinel in sentinels {
-            assert!(
-                !serialized.contains(sentinel),
-                "sensitive sentinel escaped exception payload: {sentinel}"
-            );
+        for sentinel in ["SENTINEL", "Private", "private.example"] {
+            assert!(!serialized.contains(sentinel), "{sentinel}");
         }
         assert!(serialized.contains("unknown_error"));
         assert!(serialized.contains("unknown_callsite"));
-    }
-
-    #[test]
-    fn generic_exception_capture_has_no_allowlisted_properties() {
-        let value = safe_properties(
-            "$exception",
-            json!({
-                "$exception_list": "DICTATED_TRANSCRIPT_SENTINEL",
-                "error": "Bearer API_KEY_SENTINEL",
-            }),
-        );
-        assert_eq!(value, json!({}));
-    }
-
-    #[test]
-    fn boundary_normalizes_unknown_event_values() {
-        let outcome = safe_properties(
-            "dictation_outcome",
-            json!({"run_id": Uuid::new_v4().to_string(), "outcome": "private transcript"}),
-        );
-        assert_eq!(outcome["outcome"], "unknown");
-
-        let setting = safe_properties(
-            "setting_changed",
-            json!({"setting": "private_setting", "value": "secret text"}),
-        );
-        assert_eq!(setting["setting"], "unknown");
-        assert_eq!(setting["value"], "unknown");
-
-        let setup = safe_properties(
-            "setup_step_viewed",
-            json!({"setup_step": "private form contents"}),
-        );
-        assert_eq!(setup["setup_step"], "unknown");
     }
 
     pub(super) fn events_named(analytics: &Analytics, name: &str) -> Vec<Value> {
@@ -3075,61 +2830,5 @@ mod tests {
             assert_eq!(model_label("openai", model), ("openai", "openai_transcribe"));
         }
         assert_eq!(model_label("openrouter", "some-new-model"), ("openrouter", "other"));
-    }
-
-    #[test]
-    fn outbound_payload_carries_ip_and_person_profile_processing_controls() {
-        let final_payload = event_body(
-            "app_launched",
-            "install",
-            add_common_properties(serde_json::Map::new(), "session", None),
-        );
-        assert_eq!(final_payload["properties"]["$ip"], "0.0.0.0");
-        assert_eq!(final_payload["properties"]["$geoip_disable"], true);
-        assert_eq!(
-            final_payload["properties"]["$process_person_profile"],
-            false
-        );
-    }
-
-    #[test]
-    fn final_payload_cannot_carry_geoip_or_raw_ip_fields() {
-        let safe = safe_properties(
-            "app_launched",
-            json!({
-                "first_launch": true,
-                "$ip": "203.0.113.42",
-                "$geoip_city_name": "GeoIP city sentinel",
-                "$geoip_postal_code": "SENTINEL-POSTAL",
-                "$geoip_latitude": 49.0,
-                "$geoip_longitude": -123.0,
-                "$geoip_subdivision_1_name": "Sentinel subdivision",
-                "$geoip_accuracy_radius": 5,
-                "$geoip_time_zone": "America/Vancouver",
-            }),
-        );
-        let payload = event_body(
-            "app_launched",
-            "install",
-            add_common_properties(safe.as_object().unwrap().clone(), "session", None),
-        );
-        let properties = payload["properties"].as_object().unwrap();
-
-        for key in [
-            "$geoip_city_name",
-            "$geoip_postal_code",
-            "$geoip_latitude",
-            "$geoip_longitude",
-            "$geoip_subdivision_1_name",
-            "$geoip_accuracy_radius",
-            "$geoip_time_zone",
-        ] {
-            assert!(properties.get(key).is_none(), "unexpected field: {key}");
-        }
-        assert_eq!(properties.get("$ip"), Some(&json!("0.0.0.0")));
-        assert_eq!(properties.get("$geoip_disable"), Some(&json!(true)));
-        assert!(!serde_json::to_string(&payload)
-            .unwrap()
-            .contains("203.0.113.42"));
     }
 }

@@ -199,10 +199,6 @@ unsafe fn restore_clipboard_all(saved: &SavedClipboard) {
     }
 }
 
-unsafe fn write_clipboard_unicode(data: &[u16]) -> anyhow::Result<()> {
-    write_clipboard_unicode_tracking(data, None)
-}
-
 unsafe fn write_clipboard_unicode_tracking(
     data: &[u16],
     owned_sequence: Option<&mut Option<u32>>,
@@ -301,7 +297,7 @@ pub(crate) async fn read_clipboard_text() -> Option<String> {
 pub(super) async fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     for attempt in 0..3u32 {
-        if unsafe { write_clipboard_unicode(&wide) }.is_ok() {
+        if unsafe { write_clipboard_unicode_tracking(&wide, None) }.is_ok() {
             return Ok(());
         }
         if attempt < 2 {
@@ -379,7 +375,7 @@ pub(super) async fn inject_text(
         anyhow::bail!("Nothing was focused to paste into");
     }
 
-    let _injection_guard = super::injection_lock().lock().await;
+    let _injection_guard = super::INJECTION_LOCK.lock().await;
 
     let clipboard_before_snapshot = clipboard_sequence();
     let saved = unsafe { save_clipboard_all() };
@@ -387,10 +383,8 @@ pub(super) async fn inject_text(
     if paste_in_chunks { restore_guard.expected_sequence = Some(clipboard_before_snapshot); }
 
     let was_focused = crate::core::window_context::get_foreground_hwnd() == target_hwnd;
-    if target_hwnd != 0 {
-        let _ = unsafe { SetForegroundWindow(HWND(target_hwnd as *mut core::ffi::c_void)) };
-        tokio::time::sleep(tokio::time::Duration::from_millis(REFOCUS_SETTLE_MS)).await;
-    }
+    let _ = unsafe { SetForegroundWindow(HWND(target_hwnd as *mut core::ffi::c_void)) };
+    tokio::time::sleep(tokio::time::Duration::from_millis(REFOCUS_SETTLE_MS)).await;
 
     let ki = |vk, flags: u32| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -454,7 +448,7 @@ pub(super) async fn inject_text(
     quiet.check()?;
     let mut clipboard_written = false;
     for attempt in 0..3u32 {
-        if unsafe { write_clipboard_unicode(&wide) }.is_ok() {
+        if unsafe { write_clipboard_unicode_tracking(&wide, None) }.is_ok() {
             clipboard_written = true;
             break;
         }

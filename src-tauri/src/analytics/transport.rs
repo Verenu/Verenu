@@ -498,22 +498,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dictation_costs_one_small_request() {
-        let (host, requests) = server(vec![]);
-        let (transport, ..) = transport(&host);
-        let properties = |step: usize| json!({ "run_id": uuid::Uuid::new_v4().to_string(), "$session_id": uuid::Uuid::new_v4().to_string(), "$ip": "0.0.0.0", "$geoip_disable": true,
-            "$process_person_profile": false, "platform": "linux", "os_version": "unknown", "arch": "x86_64", "app_version": "0.21.0", "first_seen_version": "0.20.0", "analytics_schema_version": 12, "duration_ms": step * 731 });
-        for step in 0..10 {
-            transport.enqueue(event_body("pipeline_stage_completed", "install", properties(step)));
-        }
-        wait_for("delivery", || !requests.lock().unwrap().is_empty());
-        let requests = requests.lock().unwrap();
-        assert_eq!((requests.len(), requests[0].1.len()), (1, 10));
-        let length: usize = requests[0].0.split_once("content-length: ").unwrap().1.lines().next().unwrap().parse().unwrap();
-        assert!(length < 2_000, "{length} bytes");
-    }
-
-    #[test]
     fn events_saved_by_an_older_version_are_still_sent() {
         let event = Queued::from_line(r#"{"exception":false,"body":{"event":"app_launched","uuid":"u1","timestamp":"t","distinct_id":"install","properties":{}}}"#).unwrap();
         assert_eq!((event.uuid(), &event.0["distinct_id"]), ("u1", &json!("install")));

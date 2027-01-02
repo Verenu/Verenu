@@ -38,38 +38,10 @@ pub(super) fn normalize_word(word: &str) -> String {
 }
 
 pub(super) fn tokenize_words(text: &str) -> Vec<WordToken> {
-    let mut tokens = Vec::new();
-    let mut start = None;
-
-    for (idx, ch) in text.char_indices() {
-        if is_word_char(ch) {
-            if start.is_none() {
-                start = Some(idx);
-            }
-        } else if let Some(s) = start.take() {
-            let raw = &text[s..idx];
-            let norm = normalize_word(raw);
-            if !norm.is_empty() {
-                tokens.push(WordToken {
-                    raw: raw.to_string(),
-                    norm,
-                });
-            }
-        }
-    }
-
-    if let Some(s) = start {
-        let raw = &text[s..];
-        let norm = normalize_word(raw);
-        if !norm.is_empty() {
-            tokens.push(WordToken {
-                raw: raw.to_string(),
-                norm,
-            });
-        }
-    }
-
-    tokens
+    text.split(|ch| !is_word_char(ch))
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| WordToken { raw: raw.to_string(), norm: normalize_word(raw) })
+        .collect()
 }
 
 pub(super) fn is_common_word(word: &str) -> bool {
@@ -148,13 +120,11 @@ pub(super) fn compute_correction_metrics(
 ) -> CorrectionMetrics {
     let a_len = original.norm.chars().count();
     let b_len = corrected.norm.chars().count();
-    let max_len = a_len.max(b_len);
-    let distance = edit_distance(&original.norm, &corrected.norm);
     CorrectionMetrics {
         a_len,
         b_len,
-        max_len,
-        distance,
+        max_len: a_len.max(b_len),
+        distance: edit_distance(&original.norm, &corrected.norm),
     }
 }
 
@@ -163,9 +133,6 @@ pub(super) fn is_candidate_correction(
     corrected: &WordToken,
     metrics: CorrectionMetrics,
 ) -> bool {
-    if original.norm.is_empty() || corrected.norm.is_empty() {
-        return false;
-    }
     if original.norm == corrected.norm {
         return false;
     }
@@ -254,15 +221,10 @@ pub(super) fn candidate_confidence(
 }
 
 pub(super) fn is_plain_suffix_completion(original: &str, corrected: &str) -> bool {
-    if let Some(suffix) = corrected.strip_prefix(original) {
-        return is_low_signal_suffix(suffix);
-    }
-
-    if let Some(suffix) = original.strip_prefix(corrected) {
-        return is_low_signal_suffix(suffix);
-    }
-
-    false
+    corrected
+        .strip_prefix(original)
+        .or_else(|| original.strip_prefix(corrected))
+        .is_some_and(is_low_signal_suffix)
 }
 
 pub(super) fn is_low_signal_suffix(suffix: &str) -> bool {
@@ -342,24 +304,9 @@ pub(super) fn current_anchored_span<'a>(
         return None;
     }
 
-    let base_change_len = base_change_end.saturating_sub(base_change_start);
-    let current_change_len = current_change_end.saturating_sub(base_change_start);
-    let new_end = if current_change_len >= base_change_len {
-        anchor.end + (current_change_len - base_change_len)
-    } else {
-        anchor
-            .end
-            .checked_sub(base_change_len - current_change_len)?
-    };
-
-    if anchor.start > new_end || new_end > current.len() {
-        return None;
-    }
-    if !current.is_char_boundary(anchor.start) || !current.is_char_boundary(new_end) {
-        return None;
-    }
-
-    Some(&current[anchor.start..new_end])
+    let new_end = (anchor.end + current_change_end.saturating_sub(base_change_start))
+        .checked_sub(base_change_end.saturating_sub(base_change_start))?;
+    current.get(anchor.start..new_end)
 }
 
 fn current_span_from_surrounding_context<'a>(
@@ -370,12 +317,6 @@ fn current_span_from_surrounding_context<'a>(
     const CONTEXT_CHARS: usize = 128;
     let baseline_left = baseline.get(..anchor.start)?;
     let baseline_right = baseline.get(anchor.end..)?;
-    if anchor.start > anchor.end
-        || !baseline.is_char_boundary(anchor.start)
-        || !baseline.is_char_boundary(anchor.end)
-    {
-        return None;
-    }
     let left_start = baseline_left
         .char_indices()
         .rev()
@@ -599,16 +540,11 @@ pub(super) fn detect_span_corrections(
             if old.is_empty() || new.is_empty() || old.len().max(new.len()) > 3 {
                 return None;
             }
-            let mistake = old
-                .iter()
-                .map(|index| original[*index].raw.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            let correction = new
-                .iter()
-                .map(|index| current[*index].raw.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let phrase = |words: &[WordToken], indices: &[usize]| {
+                indices.iter().map(|index| words[*index].raw.as_str()).collect::<Vec<_>>().join(" ")
+            };
+            let mistake = phrase(&original, old);
+            let correction = phrase(&current, new);
             if mistake.chars().count() > 120 || correction.chars().count() > 120 {
                 return None;
             }
@@ -641,27 +577,18 @@ pub(super) fn detect_span_corrections(
     let boundary_edits: std::collections::HashSet<usize> = runs
         .iter()
         .filter(|(old, new)| {
-            old.len() != new.len()
-                && old
-                    .iter()
-                    .map(|index| original[*index].norm.as_str())
-                    .collect::<String>()
-                    == new
-                        .iter()
-                        .map(|index| current[*index].norm.as_str())
-                        .collect::<String>()
+            let joined = |words: &[WordToken], indices: &[usize]| {
+                indices.iter().map(|index| words[*index].norm.as_str()).collect::<String>()
+            };
+            old.len() != new.len() && joined(&original, old) == joined(&current, new)
         })
         .flat_map(|(old, _)| old.iter().copied())
         .collect();
     let replacements: Vec<_> = ops
         .iter()
-        .filter_map(|(op, old_idx, new_idx)| {
-            if *op == AlignOp::Replace && !boundary_edits.contains(&old_idx.unwrap()) {
-                Some((old_idx.unwrap(), new_idx.unwrap()))
-            } else {
-                None
-            }
-        })
+        .filter(|(op, _, _)| *op == AlignOp::Replace)
+        .filter_map(|(_, old, new)| old.zip(*new))
+        .filter(|(old, _)| !boundary_edits.contains(old))
         .collect();
 
     if replacements.len() > MAX_REPLACEMENTS_PER_SPAN {
@@ -678,9 +605,6 @@ pub(super) fn detect_span_corrections(
         .filter_map(|(old_idx, new_idx)| {
             let old = &original[old_idx];
             let new = &current[new_idx];
-            if old.norm.is_empty() || new.norm.is_empty() || old.norm == new.norm {
-                return None;
-            }
             if old.raw.chars().count() > 120 || new.raw.chars().count() > 120 {
                 return None;
             }

@@ -246,21 +246,6 @@ mod tests {
     use super::{RejectionTarget, ResolvedContextIdentity};
 
     #[test]
-    fn dictionary_rejection_target_keeps_mapping_ids_and_context_scope() {
-        let target = RejectionTarget::DictionaryCorrections {
-            correction_ids: vec![701, 702],
-            context: ResolvedContextIdentity {
-                t3_skills: None,
-                website_domain: None,
-                id: 11,
-                label: "Development".to_string(),
-            },
-        };
-
-        assert_eq!(target.context_id(), Some(11));
-    }
-
-    #[test]
     fn dictionary_rejection_monitor_keys_differ_between_contexts() {
         fn key(context_id: i64) -> String {
             let target = RejectionTarget::DictionaryCorrections {

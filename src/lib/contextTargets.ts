@@ -25,6 +25,11 @@ export function joinNames(names: string[], max = 3): string {
   return `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
 }
 
+export type ContextAssignment = { id: number; name: string; is_everywhere: boolean };
+
+export const nameContexts = (contexts: ContextAssignment[]) =>
+  joinNames(contexts.map((context) => context.is_everywhere ? 'Everywhere' : context.name), Infinity);
+
 // Mirrors BROWSER_EXES in src-tauri/src/core/window_context.rs, which decides when a website can match.
 const BROWSER = /^(app\.zen_browser\.|com\.(brave|google)\.|io\.gitlab\.|org\.(mozilla|chromium)\.)?(arc|brave|brave[- ]browser|chrome|chromium|chromium-browser|firefox|google[- ]chrome|librewolf|librewolf-community|microsoft[- ]edge|msedge|opera|safari|vivaldi|waterfox|zen)([-_](beta|bin|dev|esr|nightly|snapshot|stable|unstable))?(\.exe|\.app)?$/;
 

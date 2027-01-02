@@ -1,12 +1,13 @@
-use super::download::{
-    cleanup_failed_download_artifacts, download_model, LocalSttModelEventPayload,
-};
+use super::download::{cleanup_failed_download_artifacts, download_model};
 use super::engine::{load_engine, LoadedLocalSttEngine};
 use super::model::{built_in_model_manifests, manifest_by_id, LocalSttModelInfo};
+use crate::api::model_download::{emit_model_event, remove_path, remove_with_retry};
+use crate::local_llm::manager::{idle_limit, LoadSlotGuard};
+use crate::model_performance::now_ms;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 #[derive(Clone)]
@@ -36,20 +37,6 @@ struct DownloadTaskState {
     model_id: String,
     cancel: Arc<AtomicBool>,
     completion: Arc<tokio::sync::Notify>,
-}
-
-struct LoadSlotGuard {
-    is_loading: Arc<Mutex<bool>>,
-    loading_condvar: Arc<Condvar>,
-}
-
-impl Drop for LoadSlotGuard {
-    fn drop(&mut self) {
-        if let Ok(mut loading) = self.is_loading.lock() {
-            *loading = false;
-        }
-        self.loading_condvar.notify_all();
-    }
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -182,14 +169,10 @@ impl LocalTranscriptionManager {
         }
     }
 
-    pub fn try_begin_transcription(&self) -> bool {
+    pub fn transcription_permit(&self) -> Option<TranscriptionPermit> {
         self.transcription_active
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_ok()
-    }
-
-    pub fn transcription_permit(&self) -> Option<TranscriptionPermit> {
-        self.try_begin_transcription()
             .then(|| TranscriptionPermit(Arc::clone(&self.transcription_active)))
     }
 
@@ -213,13 +196,7 @@ impl LocalTranscriptionManager {
             log::info!(
                 "local-stt: download requested for already-installed model id={model_id}, skipping and resyncing state"
             );
-            let _ = app.emit(
-                "local-stt-model-download-complete",
-                LocalSttModelEventPayload {
-                    model_id: model_id.to_string(),
-                    error: None,
-                },
-            );
+            emit_model_event(app, "local-stt-model-download-complete", model_id, None);
             return Ok(());
         }
 
@@ -276,13 +253,7 @@ impl LocalTranscriptionManager {
                         manifest.id,
                         started_at.elapsed().as_millis()
                     );
-                    let _ = app_handle.emit(
-                        "local-stt-model-download-complete",
-                        LocalSttModelEventPayload {
-                            model_id: manifest.id.to_string(),
-                            error: None,
-                        },
-                    );
+                    emit_model_event(&app_handle, "local-stt-model-download-complete", manifest.id, None);
                     crate::system::notify::notify_model_download_complete(
                         &app_handle,
                         manifest.name,
@@ -318,13 +289,7 @@ impl LocalTranscriptionManager {
                         );
                     }
 
-                    let _ = app_handle.emit(
-                        "local-stt-model-download-failed",
-                        LocalSttModelEventPayload {
-                            model_id: manifest.id.to_string(),
-                            error: Some(err.to_string()),
-                        },
-                    );
+                    emit_model_event(&app_handle, "local-stt-model-download-failed", manifest.id, Some(err.to_string()));
                 }
             }
         });
@@ -415,22 +380,12 @@ impl LocalTranscriptionManager {
 
         let final_path = manifest.final_path(&root);
         if final_path.exists() {
-            if final_path.is_dir() {
-                remove_with_retry(|| std::fs::remove_dir_all(&final_path))?;
-            } else {
-                remove_with_retry(|| std::fs::remove_file(&final_path))?;
-            }
+            remove_with_retry(|| remove_path(&final_path))?;
         }
         let _ = remove_with_retry(|| std::fs::remove_file(manifest.partial_download_path(&root)));
         let _ = remove_with_retry(|| std::fs::remove_dir_all(manifest.extracting_path(&root)));
         log::info!("local-stt: delete complete id={model_id}");
-        let _ = app.emit(
-            "local-stt-model-deleted",
-            LocalSttModelEventPayload {
-                model_id: model_id.to_string(),
-                error: None,
-            },
-        );
+        emit_model_event(app, "local-stt-model-deleted", model_id, None);
         Ok(())
     }
 
@@ -489,15 +444,10 @@ impl LocalTranscriptionManager {
         }
         let settings = crate::data::store::settings_snapshot(app).map_err(anyhow::Error::msg)?;
         let cfg = crate::data::store::load_pipeline_config(&settings);
-        let idle_limit = match cfg.local_model_memory_policy.as_str() {
-            "keep_loaded" => return Ok(None),
-            "unload_after_15m" => Duration::from_secs(15 * 60),
-            "unload_immediately" => Duration::from_secs(0),
-            _ => Duration::from_secs(5 * 60),
-        };
+        let Some(idle_limit) = idle_limit(&cfg.local_model_memory_policy) else { return Ok(None) };
         let last_ms = self.last_activity_ms.load(Ordering::Relaxed);
         let idle_for = Duration::from_millis(now_ms().saturating_sub(last_ms));
-        if should_unload_if_idle(idle_for, idle_limit) {
+        if idle_for >= idle_limit {
             log::info!(
                 "local-stt: unloading idle model policy={} idle_for_ms={}",
                 cfg.local_model_memory_policy,
@@ -656,36 +606,9 @@ impl LocalTranscriptionManager {
     }
 }
 
-fn remove_with_retry(mut remove: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
-    let mut last_err = None;
-    for attempt in 0..10 {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        match remove() {
-            Ok(()) => return Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => last_err = Some(err),
-        }
-    }
-    Err(last_err.expect("loop runs at least once"))
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-fn should_unload_if_idle(idle_for: Duration, idle_limit: Duration) -> bool {
-    idle_for >= idle_limit
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{should_unload_if_idle, LocalTranscriptionManager};
-    use std::time::Duration;
+    use super::LocalTranscriptionManager;
 
     #[test]
     fn preload_waits_for_inference_and_rechecks_recording_before_loading() {
@@ -708,17 +631,5 @@ mod tests {
         assert!(manager.transcription_permit().is_none());
         drop(permit);
         assert!(manager.transcription_permit().is_some());
-    }
-
-    #[test]
-    fn idle_unload_waits_until_policy_threshold() {
-        assert!(!should_unload_if_idle(
-            Duration::from_secs(299),
-            Duration::from_secs(300)
-        ));
-        assert!(should_unload_if_idle(
-            Duration::from_secs(300),
-            Duration::from_secs(300)
-        ));
     }
 }

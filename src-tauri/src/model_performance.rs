@@ -13,6 +13,13 @@ pub struct ModelPerformance {
 
 static SAMPLES: OnceLock<Mutex<BTreeMap<String, ModelPerformance>>> = OnceLock::new();
 
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 pub fn record(task: &str, provider: &str, model: &str, elapsed_ms: f64, success: bool) {
     let Ok(mut samples) = SAMPLES.get_or_init(Default::default).lock() else {
         return;
@@ -37,10 +44,7 @@ pub fn record(task: &str, provider: &str, model: &str, elapsed_ms: f64, success:
     } else {
         sample.latency_ms * 0.75 + elapsed_ms * 0.25
     };
-    sample.updated_at_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
+    sample.updated_at_ms = now_ms();
 }
 
 pub fn snapshot() -> Vec<ModelPerformance> {
@@ -59,10 +63,7 @@ pub fn restore(samples: Vec<ModelPerformance>) {
 }
 
 pub fn prioritize(chain: &mut [(String, String)], task: &str, samples: &[ModelPerformance]) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
+    let now = now_ms();
     let measurement = |candidate: &(String, String)| {
         samples.iter().find(|sample| {
             sample.task == task
@@ -102,9 +103,7 @@ mod tests {
 
     #[test]
     fn priority_preserves_unknown_slots_and_separates_unhealthy_models() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap().as_millis() as u64;
+        let now = now_ms();
         let sample = |id: &str, latency_ms, failures, samples, updated_at_ms| ModelPerformance {
             task: "cleanup".into(), id: id.into(), latency_ms, failures, samples, updated_at_ms,
         };

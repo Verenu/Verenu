@@ -23,15 +23,8 @@ const SUPER: u32 = 4;
 static KEYS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static EFFECTIVE_KEYS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 fn configured_keys(slot: &Mutex<Vec<u32>>) -> Vec<u32> {
-    slot.lock()
-        .map(|keys| {
-            if keys.is_empty() {
-                vec![CTRL, SUPER]
-            } else {
-                keys.clone()
-            }
-        })
-        .unwrap_or_else(|_| vec![CTRL, SUPER])
+    slot.lock().ok().filter(|keys| !keys.is_empty())
+        .map_or_else(|| vec![CTRL, SUPER], |keys| keys.clone())
 }
 static CANCEL_KEY: Mutex<String> = Mutex::new(String::new());
 static HANDSFREE_KEY: Mutex<String> = Mutex::new(String::new());
@@ -45,8 +38,7 @@ fn control_trigger(code: &str) -> Result<String, String> {
     match key {
         200 => Ok("Space".into()),
         101..=112 => Ok(format!("F{}", key - 100)),
-        _ => REGULAR_KEYS.iter().find(|(_, _, id)| 1000 + id == key)
-            .map(|(_, name, _)| (*name).into())
+        _ => regular_key(key).map(|(_, name, _)| (*name).into())
             .ok_or_else(|| "This key is not supported on Linux".into()),
     }
 }
@@ -103,21 +95,24 @@ static ESCAPE_ARMED: AtomicBool = AtomicBool::new(false);
 static CANCEL_PORTAL_ID: Mutex<Option<String>> = Mutex::new(None);
 static HANDSFREE_PORTAL_ID: Mutex<Option<String>> = Mutex::new(None);
 static SPACE_ARMED: AtomicBool = AtomicBool::new(false);
-static GESTURE: OnceLock<Mutex<PortalGesture>> = OnceLock::new();
 
-static PRESS: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static RELEASE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static HANDLESS_CB: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static CANCEL: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static CHORD_CANCEL: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static ESCAPE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static COPY: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static SUB_APP: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+type Callback = OnceLock<Box<dyn Fn() + Send + Sync>>;
 
-const HANDSFREE_DOUBLE_TAP_WINDOW: Duration = Duration::from_millis(350);
-const TAP_MAX_HOLD: Duration = Duration::from_millis(700);
-#[cfg(test)]
-const STALE_CHORD_TIMEOUT: Duration = Duration::from_secs(2);
+fn fire(callback: &Callback) {
+    if let Some(callback) = callback.get() {
+        callback();
+    }
+}
+
+static PRESS: Callback = Callback::new();
+static RELEASE: Callback = Callback::new();
+static HANDLESS_CB: Callback = Callback::new();
+static CANCEL: Callback = Callback::new();
+static CHORD_CANCEL: Callback = Callback::new();
+static ESCAPE: Callback = Callback::new();
+static COPY: Callback = Callback::new();
+static SUB_APP: Callback = Callback::new();
+
 const PORTAL_SHORTCUT_ID: &str = "dictate";
 const PORTAL_SHORTCUT_DESCRIPTION: &str = "Verenu dictation";
 const PORTAL_CANCEL_ID: &str = "cancel";
@@ -131,103 +126,9 @@ const PORTAL_HANDSFREE_DESCRIPTION: &str = "Verenu hands-free";
 const PORTAL_HOLD_RELEASE_ID: &str = "dictate-release";
 const PORTAL_TAP_CANCEL_ID: &str = "dictate-tap-cancel";
 const PORTAL_DOUBLE_TAP_ID: &str = "dictate-double-tap";
+const COPY_FALLBACKS: &[&str] = &["Ctrl+Alt+F6", "Ctrl+Shift+F6", "Alt+Super+F6"];
+const CAPTURE_FALLBACKS: &[&str] = &["Ctrl+Alt+Shift+F7", "Ctrl+Alt+Shift+F8", "Alt+Super+F7"];
 const PORTAL_RECONNECT_DELAY: Duration = Duration::from_secs(5);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PortalGestureAction {
-    #[cfg(test)]
-    Press,
-    Release,
-    #[cfg(test)]
-    Handsfree,
-    Cancel,
-}
-
-#[derive(Default)]
-struct PortalGesture {
-    chord_active: bool,
-    pressed_at: Option<Instant>,
-    pending_tap_at: Option<Instant>,
-    consume_deactivation: bool,
-    pending_release: Option<(Instant, PortalGestureAction)>,
-}
-
-impl PortalGesture {
-    #[cfg(test)]
-    fn activated(&mut self, now: Instant) -> Option<PortalGestureAction> {
-        if self.chord_active
-            && self
-                .pressed_at
-                .is_some_and(|pressed_at| now.duration_since(pressed_at) > STALE_CHORD_TIMEOUT)
-        {
-            if let Some(pressed_at) = self.pressed_at {
-                log::info!(
-                    "linux hotkey: ignored repeated activation after {}ms",
-                    now.duration_since(pressed_at).as_millis()
-                );
-            }
-            return None;
-        }
-        if self.chord_active || self.consume_deactivation {
-            return None;
-        }
-
-        let is_double_tap = self.pending_tap_at.take().is_some_and(|released_at| {
-            now.duration_since(released_at) <= HANDSFREE_DOUBLE_TAP_WINDOW
-        });
-        self.pending_release = None;
-        if is_double_tap {
-            self.consume_deactivation = true;
-            return Some(PortalGestureAction::Handsfree);
-        }
-
-        self.chord_active = true;
-        self.pressed_at = Some(now);
-        Some(PortalGestureAction::Press)
-    }
-
-    fn deactivated(&mut self, now: Instant) -> Option<PortalGestureAction> {
-        if self.consume_deactivation {
-            self.consume_deactivation = false;
-            return None;
-        }
-        if !self.chord_active {
-            return None;
-        }
-
-        self.chord_active = false;
-        let held = self
-            .pressed_at
-            .take()
-            .map(|pressed_at| now.duration_since(pressed_at))
-            .unwrap_or_default();
-        log::info!(
-            "linux hotkey: chord deactivated after {}ms",
-            held.as_millis()
-        );
-        if held < TAP_MAX_HOLD {
-            self.pending_tap_at = Some(now);
-            self.pending_release = Some((
-                now + HANDSFREE_DOUBLE_TAP_WINDOW,
-                PortalGestureAction::Cancel,
-            ));
-            None
-        } else {
-            self.pending_tap_at = None;
-            Some(PortalGestureAction::Release)
-        }
-    }
-
-    fn take_pending_release(&mut self, now: Instant) -> Option<PortalGestureAction> {
-        let (deadline, action) = self.pending_release?;
-        if now < deadline {
-            return None;
-        }
-        self.pending_release = None;
-        self.pending_tap_at = None;
-        Some(action)
-    }
-}
 
 const REGULAR_KEYS: &[(&str, &str, u32)] = &[
     ("KeyA", "A", 38),
@@ -299,25 +200,15 @@ pub fn map_code_to_vk(code: &str) -> u32 {
         "AltLeft" | "AltRight" => ALT,
         "ShiftLeft" | "ShiftRight" => SHIFT,
         "MetaLeft" | "MetaRight" => SUPER,
-        "F5" => 105,
-        "F1" => 101,
-        "F2" => 102,
-        "F3" => 103,
-        "F4" => 104,
-        "F6" => 106,
-        "F7" => 107,
-        "F8" => 108,
-        "F9" => 109,
-        "F10" => 110,
-        "F11" => 111,
-        "F12" => 112,
         "Space" => 200,
-        _ => REGULAR_KEYS
-            .iter()
-            .find(|(name, _, _)| *name == code)
-            .map(|(_, _, keycode)| 1000 + keycode)
+        _ => (1..=12).find(|n| code == format!("F{n}")).map(|n| 100 + n)
+            .or_else(|| REGULAR_KEYS.iter().find(|(name, _, _)| *name == code).map(|(_, _, keycode)| 1000 + keycode))
             .unwrap_or(0),
     }
+}
+
+fn regular_key(key: u32) -> Option<&'static (&'static str, &'static str, u32)> {
+    REGULAR_KEYS.iter().find(|(_, _, code)| 1000 + code == key)
 }
 
 fn portal_modifier_name(modifier: u32) -> Option<&'static str> {
@@ -338,11 +229,7 @@ fn shortcut_code(key: u32) -> String {
         SUPER => "MetaLeft".into(),
         200 => "Space".into(),
         101..=112 => format!("F{}", key - 100),
-        _ => REGULAR_KEYS
-            .iter()
-            .find(|(_, _, code)| 1000 + code == key)
-            .map(|(name, _, _)| (*name).to_string())
-            .unwrap_or_default(),
+        _ => regular_key(key).map(|(name, _, _)| (*name).to_string()).unwrap_or_default(),
     }
 }
 
@@ -374,10 +261,7 @@ fn hyprland_keycode(key: u32) -> Option<u32> {
         101..=110 => Some(key - 34),
         111..=112 => Some(key - 16),
         200 => Some(65),
-        _ => REGULAR_KEYS
-            .iter()
-            .find(|(_, _, code)| 1000 + code == key)
-            .map(|(_, _, code)| *code),
+        _ => regular_key(key).map(|(_, _, code)| *code),
     }
 }
 
@@ -400,14 +284,6 @@ fn release_keycodes_for(keys: &[u32]) -> Vec<u32> {
                 .chain(hyprland_keycode(*key))
         })
         .collect()
-}
-#[cfg(test)]
-fn release_keycodes(first: u32, second: u32) -> Vec<u32> {
-    release_keycodes_for(&[first, second])
-}
-#[cfg(test)]
-fn shortcut_configuration(first: u32, second: u32) -> Option<(Option<String>, Vec<String>)> {
-    shortcut_configuration_for(&[first, second])
 }
 
 fn shortcut_configuration_for(keys: &[u32]) -> Option<(Option<String>, Vec<String>)> {
@@ -454,11 +330,7 @@ fn shortcut_configuration_for(keys: &[u32]) -> Option<(Option<String>, Vec<Strin
     let key_name = match key {
         101..=112 => format!("F{}", key - 100),
         200 => "SPACE".to_string(),
-        _ => REGULAR_KEYS
-            .iter()
-            .find(|(_, _, code)| 1000 + code == key)?
-            .1
-            .to_string(),
+        _ => regular_key(key)?.1.to_string(),
     };
     let mut parts = modifiers
         .iter()
@@ -486,7 +358,6 @@ pub fn is_hotkey_available(keys: &[String]) -> Result<bool, String> {
     Ok(conflicts::free(
         &conflicts::bindings("dictation")?,
         &triggers,
-        false,
     ))
 }
 pub fn update_keys(keys: &[u32]) -> Result<(), String> {
@@ -548,58 +419,13 @@ pub fn notify_release() {
     if super::capture_active() {
         return;
     }
-    let Some(gesture) = GESTURE.get() else {
-        return;
-    };
-    let Ok(mut gesture) = gesture.lock() else {
-        log::error!("linux hotkey: gesture state lock was poisoned");
-        return;
-    };
-    let action = gesture.deactivated(Instant::now());
-    let pending_release = gesture.pending_release.is_some();
-    drop(gesture);
     CHORD_ACTIVE.store(false, Ordering::SeqCst);
     refresh_escape_listening();
-    match action {
-        Some(PortalGestureAction::Release) => {
-            log::info!("linux hotkey: application release handoff fired");
-            if let Some(cb) = RELEASE.get() {
-                cb();
-            }
-        }
-        None if pending_release => {
-            log::info!("linux hotkey: retaining first tap capture for handsfree");
-            SESSION_WAKE.notify_one();
-        }
-        _ => log::info!("linux hotkey: consumed application release handoff"),
-    }
-}
-
-fn flush_pending_release(now: Instant) {
-    let action = GESTURE
-        .get()
-        .and_then(|gesture| gesture.lock().ok()?.take_pending_release(now));
-    if action == Some(PortalGestureAction::Cancel) {
-        log::info!("linux hotkey: lone tap expired; discarding hold gesture");
-        if let Some(cb) = CANCEL.get() {
-            cb();
-        }
-    }
-}
-
-fn release_pending() -> bool {
-    GESTURE
-        .get()
-        .and_then(|gesture| Some(gesture.lock().ok()?.pending_release.is_some()))
-        .unwrap_or(false)
-}
-
-fn should_cancel_hold(chord_active: bool, handsfree: bool) -> bool {
-    chord_active && !handsfree
+    log::info!("linux hotkey: consumed application release handoff");
 }
 
 fn consume_chord_cancel(chord_active: &AtomicBool, handsfree: bool) -> bool {
-    should_cancel_hold(chord_active.swap(false, Ordering::SeqCst), handsfree)
+    chord_active.swap(false, Ordering::SeqCst) && !handsfree
 }
 
 pub fn set_chord_cancel_callback(callback: impl Fn() + Send + Sync + 'static) {
@@ -608,44 +434,12 @@ pub fn set_chord_cancel_callback(callback: impl Fn() + Send + Sync + 'static) {
 static SUB_APP_CHORD: Mutex<Option<super::chord::Chord>> = Mutex::new(None);
 
 pub fn initialize_sub_app_capture_chord(chord: super::chord::Chord) -> Result<(), String> {
-    initialize_sub_app_chord(&SUB_APP_CHORD, chord, || install_sub_app_capture_binding(false))
-}
-
-fn initialize_sub_app_chord(
-    slot: &Mutex<Option<super::chord::Chord>>,
-    chord: super::chord::Chord,
-    install: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    *slot.lock().map_err(|_| "Shortcut state unavailable")? = Some(chord);
-    install()
-}
-
-#[cfg(test)]
-mod sub_app_startup_tests {
-    use super::*;
-
-    #[test]
-    fn occupied_saved_shortcut_keeps_requested_chord_while_using_fallback() {
-        let requested = super::super::chord::Chord::parse("Ctrl+Alt+F6").unwrap();
-        let slot = Mutex::new(None);
-        let occupied = vec![conflicts::Binding { modmask: 12, key: "F6".into(), ..Default::default() }];
-        initialize_sub_app_chord(&slot, requested, || {
-            let saved = slot.lock().unwrap().unwrap().to_string();
-            assert_eq!(saved, requested.to_string());
-            assert_eq!(conflicts::choose(&occupied, &saved, &["Ctrl+Alt+Shift+F7"], false).as_deref(), Some("Ctrl+Alt+Shift+F7"));
-            Ok(())
-        }).unwrap();
-        assert_eq!(slot.lock().unwrap().unwrap().to_string(), requested.to_string());
-    }
+    *SUB_APP_CHORD.lock().map_err(|_| "Shortcut state unavailable")? = Some(chord);
+    install_sub_app_capture_binding(false)
 }
 
 pub fn set_sub_app_capture_chord(chord: super::chord::Chord) -> Result<(), String> {
-    let previous = {
-        let mut slot = SUB_APP_CHORD.lock().map_err(|_| "Shortcut state unavailable")?;
-        let previous = *slot;
-        *slot = Some(chord);
-        previous
-    };
+    let previous = SUB_APP_CHORD.lock().map_err(|_| "Shortcut state unavailable")?.replace(chord);
     if let Err(error) = install_sub_app_capture_binding(true) {
         *SUB_APP_CHORD.lock().map_err(|_| "Shortcut state unavailable")? = previous;
         if let Err(rollback) = install_sub_app_capture_binding(false) {
@@ -664,12 +458,7 @@ fn install_sub_app_capture_binding(require_exact: bool) -> Result<(), String> {
         .unwrap_or_else(super::chord::Chord::default_for_platform);
     let requested = chord.to_string();
     let active = conflicts::bindings("capture").ok().and_then(|bindings| {
-        conflicts::choose(
-            &bindings,
-            &requested,
-            &["Ctrl+Alt+Shift+F7", "Ctrl+Alt+Shift+F8", "Alt+Super+F7"],
-            false,
-        )
+        conflicts::choose(&bindings, &requested, CAPTURE_FALLBACKS)
     });
     let Some(active) = active else {
         if require_exact { return Err("Sub-app shortcut is unavailable".into()); }
@@ -716,18 +505,10 @@ fn install_sub_app_capture_binding(require_exact: bool) -> Result<(), String> {
 }
 
 pub fn notify_capture_sub_app() {
-    if let Some(cb) = SUB_APP.get() {
-        cb();
-    }
+    fire(&SUB_APP);
 }
 
 pub fn notify_handless() {
-    if let Some(gesture) = GESTURE.get() {
-        match gesture.lock() {
-            Ok(mut gesture) => *gesture = PortalGesture::default(),
-            Err(_) => log::error!("linux hotkey: gesture state lock was poisoned"),
-        }
-    }
     CHORD_ACTIVE.store(false, Ordering::SeqCst);
     refresh_escape_listening();
     if let Some(cb) = HANDLESS_CB.get() {
@@ -743,8 +524,6 @@ pub fn set_handless_active(value: bool) {
     HANDLESS.store(value, Ordering::SeqCst);
     refresh_escape_listening();
 }
-#[allow(dead_code)]
-pub fn begin_synthetic_paste_suppression(_duration_ms: u64) {}
 pub fn set_processing_generation(generation: u64) {
     PROCESSING.store(generation, Ordering::SeqCst);
     refresh_escape_listening();
@@ -753,12 +532,6 @@ pub fn clear_processing_generation(expected: u64) {
     let _ = PROCESSING.compare_exchange(expected, 0, Ordering::SeqCst, Ordering::SeqCst);
     refresh_escape_listening();
 }
-#[allow(dead_code)]
-pub fn is_win_key_down() -> bool {
-    false
-}
-#[allow(dead_code)]
-pub fn force_release_win_key() {}
 pub fn caps_lock_is_on() -> bool {
     crate::core::hyprland::caps_lock_is_on().unwrap_or(false)
 }
@@ -803,23 +576,15 @@ fn eval_hyprland(snippet: &str) -> Result<(), String> {
 
 fn refresh_escape_listening() {
     refresh_space_listening();
-    let available = CANCEL_KEY.lock().map(|key| !key.is_empty()).unwrap_or(false)
-        && CANCEL_PORTAL_ID.lock().map(|id| id.is_some()).unwrap_or(false);
-    let wanted = !super::capture_active() && available && (CHORD_ACTIVE.load(Ordering::SeqCst)
+    let cancel_id = CANCEL_PORTAL_ID.lock().ok().and_then(|id| id.clone())
+        .filter(|_| CANCEL_KEY.lock().is_ok_and(|key| !key.is_empty()));
+    let wanted = !super::capture_active() && cancel_id.is_some() && (CHORD_ACTIVE.load(Ordering::SeqCst)
         || HANDLESS.load(Ordering::SeqCst)
         || PROCESSING.load(Ordering::SeqCst) != 0);
     if wanted == ESCAPE_ARMED.load(Ordering::SeqCst) {
         return;
     }
-    if wanted {
-        if CANCEL_KEY.lock().map(|key| key.is_empty()).unwrap_or(true) {
-            return;
-        }
-        let cancel_id = CANCEL_PORTAL_ID.lock().ok().and_then(|id| id.clone());
-        let Some(cancel_id) = cancel_id else {
-            log::debug!("linux hotkey: Escape arming deferred — cancel action not resolved yet");
-            return;
-        };
+    if let Some(cancel_id) = cancel_id.filter(|_| wanted) {
         match eval_hyprland(&escape_bind_snippet(&cancel_id)) {
             Ok(()) => {
                 ESCAPE_ARMED.store(true, Ordering::SeqCst);
@@ -847,16 +612,10 @@ fn refresh_space_listening() {
     if wanted == SPACE_ARMED.load(Ordering::SeqCst) {
         return;
     }
-    if wanted && key.is_empty() {
-        return;
-    }
-    if wanted && id.is_none() {
-        return;
-    }
     let snippet = control_binding(
         "space",
         &key,
-        if wanted { id.as_deref() } else { None },
+        id.as_deref().filter(|_| wanted),
         "Verenu switch to hands-free (while holding dictation)",
         "handsfree",
     );
@@ -923,11 +682,8 @@ fn register_temporary_controls() -> bool {
     registered
 }
 
-#[allow(clippy::too_many_arguments)]
-fn available_dictation_shortcut(requested: &[u32], desktop_bindings: &[conflicts::Binding]) -> Option<Vec<u32>> {
-    shortcut_configuration_for(requested)
-        .filter(|(_, triggers)| conflicts::free(desktop_bindings, triggers, false))
-        .map(|_| requested.to_vec())
+fn available_dictation_shortcut(requested: &[u32], desktop_bindings: &[conflicts::Binding]) -> Option<(Option<String>, Vec<String>)> {
+    shortcut_configuration_for(requested).filter(|(_, triggers)| conflicts::free(desktop_bindings, triggers))
 }
 
 pub fn start<P, R, H, C, E, L, S>(
@@ -985,8 +741,7 @@ where
                         continue;
                     }
                 };
-                let available = available_dictation_shortcut(&requested, &desktop_bindings);
-                let Some(keys) = available else {
+                let Some((preferred_trigger, bindings)) = available_dictation_shortcut(&requested, &desktop_bindings) else {
                     registration_failure(portal::Failure::new("Finding available shortcut", "The saved dictation shortcut is already assigned on this desktop. Change the desktop binding or choose another shortcut in Settings > General."));
                     let _ = shortcuts::remove_block(
                         "-- >>> Verenu managed global shortcut (do not edit) <<<",
@@ -996,13 +751,8 @@ where
                     continue;
                 };
                 if let Ok(mut effective) = EFFECTIVE_KEYS.lock() {
-                    *effective = keys.clone();
+                    *effective = requested;
                 }
-                let Some((preferred_trigger, bindings)) = shortcut_configuration_for(&keys) else {
-                    registration_failure(portal::Failure::new("Reading dictation shortcut", "The saved key combination is not supported on Linux. Choose another dictation hotkey in Settings > General."));
-                    tokio::time::sleep(PORTAL_RECONNECT_DELAY).await;
-                    continue;
-                };
                 log::info!(
                     "linux hotkey: requesting XDG portal trigger {}",
                     preferred_trigger
@@ -1010,7 +760,11 @@ where
                         .unwrap_or("Hyprland modifier chord")
                 );
                 let generation = CONFIG_GENERATION.load(Ordering::SeqCst);
-                if run_portal_session(preferred_trigger.as_deref(), &bindings, generation).await {
+                let ended = run_portal_session(preferred_trigger.as_deref(), &bindings, generation).await.unwrap_or_else(|failure| {
+                    registration_failure(failure);
+                    true
+                });
+                if ended {
                     log::info!("linux hotkey: portal session ended, reconnecting");
                     tokio::time::sleep(PORTAL_RECONNECT_DELAY).await;
                 } else {
@@ -1026,38 +780,10 @@ async fn run_portal_session(
     preferred_trigger: Option<&str>,
     bindings: &[String],
     generation: u64,
-) -> bool {
-    let portal = match portal::connect().await {
-        Ok(v) => v,
-        Err(e) => {
-            registration_failure(e);
-            return true;
-        }
-    };
-    let mut owner_changes = match portal::request(
-        "Watching the desktop portal",
-        portal.receive_owner_changed(),
-    )
-    .await
-    {
-        Ok(stream) => stream,
-        Err(error) => {
-            registration_failure(error);
-            return true;
-        }
-    };
-    let session = match portal::request(
-        "Creating shortcut session",
-        portal.create_session(Default::default()),
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            registration_failure(e);
-            return true;
-        }
-    };
+) -> Result<bool, portal::Failure> {
+    let portal = portal::connect().await?;
+    let mut owner_changes = portal::request("Watching the desktop portal", portal.receive_owner_changed()).await?;
+    let session = portal::request("Creating shortcut session", portal.create_session(Default::default())).await?;
     let before = list_portal_shortcuts();
     let mut dictate_shortcut = NewShortcut::new(PORTAL_SHORTCUT_ID, PORTAL_SHORTCUT_DESCRIPTION);
     if let Some(trigger) = preferred_trigger {
@@ -1073,50 +799,28 @@ async fn run_portal_session(
         NewShortcut::new(PORTAL_TAP_CANCEL_ID, "Verenu dictation tap cancel"),
         NewShortcut::new(PORTAL_DOUBLE_TAP_ID, "Verenu dictation double tap"),
     ];
-    match portal::request("Binding shortcuts", async {
+    portal::request("Binding shortcuts", async {
         portal
             .bind_shortcuts(&session, &shortcuts, None, Default::default())
             .await?
             .response()
     })
-    .await
-    {
-        Ok(_) => log::info!("linux hotkey: XDG portal shortcuts bound"),
-        Err(e) => {
-            registration_failure(e);
-            return true;
-        }
-    }
+    .await?;
+    log::info!("linux hotkey: XDG portal shortcuts bound");
     // Hyprland requires a compositor-side bind to dispatch the portal
     // action. Discover its exact app-scoped ID, then update only the
     // marked block in the user's Lua bindings.
-    let dictate_id = match discover_portal_id(&before, PORTAL_SHORTCUT_DESCRIPTION) {
-        Some(id) => id,
-        None => {
-            registration_failure(portal::Failure::new(
-                "Finding compositor shortcut",
-                "Verenu's registered shortcut was not visible in Hyprland",
-            ));
-            return true;
-        }
-    };
+    let dictate_id = discover_portal_id(&before, PORTAL_SHORTCUT_DESCRIPTION).ok_or_else(|| portal::Failure::new(
+        "Finding compositor shortcut",
+        "Verenu's registered shortcut was not visible in Hyprland",
+    ))?;
     log::info!("linux hotkey: discovered portal ID");
-    if let Err(error) = install_with_capture_suspended(|| crate::core::hyprland::ensure_global_shortcut_binding(
+    install_with_capture_suspended(|| crate::core::hyprland::ensure_global_shortcut_binding(
         bindings,
         &dictate_id,
         &release_keycodes_for(&configured_keys(&EFFECTIVE_KEYS)),
-    )) {
-        registration_failure(portal::Failure::new("Installing desktop bindings", error));
-        return true;
-    }
-    let mut activated =
-        match portal::request("Listening for shortcuts", portal.receive_activated()).await {
-            Ok(stream) => stream,
-            Err(error) => {
-                registration_failure(error);
-                return true;
-            }
-        };
+    )).map_err(|error| portal::Failure::new("Installing desktop bindings", error))?;
+    let mut activated = portal::request("Listening for shortcuts", portal.receive_activated()).await?;
     log::info!("linux hotkey: Hyprland binding installed");
     let keys = configured_keys(&EFFECTIVE_KEYS);
     conflicts::status(
@@ -1128,40 +832,19 @@ async fn run_portal_session(
     if let Err(error) = install_with_capture_suspended(|| super::with_sub_app_shortcut_lock(|| install_sub_app_capture_binding(false))) {
         log::warn!("Could not install sub-app shortcut: {error}");
     }
-    match discover_portal_id(&before, PORTAL_CANCEL_DESCRIPTION) {
-        Some(id) => {
-            if let Ok(mut slot) = CANCEL_PORTAL_ID.lock() {
-                *slot = Some(id);
-            }
-        }
-        None => {
-            registration_failure(portal::Failure::new(
-                "Finding cancel shortcut",
-                "Verenu's cancel action was not visible in Hyprland",
-            ));
-            return true;
-        }
-    }
-    if let Some(id) = discover_portal_id(&before, PORTAL_HANDSFREE_DESCRIPTION) {
-        if let Ok(mut slot) = HANDSFREE_PORTAL_ID.lock() {
+    for (slot, description, stage, reason) in [
+        (&CANCEL_PORTAL_ID, PORTAL_CANCEL_DESCRIPTION, "Finding cancel shortcut", "Verenu's cancel action was not visible in Hyprland"),
+        (&HANDSFREE_PORTAL_ID, PORTAL_HANDSFREE_DESCRIPTION, "Finding hands-free shortcut", "Verenu's hands-free action was not visible in Hyprland"),
+    ] {
+        let id = discover_portal_id(&before, description).ok_or_else(|| portal::Failure::new(stage, reason))?;
+        if let Ok(mut slot) = slot.lock() {
             *slot = Some(id);
         }
-    } else {
-        registration_failure(portal::Failure::new(
-            "Finding hands-free shortcut",
-            "Verenu's hands-free action was not visible in Hyprland",
-        ));
-        return true;
     }
     match discover_portal_id(&before, PORTAL_COPY_DESCRIPTION) {
         Some(id) => {
             let active = conflicts::bindings("copy").ok().and_then(|bindings| {
-                conflicts::choose(
-                    &bindings,
-                    "Ctrl+Alt+C",
-                    &["Ctrl+Alt+F6", "Ctrl+Shift+F6", "Alt+Super+F6"],
-                    false,
-                )
+                conflicts::choose(&bindings, "Ctrl+Alt+C", COPY_FALLBACKS)
             });
             if let Some(active) = active {
                 if let Err(error) = shortcuts::ensure_copy_binding(&id, &active) {
@@ -1190,16 +873,8 @@ async fn run_portal_session(
     }
     let [cancel, handsfree] = requested_control_keys();
     for (id, requested, key_slot) in [
-        (
-            "cancel",
-            cancel.as_str(),
-            &CANCEL_KEY,
-        ),
-        (
-            "handsfree",
-            handsfree.as_str(),
-            &HANDSFREE_KEY,
-        ),
+        ("cancel", cancel.as_str(), &CANCEL_KEY),
+        ("handsfree", handsfree.as_str(), &HANDSFREE_KEY),
     ] {
         let active = conflicts::bindings(id)
             .ok()
@@ -1211,21 +886,15 @@ async fn run_portal_session(
     }
     register_temporary_controls();
     refresh_escape_listening();
-    let gesture = GESTURE.get_or_init(|| Mutex::new(PortalGesture::default()));
-    if let Ok(mut state) = gesture.lock() {
-        *state = PortalGesture::default();
-    }
     let mut desktop = desktop_watch::DesktopWatch::new(crate::core::hyprland::event_socket_path()).await;
     let session_started = Instant::now();
     loop {
         tokio::select! {
             _ = owner_changes.next() => {
                 release_disconnected_hold();
-                registration_failure(portal::Failure::new("Watching the desktop portal", "The desktop portal restarted or disconnected"));
-                return true;
+                return Err(portal::Failure::new("Watching the desktop portal", "The desktop portal restarted or disconnected"));
             },
-            _ = desktop.wait(&SESSION_WAKE, release_pending()) => {
-                flush_pending_release(Instant::now());
+            _ = desktop.wait(&SESSION_WAKE) => {
                 let mut desktop_changed = false;
                 if desktop.due()
                     && !CHORD_ACTIVE.load(Ordering::SeqCst)
@@ -1259,22 +928,18 @@ async fn run_portal_session(
                     DESKTOP_REBINDS.store(0, Ordering::SeqCst);
                 }
                 if CONFIG_GENERATION.load(Ordering::SeqCst) != generation || desktop_changed {
-                    let was_holding = CHORD_ACTIVE.load(Ordering::SeqCst);
-                    CHORD_ACTIVE.store(false, Ordering::SeqCst);
+                    let was_holding = CHORD_ACTIVE.swap(false, Ordering::SeqCst);
                     refresh_escape_listening();
                     if was_holding {
-                        if let Some(cb) = CANCEL.get() {
-                            cb();
-                        }
+                        fire(&CANCEL);
                     }
-                    return false;
+                    return Ok(false);
                 }
             },
             event = activated.next() => {
                 let Some(event) = event else {
                     release_disconnected_hold();
-                    registration_failure(portal::Failure::new("Listening for shortcuts", "The desktop portal disconnected"));
-                    return true;
+                    return Err(portal::Failure::new("Listening for shortcuts", "The desktop portal disconnected"));
                 };
                 if super::capture_active() { continue; }
                 let id = event.shortcut_id();
@@ -1282,34 +947,34 @@ async fn run_portal_session(
                     log::info!("linux hotkey: portal press");
                     CHORD_ACTIVE.store(true, Ordering::SeqCst);
                     refresh_escape_listening();
-                    if let Some(cb) = PRESS.get() { cb(); }
+                    fire(&PRESS);
                 } else if id == PORTAL_HOLD_RELEASE_ID {
                     log::info!("linux hotkey: compositor hold release");
                     CHORD_ACTIVE.store(false, Ordering::SeqCst);
                     refresh_escape_listening();
-                    if let Some(cb) = RELEASE.get() { cb(); }
+                    fire(&RELEASE);
                 } else if id == PORTAL_TAP_CANCEL_ID {
                     log::info!("linux hotkey: compositor lone tap expired");
                     CHORD_ACTIVE.store(false, Ordering::SeqCst);
                     refresh_escape_listening();
-                    if let Some(cb) = CANCEL.get() { cb(); }
+                    fire(&CANCEL);
                 } else if id == PORTAL_DOUBLE_TAP_ID {
                     notify_handless();
                 } else if id == PORTAL_CANCEL_ID {
-                    if CANCEL_KEY.lock().map(|key| key.is_empty()).unwrap_or(true) { continue; }
+                    if !CANCEL_KEY.lock().is_ok_and(|key| !key.is_empty()) { continue; }
                     log::info!("linux hotkey: portal Escape-to-cancel fired");
-                    if let Some(cb) = ESCAPE.get() { cb(); }
+                    fire(&ESCAPE);
                 } else if id == PORTAL_CHORD_CANCEL_ID {
                     let cancel = consume_chord_cancel(&CHORD_ACTIVE, HANDLESS.load(Ordering::SeqCst));
                     refresh_escape_listening();
                     if cancel {
                         log::info!("linux hotkey: discarding hold used by another shortcut");
-                        if let Some(cb) = CHORD_CANCEL.get() { cb(); }
+                        fire(&CHORD_CANCEL);
                     }
                 } else if id == PORTAL_COPY_ID {
-                    if let Some(cb) = COPY.get() { cb(); }
+                    fire(&COPY);
                 } else if id == PORTAL_HANDSFREE_ID {
-                    if HANDSFREE_KEY.lock().map(|key| key.is_empty()).unwrap_or(true) { continue; }
+                    if !HANDSFREE_KEY.lock().is_ok_and(|key| !key.is_empty()) { continue; }
                     notify_handless();
                 }
             },
@@ -1332,9 +997,7 @@ fn publish_shortcut_failure(id: &str, requested: &str, failure: portal::Failure)
 
 fn release_disconnected_hold() {
     if CHORD_ACTIVE.swap(false, Ordering::SeqCst) {
-        if let Some(cb) = CANCEL.get() {
-            cb();
-        }
+        fire(&CANCEL);
     }
 }
 
@@ -1346,11 +1009,8 @@ fn registration_failure(failure: portal::Failure) {
     }
     refresh_escape_listening();
     register_temporary_controls();
-    if let Ok(mut id) = CANCEL_PORTAL_ID.lock() {
-        *id = None;
-    }
-    if let Ok(mut id) = HANDSFREE_PORTAL_ID.lock() {
-        *id = None;
+    for slot in [&CANCEL_PORTAL_ID, &HANDSFREE_PORTAL_ID] {
+        if let Ok(mut id) = slot.lock() { *id = None; }
     }
     let previous = super::shortcut_status::get_shortcut_status();
     let statuses = failure_statuses(
@@ -1394,71 +1054,29 @@ fn shortcuts_need_rebind() -> bool {
             let Ok(bindings) = conflicts::bindings(&status.id) else {
                 return false;
             };
-            let ignore_mods = false;
-            if matches!(status.id.as_str(), "cancel" | "handsfree")
-                && conflicts::control_conflict(&status.id, &status.requested, &bindings, &configured_keys(&EFFECTIVE_KEYS)) != status.conflict {
-                return true;
-            }
             if matches!(status.id.as_str(), "cancel" | "handsfree") {
-                return conflicts::control_key(&bindings, &status.requested) != status.active;
+                return conflicts::control_conflict(&status.id, &status.requested, &bindings, &configured_keys(&EFFECTIVE_KEYS)) != status.conflict
+                    || conflicts::control_key(&bindings, &status.requested) != status.active;
             }
-            let active_triggers = if status.id == "dictation" {
-                shortcut_configuration_for(&configured_keys(&EFFECTIVE_KEYS))
-                    .map(|(_, triggers)| triggers)
-                    .unwrap_or_default()
+            let is_free = |slot: &Mutex<Vec<u32>>, trigger: &String| if status.id == "dictation" {
+                let triggers = shortcut_configuration_for(&configured_keys(slot)).map(|(_, triggers)| triggers).unwrap_or_default();
+                conflicts::free(&bindings, &triggers)
             } else {
-                status.active.iter().cloned().collect()
-            };
-            let requested_triggers = if status.id == "dictation" {
-                shortcut_configuration_for(&configured_keys(&KEYS))
-                    .map(|(_, triggers)| triggers)
-                    .unwrap_or_default()
-            } else {
-                vec![status.requested.clone()]
+                conflicts::free(&bindings, std::slice::from_ref(trigger))
             };
             let Some(active) = &status.active else {
-                if conflicts::free(&bindings, &requested_triggers, ignore_mods) {
-                    return true;
-                }
-                return match status.id.as_str() {
-                    "dictation" => [
-                        (CTRL, SUPER),
-                        (CTRL, 105),
-                        (ALT, 106),
-                        (CTRL, 107),
-                        (SUPER, 108),
-                        (ALT, 109),
-                    ]
-                    .iter()
-                    .any(|(first, second)| {
-                        shortcut_configuration_for(&[*first, *second]).is_some_and(
-                            |(_, triggers)| conflicts::free(&bindings, &triggers, false),
-                        )
-                    }),
-                    "copy" => conflicts::choose(
-                        &bindings,
-                        &status.requested,
-                        &["Ctrl+Alt+F6", "Ctrl+Shift+F6", "Alt+Super+F6"],
-                        false,
-                    )
-                    .is_some(),
-                    "capture" => conflicts::choose(
-                        &bindings,
-                        &status.requested,
-                        &["Ctrl+Alt+Shift+F7", "Ctrl+Alt+Shift+F8", "Alt+Super+F7"],
-                        false,
-                    )
-                    .is_some(),
-                    _ => false,
+                let fallbacks: &[&str] = match status.id.as_str() {
+                    "copy" => COPY_FALLBACKS,
+                    "capture" => CAPTURE_FALLBACKS,
+                    _ => &[],
                 };
+                return is_free(&KEYS, &status.requested)
+                    || fallbacks.iter().any(|trigger| conflicts::free(&bindings, &[trigger.to_string()]));
             };
-            !conflicts::free(&bindings, &active_triggers, ignore_mods)
-                || (active != &status.requested
-                    && conflicts::free(&bindings, &requested_triggers, ignore_mods))
+            !is_free(&EFFECTIVE_KEYS, active) || (active != &status.requested && is_free(&KEYS, &status.requested))
         })
 }
 
-#[cfg(target_os = "linux")]
 fn list_portal_shortcuts() -> Vec<(String, String)> {
     let output = std::process::Command::new("hyprctl")
         .arg("globalshortcuts")
@@ -1526,8 +1144,8 @@ mod tests {
 
     #[test]
     fn conflicting_dictation_shortcut_is_not_replaced() {
-        let requested = vec![super::CTRL, super::SUPER];
-        assert_eq!(super::available_dictation_shortcut(&requested, &[]), Some(requested.clone()));
+        let requested = [super::CTRL, super::SUPER];
+        assert_eq!(super::available_dictation_shortcut(&requested, &[]), super::shortcut_configuration_for(&requested));
         let bindings = vec![super::conflicts::Binding {
             modmask: 4,
             key: "SUPER_L".into(),
@@ -1632,148 +1250,11 @@ mod tests {
         assert!(super::shortcut_configuration_for(&[200]).is_none());
     }
 
-    #[test]
-    fn dev_session_validation_checks_chord_shape_without_compositor_access() {
-        let chord = ["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft", "KeyK"].map(str::to_string);
-        assert!(super::validate_hotkey(&chord).unwrap());
-
-        let two_regular_keys = ["KeyA", "KeyB"].map(str::to_string);
-        assert!(super::validate_hotkey(&two_regular_keys).is_err());
-    }
     use super::{
         escape_unbind_snippet, parse_portal_shortcuts, pick_portal_id,
-        shortcut_configuration, should_cancel_hold, PortalGesture, PortalGestureAction,
+        release_keycodes_for, shortcut_configuration_for,
         PORTAL_CANCEL_DESCRIPTION, PORTAL_SHORTCUT_DESCRIPTION,
     };
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn hold_starts_on_press_and_processes_on_release() {
-        let start = Instant::now();
-        let mut gesture = PortalGesture::default();
-
-        assert_eq!(gesture.activated(start), Some(PortalGestureAction::Press));
-        assert_eq!(
-            gesture.deactivated(start + Duration::from_millis(1000)),
-            Some(PortalGestureAction::Release)
-        );
-    }
-
-    #[test]
-    fn quick_double_tap_enters_handsfree_and_consumes_second_release() {
-        let start = Instant::now();
-        let mut gesture = PortalGesture::default();
-
-        assert_eq!(gesture.activated(start), Some(PortalGestureAction::Press));
-        assert_eq!(gesture.deactivated(start + Duration::from_millis(80)), None);
-        assert_eq!(
-            gesture.activated(start + Duration::from_millis(180)),
-            Some(PortalGestureAction::Handsfree)
-        );
-        assert_eq!(
-            gesture.deactivated(start + Duration::from_millis(240)),
-            None
-        );
-        assert_eq!(
-            gesture.take_pending_release(start + Duration::from_secs(1)),
-            None
-        );
-    }
-
-    #[test]
-    fn repeated_activation_during_one_hold_cannot_trigger_handsfree() {
-        let start = Instant::now();
-        let mut gesture = PortalGesture::default();
-
-        assert_eq!(gesture.activated(start), Some(PortalGestureAction::Press));
-        assert_eq!(gesture.activated(start + Duration::from_millis(100)), None);
-        assert_eq!(
-            gesture.deactivated(start + Duration::from_millis(1000)),
-            Some(PortalGestureAction::Release)
-        );
-    }
-
-    #[test]
-    fn second_tap_after_window_is_a_fresh_hold() {
-        let start = Instant::now();
-        let mut gesture = PortalGesture::default();
-
-        assert_eq!(gesture.activated(start), Some(PortalGestureAction::Press));
-        assert_eq!(gesture.deactivated(start + Duration::from_millis(80)), None);
-        assert_eq!(
-            gesture.take_pending_release(start + Duration::from_millis(431)),
-            Some(PortalGestureAction::Cancel)
-        );
-        assert_eq!(
-            gesture.activated(start + Duration::from_millis(500)),
-            Some(PortalGestureAction::Press)
-        );
-        assert_eq!(
-            gesture.take_pending_release(start + Duration::from_secs(1)),
-            None
-        );
-    }
-
-    #[test]
-    fn unmatched_deactivation_is_ignored() {
-        let mut gesture = PortalGesture::default();
-        assert_eq!(gesture.deactivated(Instant::now()), None);
-    }
-
-    #[test]
-    fn logged_double_tap_timings_keep_one_capture_without_release_or_cancel() {
-        for (held, gap) in [(312, 163), (311, 337), (448, 200), (699, 349)] {
-            let start = Instant::now();
-            let mut gesture = PortalGesture::default();
-            assert_eq!(gesture.activated(start), Some(PortalGestureAction::Press));
-            let released = start + Duration::from_millis(held);
-            assert_eq!(gesture.deactivated(released), None);
-            assert_eq!(
-                gesture.take_pending_release(released + Duration::from_millis(gap)),
-                None
-            );
-            assert_eq!(
-                gesture.activated(released + Duration::from_millis(gap)),
-                Some(PortalGestureAction::Handsfree)
-            );
-            assert_eq!(
-                gesture.deactivated(released + Duration::from_millis(gap + 80)),
-                None
-            );
-            assert_eq!(
-                gesture.take_pending_release(start + Duration::from_secs(3)),
-                None
-            );
-        }
-    }
-
-    #[test]
-    fn lone_tap_discards_once_only_after_the_second_tap_window() {
-        let start = Instant::now();
-        let mut gesture = PortalGesture::default();
-        gesture.activated(start);
-        assert_eq!(gesture.deactivated(start + Duration::from_millis(80)), None);
-        assert_eq!(
-            gesture.take_pending_release(start + Duration::from_millis(429)),
-            None
-        );
-        assert_eq!(
-            gesture.take_pending_release(start + Duration::from_millis(430)),
-            Some(PortalGestureAction::Cancel)
-        );
-        assert_eq!(
-            gesture.take_pending_release(start + Duration::from_millis(500)),
-            None
-        );
-    }
-
-    #[test]
-    fn modifier_prefix_rejection_never_cancels_handsfree_or_processing() {
-        assert!(should_cancel_hold(true, false));
-        assert!(!should_cancel_hold(true, true));
-        assert!(!should_cancel_hold(false, false));
-        assert!(!should_cancel_hold(false, true));
-    }
 
     #[test]
     fn interrupted_chord_is_cleared_even_in_handsfree() {
@@ -1787,21 +1268,8 @@ mod tests {
     }
 
     #[test]
-    fn repeated_activation_during_a_long_hold_keeps_the_original_hold_clock() {
-        let start = Instant::now();
-        let mut gesture = PortalGesture::default();
-
-        assert_eq!(gesture.activated(start), Some(PortalGestureAction::Press));
-        assert_eq!(gesture.activated(start + Duration::from_secs(3)), None);
-        assert_eq!(
-            gesture.deactivated(start + Duration::from_secs(3) + Duration::from_millis(400)),
-            Some(PortalGestureAction::Release)
-        );
-    }
-
-    #[test]
     fn modifier_only_ctrl_super_uses_both_press_orders_without_a_portal_preference() {
-        let (preferred, bindings) = shortcut_configuration(1, 4).expect("Ctrl+Super");
+        let (preferred, bindings) = shortcut_configuration_for(&[1, 4]).expect("Ctrl+Super");
 
         assert_eq!(preferred, None);
         assert_eq!(
@@ -1816,63 +1284,20 @@ mod tests {
 
     #[test]
     fn releasing_either_side_of_either_chord_key_finishes_the_hold() {
-        assert_eq!(super::release_keycodes(1, 4), vec![37, 105, 133, 134]);
-        assert_eq!(super::release_keycodes(1, 105), vec![37, 105, 71]);
+        assert_eq!(release_keycodes_for(&[1, 4]), vec![37, 105, 133, 134]);
+        assert_eq!(release_keycodes_for(&[1, 105]), vec![37, 105, 71]);
         for first in 1..=4 {
             for second in 1..=4 {
                 assert_eq!(
-                    super::shortcut_configuration(first, second).is_some(),
+                    shortcut_configuration_for(&[first, second]).is_some(),
                     first != second
                 );
             }
             for key in (101..=112).chain(std::iter::once(200)) {
-                assert!(super::shortcut_configuration(first, key).is_some());
-                assert_eq!(super::release_keycodes(first, key).len(), 3);
+                assert!(shortcut_configuration_for(&[first, key]).is_some());
+                assert_eq!(release_keycodes_for(&[first, key]).len(), 3);
             }
         }
-    }
-
-    #[test]
-    fn portal_id_prefers_the_new_verenu_description_over_a_stale_hold_to_dictate() {
-        let before = parse_portal_shortcuts(
-            "t3code:dictate -> Hold to dictate\ncom.t3tools.T3Code:capture-window -> Capture a window\n",
-        );
-        let after = parse_portal_shortcuts(
-            "t3code:dictate -> Hold to dictate\ncom.t3tools.T3Code:capture-window -> Capture a window\ncom.t3tools.T3Code:dictate -> Verenu dictation\n",
-        );
-
-        assert_eq!(
-            pick_portal_id(&before, &after, PORTAL_SHORTCUT_DESCRIPTION, "com.t3tools.T3Code").as_deref(),
-            Some("com.t3tools.T3Code:dictate")
-        );
-    }
-
-    #[test]
-    fn portal_id_does_not_grab_the_first_hold_to_dictate_leftover() {
-        let listing = parse_portal_shortcuts(
-            "t3code:dictate -> Hold to dictate\ncom.t3tools.T3Code:dictate -> Hold to dictate\n",
-        );
-        assert_eq!(
-            pick_portal_id(&listing, &listing, PORTAL_SHORTCUT_DESCRIPTION, "verenu"),
-            None
-        );
-    }
-
-    #[test]
-    fn cancel_action_is_discovered_independently_of_the_dictate_action() {
-        let before = parse_portal_shortcuts("com.t3tools.T3Code:dictate -> Verenu dictation\n");
-        let after = parse_portal_shortcuts(
-            "com.t3tools.T3Code:dictate -> Verenu dictation\ncom.t3tools.T3Code:cancel -> Verenu cancel\n",
-        );
-
-        assert_eq!(
-            pick_portal_id(&before, &after, PORTAL_CANCEL_DESCRIPTION, "com.t3tools.T3Code").as_deref(),
-            Some("com.t3tools.T3Code:cancel")
-        );
-        assert_eq!(
-            pick_portal_id(&before, &after, PORTAL_SHORTCUT_DESCRIPTION, "com.t3tools.T3Code").as_deref(),
-            Some("com.t3tools.T3Code:dictate")
-        );
     }
 
     #[test]

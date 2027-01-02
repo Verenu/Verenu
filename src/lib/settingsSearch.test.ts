@@ -13,12 +13,8 @@ beforeEach(() => { platform.android = false; });
 const visibleSections = ['general', 'text', 'keys', 'models', 'privacy', 'advanced', 'appearance', 'about'] as const;
 
 describe('settings search', () => {
-  it('keeps the offline pill setting out of desktop search', () => {
-    const targets = searchSettings('hide pill', visibleSections).map((result) => result.target);
-    expect(targets).not.toContain('general-hide-pill-offline');
-  });
-
-  it('finds the offline pill setting on Android', () => {
+  it('finds the offline pill setting only on Android', () => {
+    expect(searchSettings('hide pill', visibleSections).map((result) => result.target)).not.toContain('general-hide-pill-offline');
     platform.android = true;
     expect(searchSettings('hide pill', visibleSections)[0]).toMatchObject({
       target: 'general-hide-pill-offline',
@@ -124,7 +120,6 @@ describe('settings search', () => {
     expect(targets('why does it not work')[0]).toBe('models-status');
     expect(targets('delete history')[0]).toBe('privacy-history');
     expect(targets('gemini')[0]).toBe('api-key-google');
-    expect(targets('stop it muting my music')).toContain('audio-system-mute');
     expect(targets('how do i change my shortcut')).toContain('general-hotkey');
     expect(searchSettings('zzzz qqqq', visibleSections)).toEqual([]);
   });

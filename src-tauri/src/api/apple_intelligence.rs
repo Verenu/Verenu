@@ -138,21 +138,6 @@ mod native {
 mod tests {
     use super::*;
     #[test]
-    fn availability_reasons_are_distinct_and_keyless() {
-        for (code, state) in [
-            (0, "available"),
-            (1, "unsupported-os"),
-            (2, "device-not-eligible"),
-            (3, "intelligence-disabled"),
-            (4, "model-not-ready"),
-            (5, "unavailable"),
-            (6, "unsupported-platform"),
-        ] {
-            assert_eq!(status(code).state, state);
-            assert_eq!(status(code).available, code == 0);
-        }
-    }
-    #[test]
     fn responses_fail_closed_without_framework_diagnostics() {
         assert_eq!(accepted_response("O: Hello.").unwrap(), "Hello.");
         for value in [

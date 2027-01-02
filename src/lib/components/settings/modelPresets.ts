@@ -253,25 +253,29 @@ function localTierPreset(tier: LocalTier, idPrefix: string): Preset {
   };
 }
 
-function transcriptionOnlyPreset(hardware: Hardware): Preset {
-  const stt = !hardware.isAndroid && fitsHardware(hardware, [STT_PARAKEET_V3.sizeMb]) ? STT_PARAKEET_V3 : STT_MOONSHINE_TINY;
+function speechOnlyPreset(tagline: string, id: string, requiredLocalModels: RequiredLocalModel[]): Preset {
   return {
     id: 'local-transcription-only',
     kind: 'preset',
     name: 'Transcription only',
-    tagline: 'Local AI for speech-to-text. Runs entirely on your device, private and offline.',
+    tagline,
     position: 0.9,
     offline: true,
     target: {
-      transcriptionDefaultModel: modelId('local', stt.id),
+      transcriptionDefaultModel: modelId('local', id),
       cleanupEnabled: false,
       cleanupDefaultModel: null,
       dualTranscription: false,
       transcriptionFallbacks: [],
       cleanupFallbacks: [],
-      requiredLocalModels: [{ task: 'transcription', id: stt.id, sizeMb: stt.sizeMb }],
+      requiredLocalModels,
     },
   };
+}
+
+function transcriptionOnlyPreset(hardware: Hardware): Preset {
+  const stt = !hardware.isAndroid && fitsHardware(hardware, [STT_PARAKEET_V3.sizeMb]) ? STT_PARAKEET_V3 : STT_MOONSHINE_TINY;
+  return speechOnlyPreset('Local AI for speech-to-text. Runs entirely on your device, private and offline.', stt.id, [{ task: 'transcription', ...stt }]);
 }
 
 type KeyStatus = Record<Exclude<ProviderId, 'apple-intelligence'>, boolean>;
@@ -299,25 +303,8 @@ export function eligibleSystemSpeechId(options: PresetOptions): string | null {
   return model && supportsLocalLanguage(model.id, options) ? model.id : null;
 }
 
-function systemSpeechPreset(id: string): Preset {
-  return {
-    id: 'local-transcription-only',
-    kind: 'preset',
-    name: 'Transcription only',
-    tagline: 'Apple Speech on this Mac. No model download; macOS may ask for speech permission.',
-    position: 0.9,
-    offline: true,
-    target: {
-      transcriptionDefaultModel: modelId('local', id),
-      cleanupEnabled: false,
-      cleanupDefaultModel: null,
-      dualTranscription: false,
-      transcriptionFallbacks: [],
-      cleanupFallbacks: [],
-      requiredLocalModels: [],
-    },
-  };
-}
+const systemSpeechPreset = (id: string) =>
+  speechOnlyPreset('Apple Speech on this Mac. No model download; macOS may ask for speech permission.', id, []);
 
 export function buildPresets(status: KeyStatus, hardware: Hardware, localSupported: boolean, options: PresetOptions = {}): Preset[] {
   const systemSpeech = localSupported ? null : eligibleSystemSpeechId(options);
@@ -389,40 +376,24 @@ function buildCloudPresets(status: KeyStatus, options: PresetOptions): Preset[] 
       ? cloudCandidates(status, 'transcription', 'standard', options).filter(id => id !== speech[0])
       : [];
     const transcriptionFallbacks = [...new Set([...secondary.slice(0, 1), ...speech.slice(1), ...secondary.slice(1), ...localSpeech])];
+    const cleanupDefaultModel = cleanup[0] ?? localCleanup[0] ?? null;
     return [{
       id: `cloud-${key}`, kind: 'preset',
       name: key === 'fastest' ? 'Fastest' : key === 'balanced' ? 'Balanced' : 'Quality',
       tagline: key === 'accurate' ? (transcriptionFallbacks.length ? 'Always compares two speech models to reduce hallucinated additions.' : 'The strongest models for speech and cleanup.') : key === 'fastest' ? 'Lighter models for short response times.' : 'Stronger speech recognition with lightweight cleanup.',
       position: key === 'fastest' ? 0.88 : key === 'balanced' ? 0.5 : 0.12,
       offline: false,
-      target: cloudTarget({
+      target: {
         transcriptionDefaultModel: speech[0],
-        transcriptionFallbacks,
-        cleanupDefaultModel: cleanup[0] ?? localCleanup[0] ?? null,
-        cleanupFallbacks: [...cleanup.slice(1), ...localCleanup].filter(id => id !== (cleanup[0] ?? localCleanup[0])),
+        cleanupEnabled: cleanupDefaultModel !== null,
+        cleanupDefaultModel,
         dualTranscription: key === 'accurate' && transcriptionFallbacks.length > 0,
-      }),
+        transcriptionFallbacks,
+        cleanupFallbacks: [...cleanup.slice(1), ...localCleanup].filter(id => id !== cleanupDefaultModel),
+        requiredLocalModels: [],
+      },
     }];
   });
-}
-
-function cloudTarget(opts: {
-  transcriptionDefaultModel: string;
-  transcriptionFallbacks: string[];
-  cleanupDefaultModel: string | null;
-  cleanupFallbacks: string[];
-  dualTranscription: boolean;
-}): PresetTarget {
-  const cleanupEnabled = opts.cleanupDefaultModel !== null;
-  return {
-    transcriptionDefaultModel: opts.transcriptionDefaultModel,
-    cleanupEnabled,
-    cleanupDefaultModel: opts.cleanupDefaultModel,
-    dualTranscription: opts.dualTranscription,
-    transcriptionFallbacks: opts.transcriptionFallbacks,
-    cleanupFallbacks: cleanupEnabled ? opts.cleanupFallbacks : [],
-    requiredLocalModels: [],
-  };
 }
 
 function buildLocalOnlyPresets(hardware: Hardware, options: PresetOptions): Preset[] {

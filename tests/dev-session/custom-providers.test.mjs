@@ -3,16 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
-
-const accessFile = process.env.VERENU_SESSION_ACCESS_FILE;
-if (!accessFile) throw new Error('Set VERENU_SESSION_ACCESS_FILE to this worktree session access.json.');
-const access = JSON.parse(await fs.readFile(accessFile, 'utf8'));
-const base = access.localAccessUrl.split('#')[0].replace(/\/$/, '') + '/__verenu_dev';
-async function invoke(command, args = {}) {
-  const response = await fetch(`${base}/invoke`, { method: 'POST', headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-  assert.equal(response.status, 200, `Command failed: ${command}`);
-  return response.json();
-}
+import { access, accessFile, invoke } from './helpers/session.mjs';
 
 test('custom provider editor persists, offers task models, renames, and removes selected references', { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true });

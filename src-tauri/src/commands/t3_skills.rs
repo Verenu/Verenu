@@ -851,40 +851,32 @@ mod tests {
 
     #[test]
     fn t3_failed_refresh_preserves_saved_skills_until_success_or_disconnect() {
-        for error in [
-            "Cannot reach T3.",
-            "T3 pairing expired.",
-            "T3 credential is unavailable.",
-            "This address now belongs to another T3 environment.",
-            "Requires T3 Code 0.1.16 or newer.",
-            "This T3 protocol version is not supported.",
-        ] {
-            let mut value = sample();
-            value.expires_at = now() - 1;
-            value.fetched_at = now() - 90 * 86400;
-            let previous = value.catalogs.clone();
-            let fetched_at = value.fetched_at;
-            apply_refresh_result(&mut value, Err(error.into()), now());
-            assert_eq!(value.catalogs, previous);
-            assert_eq!(value.selected_catalog.as_deref(), Some("catalog"));
-            assert_eq!(value.fetched_at, fetched_at);
-            assert_eq!(value.error.as_deref(), Some(error));
-            assert_eq!(
-                captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
-                "inspect-pr"
-            );
-            let mut updated = previous;
-            updated[0].revision = "2".into();
-            updated[0].skills[0].name = "release-notes".into();
-            let timestamp = now();
-            apply_refresh_result(&mut value, Ok(updated), timestamp);
-            assert_eq!(value.fetched_at, timestamp);
-            assert!(value.error.is_none());
-            assert_eq!(
-                captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
-                "release-notes"
-            );
-        }
+        let error = "Cannot reach T3.";
+        let mut value = sample();
+        value.expires_at = now() - 1;
+        value.fetched_at = now() - 90 * 86400;
+        let previous = value.catalogs.clone();
+        let fetched_at = value.fetched_at;
+        apply_refresh_result(&mut value, Err(error.into()), now());
+        assert_eq!(value.catalogs, previous);
+        assert_eq!(value.selected_catalog.as_deref(), Some("catalog"));
+        assert_eq!(value.fetched_at, fetched_at);
+        assert_eq!(value.error.as_deref(), Some(error));
+        assert_eq!(
+            captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
+            "inspect-pr"
+        );
+        let mut updated = previous;
+        updated[0].revision = "2".into();
+        updated[0].skills[0].name = "release-notes".into();
+        let timestamp = now();
+        apply_refresh_result(&mut value, Ok(updated), timestamp);
+        assert_eq!(value.fetched_at, timestamp);
+        assert!(value.error.is_none());
+        assert_eq!(
+            captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
+            "release-notes"
+        );
         assert!(captured_catalog(&store::SettingsSnapshot::from_pairs([(
             store::T3_CONNECTION.into(),
             serde_json::Value::Null

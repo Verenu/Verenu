@@ -61,12 +61,6 @@ pub fn normalize_title(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-#[cfg(test)]
-pub fn title_rule_matches(pattern: &str, mode: TitleMatchMode, title: &str) -> bool {
-    let pattern = normalize_title(pattern);
-    normalized_title_rule_matches(&pattern, mode, &normalize_title(title))
-}
-
 fn normalized_title_rule_matches(pattern: &str, mode: TitleMatchMode, title: &str) -> bool {
     if pattern.is_empty() {
         return false;
@@ -110,16 +104,12 @@ pub fn propose_title_pattern(title: &str, app_name: Option<&str>) -> String {
 }
 
 fn strip_counter_prefix(value: &str) -> Option<&str> {
-    let (open, close) = match value.chars().next()? {
-        '(' => ('(', ')'),
-        '[' => ('[', ']'),
-        _ => return None,
+    let (inner, rest) = match value.strip_prefix('(') {
+        Some(rest) => rest.split_once(')')?,
+        None => value.strip_prefix('[')?.split_once(']')?,
     };
-    let rest = value.strip_prefix(open)?;
-    let end = rest.find(close)?;
-    let inner = &rest[..end];
     (!inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit() || c == '+'))
-        .then(|| rest[end + 1..].trim_start())
+        .then(|| rest.trim_start())
 }
 
 fn normalize_pattern(pattern: &str) -> Result<String> {
@@ -155,17 +145,17 @@ fn sub_app_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContextSubApp> 
 const SUB_APP_COLUMNS: &str = "id, uuid, context_id, executable, app_name, label, icon, title_pattern, match_mode, platform, created_at";
 
 pub fn query_sub_apps(db: &Db) -> Result<Vec<ContextSubApp>> {
-    let conn = lock_conn(db)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {SUB_APP_COLUMNS} FROM context_sub_apps
-          WHERE (?1 IS NULL OR platform IS NULL OR platform = ?1)
-            AND executable NOT LIKE '?::%'
-          ORDER BY label COLLATE NOCASE ASC"
-    ))?;
-    let rows = stmt
-        .query_map(params![current_platform_tag()], sub_app_from_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+    query_all(
+        &*lock_conn(db)?,
+        &format!(
+            "SELECT {SUB_APP_COLUMNS} FROM context_sub_apps
+              WHERE (?1 IS NULL OR platform IS NULL OR platform = ?1)
+                AND executable NOT LIKE '?::%'
+              ORDER BY label COLLATE NOCASE ASC"
+        ),
+        params![current_platform_tag()],
+        sub_app_from_row,
+    )
 }
 
 fn query_sub_app_conn(conn: &rusqlite::Connection, id: i64) -> Result<ContextSubApp> {
@@ -198,15 +188,12 @@ pub fn create_sub_app(db: &Db, new: NewSubApp<'_>) -> Result<ContextSubApp> {
     let label = normalize_label(new.label)?;
     let pattern = normalize_pattern(new.title_pattern)?;
     let conn = lock_conn(db)?;
-    let existing: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM context_sub_apps
-              WHERE executable = ?1 AND title_pattern = ?2 COLLATE NOCASE AND match_mode = ?3",
-            params![executable, pattern, new.match_mode.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if existing.is_some() {
+    if row_exists(
+        &conn,
+        "SELECT 1 FROM context_sub_apps
+          WHERE executable = ?1 AND title_pattern = ?2 COLLATE NOCASE AND match_mode = ?3",
+        params![executable, pattern, new.match_mode.as_str()],
+    )? {
         anyhow::bail!("A sub-app with this app and title rule already exists");
     }
     conn.execute(
@@ -286,6 +273,9 @@ mod tests {
 
     #[test]
     fn rules_match_case_and_whitespace_insensitively() {
+        let title_rule_matches = |pattern: &str, mode, title: &str| {
+            normalized_title_rule_matches(&normalize_title(pattern), mode, &normalize_title(title))
+        };
         assert!(title_rule_matches("verenu  discord", TitleMatchMode::Contains, "#general - Verenu Discord"));
         assert!(title_rule_matches("#general", TitleMatchMode::StartsWith, "#General   - Verenu"));
         assert!(!title_rule_matches("#general", TitleMatchMode::Equals, "#general - Verenu"));

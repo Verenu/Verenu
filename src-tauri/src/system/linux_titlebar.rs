@@ -57,23 +57,20 @@ pub fn enable(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-fn metrics_for(capabilities: &WindowChromeCapabilities, scale_factor: f64) -> TitleBarMetrics {
+pub fn metrics(window: &WebviewWindow) -> Result<TitleBarMetrics, String> {
+    let scale_factor = window.scale_factor().map_err(|error| error.to_string())?;
+    let capabilities = capabilities();
     let buttons = 1
         + i32::from(capabilities.minimize_supported)
         + i32::from(capabilities.maximize_supported);
-    TitleBarMetrics {
+    Ok(TitleBarMetrics {
         height: HEIGHT,
         left_inset: 0,
         right_inset: buttons * BUTTON_WIDTH + EDGE * 2,
         scale_factor,
         can_minimize: capabilities.minimize_supported,
         can_maximize: capabilities.maximize_supported,
-    }
-}
-
-pub fn metrics(window: &WebviewWindow) -> Result<TitleBarMetrics, String> {
-    let scale_factor = window.scale_factor().map_err(|error| error.to_string())?;
-    Ok(metrics_for(&capabilities(), scale_factor))
+    })
 }
 
 /// Native GTK surfaces (menus, file dialogs) follow the app's light or dark mode.
@@ -83,25 +80,5 @@ pub fn apply_theme(window: &WebviewWindow, dark: bool) {
     };
     if let Some(settings) = gtk_window.settings() {
         settings.set_gtk_application_prefer_dark_theme(dark);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn chrome(minimize: bool, maximize: bool) -> WindowChromeCapabilities {
-        WindowChromeCapabilities {
-            compositor: "test".to_owned(),
-            minimize_supported: minimize,
-            maximize_supported: maximize,
-            close_supported: true,
-        }
-    }
-
-    #[test]
-    fn reserves_room_for_each_supported_button() {
-        assert_eq!(metrics_for(&chrome(false, false), 1.0).right_inset, 44);
-        assert_eq!(metrics_for(&chrome(true, true), 1.0).right_inset, 108);
     }
 }

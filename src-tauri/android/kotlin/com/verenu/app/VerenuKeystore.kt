@@ -102,19 +102,7 @@ class VerenuKeystore(appContext: Context) {
         store.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
     }
 
-    fun readAll(): Map<String, String> =
-        KNOWN_PROVIDERS.associateWith(::read).filterValues { it.isNotEmpty() }
-
-    fun delete(provider: String) {
-        check(prefs.edit().remove(keyFor(provider)).commit()) {
-            "Could not remove credential for $provider"
-        }
-    }
-
     fun pushAll(bridge: VerenuBridge) {
-        for (provider in KNOWN_PROVIDERS) {
-            val key = read(provider)
-            bridge.pushCredential(provider, key)
-        }
+        for (provider in KNOWN_PROVIDERS) bridge.pushCredential(provider, read(provider))
     }
 }

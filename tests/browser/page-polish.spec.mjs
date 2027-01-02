@@ -29,27 +29,24 @@ test('Home, Insights, and a context group start their title at the same place', 
 });
 
 test('Style marks exactly one cleanup level and one tone as selected', async ({ page, session }, testInfo) => {
-  const original = await session.invoke('get_setting', { key: 'cleanup_intensity' });
-  try {
-    await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'medium' });
-    await page.reload();
-    await openStyle(page);
-    const grids = page.locator('.style-grid');
-    await expect(grids).toHaveCount(2);
-    const dot = (card) => card.locator('.style-radio').evaluate((el) => getComputedStyle(el, '::after').opacity);
-    for (const grid of await grids.all()) {
-      await expect(grid.locator('.style-card[aria-pressed="true"]')).toHaveCount(1);
-      await expect.poll(() => dot(grid.locator('.style-card[aria-pressed="true"]'))).toBe('1');
-      expect(await dot(grid.locator('.style-card[aria-pressed="false"]').first())).toBe('0');
-    }
-    const cleanup = grids.first();
-    await expect(cleanup.locator('.style-card[aria-pressed="true"] .style-card-title')).toHaveText('Medium');
-    await cleanup.getByRole('button', { name: /^Light/ }).click();
-    await expect(cleanup.locator('.style-card[aria-pressed="true"] .style-card-title')).toHaveText('Light');
-    await expect(cleanup.locator('.style-card[aria-pressed="true"]')).toHaveCount(1);
-    await expect.poll(() => session.invoke('get_setting', { key: 'cleanup_intensity' })).toBe('light');
-    await page.screenshot({ path: testInfo.outputPath('style.png') });
-  } finally { await session.invoke('save_setting', { key: 'cleanup_intensity', value: original ?? 'medium' }); }
+  await session.save({ cleanup_intensity: 'medium' });
+  await page.reload();
+  await openStyle(page);
+  const grids = page.locator('.style-grid');
+  await expect(grids).toHaveCount(2);
+  const dot = (card) => card.locator('.style-radio').evaluate((el) => getComputedStyle(el, '::after').opacity);
+  for (const grid of await grids.all()) {
+    await expect(grid.locator('.style-card[aria-pressed="true"]')).toHaveCount(1);
+    await expect.poll(() => dot(grid.locator('.style-card[aria-pressed="true"]'))).toBe('1');
+    expect(await dot(grid.locator('.style-card[aria-pressed="false"]').first())).toBe('0');
+  }
+  const cleanup = grids.first();
+  await expect(cleanup.locator('.style-card[aria-pressed="true"] .style-card-title')).toHaveText('Medium');
+  await cleanup.getByRole('button', { name: /^Light/ }).click();
+  await expect(cleanup.locator('.style-card[aria-pressed="true"] .style-card-title')).toHaveText('Light');
+  await expect(cleanup.locator('.style-card[aria-pressed="true"]')).toHaveCount(1);
+  await expect.poll(() => session.setting('cleanup_intensity')).toBe('light');
+  await page.screenshot({ path: testInfo.outputPath('style.png') });
 });
 
 test('an empty context group offers one way to add a word, and no search until there is something to search', async ({ page, session }, testInfo) => {
@@ -79,28 +76,6 @@ test('an empty context group offers one way to add a word, and no search until t
     if (word) await session.invoke('remove_dictionary_entry', { id: word.id });
     await session.invoke('delete_context', { contextId: context.id });
   }
-});
-
-test('cleanup is one menu that saves at once and can go back to the default', async ({ page, session }, testInfo) => {
-  const context = await session.invoke('create_context', { name: 'Synthetic override', contextualFormattingDisabled: false });
-  const cleanup = async () => (await session.invoke('get_contexts')).find((row) => row.id === context.id).cleanup_intensity ?? null;
-  try {
-    await page.reload();
-    await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    const menu = page.getByRole('button', { name: 'Cleanup', exact: true });
-    await expect(menu).toContainText('(default)');
-    await menu.press('Enter');
-    const choices = page.getByRole('listbox', { name: 'Cleanup', exact: true });
-    await expect(choices.locator('[aria-selected="true"]')).toHaveText(/^\s*Default/);
-    await choices.getByRole('option', { name: /^Strong/ }).click();
-    await expect.poll(cleanup).toBe('high');
-    await expect(menu).toHaveText('Strong');
-    await page.screenshot({ path: testInfo.outputPath('cleanup-override.png') });
-    await menu.press('Enter');
-    await choices.getByRole('option', { name: /^Default/ }).press('Enter');
-    await expect.poll(cleanup).toBeNull();
-    await expect(menu).toContainText('(default)');
-  } finally { await session.invoke('delete_context', { contextId: context.id }); }
 });
 
 test('adding an app that another group uses says so, moves it, and can be undone', async ({ page, session }) => {

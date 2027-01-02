@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { invoke, listen } from '../tauri';
+  import { createListenerScope } from '../listenerScope';
   import { startPolling } from '../polling';
   import { appStore, formatIpcError } from '../stores';
   import { normalizeExe } from '../appMappings';
@@ -195,17 +196,12 @@
     void load({ silent: data !== null });
     void loadPricing();
     const poll = startPolling(async () => { if (onScreen) await load({ silent: true }); }, 60_000, { immediate: false });
-    let unlisten: (() => void) | undefined;
-    listen('verenu:transcribed', () => { if (!document.hidden) poll.request(); })
-      .then((cleanup) => {
-        if (!mounted) cleanup();
-        else unlisten = cleanup;
-      })
-      .catch(() => {});
+    const listeners = createListenerScope();
+    listeners.track(listen('verenu:transcribed', () => { if (!document.hidden) poll.request(); })).catch(() => {});
     return () => {
       mounted = false;
       session.tab = null;
-      unlisten?.();
+      listeners.dispose();
       poll.stop();
     };
   });

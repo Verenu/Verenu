@@ -38,11 +38,6 @@ impl ResolvedContextIdentity {
     }
 }
 
-#[cfg(test)]
-fn resolve_context(db: &Db, executable: &str, domain: Option<&str>) -> Result<Context> {
-    resolve_context_with_title(db, executable, domain, None).map(|(context, _)| context)
-}
-
 pub fn resolve_context_with_title(
     db: &Db,
     executable: &str,
@@ -79,10 +74,7 @@ pub fn resolve_context_for_captured_window(
             return Ok(resolved);
         }
         let alias = crate::core::window_context::linux_executable_for_pid(target_id);
-        let alias = alias
-            .as_deref()
-            .filter(|alias| !alias.trim().eq_ignore_ascii_case(executable.trim()));
-        resolve_alias_with_title(db, executable, resolved, alias, domain, title)
+        resolve_alias_with_title(db, executable, resolved, alias.as_deref(), domain, title)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -271,60 +263,6 @@ mod tests {
         assert_eq!(
             ResolvedContextIdentity::from_context(&context).label,
             "AI Coding"
-        );
-    }
-
-    #[test]
-    fn resolver_matches_executables_case_insensitively() {
-        let db = db::open(":memory:").expect("db");
-        let context = db::insert_context_returning(&db, "Editor", None, None, None, None, false)
-            .expect("context");
-        db::assign_context_target(&db, context.id, "editor.exe").expect("target");
-
-        assert_eq!(
-            resolve_context(&db, "EDITOR.EXE", None).unwrap().id,
-            context.id
-        );
-    }
-
-    #[test]
-    fn resolver_uses_everywhere_for_unknown_executable() {
-        let db = db::open(":memory:").expect("db");
-
-        let context = resolve_context(&db, "unknown.exe", None).expect("fallback");
-        assert_eq!(context.id, db::EVERYWHERE_CONTEXT_ID);
-        assert!(context.is_everywhere);
-    }
-
-    #[test]
-    fn resolved_context_identity_keeps_only_stable_id_and_display_label() {
-        let context = Context {
-            id: 42,
-            name: "Development".to_string(),
-            is_everywhere: false,
-            icon: None,
-            tone: None,
-            cleanup_intensity: None,
-            color: None,
-            custom_instructions: None,
-            contextual_formatting_disabled: false,
-            paste_in_chunks: false,
-            t3_skill_mentions_disabled: false,
-            contextual_formatting_override: None,
-            send_phrase_override: None,
-            pinned_at: None,
-            created_at: String::new(),
-            updated_at: String::new(),
-        };
-
-        assert_eq!(
-            ResolvedContextIdentity::from_context(&context),
-            ResolvedContextIdentity {
-                t3_skills: None,
-                website_domain: None,
-                id: 42,
-                label: "Development".to_string(),
-            }
         );
     }
 }

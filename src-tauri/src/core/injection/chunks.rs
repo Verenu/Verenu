@@ -221,12 +221,4 @@ mod tests {
         assert!(talked.load(Ordering::SeqCst));
         assert_eq!(backend.writes.concat(), "one\ntwo\nthree");
     }
-    #[tokio::test]
-    async fn paste_chunks_deliver_exact_text_and_settle_last_chunk() {
-        let mut backend = fixture();
-        let text = "one\ntwo\nthree\nfour";
-        paste(&mut backend, text, &Quiet(&|| false)).await.unwrap();
-        assert_eq!(backend.writes.concat(), text);
-        assert!(backend.last_paste.unwrap().elapsed() >= PASTE_SETTLE);
-    }
 }

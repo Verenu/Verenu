@@ -1,18 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
 import http from 'node:http';
-
-const access = JSON.parse(await fs.readFile(process.env.VERENU_SESSION_ACCESS_FILE, 'utf8'));
-const base = new URL(access.localAccessUrl).origin;
-async function request(route, init = {}) {
-  return fetch(`${base}/__verenu_dev${route}`, { ...init, headers: { Authorization: `Bearer ${access.token}`, ...init.headers }, signal: AbortSignal.timeout(120_000) });
-}
-async function invoke(command, args = {}) {
-  const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-  assert.equal(response.status, 200, command);
-  return response.json();
-}
+import { invoke, request } from './helpers/session.mjs';
 
 test('default session admits 30 audio attempts and rejects the 31st without provider or history effects', { timeout: 180_000 }, async () => {
   const initialResponse = await request('/session');

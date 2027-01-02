@@ -10,9 +10,9 @@
   import { appStore } from '../../stores.svelte';
   import { openStylePage } from '../../navigation.svelte';
   import {
+    booleanSettingHandler,
     loadSettingsSnapshot,
-    saveSetting,
-    saveSettingIfUnchanged,
+    saveSettingOverBaseline,
     type SettingsSnapshot,
     type SettingsValueMap,
     type WritableSettingKey,
@@ -152,21 +152,8 @@
   }
 
   async function replaceTextSetting<K extends WritableSettingKey>(key: K, value: SettingsValueMap[K]) {
-    const baseline = settingsBaseline;
-    if (!baseline) throw new Error('Settings are still loading.');
-    if (key === 'send_phrase' && value === (baseline.send_phrase ?? DEFAULT_SEND_PHRASE)) return;
-    const keys: WritableSettingKey[] = key === 'contextual_formatting_enabled'
-      ? ['contextual_formatting_enabled', 'contextual_caps_enabled', 'auto_spacing_enabled'] : [key];
-    const expected = Object.fromEntries(keys.map(name => [name, baseline[name as keyof SettingsSnapshot] ?? null]));
-    try {
-      await saveSettingIfUnchanged(key, value, expected);
-      for (const name of keys) Object.assign(baseline, { [name]: value });
-    } catch (error) {
-      if (String(error).includes('Settings changed while you were editing')) {
-        window.dispatchEvent(new CustomEvent('verenu:agent-settings-changed', { detail: keys }));
-      }
-      throw error;
-    }
+    if (key === 'send_phrase' && settingsBaseline && value === (settingsBaseline.send_phrase ?? DEFAULT_SEND_PHRASE)) return;
+    await saveSettingOverBaseline(settingsBaseline, key, value);
   }
 
   let contextualFormatting = $state(true);
@@ -311,16 +298,7 @@
     }
   }
 
-  async function handleAutoLearn(value: boolean) {
-    autoLearn = value;
-    try {
-      await saveSetting('auto_learn_enabled', value);
-    } catch (err) {
-      autoLearn = !value;
-      autoLearnError = true;
-      console.error('save auto_learn_enabled failed:', err);
-    }
-  }
+  const handleAutoLearn = booleanSettingHandler('auto_learn_enabled', (value) => autoLearn = value, () => autoLearnError = true);
 
   onMount(() => {
     let unlisten: (() => void) | undefined;

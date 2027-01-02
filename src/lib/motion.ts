@@ -19,7 +19,6 @@ export const MOTION_PX = {
 
 /** Top to bottom, as the rail lists them. */
 export const NAV_ORDER = ['home', 'insights', 'dictionary', 'snippets', 'style', 'contexts'] as const;
-export const STYLE_TAB_ORDER = ['cleanup', 'personal', 'apps'] as const;
 
 export function directionFromOrder(current: string, next: string, order: readonly string[]): 1 | -1 {
   const oldIdx = order.indexOf(current);

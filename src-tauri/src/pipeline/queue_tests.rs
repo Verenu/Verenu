@@ -1,7 +1,5 @@
 use super::*;
-use crate::core::context::ResolvedContextIdentity;
-use crate::core::window_geometry::WindowTarget;
-use crate::pipeline::state::tests::{fake_active, fresh_state};
+use crate::pipeline::state::tests::{fake_active, fresh_state, retry_fixture};
 
 type Cancel = tokio::sync::watch::Receiver<bool>;
 
@@ -13,14 +11,7 @@ fn processing(generation: u64) -> (DictationLifecycle, Cancel) {
 }
 
 fn recording() -> DictationLifecycle {
-    DictationLifecycle::Recording {
-        session: audio::RecordingSession::lifecycle_fixture(),
-        mute_claim: None,
-        exclusive_mic_session_id: None,
-        handless: false,
-        handless_from_hold: false,
-        prepend_audio: None,
-    }
+    crate::pipeline::recording_fixture()
 }
 
 fn set(state: &SharedState, lifecycle: DictationLifecycle) {
@@ -45,25 +36,14 @@ fn speak_another(state: &SharedState) -> u64 {
 }
 
 fn retry(spoken: f32) -> RetryCapture {
-    RetryCapture {
-        speech_vocabulary: Default::default(),
-        audio: CapturedAudio::from_samples(vec![spoken; 4], 16_000, 1000),
-        captured_at: std::time::Instant::now(),
-        target: WindowTarget::default(),
-        process_name: String::new(),
-        context: ResolvedContextIdentity::everywhere(),
-        profile: String::new(),
-        caps_lock_on: false,
-        paste_in_chunks: false,
-        before: Vec::new(),
-    }
+    retry_fixture(CapturedAudio::from_samples(vec![spoken; 4], 16_000, 1000), std::time::Instant::now())
 }
 
 #[test]
 fn a_new_dictation_starts_in_every_phase_of_the_last_one_and_cancels_nothing() {
     let (busy, cancelled) = processing(1);
     for lifecycle in [
-        DictationLifecycle::Stopping { generation: 1, prepend_audio: None },
+        DictationLifecycle::Stopping { generation: 1 },
         busy,
         DictationLifecycle::Finalizing { generation: 1 },
     ] {
@@ -123,7 +103,7 @@ fn a_start_that_fails_gives_the_older_dictation_its_place_back() {
 #[test]
 fn an_older_dictation_can_move_on_and_end_behind_a_newer_one() {
     let state = fresh_state();
-    set(&state, DictationLifecycle::Stopping { generation: 1, prepend_audio: None });
+    set(&state, DictationLifecycle::Stopping { generation: 1 });
     reserve_next(&state).unwrap();
     set(&state, recording());
     assert!(state::install_processing(&state, 1, fake_active(1)));

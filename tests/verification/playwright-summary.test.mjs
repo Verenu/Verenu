@@ -113,18 +113,10 @@ test('failed dropdown cases expose only allowlisted geometry and assertion lines
   }]);
   assert.equal(JSON.stringify(summary).includes('private'), false);
   assert.equal(JSON.stringify(summary).includes('do-not-share'), false);
-});
 
-test('simulation provider geometry is retained without private extra fields', () => {
-  const report = { suites: [{ file: 'tests/browser/settings-dropdowns.spec.mjs', specs: [
-    spec({ title: 'simulation provider', status: 'unexpected', results: [{ status: 'failed', errors: [{
-      message: 'MENU_GEOMETRY:{"menuId":"simulation-provider-menu","check":"bottom-panel","bounds":{"x":1,"y":2,"width":3,"height":4,"privateText":"secret"},"content":{"x":5,"y":6,"width":7,"height":8},"viewport":{"width":390,"height":844},"privateText":"secret"}\n' + 'secret'.repeat(500),
-    }] }] }),
-  ] }] };
-  const summary = summarizePlaywrightReport(report, { projectRoot: '/repo' });
-  assert.equal(summary.tests[0].menuGeometry.menuId, 'simulation-provider-menu');
-  assert.equal(summary.tests[0].menuGeometry.check, 'bottom-panel');
-  assert.equal(JSON.stringify(summary).includes('secret'), false);
+  const [error] = report.suites[0].specs[0].tests[0].results[0].errors;
+  error.message = error.message.replace('transcription-mode-menu', 'private-menu');
+  assert.equal(Object.hasOwn(summarizePlaywrightReport(report, { projectRoot: '/repo' }).tests[0], 'menuGeometry'), false);
 });
 
 test('successful test results do not erase a failed browser process', () => {
@@ -282,14 +274,13 @@ test('timeout and interrupted attempts retain fixed summaries without copying si
 });
 
 test('unsafe spec paths never reach summary, checks, or failure diagnostic locations', () => {
-  for (const directory of [
+  for (const name of [
     'https://private.example.test/?token=SYNTHETIC_TOKEN',
     'sk-proj-SYNTHETIC_123456789', 'sk_SYNTHETIC_123456789',
     'ghp_SYNTHETIC_123456789', 'github_pat_SYNTHETIC_123456789',
     'person@example.test', '\u001b[31mSYNTHETIC_CONTROL\u202e',
     'SYNTHETIC_QUERY?token=secret', 'SYNTHETIC_FRAGMENT#secret',
-  ]) {
-    const file = `tests/browser/${directory}/settings.spec.mjs`;
+  ]) for (const file of [`tests/browser/${name}/settings.spec.mjs`, `tests/browser/nested/${name}.spec.mjs`]) {
     const candidate = file.replace('https://', 'https:/');
     const report = { suites: [{ specs: [spec({ file, status: 'unexpected', results: [{
       status: 'failed', errors: [{ message: 'Error: expect(locator).toBeVisible() failed',
@@ -338,18 +329,5 @@ test('ordinary sk suffixes retain source and assertion diagnostics', () => {
     assert.deepEqual(summary.tests[0].diagnostics[0].location, { file, line: 9, column: 3 });
     assert.deepEqual(summarizePlaywrightFailures(report)[0].diagnostics[0].location,
       { file, line: 9, column: 3 });
-  }
-});
-
-test('credential-shaped spec filenames cannot expose source locations', () => {
-  for (const name of ['sk-proj-SYNTHETIC_123456789', 'sk_SYNTHETIC_123456789', 'ghp_SYNTHETIC_123456789', 'github_pat_SYNTHETIC_123456789']) {
-    const file = `tests/browser/nested/${name}.spec.mjs`;
-    const report = { suites: [{ specs: [spec({ file, status: 'unexpected', results: [{
-      status: 'failed', error: { message: 'PRIVATE_ERROR', location: { file, line: 9 } },
-    }] })] }] };
-    const summary = summarizePlaywrightReport(report, { projectRoot: '/repo' });
-    assert.equal(summary.tests[0].file, null);
-    assert.equal(Object.hasOwn(summary.tests[0].diagnostics[0], 'location'), false);
-    assert.equal(JSON.stringify({ summary, failures: summarizePlaywrightFailures(report) }).includes('SYNTHETIC_'), false);
   }
 });

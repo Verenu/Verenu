@@ -23,10 +23,6 @@ fn gain_scaled_rms(base: f32, active_gain: f32) -> f32 {
     }
 }
 
-pub(super) fn recording_gate_rms(active_gain: f32) -> f32 {
-    recording_gate_rms_for_sensitivity(active_gain, 0)
-}
-
 pub(super) fn recording_gate_rms_for_sensitivity(active_gain: f32, sensitivity_level: u8) -> f32 {
     gain_scaled_rms(
         MIN_RECORDING_RMS * crate::pipeline::adaptive_sensitivity_scale(sensitivity_level),
@@ -55,32 +51,35 @@ pub(super) fn effective_recording_rms(processed_rms: f32, raw_rms: f32, active_g
 
 const GLOSSARY_TERMS: &[&str] = &["verenu", "tauri", "svelte", "groq", "gemini", "openai"];
 
+const PREFIX_PATTERNS: &[&str] = &[
+    "return only spoken words",
+    "return only the words spoken",
+    "verenu dictation in ",
+    "transcribe the audio in ",
+    "preserve pronouns exactly",
+    "subtitles by ",
+    "transcribed by ",
+];
+
+const EXACT_PATTERNS: &[&str] = &[
+    "thank you for watching",
+    "thanks for watching",
+    "please subscribe",
+    "subscribe to my channel",
+    "[silence]",
+    "[music]",
+    "[music playing]",
+    "[applause]",
+    "[laughter]",
+    "[no audio]",
+    "[blank audio]",
+];
+
 pub(super) fn is_transcription_hallucination(text: &str) -> bool {
     let t = text.trim().to_lowercase();
-    const PATTERNS: &[&str] = &[
-        "return only spoken words",
-        "return only the words spoken",
-        "verenu dictation in ",
-        "transcribe the audio in ",
-        "preserve pronouns exactly",
-        "thank you for watching",
-        "thanks for watching",
-        "please subscribe",
-        "subscribe to my channel",
-        "subtitles by ",
-        "transcribed by ",
-        "[silence]",
-        "[music]",
-        "[music playing]",
-        "[applause]",
-        "[laughter]",
-        "[no audio]",
-        "[blank audio]",
-    ];
-    if PATTERNS.iter().any(|p| t.starts_with(p)) {
-        return true;
-    }
-    is_pure_glossary_echo(&t) || is_fuzzy_glossary_echo(&t)
+    PREFIX_PATTERNS.iter().chain(EXACT_PATTERNS).any(|p| t.starts_with(p))
+        || is_pure_glossary_echo(&t)
+        || is_fuzzy_glossary_echo(&t)
 }
 
 pub(super) fn has_spoken_content(text: &str) -> bool {
@@ -117,7 +116,7 @@ fn is_fuzzy_glossary_echo(lowercased_trimmed: &str) -> bool {
     }
 
     let token = token.trim_matches(|c: char| !c.is_alphanumeric());
-    if token.is_empty() || token.chars().count() < 4 {
+    if token.chars().count() < 4 {
         return false;
     }
 
@@ -243,33 +242,10 @@ pub(super) fn strip_provider_artifacts(text: &str) -> String {
 
 fn is_sentence_hallucination(sentence: &str) -> bool {
     let t = sentence.trim().to_lowercase();
-
-    const PREFIX_PATTERNS: &[&str] = &[
-        "return only spoken words",
-        "return only the words spoken",
-        "verenu dictation in ",
-        "transcribe the audio in ",
-        "preserve pronouns exactly",
-        "subtitles by ",
-        "transcribed by ",
-    ];
     if PREFIX_PATTERNS.iter().any(|p| t.starts_with(p)) {
         return true;
     }
 
-    const EXACT_PATTERNS: &[&str] = &[
-        "thank you for watching",
-        "thanks for watching",
-        "please subscribe",
-        "subscribe to my channel",
-        "[silence]",
-        "[music]",
-        "[music playing]",
-        "[applause]",
-        "[laughter]",
-        "[no audio]",
-        "[blank audio]",
-    ];
     let t = t.trim_end_matches(|c: char| {
         matches!(
             c,

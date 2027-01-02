@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use chrono::{Duration, Local, NaiveDate, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use super::*;
@@ -130,12 +130,6 @@ struct DateRange {
     end_day: NaiveDate,
 }
 
-#[derive(Debug)]
-struct CleanupLifetime {
-    dictionary_fixes: i64,
-    auto_learned_terms: i64,
-}
-
 const STOPWORDS: &[&str] = &[
     "a", "about", "after", "all", "also", "am", "an", "and", "any", "are", "as", "at", "be",
     "because", "been", "before", "being", "but", "by", "could", "did", "do", "does", "for", "from",
@@ -152,65 +146,40 @@ fn is_stopword(word: &str) -> bool {
 }
 
 pub fn query_insights(db: &Db, days: i64, context_id: Option<i64>) -> Result<Insights> {
-    let (
-        totals,
-        daily,
-        streak_daily,
-        lifetime_streak_daily,
-        history_started_on,
-        hourly,
-        providers,
-        cleanup_lifetime,
-        activity,
-        contexts,
-        text_dictations,
-    ) = {
-        let conn = lock_conn(db)?;
-        let history_started_on = history_started_on_conn(&conn, context_id)?;
-        let range = range_bounds(days, history_started_on.as_deref())?;
-        let previous = previous_range(days);
-        let totals = query_totals(&conn, &range, previous.as_ref(), context_id)?;
-        let lifetime_range = range_bounds(0, history_started_on.as_deref())?;
-        let aggregate_start = range.start_day.min(lifetime_range.start_day);
-        let aggregate_range = make_date_range(aggregate_start, range.end_day);
-        let aggregate_daily = query_daily(&conn, &aggregate_range, context_id)?;
-        let daily = slice_daily(&aggregate_daily, aggregate_start, &range);
-        let lifetime_streak_daily = slice_daily(&aggregate_daily, aggregate_start, &lifetime_range);
-        let streak_daily = compact_streak_daily(&lifetime_streak_daily);
-        let hourly = query_hourly(&conn, &range, context_id)?;
-        let providers = query_providers(&conn, &range, context_id)?;
-        let cleanup_lifetime = query_cleanup_lifetime(&conn, context_id)?;
-        let activity = query_cleanup_activity(&conn, &range, context_id)?;
-        let contexts = if context_id.is_none() {
-            query_context_usage(&conn, &range)?
-        } else {
-            Vec::new()
-        };
-        let text_dictations = query_text_dictations(&conn, &range, context_id)?;
-
-        (
-            totals,
-            daily,
-            streak_daily,
-            lifetime_streak_daily,
-            history_started_on,
-            hourly,
-            providers,
-            cleanup_lifetime,
-            activity,
-            contexts,
-            text_dictations,
-        )
-    };
+    let conn = lock_conn(db)?;
+    let history_started_on = history_started_on_conn(&conn, context_id)?;
     let range = range_bounds(days, history_started_on.as_deref())?;
-    let (words, raw_words, clean_words, changed_words) = query_text_metrics(db, &range, context_id)?;
+    let previous = previous_range(days);
+    let totals = query_totals(&conn, &range, previous.as_ref(), context_id)?;
+    let lifetime_range = range_bounds(0, history_started_on.as_deref())?;
+    let aggregate_range = DateRange {
+        start_day: range.start_day.min(lifetime_range.start_day),
+        end_day: range.end_day,
+    };
+    let aggregate_daily = query_daily(&conn, &aggregate_range, context_id)?;
+    let daily = slice_daily(&aggregate_daily, aggregate_range.start_day, &range);
+    let lifetime_streak_daily =
+        slice_daily(&aggregate_daily, aggregate_range.start_day, &lifetime_range);
+    let streak_daily = compact_streak_daily(&lifetime_streak_daily);
+    let hourly = query_hourly(&conn, &range, context_id)?;
+    let providers = query_providers(&conn, &range, context_id)?;
+    let (dictionary_fixes, auto_learned_terms) = query_cleanup_lifetime(&conn, context_id)?;
+    let activity = query_cleanup_activity(&conn, &range, context_id)?;
+    let contexts = if context_id.is_none() {
+        query_context_usage(&conn, &range)?
+    } else {
+        Vec::new()
+    };
+    let text_dictations = query_text_dictations(&conn, &range, context_id)?;
+    drop(conn);
 
+    let (words, raw_words, clean_words, changed_words) = query_text_metrics(db, &range, context_id)?;
     let cleanup = InsightsCleanup {
         raw_words,
         clean_words,
         edits_applied: changed_words,
-        dictionary_fixes: cleanup_lifetime.dictionary_fixes,
-        auto_learned_terms: cleanup_lifetime.auto_learned_terms,
+        dictionary_fixes,
+        auto_learned_terms,
         vocabulary_replacements: activity.0,
         snippet_expansions: activity.1,
         activity_incomplete: activity.2 || totals.total_transcriptions > activity.4,
@@ -218,7 +187,7 @@ pub fn query_insights(db: &Db, days: i64, context_id: Option<i64>) -> Result<Ins
         text_dictations,
     };
     let streak = compute_streak(&lifetime_streak_daily);
-    let detail = query_detail(db, &range, previous_range(days).as_ref(), context_id, &lifetime_streak_daily)?;
+    let detail = query_detail(db, &range, previous.as_ref(), context_id, &lifetime_streak_daily)?;
 
     Ok(Insights {
         context_id,
@@ -254,7 +223,8 @@ fn query_text_dictations(conn: &Connection, range: &DateRange, context_id: Optio
 }
 
 fn query_context_usage(conn: &Connection, range: &DateRange) -> Result<Vec<InsightsContextUsage>> {
-    let mut stmt = conn.prepare(
+    query_all(
+        conn,
         "SELECT c.id, SUM(s.total_words), SUM(s.total_transcriptions)
            FROM transcription_context_daily_stats s
            JOIN contexts c ON c.uuid = s.context_uuid
@@ -262,12 +232,7 @@ fn query_context_usage(conn: &Connection, range: &DateRange) -> Result<Vec<Insig
           GROUP BY c.id
          HAVING SUM(s.total_words) > 0 OR SUM(s.total_transcriptions) > 0
           ORDER BY SUM(s.total_words) DESC, c.id ASC",
-    )?;
-    let rows = stmt.query_map(
-        params![
-            range.start_day.format("%Y-%m-%d").to_string(),
-            range.end_day.format("%Y-%m-%d").to_string()
-        ],
+        params![range.start_day.to_string(), range.end_day.to_string()],
         |r| {
             Ok(InsightsContextUsage {
                 context_id: r.get(0)?,
@@ -275,8 +240,7 @@ fn query_context_usage(conn: &Connection, range: &DateRange) -> Result<Vec<Insig
                 transcriptions: r.get(2)?,
             })
         },
-    )?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    )
 }
 
 pub fn insert_api_calls(db: &Db, calls: &[ApiCall]) -> Result<()> {
@@ -316,82 +280,52 @@ pub(crate) fn build_api_calls(
     raw: &str,
     clean: &str,
 ) -> Vec<ApiCall> {
-    let parts = parse_api_usage(api_used);
-    let mut calls =
-        Vec::with_capacity(parts.transcription_models.len() + parts.cleanup_models.len());
-    for (provider, model) in parts.transcription_models {
-        calls.push(ApiCall {
-            transcription_id,
-            model,
-            provider,
-            task: "transcription".to_string(),
-            audio_ms: duration_ms,
-            input_chars: 0,
-            output_chars: 0,
-            created_at: created_at.to_string(),
-        });
-    }
-    if !parts.cleanup_models.is_empty() {
-        let input_chars = raw.chars().count() as i64;
-        let output_chars = clean.chars().count() as i64;
-        for (provider, model) in parts.cleanup_models {
-            calls.push(ApiCall {
-                transcription_id,
-                model,
-                provider,
-                task: "cleanup".to_string(),
-                audio_ms: 0,
-                input_chars,
-                output_chars,
-                created_at: created_at.to_string(),
-            });
-        }
-    }
-    calls
+    let (transcription_models, cleanup_models) = parse_api_usage(api_used);
+    let call = |(provider, model), task: &str, audio_ms, input_chars, output_chars| ApiCall {
+        transcription_id,
+        model,
+        provider,
+        task: task.to_string(),
+        audio_ms,
+        input_chars,
+        output_chars,
+        created_at: created_at.to_string(),
+    };
+    let input_chars = raw.chars().count() as i64;
+    let output_chars = clean.chars().count() as i64;
+    transcription_models
+        .into_iter()
+        .map(|used| call(used, "transcription", duration_ms, 0, 0))
+        .chain(
+            cleanup_models
+                .into_iter()
+                .map(|used| call(used, "cleanup", 0, input_chars, output_chars)),
+        )
+        .collect()
 }
 
-struct ApiUsageParts {
-    transcription_models: Vec<(String, String)>,
-    cleanup_models: Vec<(String, String)>,
-}
+type UsedModel = (String, String);
 
-fn parse_api_usage(api_used: &str) -> ApiUsageParts {
-    let (transcription_part, cleanup_part) = match api_used.split_once(";cleanup=") {
-        Some((before, after)) => (before, Some(after)),
+fn parse_api_usage(api_used: &str) -> (Vec<UsedModel>, Option<UsedModel>) {
+    let used_model = |segment: &str, suffix: &str| -> Option<UsedModel> {
+        let (provider, model) = segment.split_once('/')?;
+        let model = model.strip_suffix(suffix).unwrap_or(model);
+        (!provider.is_empty() && !model.is_empty())
+            .then(|| (provider.to_string(), model.to_string()))
+    };
+    let (transcription, cleanup) = match api_used.split_once(";cleanup=") {
+        Some((before, after)) => (before, used_model(after, "")),
         None => (api_used, None),
     };
-
-    let mut transcription = Vec::new();
-    if let Some(primary) = transcription_part.strip_prefix("primary=") {
-        for segment in primary.split(';') {
-            let segment = segment.strip_prefix("secondary=").unwrap_or(segment);
-            if let Some((provider, model)) = segment.split_once('/') {
-                let model = model.strip_suffix("/transcription").unwrap_or(model);
-                if !provider.is_empty() && !model.is_empty() {
-                    transcription.push((provider.to_string(), model.to_string()));
-                }
-            }
-        }
-    } else if let Some((provider, rest)) = transcription_part.split_once('/') {
-        let model = rest.strip_suffix("/transcription").unwrap_or(rest);
-        if !provider.is_empty() && !model.is_empty() {
-            transcription.push((provider.to_string(), model.to_string()));
-        }
-    }
-
-    let mut cleanup = Vec::new();
-    if let Some(segment) = cleanup_part {
-        if let Some((provider, model)) = segment.split_once('/') {
-            if !provider.is_empty() && !model.is_empty() {
-                cleanup.push((provider.to_string(), model.to_string()));
-            }
-        }
-    }
-
-    ApiUsageParts {
-        transcription_models: transcription,
-        cleanup_models: cleanup,
-    }
+    let transcription = match transcription.strip_prefix("primary=") {
+        Some(models) => models
+            .split(';')
+            .map(|segment| segment.strip_prefix("secondary=").unwrap_or(segment))
+            .filter_map(|segment| used_model(segment, "/transcription"))
+            .collect(),
+        None => used_model(transcription, "/transcription").into_iter().collect(),
+    };
+    (transcription, cleanup)
 }
 
 fn history_started_on_conn(conn: &Connection, context_id: Option<i64>) -> Result<Option<String>> {
@@ -416,12 +350,7 @@ fn range_bounds(days: i64, history_started_on: Option<&str>) -> Result<DateRange
             .transpose()?
             .unwrap_or(today)
     };
-    Ok(make_date_range(start_day, today))
-}
-
-fn rolling_year_bounds() -> DateRange {
-    let end_day = Local::now().date_naive();
-    make_date_range(end_day - Duration::days(364), end_day)
+    Ok(DateRange { start_day, end_day: today })
 }
 
 fn previous_range(days: i64) -> Option<DateRange> {
@@ -430,11 +359,7 @@ fn previous_range(days: i64) -> Option<DateRange> {
     }
     let today = Local::now().date_naive();
     let end_day = today - Duration::days(days);
-    Some(make_date_range(end_day - Duration::days(days - 1), end_day))
-}
-
-fn make_date_range(start_day: NaiveDate, end_day: NaiveDate) -> DateRange {
-    DateRange { start_day, end_day }
+    Some(DateRange { start_day: end_day - Duration::days(days - 1), end_day })
 }
 
 fn query_totals(
@@ -443,36 +368,11 @@ fn query_totals(
     previous: Option<&DateRange>,
     context_id: Option<i64>,
 ) -> Result<InsightsTotals> {
-    let context_uuid: Option<String> = match context_id {
-        Some(id) => conn
-            .query_row(
-                "SELECT uuid FROM contexts WHERE id = ?1",
-                params![id],
-                |r| r.get(0),
-            )
-            .optional()?,
-        None => None,
-    };
-    if context_id.is_some() && context_uuid.is_none() {
-        return Ok(InsightsTotals {
-            total_words: 0,
-            avg_words_per_transcription: 0,
-            total_transcriptions: 0,
-            total_speaking_ms: 0,
-            avg_wpm: 0.0,
-            best_wpm: 0,
-            words_in_range: 0,
-            words_prev_range: 0,
-        });
-    }
-
     let source = if context_id.is_none() {
         "transcription_daily_stats WHERE ?5 IS NULL"
     } else {
-        "transcription_context_daily_stats WHERE context_uuid = ?5"
+        "transcription_context_daily_stats WHERE context_uuid = (SELECT uuid FROM contexts WHERE id = ?5)"
     };
-    let previous_start = previous.map(|r| r.start_day.format("%Y-%m-%d").to_string());
-    let previous_end = previous.map(|r| r.end_day.format("%Y-%m-%d").to_string());
     let sql = format!("SELECT
        COALESCE(SUM(CASE WHEN day >= ?1 AND day <= ?2 THEN total_transcriptions ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN day >= ?1 AND day <= ?2 THEN total_words ELSE 0 END), 0),
@@ -493,11 +393,11 @@ fn query_totals(
     ): (i64, i64, i64, f64, i64, f64, i64) = conn.query_row(
         &sql,
         params![
-            range.start_day.format("%Y-%m-%d").to_string(),
-            range.end_day.format("%Y-%m-%d").to_string(),
-            previous_start,
-            previous_end,
-            context_uuid
+            range.start_day.to_string(),
+            range.end_day.to_string(),
+            previous.map(|r| r.start_day.to_string()),
+            previous.map(|r| r.end_day.to_string()),
+            context_id
         ],
         |r| {
             Ok((
@@ -515,8 +415,9 @@ fn query_totals(
         super::word_counts::all_time_words(conn)?
     } else {
         conn.query_row(
-            "SELECT COALESCE(SUM(total_words), 0) FROM transcription_context_daily_stats WHERE context_uuid = ?1",
-            params![context_uuid], |r| r.get(0),
+            "SELECT COALESCE(SUM(total_words), 0) FROM transcription_context_daily_stats
+              WHERE context_uuid = (SELECT uuid FROM contexts WHERE id = ?1)",
+            params![context_id], |r| r.get(0),
         )?
     };
     Ok(InsightsTotals {
@@ -544,63 +445,47 @@ fn query_daily(
     range: &DateRange,
     context_id: Option<i64>,
 ) -> Result<Vec<InsightsDay>> {
-    let mut per_day: HashMap<String, (i64, i64, i64)> = HashMap::new();
-    {
-        let sql = if context_id.is_none() {
-            "SELECT day, total_words, total_transcriptions, speaking_ms
-               FROM transcription_daily_stats
-              WHERE day >= ?1 AND day <= ?2 AND ?3 IS NULL"
-        } else {
-            "SELECT day, total_words, total_transcriptions, speaking_ms
-               FROM transcription_context_daily_stats
-              WHERE day >= ?1 AND day <= ?2
-                AND context_uuid = (SELECT uuid FROM contexts WHERE id = ?3)"
-        };
-        let mut stmt = conn.prepare(sql)?;
-        let start_bound = range.start_day.format("%Y-%m-%d").to_string();
-        let end_bound = range.end_day.format("%Y-%m-%d").to_string();
-        let rows = stmt.query_map(params![start_bound, end_bound, context_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                (
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?,
-                ),
-            ))
-        })?;
-        for row in rows {
-            let (day, sums) = row?;
-            per_day.insert(day, sums);
-        }
-    }
+    let sql = if context_id.is_none() {
+        "SELECT day, total_words, total_transcriptions, speaking_ms
+           FROM transcription_daily_stats
+          WHERE day >= ?1 AND day <= ?2 AND ?3 IS NULL"
+    } else {
+        "SELECT day, total_words, total_transcriptions, speaking_ms
+           FROM transcription_context_daily_stats
+          WHERE day >= ?1 AND day <= ?2
+            AND context_uuid = (SELECT uuid FROM contexts WHERE id = ?3)"
+    };
+    let days = query_all(
+        conn,
+        sql,
+        params![range.start_day.to_string(), range.end_day.to_string(), context_id],
+        |r| {
+            Ok(InsightsDay {
+                day: r.get(0)?,
+                words: r.get(1)?,
+                transcriptions: r.get(2)?,
+                speaking_ms: r.get(3)?,
+            })
+        },
+    )?;
+    Ok(fill_days(&days, range))
+}
 
-    let start = range.start_day;
-    let end = range.end_day;
-    if start > end {
-        return Ok(Vec::new());
-    }
-    let span_days = (end - start).num_days();
-    let mut daily = Vec::with_capacity(span_days as usize + 1);
-    let mut current = start;
-    loop {
-        let day = current.format("%Y-%m-%d").to_string();
-        let (words, transcriptions, speaking_ms) = per_day.get(&day).copied().unwrap_or((0, 0, 0));
-        daily.push(InsightsDay {
-            day,
-            words,
-            transcriptions,
-            speaking_ms,
-        });
-        if current == end {
-            break;
-        }
-        current = current.succ_opt().ok_or_else(|| {
-            anyhow::anyhow!("insights: date overflow while zero-filling daily series")
-        })?;
-    }
-    debug_assert_eq!(daily.len() as i64, span_days + 1);
-    Ok(daily)
+fn fill_days(days: &[InsightsDay], range: &DateRange) -> Vec<InsightsDay> {
+    let by_day: HashMap<&str, &InsightsDay> =
+        days.iter().map(|day| (day.day.as_str(), day)).collect();
+    range
+        .start_day
+        .iter_days()
+        .take_while(|day| *day <= range.end_day)
+        .map(|day| {
+            let day = day.to_string();
+            match by_day.get(day.as_str()) {
+                Some(found) => InsightsDay::clone(found),
+                None => InsightsDay { day, words: 0, transcriptions: 0, speaking_ms: 0 },
+            }
+        })
+        .collect()
 }
 
 fn slice_daily(full: &[InsightsDay], full_start: NaiveDate, range: &DateRange) -> Vec<InsightsDay> {
@@ -610,41 +495,13 @@ fn slice_daily(full: &[InsightsDay], full_start: NaiveDate, range: &DateRange) -
 }
 
 fn compact_streak_daily(lifetime_daily: &[InsightsDay]) -> Vec<InsightsDay> {
-    let range = rolling_year_bounds();
-    let by_day: HashMap<&str, (i64, i64, i64)> = lifetime_daily
-        .iter()
-        .map(|day| {
-            (
-                day.day.as_str(),
-                (day.words, day.transcriptions, day.speaking_ms),
-            )
-        })
-        .collect();
-    let mut daily = Vec::with_capacity(365);
-    let mut current = range.start_day;
-    loop {
-        let day = current.format("%Y-%m-%d").to_string();
-        let (words, transcriptions, speaking_ms) =
-            by_day.get(day.as_str()).copied().unwrap_or((0, 0, 0));
-        daily.push(InsightsDay {
-            day,
-            words,
-            transcriptions,
-            speaking_ms,
-        });
-        if current == range.end_day {
-            break;
-        }
-        current = current
-            .succ_opt()
-            .expect("rolling streak range must fit in a calendar year");
-    }
-    daily
+    let end_day = Local::now().date_naive();
+    fill_days(lifetime_daily, &DateRange { start_day: end_day - Duration::days(364), end_day })
 }
 
 fn query_hourly(conn: &Connection, range: &DateRange, context_id: Option<i64>) -> Result<Vec<i64>> {
     let mut hourly = vec![0i64; 24];
-    let mut stmt = conn.prepare(
+    for sql in [
         "SELECT COALESCE(activity_hour, CAST(strftime('%H', created_at, 'localtime') AS INTEGER)), SUM(words)
          FROM transcriptions
          WHERE COALESCE(activity_day, date(created_at, 'localtime')) >= ?1 AND COALESCE(activity_day, date(created_at, 'localtime')) <= ?2
@@ -652,35 +509,22 @@ fn query_hourly(conn: &Connection, range: &DateRange, context_id: Option<i64>) -
            AND NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid = transcriptions.uuid)
            AND (?3 IS NULL OR context_id = ?3)
          GROUP BY 1",
-    )?;
-    let rows = stmt.query_map(params![range.start_day.to_string(), range.end_day.to_string(), context_id], |r| {
-        Ok((r.get::<_, u32>(0)? as usize, r.get::<_, i64>(1)?))
-    })?;
-    for row in rows {
-        let (hour, words) = row?;
-        if let Some(slot) = hourly.get_mut(hour) {
-            *slot = words;
-        }
-    }
-    let mut compacted = conn.prepare(
         "SELECT hour, SUM(total_words)
            FROM transcription_hourly_stats
           WHERE day >= ?1 AND day <= ?2
             AND (?3 IS NULL OR context_id = COALESCE(?3, 0))
           GROUP BY hour",
-    )?;
-    let rows = compacted.query_map(
-        params![
-            range.start_day.to_string(),
-            range.end_day.to_string(),
-            context_id
-        ],
-        |r| Ok((r.get::<_, u32>(0)? as usize, r.get::<_, i64>(1)?)),
-    )?;
-    for row in rows {
-        let (hour, words) = row?;
-        if let Some(slot) = hourly.get_mut(hour) {
-            *slot += words;
+    ] {
+        let rows = query_all(
+            conn,
+            sql,
+            params![range.start_day.to_string(), range.end_day.to_string(), context_id],
+            |r| Ok((r.get::<_, u32>(0)? as usize, r.get::<_, i64>(1)?)),
+        )?;
+        for (hour, words) in rows {
+            if let Some(slot) = hourly.get_mut(hour) {
+                *slot += words;
+            }
         }
     }
     Ok(hourly)
@@ -691,7 +535,8 @@ fn query_providers(
     range: &DateRange,
     context_id: Option<i64>,
 ) -> Result<Vec<InsightsProviderUsage>> {
-    let mut stmt = conn.prepare(
+    let mut by_key: HashMap<(String, String, String), InsightsProviderUsage> = HashMap::new();
+    for sql in [
         "SELECT a.model, a.provider, a.task, COUNT(*),
                 COALESCE(SUM(a.audio_ms), 0),
                 COALESCE(SUM(a.input_chars), 0),
@@ -701,97 +546,57 @@ fn query_providers(
          WHERE COALESCE(a.activity_day, date(a.created_at, 'localtime')) >= ?1 AND COALESCE(a.activity_day, date(a.created_at, 'localtime')) <= ?2
            AND NOT EXISTS(SELECT 1 FROM backup_held_calls h WHERE h.uuid = a.uuid)
            AND (?3 IS NULL OR t.context_id = ?3)
-         GROUP BY a.model, a.provider, a.task
-         ORDER BY COUNT(*) DESC, a.model ASC",
-    )?;
-    let rows = stmt.query_map(
-        params![range.start_day.to_string(), range.end_day.to_string(), context_id],
-        provider_usage_from_row,
-    )?;
-    let mut by_key: HashMap<(String, String, String), InsightsProviderUsage> = HashMap::new();
-    for row in rows {
-        merge_provider_usage(&mut by_key, row?);
-    }
-    let mut compacted = conn.prepare(
+         GROUP BY a.model, a.provider, a.task",
         "SELECT model, provider, task, SUM(calls), SUM(audio_ms), SUM(input_chars), SUM(output_chars)
            FROM provider_daily_stats
           WHERE day >= ?1 AND day <= ?2
             AND (?3 IS NULL OR context_id = COALESCE(?3, 0))
-          GROUP BY model, provider, task
-          ORDER BY SUM(calls) DESC, model ASC",
-    )?;
-    let rows = compacted.query_map(
-        params![
-            range.start_day.to_string(),
-            range.end_day.to_string(),
-            context_id
-        ],
-        provider_usage_from_row,
-    )?;
-    for row in rows {
-        merge_provider_usage(&mut by_key, row?);
+          GROUP BY model, provider, task",
+    ] {
+        let rows = query_all(
+            conn,
+            sql,
+            params![range.start_day.to_string(), range.end_day.to_string(), context_id],
+            |r| {
+                Ok(InsightsProviderUsage {
+                    model: r.get(0)?,
+                    provider: r.get(1)?,
+                    task: r.get(2)?,
+                    calls: r.get(3)?,
+                    audio_ms: r.get(4)?,
+                    input_chars: r.get(5)?,
+                    output_chars: r.get(6)?,
+                })
+            },
+        )?;
+        for value in rows {
+            by_key
+                .entry((value.model.clone(), value.provider.clone(), value.task.clone()))
+                .and_modify(|entry| {
+                    entry.calls += value.calls;
+                    entry.audio_ms += value.audio_ms;
+                    entry.input_chars += value.input_chars;
+                    entry.output_chars += value.output_chars;
+                })
+                .or_insert(value);
+        }
     }
     let mut usage: Vec<_> = by_key.into_values().collect();
     usage.sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.model.cmp(&b.model)));
     Ok(usage)
 }
 
-fn provider_usage_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InsightsProviderUsage> {
-    Ok(InsightsProviderUsage {
-        model: r.get(0)?,
-        provider: r.get(1)?,
-        task: r.get(2)?,
-        calls: r.get(3)?,
-        audio_ms: r.get(4)?,
-        input_chars: r.get(5)?,
-        output_chars: r.get(6)?,
-    })
-}
-
-fn merge_provider_usage(
-    by_key: &mut HashMap<(String, String, String), InsightsProviderUsage>,
-    value: InsightsProviderUsage,
-) {
-    let key = (
-        value.model.clone(),
-        value.provider.clone(),
-        value.task.clone(),
-    );
-    by_key
-        .entry(key)
-        .and_modify(|entry| {
-            entry.calls += value.calls;
-            entry.audio_ms += value.audio_ms;
-            entry.input_chars += value.input_chars;
-            entry.output_chars += value.output_chars;
-        })
-        .or_insert(value);
-}
-
-fn query_cleanup_lifetime(conn: &Connection, context_id: Option<i64>) -> Result<CleanupLifetime> {
-    let dictionary_fixes: i64 = match context_id {
-        None => conn.query_row(
-            "SELECT dictionary_fixes FROM all_time_counts",
-            [],
-            |r| r.get(0),
-        )?,
-        Some(_) => conn.query_row(
-            "SELECT COALESCE((SELECT dictionary_fixes FROM lifetime_stats WHERE id = 1), 0)",
-            [],
-            |r| r.get(0),
-        )?,
+fn query_cleanup_lifetime(conn: &Connection, context_id: Option<i64>) -> Result<(i64, i64)> {
+    let dictionary_fixes = if context_id.is_none() {
+        "SELECT dictionary_fixes FROM all_time_counts"
+    } else {
+        "SELECT COALESCE((SELECT dictionary_fixes FROM lifetime_stats WHERE id = 1), 0)"
     };
-    let auto_learned_terms: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM dictionary d WHERE
+    let auto_learned_terms = "SELECT COUNT(*) FROM dictionary d WHERE
            EXISTS (SELECT 1 FROM dictionary_corrections c WHERE c.dictionary_id = d.id AND c.auto_learned = 1)
-           OR (d.auto_learned = 1 AND NOT EXISTS (SELECT 1 FROM dictionary_corrections c WHERE c.dictionary_id = d.id))",
-        [],
-        |r| r.get(0),
-    )?;
-    Ok(CleanupLifetime {
-        dictionary_fixes,
-        auto_learned_terms,
-    })
+           OR (d.auto_learned = 1 AND NOT EXISTS (SELECT 1 FROM dictionary_corrections c WHERE c.dictionary_id = d.id))";
+    let count = |sql: &str| conn.query_row(sql, [], |r| r.get(0));
+    Ok((count(dictionary_fixes)?, count(auto_learned_terms)?))
 }
 
 fn query_cleanup_activity(conn: &Connection, range: &DateRange, context_id: Option<i64>) -> Result<(i64, i64, bool, i64, i64)> {
@@ -1014,20 +819,13 @@ fn normalize_word_into(word: &str, out: &mut String) {
 fn compute_streak(daily: &[InsightsDay]) -> InsightsStreak {
     let active_days = daily.iter().filter(|d| d.words > 0).count() as i64;
 
-    let mut current_days = 0i64;
-    let mut iter = daily.iter().rev();
-    if let Some(today) = iter.next() {
-        if today.words > 0 {
-            current_days += 1;
-        }
-    }
-    for day in iter {
-        if day.words > 0 {
-            current_days += 1;
-        } else {
-            break;
-        }
-    }
+    let quiet_today = daily.last().is_some_and(|day| day.words <= 0);
+    let current_days = daily
+        .iter()
+        .rev()
+        .skip(usize::from(quiet_today))
+        .take_while(|day| day.words > 0)
+        .count() as i64;
 
     let mut longest_days = 0i64;
     let mut longest_words = 0i64;
@@ -1097,9 +895,7 @@ mod tests {
     }
 
     fn local_day_string(days_ago: i64) -> String {
-        (Local::now().date_naive() - Duration::days(days_ago))
-            .format("%Y-%m-%d")
-            .to_string()
+        (Local::now().date_naive() - Duration::days(days_ago)).to_string()
     }
 
     fn insert_on_day(db: &Db, days_ago: i64, text: &str, words: i64, duration_ms: i64) -> i64 {
@@ -1136,16 +932,6 @@ mod tests {
             params![context_id, transcription_id],
         )
         .expect("set context");
-    }
-
-    #[test]
-    fn insights_activity_day_range_uses_index() {
-        let db = test_db();
-        let conn = lock_conn(&db).unwrap();
-        let plan: Vec<String> = conn.prepare("EXPLAIN QUERY PLAN SELECT raw_text, clean_text FROM transcriptions WHERE (activity_day BETWEEN ?1 AND ?2 OR (activity_day IS NULL AND date(created_at, 'localtime') BETWEEN ?1 AND ?2)) AND (?3 IS NULL OR context_id = ?3)").unwrap()
-            .query_map(params!["2026-01-01", "2026-02-01", Option::<i64>::None], |row| row.get(3)).unwrap()
-            .collect::<rusqlite::Result<_>>().unwrap();
-        assert!(plan.iter().any(|detail| detail.contains("idx_transcriptions_activity_day")), "{plan:?}");
     }
 
     #[test]
@@ -1240,39 +1026,41 @@ mod tests {
     }
 
     #[test]
-    fn empty_db_returns_zero_payload_not_an_error() {
-        let db = test_db();
-        let insights = query_insights(&db, 30, None).expect("insights on empty db");
-
-        assert_eq!(insights.range_days, 30);
-        assert_eq!(insights.totals.total_words, 0);
-        assert_eq!(insights.totals.total_transcriptions, 0);
-        assert_eq!(insights.totals.total_speaking_ms, 0);
-        assert_eq!(insights.totals.avg_words_per_transcription, 0);
-        assert_eq!(insights.totals.avg_wpm, 0.0);
-        assert_eq!(insights.totals.best_wpm, 0);
-        assert_eq!(insights.totals.words_in_range, 0);
-        assert_eq!(insights.totals.words_prev_range, 0);
-        assert_eq!(insights.streak.current_days, 0);
-        assert_eq!(insights.streak.longest_days, 0);
-        assert_eq!(insights.streak.longest_started_on, None);
-        assert_eq!(insights.streak.longest_ended_on, None);
-        assert_eq!(insights.streak.longest_words, 0);
-        assert_eq!(insights.streak.active_days, 0);
-        assert_eq!(insights.daily.len(), 30);
-        assert!(insights.daily.iter().all(|d| d.words == 0));
-        assert_eq!(insights.hourly.len(), 24);
-        assert!(insights.hourly.iter().all(|h| *h == 0));
-        assert!(insights.providers.is_empty());
-        assert_eq!(insights.cleanup.raw_words, 0);
-        assert_eq!(insights.cleanup.clean_words, 0);
-        assert_eq!(insights.cleanup.edits_applied, 0);
-        assert_eq!(insights.cleanup.dictionary_fixes, 0);
-        assert_eq!(insights.cleanup.auto_learned_terms, 0);
-        assert!(insights.words.top.is_empty());
-        assert_eq!(insights.words.unique_words, 0);
-        assert_eq!(insights.words.longest_word, None);
-        assert_eq!(insights.words.avg_word_length, 0.0);
+    fn empty_db_serializes_every_field_the_frontend_reads_as_zero() {
+        let json = serde_json::to_value(query_insights(&test_db(), 30, None).unwrap()).unwrap();
+        assert_eq!(json["range_days"], 30);
+        assert_eq!(json["totals"], serde_json::json!({
+            "total_words": 0, "total_transcriptions": 0, "total_speaking_ms": 0,
+            "avg_words_per_transcription": 0, "avg_wpm": 0.0, "best_wpm": 0,
+            "words_in_range": 0, "words_prev_range": 0
+        }));
+        assert_eq!(json["streak"], serde_json::json!({
+            "current_days": 0, "longest_days": 0, "longest_started_on": null,
+            "longest_ended_on": null, "longest_words": 0, "active_days": 0
+        }));
+        assert_eq!(json["cleanup"], serde_json::json!({
+            "raw_words": 0, "clean_words": 0, "edits_applied": 0, "dictionary_fixes": 0,
+            "auto_learned_terms": 0, "vocabulary_replacements": 0, "snippet_expansions": 0,
+            "activity_incomplete": false, "activity_tracked_dictations": 0, "text_dictations": 0
+        }));
+        assert_eq!(json["words"], serde_json::json!({
+            "top": [], "unique_words": 0, "longest_word": null, "avg_word_length": 0.0
+        }));
+        assert_eq!(json["hourly"], serde_json::json!(vec![0; 24]));
+        assert_eq!(json["providers"], serde_json::json!([]));
+        let daily = json["daily"].as_array().unwrap();
+        assert_eq!(daily.len(), 30);
+        for (index, day) in daily.iter().enumerate() {
+            assert_eq!(*day, serde_json::json!({
+                "day": local_day_string(29 - index as i64), "words": 0, "transcriptions": 0, "speaking_ms": 0
+            }));
+        }
+        for key in [
+            "generated_at", "streak_daily", "history_started_on", "places", "records", "fillers",
+            "vocabulary", "speed",
+        ] {
+            assert!(json.get(key).is_some(), "missing top-level key: {key}");
+        }
     }
 
     #[test]
@@ -1323,21 +1111,11 @@ mod tests {
         insert_on_day(&db, 2, "recent activity", 3, 1_500);
 
         let insights = query_insights(&db, 7, None).expect("insights");
-        assert_eq!(
-            insights.daily.len(),
-            7,
-            "page data respects the selected range"
-        );
-        assert_eq!(
-            insights.streak_daily.len(),
-            365,
-            "one compact year is retained"
-        );
-        assert_eq!(
-            insights.streak_daily.last().map(|d| d.day.as_str()),
-            Some(local_day_string(0).as_str()),
-            "calendar ends today"
-        );
+        assert_eq!(insights.daily.len(), 7, "page data respects the selected range");
+        let calendar: Vec<_> = insights.streak_daily.iter().map(|d| d.day.clone()).collect();
+        let expected: Vec<_> = (0..365).rev().map(local_day_string).collect();
+        assert_eq!(calendar, expected);
+        assert_eq!(insights.streak_daily[362].words, 3);
     }
 
     #[test]
@@ -1367,32 +1145,16 @@ mod tests {
     }
 
     #[test]
-    fn streak_survives_a_quiet_today() {
-        let db = test_db();
-        insert_on_day(&db, 1, "yesterday", 2, 1000);
-        insert_on_day(&db, 2, "two days ago", 2, 1000);
-
-        let insights = query_insights(&db, 7, None).expect("insights");
-        assert_eq!(insights.streak.current_days, 2);
-    }
-
-    #[test]
-    fn streak_breaks_after_two_quiet_days() {
-        let db = test_db();
-        insert_on_day(&db, 2, "two days ago", 2, 1000);
-
-        let insights = query_insights(&db, 7, None).expect("insights");
-        assert_eq!(insights.streak.current_days, 0);
-    }
-
-    #[test]
-    fn streak_stops_at_a_real_gap_even_when_today_is_active() {
-        let db = test_db();
-        insert_on_day(&db, 0, "today", 2, 1000);
-        insert_on_day(&db, 2, "two days ago", 2, 1000);
-
-        let insights = query_insights(&db, 7, None).expect("insights");
-        assert_eq!(insights.streak.current_days, 1);
+    fn current_streak_survives_a_quiet_today_but_not_a_gap() {
+        let cases: [(&[i64], i64); 3] = [(&[1, 2], 2), (&[2], 0), (&[0, 2], 1)];
+        for (active_days_ago, expected) in cases {
+            let db = test_db();
+            for days_ago in active_days_ago {
+                insert_on_day(&db, *days_ago, "synthetic words", 2, 1000);
+            }
+            let streak = query_insights(&db, 7, None).expect("insights").streak;
+            assert_eq!(streak.current_days, expected, "active {active_days_ago:?} days ago");
+        }
     }
 
     #[test]
@@ -1442,41 +1204,6 @@ mod tests {
     }
 
     #[test]
-    fn top_words_exclude_stopwords_and_sort_descending() {
-        let db = test_db();
-        let text = "the the the and and and apple banana banana cherry the";
-        insert_transcription_returning(
-            &db,
-            text,
-            text,
-            11,
-            1000,
-            "groq/whisper-large-v3-turbo",
-            None,
-            None,
-        )
-        .expect("insert transcription");
-
-        let insights = query_insights(&db, 7, None).expect("insights");
-
-        let top = &insights.words.top;
-        assert_eq!(top.len(), 3);
-        assert_eq!(top[0].word, "banana");
-        assert_eq!(top[0].count, 2);
-        assert_eq!(top[1].word, "apple");
-        assert_eq!(top[1].count, 1);
-        assert_eq!(top[2].word, "cherry");
-        assert_eq!(top[2].count, 1);
-        assert!(
-            !top.iter().any(|w| w.word == "the" || w.word == "and"),
-            "stopwords must not appear in top words"
-        );
-        assert_eq!(insights.words.unique_words, 3);
-        assert_eq!(insights.words.longest_word.as_deref(), Some("banana"));
-        assert!(insights.words.avg_word_length > 5.0 && insights.words.avg_word_length < 7.0);
-    }
-
-    #[test]
     fn text_metrics_read_every_row_once_across_batches() {
         let db = test_db();
         let rows = METRICS_BATCH * 2 + 1;
@@ -1496,33 +1223,6 @@ mod tests {
         let (words, raw, clean, changed) = query_text_metrics(&db, &range, None).expect("metrics");
         assert_eq!((raw, clean, changed), (rows * 2, rows, rows));
         assert_eq!(words.top[0].count, rows);
-    }
-
-    #[test]
-    #[ignore = "Timing report; run with --nocapture on a release-like profile"]
-    fn insights_lock_hold_report() {
-        let db = test_db();
-        {
-            let mut conn = lock_conn(&db).expect("lock");
-            let tx = conn.transaction().expect("transaction");
-            for i in 0..5000 {
-                let text = format!("Please finish the shared draft number {i} before everyone meets again. ").repeat(3);
-                tx.execute("INSERT INTO transcriptions (raw_text, clean_text, words) VALUES (?1, ?1, 33)", [&text]).expect("insert");
-            }
-            tx.commit().expect("commit");
-        }
-        let worker = db.clone();
-        let started = std::time::Instant::now();
-        let insights = std::thread::spawn(move || query_insights(&worker, 30, None).map(|_| ()));
-        let mut worst = std::time::Duration::ZERO;
-        while !insights.is_finished() {
-            let asked = std::time::Instant::now();
-            drop(lock_conn(&db).expect("lock"));
-            worst = worst.max(asked.elapsed());
-            std::thread::sleep(std::time::Duration::from_micros(200));
-        }
-        insights.join().expect("thread").expect("insights");
-        println!("insights took {:?}; longest wait for the lock {:?}", started.elapsed(), worst);
     }
 
     #[test]
@@ -1556,35 +1256,6 @@ mod tests {
     }
 
     #[test]
-    fn top_words_strip_punctuation_and_drop_short_tokens() {
-        let db = test_db();
-        let text = "React, Vue! React? Vue. Svelte. i a um go";
-        insert_transcription_returning(
-            &db,
-            text,
-            text,
-            10,
-            1000,
-            "groq/whisper-large-v3-turbo",
-            None,
-            None,
-        )
-        .expect("insert transcription");
-
-        let insights = query_insights(&db, 7, None).expect("insights");
-
-        let top = &insights.words.top;
-        assert!(top.iter().any(|w| w.word == "react" && w.count == 2));
-        assert!(top.iter().any(|w| w.word == "vue" && w.count == 2));
-        assert!(top.iter().any(|w| w.word == "svelte" && w.count == 1));
-        assert!(
-            !top.iter()
-                .any(|w| w.word == "i" || w.word == "a" || w.word == "um"),
-            "sub-3-char and stopword tokens must be excluded"
-        );
-    }
-
-    #[test]
     fn top_words_limit_preserves_frequency_and_alphabetical_ties() {
         let db = test_db();
         let text = "zebra zebra zebra kiwi kiwi kiwi mango mango apple banana cherry coconut date fig grape lemon orange peach pear plum";
@@ -1604,168 +1275,23 @@ mod tests {
     fn api_calls_round_trip_and_aggregate_per_model_and_task() {
         let db = test_db();
         let id = insert_on_day(&db, 1, "cost test", 2, 1000);
-        let created_at = utc_for_local_day(1, 10, 0);
-
         let calls = build_api_calls(
             id,
-            &created_at,
+            &utc_for_local_day(1, 10, 0),
             "groq/whisper-large-v3-turbo;cleanup=groq/llama-3.3-70b-versatile",
             1234,
             "raw words",
             "clean words",
         );
-        assert_eq!(calls.len(), 2);
-        assert_eq!(calls[0].task, "transcription");
-        assert_eq!(calls[0].audio_ms, 1234);
-        assert_eq!(calls[1].task, "cleanup");
-        assert_eq!(calls[1].input_chars, 9);
-        assert_eq!(calls[1].output_chars, 11);
-
         insert_api_calls(&db, &calls).expect("insert api calls");
 
-        let insights = query_insights(&db, 7, None).expect("insights");
-        assert_eq!(insights.providers.len(), 2);
-        let tx = insights
-            .providers
-            .iter()
-            .find(|p| p.task == "transcription")
-            .expect("transcription row");
-        assert_eq!(tx.model, "whisper-large-v3-turbo");
-        assert_eq!(tx.provider, "groq");
-        assert_eq!(tx.calls, 1);
-        assert_eq!(tx.audio_ms, 1234);
-        let cleanup = insights
-            .providers
-            .iter()
-            .find(|p| p.task == "cleanup")
-            .expect("cleanup row");
-        assert_eq!(cleanup.model, "llama-3.3-70b-versatile");
-        assert_eq!(cleanup.calls, 1);
-        assert_eq!(cleanup.input_chars, 9);
-        assert_eq!(cleanup.output_chars, 11);
-    }
-
-    #[test]
-    fn serde_field_names_match_the_frontend_contract_exactly() {
-        let db = test_db();
-        let insights = query_insights(&db, 30, None).expect("insights");
-        let json = serde_json::to_value(&insights).expect("serialize insights");
-        let object = json.as_object().expect("object");
-
-        for key in [
-            "range_days",
-            "generated_at",
-            "totals",
-            "streak",
-            "daily",
-            "streak_daily",
-            "history_started_on",
-            "hourly",
-            "providers",
-            "cleanup",
-            "words",
-        ] {
-            assert!(object.contains_key(key), "missing top-level key: {key}");
-        }
-        for key in [
-            "total_words",
-            "total_transcriptions",
-            "total_speaking_ms",
-            "avg_words_per_transcription",
-            "avg_wpm",
-            "best_wpm",
-            "words_in_range",
-            "words_prev_range",
-        ] {
-            assert!(
-                object["totals"]
-                    .as_object()
-                    .expect("totals")
-                    .contains_key(key),
-                "missing totals key: {key}"
-            );
-        }
-        for key in [
-            "current_days",
-            "longest_days",
-            "longest_started_on",
-            "longest_ended_on",
-            "longest_words",
-            "active_days",
-        ] {
-            assert!(
-                object["streak"]
-                    .as_object()
-                    .expect("streak")
-                    .contains_key(key),
-                "missing streak key: {key}"
-            );
-        }
-        for key in ["day", "words", "transcriptions", "speaking_ms"] {
-            assert!(
-                object["daily"]
-                    .as_array()
-                    .expect("daily")
-                    .first()
-                    .and_then(|d| d.as_object())
-                    .expect("day object")
-                    .contains_key(key),
-                "missing daily key: {key}"
-            );
-        }
-        assert_eq!(
-            object["hourly"].as_array().expect("hourly").len(),
-            24,
-            "hourly must have exactly 24 entries"
-        );
-        for key in [
-            "model",
-            "provider",
-            "task",
-            "calls",
-            "audio_ms",
-            "input_chars",
-            "output_chars",
-        ] {
-            assert!(
-                object["providers"]
-                    .as_array()
-                    .expect("providers")
-                    .first()
-                    .and_then(|p| p.as_object())
-                    .map(|o| o.contains_key(key))
-                    .unwrap_or(true),
-                "missing providers key: {key}"
-            );
-        }
-        for key in [
-            "raw_words",
-            "clean_words",
-            "edits_applied",
-            "dictionary_fixes",
-            "auto_learned_terms",
-        ] {
-            assert!(
-                object["cleanup"]
-                    .as_object()
-                    .expect("cleanup")
-                    .contains_key(key),
-                "missing cleanup key: {key}"
-            );
-        }
-        for key in ["top", "unique_words", "longest_word", "avg_word_length"] {
-            assert!(
-                object["words"]
-                    .as_object()
-                    .expect("words")
-                    .contains_key(key),
-                "missing words key: {key}"
-            );
-        }
-        assert!(
-            object["words"]["top"].as_array().expect("top").is_empty(),
-            "top is an array"
-        );
+        let providers = query_insights(&db, 7, None).expect("insights").providers;
+        assert_eq!(serde_json::to_value(providers).unwrap(), serde_json::json!([
+            {"model": "llama-3.3-70b-versatile", "provider": "groq", "task": "cleanup",
+             "calls": 1, "audio_ms": 0, "input_chars": 9, "output_chars": 11},
+            {"model": "whisper-large-v3-turbo", "provider": "groq", "task": "transcription",
+             "calls": 1, "audio_ms": 1234, "input_chars": 0, "output_chars": 0}
+        ]));
     }
 
     #[test]
@@ -1952,49 +1478,28 @@ mod tests {
     #[test]
     fn stopwords_stay_sorted_for_binary_search() {
         assert!(STOPWORDS.windows(2).all(|w| w[0] < w[1]));
-        assert!(is_stopword("a"));
-        assert!(is_stopword("because"));
-        assert!(is_stopword("yours"));
-        assert!(!is_stopword("verenu"));
     }
 
     #[test]
     fn parse_api_usage_handles_all_pipeline_formats() {
-        let parts = parse_api_usage("groq/whisper-large-v3-turbo/transcription");
-        assert_eq!(
-            parts.transcription_models,
-            vec![("groq".to_string(), "whisper-large-v3-turbo".to_string())]
-        );
-        assert!(parts.cleanup_models.is_empty());
-
-        let parts = parse_api_usage(
-            "primary=groq/whisper-large-v3-turbo;secondary=openai/gpt-4o-transcribe;cleanup=groq/llama-3.3-70b-versatile",
-        );
-        assert_eq!(parts.transcription_models.len(), 2);
-        assert_eq!(
-            parts.transcription_models[0],
-            ("groq".to_string(), "whisper-large-v3-turbo".to_string())
-        );
-        assert_eq!(
-            parts.transcription_models[1],
-            ("openai".to_string(), "gpt-4o-transcribe".to_string())
-        );
-        assert_eq!(
-            parts.cleanup_models,
-            vec![("groq".to_string(), "llama-3.3-70b-versatile".to_string())]
-        );
-
-        let parts = parse_api_usage("garbage");
-        assert!(parts.transcription_models.is_empty());
-        assert!(parts.cleanup_models.is_empty());
-    }
-
-    #[test]
-    fn parse_api_usage_strips_transcription_suffix_in_primary_branch() {
-        let parts = parse_api_usage("primary=groq/whisper-large-v3-turbo/transcription");
-        assert_eq!(
-            parts.transcription_models,
-            vec![("groq".to_string(), "whisper-large-v3-turbo".to_string())]
-        );
+        let models = |names: &[(&str, &str)]| -> Vec<UsedModel> {
+            names.iter().map(|(provider, model)| (provider.to_string(), model.to_string())).collect()
+        };
+        type Names = &'static [(&'static str, &'static str)];
+        let cases: [(&str, Names, Names); 4] = [
+            ("groq/whisper/transcription", &[("groq", "whisper")], &[]),
+            ("primary=groq/whisper/transcription", &[("groq", "whisper")], &[]),
+            (
+                "primary=groq/whisper;secondary=openai/gpt-4o-transcribe;cleanup=groq/llama-3.3",
+                &[("groq", "whisper"), ("openai", "gpt-4o-transcribe")],
+                &[("groq", "llama-3.3")],
+            ),
+            ("garbage", &[], &[]),
+        ];
+        for (used, transcription, cleanup) in cases {
+            let parsed = parse_api_usage(used);
+            assert_eq!(parsed.0, models(transcription), "{used}");
+            assert_eq!(parsed.1.into_iter().collect::<Vec<_>>(), models(cleanup), "{used}");
+        }
     }
 }

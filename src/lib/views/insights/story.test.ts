@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   barPath, bucketDays, chartUnit, fmtChange, fmtFutureDay, fmtSpokenDuration, fmtWait, labelIndexes, metricValue,
-  keptShare, nextMilestone, niceBand, novelsOf, paceOf, peakHour, savedAgainstTyping,
+  keptShare, nextMilestone, niceBand, paceOf, peakHour, savedAgainstTyping,
 } from './story';
 import { EMPTY_INSIGHTS, type InsightsDay, type InsightsPayload } from './types';
 
@@ -86,10 +86,9 @@ describe('words for numbers', () => {
     expect(metricValue(bucket, 'saved', 40, keptShare(data))).toBeCloseTo(15);
   });
 
-  it('formats spans, waits, and sizes', () => {
+  it('formats spans and waits', () => {
     expect([60_000, 45 * 60_000, 90 * 60_000, 3_600_000 * 128].map(fmtSpokenDuration)).toEqual(['1 minute', '45 minutes', '1.5 hours', '128 hours']);
     expect([0, 420, 12_300, 126_000, 120_000].map(fmtWait)).toEqual(['0 s', '0.4 s', '12 s', '2 min 6 s', '2 min']);
-    expect([100, 40_000, 80_000, 500_000].map(novelsOf)).toEqual([null, '50% of a novel', '1 novel', '6.3 novels']);
     expect(fmtFutureDay(5, new Date(2026, 11, 30))).toMatch(/2027/);
   });
 

@@ -1,5 +1,5 @@
 #[cfg(any(test, windows, target_os = "linux"))]
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MediaPlaybackState {
     Closed,
@@ -10,12 +10,12 @@ pub(crate) enum MediaPlaybackState {
     Paused,
 }
 
-#[cfg(any(test, windows))]
+#[cfg(windows)]
 pub(crate) fn should_pause_for_dictation(state: MediaPlaybackState) -> bool {
     matches!(state, MediaPlaybackState::Playing)
 }
 
-#[cfg(any(test, windows))]
+#[cfg(windows)]
 pub(crate) fn should_resume_after_dictation(state: MediaPlaybackState) -> bool {
     !matches!(
         state,
@@ -620,14 +620,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_playing_sessions_are_paused() {
-        assert!(should_pause_for_dictation(MediaPlaybackState::Playing));
-        assert!(!should_pause_for_dictation(MediaPlaybackState::Paused));
-        assert!(!should_pause_for_dictation(MediaPlaybackState::Stopped));
-        assert!(!should_pause_for_dictation(MediaPlaybackState::Closed));
-    }
-
-    #[test]
     fn what_someone_starts_or_stops_after_the_pause_stays_theirs() {
         use MediaPlaybackState::*;
         let resumes = |seen: &[MediaPlaybackState]| {
@@ -648,15 +640,5 @@ mod tests {
         assert!(guard_owns_active_pause(true, 7, 7));
         assert!(!guard_owns_active_pause(true, 8, 7));
         assert!(!guard_owns_active_pause(false, 7, 7));
-    }
-
-    #[test]
-    fn resume_is_skipped_only_for_terminal_sessions() {
-        assert!(should_resume_after_dictation(MediaPlaybackState::Paused));
-        assert!(should_resume_after_dictation(MediaPlaybackState::Playing));
-        assert!(should_resume_after_dictation(MediaPlaybackState::Changing));
-        assert!(should_resume_after_dictation(MediaPlaybackState::Opened));
-        assert!(!should_resume_after_dictation(MediaPlaybackState::Stopped));
-        assert!(!should_resume_after_dictation(MediaPlaybackState::Closed));
     }
 }

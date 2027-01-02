@@ -388,15 +388,19 @@ pub(crate) fn start_recovery() {
     });
 }
 
-fn recover_stale() -> Result<()> {
-    use fs2::FileExt;
-    let directory = state_directory()?;
-    let lock = std::fs::OpenOptions::new()
+fn open_lock(directory: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(directory.join("lock"))?;
+        .open(directory.join("lock"))
+}
+
+fn recover_stale() -> Result<()> {
+    use fs2::FileExt;
+    let directory = state_directory()?;
+    let lock = open_lock(&directory)?;
     if lock.try_lock_exclusive().is_err() {
         return Ok(());
     }
@@ -452,12 +456,7 @@ pub(crate) fn internal_entry() -> bool {
 fn run_guardian(settings: DuckSettings) -> Result<()> {
     use fs2::FileExt;
     let directory = state_directory()?;
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(directory.join("lock"))?;
+    let lock = open_lock(&directory)?;
     let (stop_tx, stop_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = std::io::stdin().read_to_end(&mut Vec::new());

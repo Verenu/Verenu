@@ -11,49 +11,12 @@ class VerenuAccessibilityPollTest {
         assertEquals("No answer", reason(" "))
     }
 
-    @Test fun optedInHiddenServicePollsOftenEnoughToObserveShortMuteLeases() {
-        assertEquals(
-            VerenuAccessibilityService.POLL_MUTING_MS,
-            VerenuAccessibilityService.nextPollDelayMs(
-                recording = false,
-                audioMuteActive = false,
-                overlayAttached = false,
-                syncMutingEnabled = true,
-            ),
-        )
-        check(VerenuAccessibilityService.POLL_MUTING_MS < VerenuAccessibilityService.POLL_IDLE_MS)
-    }
-
-    @Test fun featureOffKeepsTheBatterySavingIdleInterval() {
-        assertEquals(
-            VerenuAccessibilityService.POLL_IDLE_MS,
-            VerenuAccessibilityService.nextPollDelayMs(
-                recording = false,
-                audioMuteActive = false,
-                overlayAttached = false,
-                syncMutingEnabled = false,
-            ),
-        )
-    }
-
-    @Test fun activeOrVisibleWorkKeepsItsExistingPollPriority() {
-        assertEquals(
-            VerenuAccessibilityService.POLL_RECORDING_MS,
-            VerenuAccessibilityService.nextPollDelayMs(
-                recording = true,
-                audioMuteActive = true,
-                overlayAttached = true,
-                syncMutingEnabled = true,
-            ),
-        )
-        assertEquals(
-            VerenuAccessibilityService.POLL_VISIBLE_MS,
-            VerenuAccessibilityService.nextPollDelayMs(
-                recording = false,
-                audioMuteActive = true,
-                overlayAttached = false,
-                syncMutingEnabled = true,
-            ),
-        )
+    @Test fun pollIntervalFollowsTheMostUrgentWork() {
+        fun delay(recording: Boolean, muted: Boolean, attached: Boolean, syncMuting: Boolean) =
+            VerenuAccessibilityService.nextPollDelayMs(recording, muted, attached, syncMuting)
+        assertEquals(VerenuAccessibilityService.POLL_RECORDING_MS, delay(true, true, true, true))
+        assertEquals(VerenuAccessibilityService.POLL_VISIBLE_MS, delay(false, true, false, true))
+        assertEquals(VerenuAccessibilityService.POLL_MUTING_MS, delay(false, false, false, true))
+        assertEquals(VerenuAccessibilityService.POLL_IDLE_MS, delay(false, false, false, false))
     }
 }

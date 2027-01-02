@@ -1098,6 +1098,7 @@ describe('finishing', () => {
     await waitFor(() => expect(downloads).toHaveLength(1));
     downloads[0].finish();
     await waitFor(() => expect(flow.canDictate).toBe(true));
+    expect(localStorage.getItem('verenu-speech-upgrade')).toBe('parakeet-v3');
     expect(await flow.finish()).toBe(true);
     expect(settings.setup_complete).toBe(true);
     expect(localStorage.getItem('verenu-speech-upgrade')).toBe('parakeet-v3');
@@ -1113,17 +1114,6 @@ describe('finishing', () => {
 });
 
 describe('after a restart', () => {
-  it('still knows which model to fetch once the starter works', async () => {
-    const { downloads } = backend();
-    const { flow } = await start();
-    flow.chooseDevice();
-    flow.go('try');
-    await waitFor(() => expect(downloads).toHaveLength(1));
-    downloads[0].finish();
-    await waitFor(() => expect(flow.canDictate).toBe(true));
-    expect(localStorage.getItem('verenu-speech-upgrade')).toBe('parakeet-v3');
-  });
-
   it('does not ask for the same test twice, but still asks for the first choices', async () => {
     const { settings } = backend({ keys: { groq: true } });
     const { flow } = await start();

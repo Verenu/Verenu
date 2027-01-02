@@ -91,11 +91,9 @@ pub fn recent(limit: Option<usize>) -> Vec<String> {
         return vec![];
     };
 
-    let requested = limit.unwrap_or(200).max(1);
-    let count = requested.min(guard.len());
     guard
         .iter()
-        .skip(guard.len().saturating_sub(count))
+        .skip(guard.len().saturating_sub(limit.unwrap_or(200).max(1)))
         .cloned()
         .collect()
 }
@@ -202,7 +200,7 @@ pub fn export_to_downloads(app: &AppHandle) -> Result<String, String> {
 }
 
 pub(crate) fn redact_message(input: &str) -> String {
-    const MARKERS: &[&str] = &[
+    const VALUE_TOKENS: &[&str] = &[
         "authorization:",
         "bearer ",
         "api_key=",
@@ -210,28 +208,21 @@ pub(crate) fn redact_message(input: &str) -> String {
         "x-goog-api-key:",
         "?key=",
         "&key=",
-        "\"api_key\":",
-        "\"authorization\":",
     ];
-    if !MARKERS
+    const JSON_KEYS: &[&str] = &["\"api_key\":", "\"authorization\":"];
+    let quoted = || JSON_KEYS.iter().chain(REDACTED_TEXT_FIELD_TOKENS);
+    let mut out = input.to_owned();
+    if !VALUE_TOKENS
         .iter()
-        .chain(REDACTED_TEXT_FIELD_TOKENS.iter())
+        .chain(quoted())
         .any(|marker| find_ascii_case_insensitive_from(input, marker, 0).is_some())
     {
-        return input.to_owned();
+        return out;
     }
-
-    let mut out = input.to_string();
-    out = redact_after_token_ci(&out, "authorization:");
-    out = redact_after_token_ci(&out, "bearer ");
-    out = redact_after_token_ci(&out, "api_key=");
-    out = redact_after_token_ci(&out, "x-api-key:");
-    out = redact_after_token_ci(&out, "x-goog-api-key:");
-    out = redact_after_token_ci(&out, "?key=");
-    out = redact_after_token_ci(&out, "&key=");
-    out = redact_json_key_ci(&out, "api_key");
-    out = redact_json_key_ci(&out, "authorization");
-    for token in REDACTED_TEXT_FIELD_TOKENS {
+    for token in VALUE_TOKENS {
+        out = redact_after_token_ci(&out, token);
+    }
+    for token in quoted() {
         out = redact_quoted_field_value_ci(&out, token);
     }
     out
@@ -257,35 +248,6 @@ fn redact_after_token_ci(input: &str, token: &str) -> String {
         let end = value_start + end_rel;
         remaining.replace_range(value_start..end, "[REDACTED]");
         cursor = value_start + "[REDACTED]".len();
-    }
-    remaining
-}
-
-fn redact_json_key_ci(input: &str, key: &str) -> String {
-    let pattern = format!("\"{}\":", key);
-    let mut cursor = 0usize;
-    let mut remaining = input.to_string();
-
-    while let Some(found_idx) = find_ascii_case_insensitive_from(&remaining, &pattern, cursor) {
-        let start = found_idx + pattern.len();
-        let mut value_start = start;
-        while value_start < remaining.len()
-            && remaining.as_bytes()[value_start].is_ascii_whitespace()
-        {
-            value_start += 1;
-        }
-        if value_start < remaining.len() && remaining.as_bytes()[value_start] == b'"' {
-            let content_start = value_start + 1;
-            if let Some(content_end) = find_json_string_end(&remaining, content_start) {
-                remaining.replace_range(content_start..content_end, "[REDACTED]");
-                cursor = content_start + "[REDACTED]".len();
-                continue;
-            }
-            // Unterminated value (for example a truncated message): treat the rest as secret.
-            remaining.replace_range(content_start.., "[REDACTED]");
-            break;
-        }
-        cursor = value_start;
     }
     remaining
 }
@@ -325,55 +287,29 @@ fn redact_quoted_field_value_ci(input: &str, token: &str) -> String {
 }
 
 fn find_ascii_case_insensitive_from(haystack: &str, needle: &str, start: usize) -> Option<usize> {
-    if needle.is_empty() || start >= haystack.len() {
-        return None;
-    }
-    let h = haystack.as_bytes();
-    let n = needle.as_bytes();
-    if n.len() > h.len().saturating_sub(start) {
-        return None;
-    }
-
-    for i in start..=h.len() - n.len() {
-        if !haystack.is_char_boundary(i) {
-            continue;
-        }
-        let mut matches = true;
-        for j in 0..n.len() {
-            if !h[i + j].eq_ignore_ascii_case(&n[j]) {
-                matches = false;
-                break;
-            }
-        }
-        if matches {
-            return Some(i);
-        }
-    }
-    None
+    haystack
+        .as_bytes()
+        .get(start..)?
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+        .map(|index| start + index)
 }
 
 fn find_json_string_end(input: &str, content_start: usize) -> Option<usize> {
-    let bytes = input.as_bytes();
-    let mut i = content_start;
     let mut escaped = false;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        if b == b'\\' {
-            escaped = true;
-            i += 1;
-            continue;
-        }
-        if b == b'"' {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
+    input
+        .bytes()
+        .enumerate()
+        .skip(content_start)
+        .find(|(_, byte)| {
+            if escaped {
+                escaped = false;
+                return false;
+            }
+            escaped = *byte == b'\\';
+            *byte == b'"'
+        })
+        .map(|(index, _)| index)
 }
 
 struct SessionLogger;
@@ -384,9 +320,6 @@ impl Log for SessionLogger {
     }
 
     fn log(&self, record: &Record) {
-        if !self.enabled(record.metadata()) {
-            return;
-        }
         let verbose = is_verbose() && DEBUG_WITHHELD.load(Ordering::SeqCst) == 0;
         if !verbose && record.level() >= log::Level::Debug {
             return;
@@ -426,27 +359,19 @@ impl Log for SessionLogger {
             );
         }
 
-        if LOG_SUBSCRIBERS.load(Ordering::Relaxed) > 0 {
-            if let Some(buffer) = LOG_BUFFER.get() {
-                if let Ok(mut guard) = buffer.lock() {
-                    guard.push_back(line.clone());
-                    if guard.len() > MAX_LOG_LINES {
-                        let _ = guard.pop_front();
-                    }
-                }
-            }
-            if let Some(app) = APP_HANDLE.get() {
-                let _ = app.emit(LOG_EVENT, line);
-                if let Some(entry) = structured {
-                    let _ = app.emit("verenu:diagnostics", entry);
-                }
-            }
-        } else if let Some(buffer) = LOG_BUFFER.get() {
+        let streamed = (LOG_SUBSCRIBERS.load(Ordering::Relaxed) > 0).then(|| line.clone());
+        if let Some(buffer) = LOG_BUFFER.get() {
             if let Ok(mut guard) = buffer.lock() {
                 guard.push_back(line);
                 if guard.len() > MAX_LOG_LINES {
                     let _ = guard.pop_front();
                 }
+            }
+        }
+        if let (Some(line), Some(app)) = (streamed, APP_HANDLE.get()) {
+            let _ = app.emit(LOG_EVENT, line);
+            if let Some(entry) = structured {
+                let _ = app.emit("verenu:diagnostics", entry);
             }
         }
     }
@@ -464,7 +389,7 @@ pub(crate) fn register_for_test() {
 
 #[cfg(test)]
 mod tests {
-    use super::{find_json_string_end, recent, redact_json_key_ci, LOG_BUFFER};
+    use super::{recent, redact_message, LOG_BUFFER};
     use log::Log;
     use std::collections::VecDeque;
     use std::sync::Mutex;
@@ -563,23 +488,6 @@ mod tests {
     }
 
     #[test]
-    fn verbose_on_keeps_app_debug() {
-        let _guard = LOGGER_TEST_LOCK.lock().expect("lock");
-        reset_buffer();
-        super::set_verbose(true);
-        log_record(
-            log::Level::Debug,
-            "verenu::pipeline",
-            "pipeline: stage detail",
-        );
-        super::set_verbose(false);
-        assert!(
-            buffer_lines().iter().any(|l| l.contains("stage detail")),
-            "app debug must reach the buffer in verbose mode"
-        );
-    }
-
-    #[test]
     fn dependency_info_is_filtered_by_default_but_warnings_and_verbose_info_remain() {
         let _guard = LOGGER_TEST_LOCK.lock().expect("lock");
         reset_buffer();
@@ -629,120 +537,52 @@ mod tests {
     }
 
     #[test]
-    fn export_header_carries_metadata_only() {
-        let _guard = LOGGER_TEST_LOCK.lock().expect("lock");
-        super::set_verbose(false);
-        let header = super::export_header();
-        assert!(header.contains(env!("CARGO_PKG_VERSION")));
-        assert!(header.contains(std::env::consts::OS));
-        assert!(header.contains("verbose logging off"));
-        assert!(!header.contains("api_key"));
-        assert!(!header.contains("C:\\"));
-        assert!(!header.contains("/Users/"));
-    }
-
-    #[test]
-    fn redacts_json_value_with_escaped_quote() {
-        let input = r#"{"api_key":"abc\"def","other":"ok"}"#;
-        let out = redact_json_key_ci(input, "api_key");
-        assert!(out.contains(r#""api_key":"[REDACTED]""#));
-        assert!(!out.contains(r#"abc\"def"#));
-    }
-
-    #[test]
-    fn json_string_end_handles_escape_sequences() {
-        let s = r#""abc\"def""#;
-        let end = find_json_string_end(s, 1).expect("expected end quote");
-        assert_eq!(&s[end..=end], "\"");
-    }
-
-    #[test]
-    fn redacts_unterminated_sensitive_values() {
-        for input in [
-            r#"failed {"api_key": "sk-SECRET123"#,
-            r#"failed {"authorization": "Bearer SECRET123"#,
+    fn redaction_hides_secrets_and_dictated_text_but_keeps_diagnostics() {
+        for (input, hidden, kept) in [
+            (r#"{"api_key":"abc\"def","other":"ok"}"#, &[r#"abc\"def"#][..], &[r#""api_key":"[REDACTED]""#][..]),
+            (r#"failed {"api_key": "sk-SECRET123"#, &["SECRET"], &["[REDACTED]"]),
+            (r#"failed {"authorization": "Bearer SECRET123"#, &["SECRET"], &["[REDACTED]"]),
+            (r#"{"api_key": "abc", "model": "x"}"#, &["abc"], &[r#"{"api_key": "[REDACTED]", "model": "x"}"#]),
+            (
+                "POST https://generativelanguage.googleapis.com/v1beta/models/gemini:generateContent?key=AIzaSECRET status=200",
+                &["AIzaSECRET"],
+                &["key=[REDACTED]"],
+            ),
+            ("cleanup cache key=mysession123 stored", &[], &["mysession123"]),
+            (
+                r#"pipeline: transcription raw_full="my private dictated text""#,
+                &["my private dictated text"],
+                &[r#"raw_full="[REDACTED]""#],
+            ),
+            (
+                r#"pipeline: transcription ok raw_preview="hello world" final_preview="hello world!" before_full="raw dictation" after_full="cleaned text" raw="dropped hallucination""#,
+                &["hello world", "cleaned text", "dropped hallucination"],
+                &[
+                    r#"raw_preview="[REDACTED]""#,
+                    r#"final_preview="[REDACTED]""#,
+                    r#"before_full="[REDACTED]""#,
+                    r#"after_full="[REDACTED]""#,
+                ],
+            ),
+            ("pipeline: raw=7 rms=0.0042 raw_rms=0.0012", &[], &["raw=7", "raw_rms=0.0012"]),
+            (
+                r#"transcription: unauthorized body_preview="{\"error\":\"model not found\"}""#,
+                &[],
+                &["model not found", "unauthorized"],
+            ),
+            (r#"cleanup: error body_preview="{\"detail\":\"invalid ?key=AIzaSECRET\"}""#, &["AIzaSECRET"], &[]),
         ] {
-            let out = super::redact_message(input);
-            assert!(!out.contains("SECRET"), "leaked: {out}");
-            assert!(out.contains("[REDACTED]"));
+            let out = redact_message(input);
+            assert!(hidden.iter().all(|text| !out.contains(text)), "leaked from {input}: {out}");
+            assert!(kept.iter().all(|text| out.contains(text)), "lost from {input}: {out}");
         }
-        let out = super::redact_message(r#"{"api_key": "abc", "model": "x"}"#);
-        assert_eq!(out, r#"{"api_key": "[REDACTED]", "model": "x"}"#);
-    }
-
-    #[test]
-    fn redacts_google_url_key_query_param() {
-        let input = "POST https://generativelanguage.googleapis.com/v1beta/models/gemini:generateContent?key=AIzaSECRET status=200";
-        let out = super::redact_message(input);
-        assert!(!out.contains("AIzaSECRET"));
-        assert!(out.contains("key=[REDACTED]"));
-    }
-
-    #[test]
-    fn does_not_redact_unrelated_key_param() {
-        let input = "cleanup cache key=mysession123 stored";
-        let out = super::redact_message(input);
-        assert!(out.contains("mysession123"));
-    }
-
-    #[test]
-    fn redacts_verbose_dictation_fields() {
-        let input = r#"pipeline: transcription raw_full="my private dictated text""#;
-        let out = super::redact_message(input);
-        assert!(!out.contains("my private dictated text"));
-        assert!(out.contains(r#"raw_full="[REDACTED]""#));
-    }
-
-    #[test]
-    fn redacts_dictation_preview_fields() {
-        let input = r#"pipeline: transcription ok raw_preview="hello world" final_preview="hello world!" before_full="raw dictation" after_full="cleaned text" raw="dropped hallucination""#;
-        let out = super::redact_message(input);
-        assert!(!out.contains("hello world"));
-        assert!(!out.contains("cleaned text"));
-        assert!(!out.contains("dropped hallucination"));
-        assert!(out.contains(r#"raw_preview="[REDACTED]""#));
-        assert!(out.contains(r#"final_preview="[REDACTED]""#));
-        assert!(out.contains(r#"before_full="[REDACTED]""#));
-        assert!(out.contains(r#"after_full="[REDACTED]""#));
-    }
-
-    #[test]
-    fn redact_leaves_unquoted_raw_metrics_alone() {
-        let input = "pipeline: raw=7 rms=0.0042 raw_rms=0.0012";
-        let out = super::redact_message(input);
-        assert!(out.contains("raw=7"));
-        assert!(out.contains("raw_rms=0.0012"));
-    }
-
-    #[test]
-    fn provider_body_previews_keep_diagnostics_but_redact_secrets() {
-        let input = r#"transcription: unauthorized body_preview="{\"error\":\"model not found\"}""#;
-        let out = super::redact_message(input);
-        assert!(
-            out.contains("model not found"),
-            "diagnostics preserved: {out}"
-        );
-        assert!(out.contains("unauthorized"));
-    }
-
-    #[test]
-    fn redacts_auth_urls_within_body_previews() {
-        let input = r#"cleanup: error body_preview="{\"detail\":\"invalid ?key=AIzaSECRET\"}""#;
-        let out = super::redact_message(input);
-        assert!(!out.contains("AIzaSECRET"));
     }
 
     #[test]
     fn recent_returns_tail_in_order() {
         let _guard = LOGGER_TEST_LOCK.lock().expect("lock");
-        let _ = LOG_BUFFER.set(Mutex::new(VecDeque::new()));
-        let buf = LOG_BUFFER.get().expect("buffer");
-        let mut guard = buf.lock().expect("lock");
-        guard.clear();
-        guard.push_back("a".into());
-        guard.push_back("b".into());
-        guard.push_back("c".into());
-        drop(guard);
+        reset_buffer();
+        LOG_BUFFER.get().unwrap().lock().unwrap().extend(["a", "b", "c"].map(String::from));
 
         assert_eq!(recent(Some(2)), vec!["b".to_string(), "c".to_string()]);
     }

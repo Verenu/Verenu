@@ -1,15 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fade } from 'svelte/transition';
   import { invoke, emit, listen } from '../tauri';
   import {
-    appLabel, contextsStore, loadContexts, loadInstalledApps, loadStyleDefaults, orderedContexts, selectContext, selectedContext,
+    contextsStore, loadContexts, loadInstalledApps, loadStyleDefaults, orderedContexts, selectContext, selectedContext,
   } from '../contextsStore.svelte';
   import type { AppMapping } from '../appMappings';
-  import { joinNames } from '../contextTargets';
   import { classifyIpcError } from '../errors';
   import { MOTION_MS, MOTION_PX, motionMs, motionPx, pageGone, pageSwap } from '../motion';
-  import { isAndroid } from '../platform';
   import { loadDesktopShortcuts } from '../shortcutStatus.svelte';
   import { appStore, type Context, type PageId } from '../stores';
   import Callout from '../components/Callout.svelte';

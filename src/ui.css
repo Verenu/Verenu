@@ -441,16 +441,14 @@
   padding: 6px 10px;
 }
 
-.ui-modal-backdrop,
-.modal-backdrop {
+.ui-modal-backdrop {
   background: var(--overlay);
   inset: 0;
   position: fixed;
   z-index: 50;
 }
 
-.ui-modal-backdrop:focus,
-.modal-backdrop:focus {
+.ui-modal-backdrop:focus {
   outline: none;
 }
 
@@ -588,8 +586,7 @@
   position: relative;
 }
 
-.ui-row + .ui-row::before,
-.ui-row-divided::before {
+.ui-row + .ui-row::before {
   background: var(--line-soft);
   content: '';
   height: 1px;

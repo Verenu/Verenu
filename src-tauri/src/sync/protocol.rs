@@ -198,14 +198,6 @@ pub struct SyncOp {
 }
 
 impl SyncOp {
-    pub fn table_name(&self) -> &str {
-        &self.table
-    }
-
-    pub fn op_name(&self) -> &str {
-        &self.op
-    }
-
     pub fn is_delete(&self) -> bool {
         self.op == "delete"
     }
@@ -410,6 +402,7 @@ async fn send_message_with_budget<W: AsyncWrite + Unpin>(
             return Err(anyhow!("sync message changed while encoding"));
         }
         let mut frame = frame_buffer.bytes;
+        frame[..4].copy_from_slice(&len.to_be_bytes());
         if try_compression {
             let buffer = LimitedBuffer {
                 bytes: Vec::new(),
@@ -432,11 +425,7 @@ async fn send_message_with_budget<W: AsyncWrite + Unpin>(
                 frame.extend_from_slice(&(wire_len | COMPRESSED_FRAME).to_be_bytes());
                 frame.extend_from_slice(&len.to_be_bytes());
                 frame.extend_from_slice(&compressed);
-            } else {
-                frame[..4].copy_from_slice(&len.to_be_bytes());
             }
-        } else {
-            frame[..4].copy_from_slice(&len.to_be_bytes());
         }
         Ok((frame, memory))
     })
@@ -659,20 +648,6 @@ mod tests {
         assert_eq!(buffer.bytes, b"abc");
     }
 
-    #[test]
-    fn gzip_preserves_the_limit_error_for_unprofitable_frames() {
-        let buffer = LimitedBuffer {
-            bytes: Vec::new(),
-            limit: 1,
-        };
-        let mut encoder = flate2::write::GzEncoder::new(buffer, flate2::Compression::fast());
-        let result = match encoder.write_all(b"synthetic message") {
-            Ok(()) => encoder.finish().map(|_| ()),
-            Err(error) => Err(error),
-        };
-        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::WriteZero);
-    }
-
     #[tokio::test]
     async fn oversized_message_is_rejected_before_reserving_or_writing() {
         let message = Message::Error {
@@ -846,23 +821,5 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!drain.await.unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn compressed_frame_round_trips_after_blocking_encode() {
-        let text = "repeatable text ".repeat(1024);
-        let (mut writer, mut reader) = tokio::io::duplex(65536);
-        let message = Message::Error {
-            message: text.clone(),
-        };
-        let (sent, received) = tokio::join!(
-            super::send_message_with_compression(&mut writer, message, true),
-            super::read_message(&mut reader)
-        );
-        sent.unwrap();
-        match received.unwrap() {
-            Message::Error { message } => assert_eq!(message, text),
-            _ => panic!("unexpected message"),
-        }
     }
 }

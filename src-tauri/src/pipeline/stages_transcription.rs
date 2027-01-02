@@ -4,9 +4,7 @@ struct ExclusiveMicReleaseGuard(Option<u64>);
 
 impl Drop for ExclusiveMicReleaseGuard {
     fn drop(&mut self) {
-        if let Some(session_id) = self.0.take() {
-            crate::system::volume::release_mic(session_id);
-        }
+        release_exclusive_mic(self.0);
     }
 }
 
@@ -42,9 +40,7 @@ fn disable_recovery_after_write_failure(app: &AppHandle) {
     if let Some(state) = app.try_state::<SharedState>() {
         // The next recording may have its own already.
         if let Some(mut st) = lock_state(state.inner()).ok().filter(|st| !st.is_capturing()) {
-            st.failover_session_id = None;
-            st.failover_reuse_id = false;
-            st.failover_started_at_unix = 0;
+            st.forget_recovery();
         }
     }
 }
@@ -289,7 +285,7 @@ pub(super) async fn transcribe_any(
     audio: &CapturedAudio,
     provider_id: &str,
     customs: &[crate::api::custom::CustomProvider],
-    api_key: Option<&str>,
+    key: &str,
     language: &str,
     model: &str,
     gen: u64,
@@ -340,11 +336,10 @@ pub(super) async fn transcribe_any(
 
     let target = crate::api::Target::resolve(provider_id, customs)
         .ok_or_else(|| anyhow::anyhow!("The custom provider for this model was removed"))?;
-    let key = match (&target, api_key) {
-        (crate::api::Target::Custom(p), _) if !p.requires_key => api_key.unwrap_or_default(),
-        (_, Some(key)) => key,
-        _ => anyhow::bail!("No API key saved for {provider_id}"),
-    };
+    let needs_key = !matches!(&target, crate::api::Target::Custom(p) if !p.requires_key);
+    if needs_key && key.is_empty() {
+        anyhow::bail!("No API key saved for {provider_id}");
+    }
     let timeout = std::time::Duration::from_secs((20 + audio.duration_ms / 500).min(120));
     let request = transcription::transcribe(audio.wav_bytes()?, target, key, language, model, gen, vocabulary);
     let result = crate::api::upload::in_time(timeout, request).await;
@@ -408,7 +403,7 @@ pub(super) async fn run_transcription(
         }
     }
     let (raw, provider_id, model, alternate_result) = match result {
-        Ok((raw, provider_id, model, alternate)) => (raw, provider_id, model, alternate),
+        Ok(selection) => selection,
         Err(error) => {
             let user_msg = crate::api::user_facing_error(&error);
             log::error!(
@@ -545,7 +540,7 @@ async fn run_dual_transcription_candidates(
     gen: u64,
     telemetry: &PipelineTelemetry,
     empty_moonshine_model: &mut Option<String>,
-) -> anyhow::Result<(String, String, String, Option<(String, String, String)>)> {
+) -> anyhow::Result<DualSelection> {
     let mut chain = chain_for_recording(runtime_model_chain(Some(app), cfg, "transcription"), &cfg.transcription_language, audio.duration_ms as i64);
     let mut next_index = 0usize;
     let mut in_flight = tokio::task::JoinSet::<CandidateOutcome>::new();
@@ -637,12 +632,8 @@ async fn run_dual_transcription_candidates(
         }
     }
 
-    let Some((primary_text, primary_provider, primary_model, alternate)) =
-        select_dual_transcription_successes(successes, telemetry)
-    else {
-        return Err(chain_error(last_err, heard_nothing));
-    };
-    Ok((primary_text, primary_provider, primary_model, alternate))
+    select_dual_transcription_successes(successes, telemetry)
+        .ok_or_else(|| chain_error(last_err, heard_nothing))
 }
 
 fn select_dual_transcription_successes(
@@ -757,7 +748,7 @@ fn spawn_transcription_candidate(
             &audio,
             &provider,
             &customs,
-            if key.is_empty() { None } else { Some(key.as_str()) },
+            &key,
             &language,
             &model,
             gen,
@@ -830,11 +821,7 @@ async fn run_primary_transcription_chain(
             audio,
             &provider_id,
             &cfg.custom_providers,
-            if key.is_empty() {
-                None
-            } else {
-                Some(key.as_str())
-            },
+            &key,
             &cfg.transcription_language,
             &model,
             gen,

@@ -42,7 +42,7 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
 {
-    let operation = crate::system::diagnostics::operation_started(label);
+    let operation = crate::system::diagnostics::start_operation(label);
     let result = tokio::task::spawn_blocking(f).await;
     match result {
         Ok(Ok(value)) => {
@@ -120,70 +120,42 @@ mod tests {
     }
 
     #[test]
-    fn classify_validation_response_accepts_2xx() {
-        let result = classify_validation_response(200, "");
-        assert!(result.ok);
-        assert_eq!(result.status, "valid");
-    }
-
-    #[test]
-    fn classify_validation_response_flags_invalid_key() {
-        let result =
-            classify_validation_response(401, r#"{"error":{"message":"Invalid API Key"}}"#);
-        assert!(!result.ok);
-        assert_eq!(result.status, "invalid");
-        assert!(result.message.to_lowercase().contains("invalid"));
-    }
-
-    #[test]
-    fn classify_validation_response_flags_scope_restriction() {
-        let result = classify_validation_response(
-            403,
-            r#"{"error":{"message":"Only team owners or users with the developer role may create or manage API keys."}}"#,
-        );
-        assert!(!result.ok);
-        assert_eq!(result.status, "invalid");
-        assert!(result
-            .message
-            .to_lowercase()
-            .contains("account or model access"));
-    }
-
-    #[test]
-    fn classify_validation_response_cannot_judge_a_key_that_may_not_list_models() {
-        let result = classify_validation_response(
-            403,
-            r#"{"error":{"message":"You have insufficient permissions for this operation. Missing scopes: api.model.read."}}"#,
-        );
-        assert!(!result.ok);
-        assert_eq!(result.status, "unknown");
-    }
-
-    #[test]
-    fn classify_validation_response_flags_a_wrong_key_reported_as_a_bad_request() {
-        for body in [
-            r#"{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}"#,
-            r#"{"code":"Client specified an invalid argument","error":"Incorrect API key provided: xa***er."}"#,
+    fn key_validation_separates_wrong_keys_from_inconclusive_answers() {
+        for (code, body, status, message) in [
+            (200, "", "valid", &[] as &[&str]),
+            (401, r#"{"error":{"message":"Invalid API Key"}}"#, "invalid", &["invalid"]),
+            (
+                403,
+                r#"{"error":{"message":"Only team owners or users with the developer role may create or manage API keys."}}"#,
+                "invalid",
+                &["account or model access"],
+            ),
+            (
+                403,
+                r#"{"error":{"message":"You have insufficient permissions for this operation. Missing scopes: api.model.read."}}"#,
+                "unknown",
+                &[],
+            ),
+            (
+                400,
+                r#"{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}"#,
+                "invalid",
+                &[],
+            ),
+            (
+                400,
+                r#"{"code":"Client specified an invalid argument","error":"Incorrect API key provided: xa***er."}"#,
+                "invalid",
+                &[],
+            ),
+            (400, r#"{"error":{"code":400,"message":"Invalid page size."}}"#, "unknown", &[]),
+            (503, "", "unknown", &["temporarily unavailable", "try again"]),
         ] {
-            assert_eq!(classify_validation_response(400, body).status, "invalid");
+            let result = classify_validation_response(code, body);
+            assert_eq!((result.ok, result.status.as_str()), (status == "valid", status), "{code} {body}");
+            let text = result.message.to_lowercase();
+            assert!(message.iter().all(|part| text.contains(part)), "{code}: {text}");
         }
-        let other = r#"{"error":{"code":400,"message":"Invalid page size."}}"#;
-        assert_eq!(classify_validation_response(400, other).status, "unknown");
-    }
-
-    #[test]
-    fn classify_validation_response_treats_other_statuses_as_inconclusive() {
-        let result = classify_validation_response(503, "");
-        assert!(!result.ok);
-        assert_eq!(result.status, "unknown");
-        assert!(result.message.contains("temporarily unavailable"));
-        assert!(result.message.contains("try again"));
-    }
-
-    #[test]
-    fn validate_setting_rejects_unknown_keys() {
-        let err = validate_setting("not_a_setting", &json!(true)).expect_err("unknown key");
-        assert!(err.contains("Invalid or unsupported setting"));
     }
 
     #[test]
@@ -194,114 +166,44 @@ mod tests {
     }
 
     #[test]
-    fn validate_setting_rejects_empty_fallback_entries() {
-        let value = json!(["groq/whisper-large-v3-turbo", ""]);
-        let err = validate_setting(crate::data::store::TRANSCRIPTION_FALLBACK_MODELS, &value)
-            .expect_err("empty fallback should fail");
-        assert!(err.contains("Invalid or unsupported setting"));
-    }
-
-    #[test]
-    fn validate_setting_rejects_invalid_language_codes() {
-        let err = validate_setting(crate::data::store::TRANSCRIPTION_LANGUAGE, &json!("xx"))
-            .expect_err("invalid language should fail");
-        assert!(err.contains("Invalid or unsupported setting"));
-    }
-
-    #[test]
-    fn validate_setting_hotkey_accepts_registrable_codes() {
-        assert!(validate_setting(
-            crate::data::store::HOTKEY,
-            &json!(["ControlLeft", "MetaLeft"])
-        )
-        .is_ok());
-        assert!(validate_setting(crate::data::store::HOTKEY, &json!(["F5", ""])).is_ok());
-        assert!(validate_setting(crate::data::store::HOTKEY, &json!(["AltLeft", "Space"])).is_ok());
-    }
-
-    #[test]
-    fn validate_setting_mic_gain_enforces_slider_range() {
-        assert!(validate_setting(crate::data::store::MIC_GAIN, &json!(1.0)).is_ok());
-        assert!(validate_setting(crate::data::store::MIC_GAIN, &json!(8.0)).is_ok());
-        assert!(validate_setting(crate::data::store::MIC_GAIN, &json!(0.9)).is_err());
-        assert!(validate_setting(crate::data::store::MIC_GAIN, &json!(8.1)).is_err());
-    }
-
-    #[test]
-    fn validate_setting_rejects_non_boolean_bools() {
-        for key in [
-            crate::data::store::CLEANUP_ENABLED,
-            crate::data::store::NOISE_REDUCTION,
-            crate::data::store::AUTO_SPACING,
-            crate::data::store::CONTEXTUAL_FORMATTING,
-            crate::data::store::DUAL_TRANSCRIPTION_ENABLED,
-            crate::data::store::RUIN_ACCESSIBILITY,
+    fn validate_setting_checks_values_and_rejects_unknown_keys() {
+        use crate::data::store::*;
+        for (key, value) in [
+            (HOTKEY, json!(["ControlLeft", "MetaLeft"])),
+            (HOTKEY, json!(["F5", ""])),
+            (HOTKEY, json!(["AltLeft", "Space"])),
+            (MIC_GAIN, json!(1.0)),
+            (MIC_GAIN, json!(8.0)),
         ] {
-            assert!(
-                validate_setting(key, &json!("yes")).is_err(),
-                "{key} should reject non-boolean values"
-            );
-            assert!(validate_setting(key, &json!(true)).is_ok());
+            assert!(validate_setting(key, &value).is_ok(), "{key} {value}");
         }
-    }
-
-    #[test]
-    fn validate_setting_rejects_unknown_history_retention() {
-        let err = validate_setting(crate::data::store::HISTORY_RETENTION, &json!("365 days"))
-            .expect_err("unknown history retention should fail");
-        assert!(err.contains("Invalid or unsupported setting"));
-    }
-
-    #[test]
-    fn validate_setting_rejects_unknown_default_tone() {
-        let err = validate_setting(crate::data::store::DEFAULT_TONE, &json!("business"))
-            .expect_err("unknown default tone should fail");
-        assert!(err.contains("Invalid or unsupported setting"));
-    }
-
-    #[test]
-    fn validate_setting_rejects_unknown_cleanup_intensity() {
-        let err = validate_setting(crate::data::store::CLEANUP_INTENSITY, &json!("extreme"))
-            .expect_err("unknown cleanup intensity should fail");
-        assert!(err.contains("Invalid or unsupported setting"));
-    }
-
-    #[test]
-    fn validate_setting_rejects_invalid_app_mapping_profile() {
-        let err = validate_setting(
-            crate::data::store::APP_MAPPINGS,
-            &json!([{
-                "exe": "chrome.exe",
-                "profile": "business"
-            }]),
-        )
-        .expect_err("invalid app mapping profile should fail");
-        assert!(err.contains("Invalid or unsupported setting"));
-    }
-
-    #[test]
-    fn validate_setting_rejects_invalid_app_mapping_cleanup_intensity() {
-        let err = validate_setting(
-            crate::data::store::APP_MAPPINGS,
-            &json!([{
-                "exe": "chrome.exe",
-                "profile": "casual",
-                "cleanup_intensity": "extreme"
-            }]),
-        )
-        .expect_err("invalid app mapping cleanup intensity should fail");
-        assert!(err.contains("Invalid or unsupported setting"));
-    }
-
-    #[test]
-    fn validate_setting_rejects_oversized_cleanup_prompt_override() {
-        let too_long = "x".repeat(20_001);
-        let err = validate_setting(
-            crate::data::store::CLEANUP_PROMPT_OVERRIDE,
-            &json!(too_long),
-        )
-        .expect_err("oversized cleanup prompt override should fail");
-        assert!(err.contains("Invalid or unsupported setting"));
+        for (key, value) in [
+            ("not_a_setting", json!(true)),
+            (TRANSCRIPTION_FALLBACK_MODELS, json!(["groq/whisper-large-v3-turbo", ""])),
+            (TRANSCRIPTION_LANGUAGE, json!("xx")),
+            (MIC_GAIN, json!(0.9)),
+            (MIC_GAIN, json!(8.1)),
+            (HISTORY_RETENTION, json!("365 days")),
+            (DEFAULT_TONE, json!("business")),
+            (CLEANUP_INTENSITY, json!("extreme")),
+            (APP_MAPPINGS, json!([{ "exe": "chrome.exe", "profile": "business" }])),
+            (APP_MAPPINGS, json!([{ "exe": "chrome.exe", "profile": "casual", "cleanup_intensity": "extreme" }])),
+            (CLEANUP_PROMPT_OVERRIDE, json!("x".repeat(20_001))),
+        ] {
+            let error = validate_setting(key, &value).expect_err(key);
+            assert!(error.contains("Invalid or unsupported setting"), "{key}: {error}");
+        }
+        for key in [
+            CLEANUP_ENABLED,
+            NOISE_REDUCTION,
+            AUTO_SPACING,
+            CONTEXTUAL_FORMATTING,
+            DUAL_TRANSCRIPTION_ENABLED,
+            RUIN_ACCESSIBILITY,
+        ] {
+            assert!(validate_setting(key, &json!("yes")).is_err(), "{key} should reject non-boolean values");
+            assert!(validate_setting(key, &json!(true)).is_ok(), "{key}");
+        }
     }
 
     #[test]

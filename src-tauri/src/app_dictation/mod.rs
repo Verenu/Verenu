@@ -9,6 +9,7 @@ use crate::{
     pipeline::{self, AppTake, SharedState},
 };
 use serde::Serialize;
+pub(crate) use crate::pipeline::is_dictating as is_busy;
 pub(crate) use session::{AppSession, CancelReason, Failure};
 use std::{
     sync::{Arc, Mutex, MutexGuard},
@@ -112,12 +113,6 @@ pub(crate) fn has_sessions(app: &AppHandle) -> bool {
 
 pub(crate) fn find(app: &AppHandle, owner: &str, id: uuid::Uuid) -> Option<AppSession> {
     app.state::<AppDictations>().find(owner, id, Instant::now())
-}
-
-pub(crate) fn is_busy(app: &AppHandle) -> bool {
-    app.state::<SharedState>()
-        .lock()
-        .is_ok_and(|state| !state.lifecycle.is_idle())
 }
 
 /// Whether a dictation could start now. Never opens the microphone.

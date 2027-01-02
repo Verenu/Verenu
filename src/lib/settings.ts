@@ -249,6 +249,22 @@ export function saveSettingIfUnchanged<K extends WritableSettingKey>(key: K, val
   return finishSettingSave(key, invoke('save_setting_if_unchanged', { key, value, expected }));
 }
 
+export async function saveSettingOverBaseline<K extends WritableSettingKey>(baseline: SettingsSnapshot | null, key: K, value: SettingsValueMap[K]) {
+  if (!baseline) throw new Error('Settings are still loading.');
+  const keys: WritableSettingKey[] = key === 'contextual_formatting_enabled'
+    ? ['contextual_formatting_enabled', 'contextual_caps_enabled', 'auto_spacing_enabled'] : [key];
+  const expected = Object.fromEntries(keys.map(name => [name, baseline[name as keyof SettingsSnapshot] ?? null]));
+  try {
+    await saveSettingIfUnchanged(key, value, expected);
+    for (const name of keys) Object.assign(baseline, { [name]: value });
+  } catch (error) {
+    if (String(error).includes('Settings changed while you were editing')) {
+      window.dispatchEvent(new CustomEvent('verenu:agent-settings-changed', { detail: keys }));
+    }
+    throw error;
+  }
+}
+
 function finishSettingSave(key: WritableSettingKey, request: Promise<unknown>) {
   return request.then((result) => {
     if (typeof window !== 'undefined' && readinessSettingKeys.has(key)) {

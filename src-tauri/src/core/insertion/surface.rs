@@ -89,15 +89,11 @@ fn listed(name: &str, parts: &[&str], exact: &[&str]) -> bool {
         || exact.contains(&name.trim_end_matches(".exe").trim_end_matches(".app"))
 }
 
-fn is_terminal(app: &str) -> bool {
-    listed(&app.to_ascii_lowercase(), TERMINALS, TERMINALS_EXACT)
-}
-
 pub fn of(app: &str, target_id: usize) -> Surface {
     let name = app.to_ascii_lowercase();
     if name.is_empty() {
         Surface::Unknown
-    } else if is_terminal(&name) {
+    } else if listed(&name, TERMINALS, TERMINALS_EXACT) {
         Surface::Terminal
     } else if listed(&name, EDITORS, EDITORS_EXACT) {
         Surface::Code

@@ -925,25 +925,3 @@ fn random_lives(from: u64) {
 #[test] fn random_lives_end_the_same_1() { random_lives(0); }
 #[test] fn random_lives_end_the_same_2() { random_lives(6); }
 #[test] fn random_lives_end_the_same_3() { random_lives(12); }
-
-/// What a lesson costs and saves. Run it by hand.
-#[test]
-#[ignore = "measurement"]
-fn lesson_speed() {
-    let a = Device::new(A);
-    let b = Device::new(B);
-    a.pair(&b);
-    let text = std::fs::read_to_string(std::env::var("CORPUS").unwrap()).unwrap();
-    let words: Vec<&str> = text.split_whitespace().skip(2000).collect();
-    for index in 0..120 { let said = words[index * 40..index * 40 + 40].join(" "); a.dictate(&said.to_lowercase(), &said); }
-    let conn = a.db.lock().unwrap();
-    for _ in 0..3 {
-        let started = std::time::Instant::now();
-        let (ops, _) = super::ledger::lesson(&conn, "2999-01-01 00:00:00").unwrap().unwrap();
-        let read = started.elapsed();
-        let (mut wire, _) = super::wire::Wire::pair(A, B);
-        let started = std::time::Instant::now();
-        wire.practice(&ops);
-        eprintln!("{} changes: {read:?} with the database, {:?} to learn", ops.len(), started.elapsed());
-    }
-}

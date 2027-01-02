@@ -56,13 +56,6 @@ export function peakWeekday(stats: WeekdayStat[]): WeekdayStat | null {
   return best;
 }
 
-/** Share of words on Saturday and Sunday, or null with no words. */
-export function weekendShare(stats: WeekdayStat[]): number | null {
-  const total = stats.reduce((sum, slot) => sum + slot.total, 0);
-  if (total <= 0) return null;
-  return (stats[0].total + stats[6].total) / total;
-}
-
 export interface ContextShare {
   /** `null` is the remainder that no listed context accounts for. */
   contextId: number | null;

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { decode } from '@jridgewell/sourcemap-codec';
 
-export const CRASH_MAP_FILE = 'crash-map.json';
+const CRASH_MAP_FILE = 'crash-map.json';
 
 /** `path` if it is an interface source, relative to the repository, or '' for anything else. */
 function repoSource(path = '') {

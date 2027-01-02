@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { appleCleanupOffer, appleCleanupReadiness } from './appleCleanup';
-import { getProviderLogo } from './ProviderLogos';
 
 vi.mock('../tauri', () => ({ invoke: vi.fn() }));
 vi.mock('../platform', () => ({ isAndroid: false }));
@@ -36,15 +35,5 @@ describe('Apple Intelligence readiness after opt-in', () => {
     expect(result.ready).toBe(false);
     expect(result.message).toContain('Apple Intelligence');
     expect(result.message).toMatch(/under Writing/);
-  });
-});
-
-describe('Apple Intelligence logo', () => {
-  it('renders the bundled official PNG unchanged, with no remote request', () => {
-    const svg = getProviderLogo('apple-intelligence');
-    expect(svg).toContain('<image');
-    expect(svg).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
-    expect(svg).not.toContain('currentColor');
-    expect(svg).toMatch(/apple-intelligence[^"]*\.png/);
   });
 });

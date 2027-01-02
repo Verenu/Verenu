@@ -36,21 +36,3 @@ export function segmentsToPath(segments: Segment[]): string {
   }
   return path;
 }
-
-export function pointOnSegments(segments: Segment[], at: number): Point {
-  if (segments.length === 0) return { x: 0, y: 0 };
-  const last = segments.length - 1;
-  const clamped = Math.max(0, Math.min(segments.length, at));
-  const i = Math.max(0, Math.min(last, Math.floor(clamped)));
-  const t = clamped - i;
-  const s = segments[i];
-  const u = 1 - t;
-  const w1 = u * u * u;
-  const w2 = 3 * u * u * t;
-  const w3 = 3 * u * t * t;
-  const w4 = t * t * t;
-  return {
-    x: w1 * s.p1.x + w2 * s.c1.x + w3 * s.c2.x + w4 * s.p2.x,
-    y: w1 * s.p1.y + w2 * s.c1.y + w3 * s.c2.y + w4 * s.p2.y,
-  };
-}

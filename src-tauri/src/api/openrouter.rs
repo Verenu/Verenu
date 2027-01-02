@@ -74,10 +74,7 @@ fn parse_model_pricing(records: Vec<ModelRecord>) -> Vec<ModelPricing> {
             completion_usd_per_token: completion,
         };
         let replace = by_base_id.get(base_id).is_none_or(|existing| {
-            let existing_plain = existing.0.eq_ignore_ascii_case(base_id);
-            let candidate_plain = model_id.eq_ignore_ascii_case(base_id);
-            (candidate_plain && !existing_plain)
-                || (candidate_plain == existing_plain && model_id.as_str() < existing.0.as_str())
+            (model_id != base_id, &model_id) < (existing.0 != base_id, &existing.0)
         });
         if replace {
             by_base_id.insert(base_id.to_string(), (model_id, candidate));
@@ -109,11 +106,13 @@ mod tests {
             record("google/gemini-3.7-flash:free", "0", "0"),
             record("google/gemini-3.7-flash", "0.00000075", "0.00000375"),
             record("google/gemini-3.7-flash:batch", "0.0000003", "0.0000015"),
+            record("only/variant:nitro", "0.1", "0.2"),
         ]);
 
-        assert_eq!(rates.len(), 1);
+        assert_eq!(rates.len(), 2);
         assert_eq!(rates[0].model_id, "google/gemini-3.7-flash");
         assert_eq!(rates[0].prompt_usd_per_token, 0.00000075);
+        assert_eq!(rates[1].model_id, "only/variant");
     }
 
     #[test]
@@ -126,16 +125,5 @@ mod tests {
 
         assert_eq!(rates.len(), 1);
         assert_eq!(rates[0].model_id, "good/model");
-    }
-
-    #[test]
-    fn canonicalizes_variant_only_models() {
-        let rates = parse_model_pricing(vec![record(
-            "google/gemini-3.7-flash:nitro",
-            "0.00000075",
-            "0.00000375",
-        )]);
-
-        assert_eq!(rates[0].model_id, "google/gemini-3.7-flash");
     }
 }

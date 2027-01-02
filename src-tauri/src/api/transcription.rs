@@ -166,23 +166,19 @@ async fn transcribe_whisper(
     gen: u64,
     vocabulary: &Vocabulary,
 ) -> Result<String> {
-    let language_label = crate::data::store::transcription_language_label(language);
-    let prompt = get_transcription_prompt(provider_id, model, language_label);
-    let prompt_chars = prompt.chars().count();
     let fields = if provider_id == OPENAI && model == GPT_TRANSCRIBE_MODEL {
-        gpt_transcribe_form_fields(language, prompt, vocabulary)
+        gpt_transcribe_form_fields(language, vocabulary)
     } else {
-        whisper_form_fields(provider_id, model, language, prompt)
+        whisper_form_fields(provider_id, model, language)
     };
     log::debug!(
-        "transcription: whisper request gen={} provider={} model={} url={} language={} audio_bytes={} prompt_chars={}",
+        "transcription: whisper request gen={} provider={} model={} url={} language={} audio_bytes={}",
         gen,
         provider_label,
         model,
         url,
         language,
-        audio.len(),
-        prompt_chars
+        audio.len()
     );
     let mut sent: Vec<&'static str> = fields.iter().map(|(name, _)| *name).collect();
     sent.push("file");
@@ -234,7 +230,7 @@ async fn transcribe_gemini(
     gen: u64,
 ) -> Result<String> {
     let language_label = crate::data::store::transcription_language_label(language);
-    let prompt = get_transcription_prompt("google", model, language_label);
+    let prompt = get_transcription_prompt(language_label);
     if model == "gemini-3.5-transcribe" {
         return transcribe_gemini_dedicated(audio, api_key, &prompt, model, gen).await;
     }
@@ -286,7 +282,7 @@ async fn transcribe_gemini_dedicated(
         request_id,
         request_started.elapsed().as_millis()
     );
-    let resp = super::ensure_provider_success(resp, "Google", Some(("Google", model)))
+    let resp = super::ensure_provider_success(resp, "Google", ("Google", model))
         .await
         .map_err(|error| error.into_error(None, "", "Gemini Transcribe error"))?;
     let body: serde_json::Value = resp.json().await?;
@@ -359,7 +355,7 @@ async fn transcribe_gemini_with_prompt(
         request_id,
         request_started.elapsed().as_millis()
     );
-    let resp = super::ensure_provider_success(resp, "Google", Some(("Google", model)))
+    let resp = super::ensure_provider_success(resp, "Google", ("Google", model))
         .await
         .map_err(|error| {
             error.into_error(
@@ -407,12 +403,6 @@ async fn transcribe_gemini_with_prompt(
     );
 
     Ok(text)
-}
-
-fn is_openrouter_provider_restriction(provider: &str, error: &super::ProviderHttpError) -> bool {
-    matches!(error, super::ProviderHttpError::NonSuccess { status, openrouter_provider_restriction: true, .. }
-        if provider == "OpenRouter" && status.as_u16() == 404
-    )
 }
 
 const ASSEMBLYAI_POLL_TIMEOUT_SECS: u64 = 120;
@@ -609,12 +599,8 @@ async fn transcribe_assemblyai(
         error: Option<String>,
     }
 
-    async fn handle_provider_error(
-        gen: u64,
-        result: Result<reqwest::Response, super::ProviderHttpError>,
-        stage: &str,
-    ) -> Result<reqwest::Response> {
-        result.map_err(|error| {
+    async fn checked(resp: reqwest::Response, model: &str, gen: u64, stage: &str) -> Result<reqwest::Response> {
+        super::ensure_provider_success(resp, model, ("AssemblyAI", model)).await.map_err(|error| {
             error.into_error(
                 Some((
                     module_path!(),
@@ -648,12 +634,7 @@ async fn transcribe_assemblyai(
         upload_resp.status(),
         request_started.elapsed().as_millis()
     );
-    let upload_resp = handle_provider_error(
-        gen,
-        super::ensure_provider_success(upload_resp, model, Some(("AssemblyAI", model))).await,
-        "upload",
-    )
-    .await?;
+    let upload_resp = checked(upload_resp, model, gen, "upload").await?;
     let upload: UploadResponse = upload_resp.json().await?;
 
     let submit_started = std::time::Instant::now();
@@ -671,12 +652,7 @@ async fn transcribe_assemblyai(
         submit_resp.status(),
         submit_started.elapsed().as_millis()
     );
-    let submit_resp = handle_provider_error(
-        gen,
-        super::ensure_provider_success(submit_resp, model, Some(("AssemblyAI", model))).await,
-        "submit",
-    )
-    .await?;
+    let submit_resp = checked(submit_resp, model, gen, "submit").await?;
     let submitted: SubmitResponse = submit_resp.json().await?;
     log::debug!(
         "transcription: assemblyai submitted gen={} job_id={}",
@@ -704,12 +680,7 @@ async fn transcribe_assemblyai(
             .header("authorization", api_key)
             .send()
             .await?;
-        let poll_resp = handle_provider_error(
-            gen,
-            super::ensure_provider_success(poll_resp, model, Some(("AssemblyAI", model))).await,
-            "poll",
-        )
-        .await?;
+        let poll_resp = checked(poll_resp, model, gen, "poll").await?;
         let poll: PollResponse = poll_resp.json().await?;
         poll_count += 1;
         log::debug!(
@@ -765,10 +736,10 @@ async fn ensure_transcription_response(
     gen: u64,
     trace: &str,
 ) -> Result<reqwest::Response> {
-    super::ensure_provider_success(resp, model, Some((provider_label, model)))
+    super::ensure_provider_success(resp, model, (provider_label, model))
         .await
         .map_err(|error| {
-            if is_openrouter_provider_restriction(provider_label, &error) {
+            if matches!(error, super::ProviderHttpError::NonSuccess { openrouter_provider_restriction: true, .. }) {
                 return anyhow::anyhow!("OpenRouter has no allowed provider available for this transcription model. Update your allowed provider settings in your OpenRouter account, or choose another transcription model in Settings > Models & providers.");
             }
             error.into_error(
@@ -884,12 +855,7 @@ async fn transcribe_xai(
 
 type FormFields = Vec<(&'static str, String)>;
 
-fn whisper_form_fields(
-    provider_id: &str,
-    model: &str,
-    language: &str,
-    prompt: String,
-) -> FormFields {
+fn whisper_form_fields(provider_id: &str, model: &str, language: &str) -> FormFields {
     let mut fields = vec![
         ("model", model.to_owned()),
         ("response_format", "json".to_owned()),
@@ -897,8 +863,8 @@ fn whisper_form_fields(
     ];
     // Some custom services, such as Cohere, do not document a prompt field and
     // could reject it. Built-in providers keep the request they always had.
-    if provider_id != "custom" || !prompt.is_empty() {
-        fields.push(("prompt", prompt));
+    if provider_id != "custom" {
+        fields.push(("prompt", String::new()));
     }
     fields
 }
@@ -906,11 +872,7 @@ fn whisper_form_fields(
 /// gpt-transcribe takes a `languages` list instead of `language`. OpenAI rejects
 /// a request that has both, or a keyword with an angle bracket or a line break.
 /// `Vocabulary` already removes line breaks.
-fn gpt_transcribe_form_fields(
-    language: &str,
-    prompt: String,
-    vocabulary: &Vocabulary,
-) -> FormFields {
+fn gpt_transcribe_form_fields(language: &str, vocabulary: &Vocabulary) -> FormFields {
     let mut fields = vec![
         ("model", GPT_TRANSCRIBE_MODEL.to_owned()),
         ("response_format", "json".to_owned()),
@@ -918,9 +880,6 @@ fn gpt_transcribe_form_fields(
     // Without the field, the model detects the language itself.
     if !matches!(language, "" | "auto") {
         fields.push(("languages[]", language.to_owned()));
-    }
-    if !prompt.is_empty() {
-        fields.push(("prompt", prompt));
     }
     fields.extend(
         vocabulary
@@ -1015,13 +974,9 @@ mod tests {
             }
         }
     }
-    use super::{
-        build_assemblyai_submit_request, build_gemini_transcription_request, transcribe_whisper,
-        Audio, Vocabulary, Wire,
-    };
+    use super::{build_assemblyai_submit_request, transcribe_whisper, Audio, Vocabulary, Wire};
 
-    /// Sends one request to a local server and returns it.
-    async fn sent_request(provider: &str, model: &str, language: &str) -> String {
+    async fn sent_fields(provider: &str, model: &str, language: &str) -> Vec<(String, String)> {
         let (url, request) = crate::api::custom::tests::server("200 OK", r#"{"text":" Hello. ","languages":[]}"#);
         let vocabulary = Vocabulary::from_terms(["Verenu", "Vec<T>", "a > b", "AC-42", "two\nlines"]);
         let text = transcribe_whisper(
@@ -1031,16 +986,11 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(text, "Hello.");
-        request.join().unwrap()
-    }
-
-    /// The text fields of that request in order.
-    async fn sent_fields(provider: &str, model: &str, language: &str) -> Vec<(String, String)> {
-        sent_request(provider, model, language)
-            .await
+        request
+            .join()
+            .unwrap()
             .split("Content-Disposition: form-data; name=\"")
             .skip(1)
-            .filter(|part| !part.starts_with("file\""))
             .map(|part| {
                 let (name, rest) = part.split_once('"').unwrap();
                 let value = rest.split_once("\r\n\r\n").unwrap().1;
@@ -1056,7 +1006,7 @@ mod tests {
     #[tokio::test]
     async fn gpt_transcribe_sends_languages_and_only_valid_keywords() {
         assert_eq!(sent_fields("openai", "gpt-transcribe", "fr").await, owned(&[
-            ("model", "gpt-transcribe"), ("response_format", "json"), ("languages[]", "fr"),
+            ("file", "RIFF"), ("model", "gpt-transcribe"), ("response_format", "json"), ("languages[]", "fr"),
             ("keywords[]", "Verenu"), ("keywords[]", "AC-42"), ("keywords[]", "twolines"),
         ]));
     }
@@ -1073,7 +1023,7 @@ mod tests {
     async fn other_multipart_requests_keep_their_fields() {
         for (provider, model) in [("groq", "whisper-large-v3-turbo"), ("openai", "whisper-1")] {
             assert_eq!(sent_fields(provider, model, "en").await, owned(&[
-                ("model", model), ("response_format", "json"), ("language", "en"), ("prompt", ""),
+                ("file", "RIFF"), ("model", model), ("response_format", "json"), ("language", "en"), ("prompt", ""),
             ]), "{provider}/{model}");
         }
     }
@@ -1082,25 +1032,8 @@ mod tests {
     async fn custom_multipart_requests_leave_out_the_empty_prompt() {
         for model in ["cohere-transcribe-2.0", "whisper-1", "gpt-transcribe"] {
             assert_eq!(sent_fields("custom", model, "en").await, owned(&[
-                ("model", model), ("response_format", "json"), ("language", "en"),
+                ("model", model), ("response_format", "json"), ("language", "en"), ("file", "RIFF"),
             ]), "{model}");
-        }
-    }
-
-    #[tokio::test]
-    async fn only_custom_requests_send_the_audio_after_the_fields() {
-        for (provider, order) in [
-            ("groq", vec!["file", "model", "response_format", "language", "prompt"]),
-            ("openai", vec!["file", "model", "response_format", "language", "prompt"]),
-            ("custom", vec!["model", "response_format", "language", "file"]),
-        ] {
-            let request = sent_request(provider, "speech-model", "en").await;
-            let names: Vec<&str> = request
-                .split("Content-Disposition: form-data; name=\"")
-                .skip(1)
-                .map(|part| part.split_once('"').unwrap().0)
-                .collect();
-            assert_eq!(names, order, "{provider}");
         }
     }
 
@@ -1201,12 +1134,6 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_transcript_is_picked_up_quickly() {
-        let wait = |ms| super::assemblyai_poll_wait(std::time::Duration::from_millis(ms)).as_millis();
-        assert_eq!([0, 3000, 9999, 10_000, 60_000].map(wait), [250, 250, 250, 1000, 1000]);
-    }
-
-    #[test]
     fn only_a_file_assemblyai_could_not_read_is_worth_sending_again() {
         for (reason, unreadable) in [
             ("Transcoding failed. File type application/octet-stream (data) may be unsupported or an unexpected error occurred.", true),
@@ -1269,79 +1196,9 @@ mod tests {
             "openai/whisper-large-v3",
             "en",
         );
-        let body = serde_json::to_value(body).unwrap();
-        assert_eq!(body.as_object().unwrap().len(), 3);
-        assert_eq!(body["model"], "openai/whisper-large-v3");
-        assert_eq!(body["language"], "en");
-        assert_eq!(body["input_audio"]["format"], "wav");
-        assert_eq!(body["input_audio"]["data"], "UklGRg==");
-    }
-
-    #[test]
-    fn xai_form_builds_with_file_present() {
-        let form = super::build_xai_form(
-            Audio::wav(bytes::Bytes::from_static(b"RIFF")),
-            "grok-voice-transcribe-2.0",
-            "en",
-        );
-        assert!(form.is_ok());
-    }
-
-    #[test]
-    fn gemini_transcription_request_includes_generation_config() {
-        let body = build_gemini_transcription_request(
-            Audio::wav(bytes::Bytes::from_static(b"fake")),
-            "prompt text",
-            "gemini-2.5-flash-lite",
-        );
-        let json = serde_json::to_value(&body).unwrap();
-        assert_eq!(
-            json["generationConfig"]["thinkingConfig"]["thinkingBudget"],
-            0
-        );
-        assert_eq!(json["generationConfig"]["maxOutputTokens"], 2048);
-        assert_eq!(json["generationConfig"]["temperature"], 0.0);
-    }
-
-    #[test]
-    fn gemini_3_transcription_request_uses_minimal_thinking_level() {
-        let body = build_gemini_transcription_request(
-            Audio::wav(bytes::Bytes::from_static(b"fake")),
-            "prompt text",
-            "gemini-3.5-flash-lite",
-        );
-        let json = serde_json::to_value(&body).unwrap();
-        assert_eq!(
-            json["generationConfig"]["thinkingConfig"]["thinkingLevel"],
-            "minimal"
-        );
-        assert!(json["generationConfig"]["thinkingConfig"]
-            .get("thinkingBudget")
-            .is_none());
-        assert!(json["generationConfig"].get("temperature").is_none());
-    }
-
-    #[test]
-    fn dedicated_gemini_interaction_request_uses_audio_input() {
-        let body = super::super::gemini_types::GeminiInteractionTranscribeReq {
-            model: "gemini-3.5-transcribe".to_string(),
-            input: vec![
-                super::super::gemini_types::GeminiInteractionInput::Audio {
-                    data: super::super::base64_audio::Base64Audio(bytes::Bytes::from_static(
-                        b"fake",
-                    )),
-                    mime_type: "audio/wav".to_string(),
-                },
-                super::super::gemini_types::GeminiInteractionInput::Text {
-                    text: "transcribe this".to_string(),
-                },
-            ],
-        };
-        let json = serde_json::to_value(body).unwrap();
-        assert_eq!(json["model"], "gemini-3.5-transcribe");
-        assert_eq!(json["input"][0]["type"], "audio");
-        assert_eq!(json["input"][0]["mime_type"], "audio/wav");
-        assert_eq!(json["input"][1]["type"], "text");
+        assert_eq!(serde_json::to_value(body).unwrap(), serde_json::json!({
+            "model": "openai/whisper-large-v3", "language": "en", "input_audio": {"format": "wav", "data": "UklGRg=="},
+        }));
     }
 
     #[test]

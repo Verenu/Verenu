@@ -4,40 +4,37 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { access, accessFile, invoke, request } from './helpers/session.mjs';
 
-const accessPath = process.env.VERENU_SESSION_ACCESS_FILE;
 const runtime = process.env.VERENU_REUSE_TEST_RUNTIME;
 
-/** NVIDIA RE-USE sits under More options, which opens by itself when something in it needs attention. */
-async function openMore(page) {
+/** Opens NVIDIA RE-USE. It sits under More options, which opens by itself when something in it needs attention. */
+async function openSection(page) {
+  await page.goto(access.localAccessUrl);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
   const more = page.getByRole('button', { name: 'More options', exact: true });
   await more.waitFor();
   await page.locator('[data-audio-settings]:not([inert])').waitFor();
   if (await more.getAttribute('aria-expanded') === 'false') await more.click();
+  return page.locator('[data-setting-target="audio-nvidia-reuse"]');
 }
 
-test('advanced noise reduction is visible at desktop and phone widths', { skip: !accessPath, timeout: 90_000 }, async () => {
-  const access = JSON.parse(await fs.readFile(accessPath, 'utf8'));
-  const response = await fetch(`${new URL(access.localAccessUrl).origin}/__verenu_dev/invoke`, {
-    method: 'POST', headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'nvidia_reuse_check', args: {} }),
-  });
-  assert.equal(response.status, 200);
-  const statusResponse = await fetch(`${new URL(access.localAccessUrl).origin}/__verenu_dev/invoke`, {
-    method: 'POST', headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'nvidia_reuse_status', args: {} }),
-  });
-  const status = await statusResponse.json();
+/** Answers the named commands with what each returns, and lets the others through. */
+const answer = (page, answers) => page.route('**/__verenu_dev/invoke', route => {
+  const { command } = route.request().postDataJSON();
+  return answers[command] ? route.fulfill({ json: null, ...answers[command]() }) : route.continue();
+});
+
+test('advanced noise reduction is visible at desktop and phone widths', { timeout: 90_000 }, async () => {
+  await invoke('nvidia_reuse_check');
+  const status = await invoke('nvidia_reuse_status');
   const browser = await chromium.launch({ headless: true });
   try {
     for (const [name, viewport] of [['desktop', { width: 1320, height: 860 }], ['phone', { width: 390, height: 844 }]]) {
       const page = await browser.newPage({ viewport: { width: 1320, height: 860 } });
-      await page.goto(access.localAccessUrl);
-      await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
-      await openMore(page);
+      const section = await openSection(page);
       await page.setViewportSize(viewport);
-      const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
       if (status.state === 'unavailable' && !status.has_files) {
         await section.waitFor({ state: 'hidden' });
         continue;
@@ -51,32 +48,22 @@ test('advanced noise reduction is visible at desktop and phone widths', { skip: 
       const box = await section.boundingBox();
       assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width, `${name} setting must fit the viewport`);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      await section.screenshot({ path: path.join(path.dirname(accessPath), `nvidia-reuse-${name}.png`) });
+      await section.screenshot({ path: path.join(path.dirname(accessFile), `nvidia-reuse-${name}.png`) });
       await page.close();
     }
   } finally { await browser.close(); }
 });
 
-test('downloaded files can be removed after the GPU becomes unavailable', { skip: !accessPath, timeout: 90_000 }, async () => {
-  const access = JSON.parse(await fs.readFile(accessPath, 'utf8'));
+test('downloaded files can be removed after the GPU becomes unavailable', { timeout: 90_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
   let hasFiles = true;
   try {
-    await page.route('**/__verenu_dev/invoke', async route => {
-      const { command } = route.request().postDataJSON();
-      if (command === 'nvidia_reuse_status') {
-        await route.fulfill({ json: { state: 'unavailable', message: 'No compatible GPU', has_files: hasFiles } });
-      } else if (command === 'nvidia_reuse_remove') {
-        hasFiles = false;
-        await route.fulfill({ json: null });
-      } else await route.continue();
+    await answer(page, {
+      nvidia_reuse_status: () => ({ json: { state: 'unavailable', message: 'No compatible GPU', has_files: hasFiles } }),
+      nvidia_reuse_remove: () => { hasFiles = false; },
     });
-    await page.goto(access.localAccessUrl);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
-    await openMore(page);
-    const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
+    const section = await openSection(page);
     await section.getByText('Downloaded NVIDIA RE-USE files').waitFor();
     assert.equal(await section.getByRole('switch', { name: 'Use NVIDIA RE-USE' }).count(), 0);
     await section.getByRole('button', { name: 'Delete downloaded files' }).click();
@@ -86,35 +73,18 @@ test('downloaded files can be removed after the GPU becomes unavailable', { skip
   } finally { await browser.close(); }
 });
 
-test('turning on NVIDIA RE-USE starts setup and enables it when setup succeeds', { skip: !accessPath, timeout: 90_000 }, async () => {
-  const access = JSON.parse(await fs.readFile(accessPath, 'utf8'));
-  const endpoint = `${new URL(access.localAccessUrl).origin}/__verenu_dev/invoke`;
-  const invoke = async (command, args = {}) => {
-    const response = await fetch(endpoint, { method: 'POST', headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-    assert.equal(response.status, 200);
-    return response.json();
-  };
+test('turning on NVIDIA RE-USE starts setup and enables it when setup succeeds', { timeout: 90_000 }, async () => {
   const original = await invoke('get_all_settings');
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
   let ready = false;
   try {
-    await page.route('**/__verenu_dev/invoke', async route => {
-      const { command } = route.request().postDataJSON();
-      if (command === 'nvidia_reuse_status') {
-        await route.fulfill({ json: ready ? { state: 'ready', message: 'Ready', has_files: true } : { state: 'not_installed', message: 'Download required', has_files: false } });
-      } else if (command === 'nvidia_reuse_install') {
-        ready = true;
-        await route.fulfill({ json: null });
-      } else if (command === 'nvidia_reuse_remove') {
-        await route.fulfill({ status: 500, json: { error: 'Synthetic deletion failure' } });
-      } else await route.continue();
+    await answer(page, {
+      nvidia_reuse_status: () => ({ json: ready ? { state: 'ready', message: 'Ready', has_files: true } : { state: 'not_installed', message: 'Download required', has_files: false } }),
+      nvidia_reuse_install: () => { ready = true; },
+      nvidia_reuse_remove: () => ({ status: 500, json: { error: 'Synthetic deletion failure' } }),
     });
-    await page.goto(access.localAccessUrl);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
-    await openMore(page);
-    const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
+    const section = await openSection(page);
     const toggle = section.getByRole('switch', { name: 'Use NVIDIA RE-USE' });
     await toggle.click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Use NVIDIA RE-USE"]')?.getAttribute('aria-checked') === 'true');
@@ -131,14 +101,7 @@ test('turning on NVIDIA RE-USE starts setup and enables it when setup succeeds',
   }
 });
 
-test('real-time setup can be retried without disabling the existing NVIDIA model', { skip: !accessPath, timeout: 90_000 }, async () => {
-  const access = JSON.parse(await fs.readFile(accessPath, 'utf8'));
-  const endpoint = `${new URL(access.localAccessUrl).origin}/__verenu_dev/invoke`;
-  const invoke = async (command, args = {}) => {
-    const response = await fetch(endpoint, { method: 'POST', headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-    assert.equal(response.status, 200);
-    return response.json();
-  };
+test('real-time setup can be retried without disabling the existing NVIDIA model', { timeout: 90_000 }, async () => {
   const original = await invoke('get_all_settings');
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -147,18 +110,12 @@ test('real-time setup can be retried without disabling the existing NVIDIA model
   try {
     await invoke('save_setting', { key: 'nvidia_reuse_enabled', value: true });
     await invoke('save_setting', { key: 'nvidia_reuse_realtime_enabled', value: true });
-    await page.route('**/__verenu_dev/invoke', async route => {
-      const { command } = route.request().postDataJSON();
-      if (command === 'nvidia_reuse_status') await route.fulfill({ json: { state: 'ready', message: 'Ready', has_files: true } });
-      else if (command === 'nvidia_reuse_realtime_ready') await route.fulfill({ json: ready });
-      else if (command === 'nvidia_reuse_realtime_install') { retries++; ready = true; await route.fulfill({ json: null }); }
-      else await route.continue();
+    await answer(page, {
+      nvidia_reuse_status: () => ({ json: { state: 'ready', message: 'Ready', has_files: true } }),
+      nvidia_reuse_realtime_ready: () => ({ json: ready }),
+      nvidia_reuse_realtime_install: () => { retries++; ready = true; },
     });
-    await page.goto(access.localAccessUrl);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
-    await openMore(page);
-    const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
+    const section = await openSection(page);
     await section.getByText('Real-time model unavailable').waitFor();
     await section.getByText('Noise reduction uses RNNoise until setup succeeds.').waitFor();
     assert.equal(await section.getByRole('switch', { name: 'Use NVIDIA RE-USE' }).getAttribute('aria-checked'), 'true');
@@ -173,14 +130,7 @@ test('real-time setup can be retried without disabling the existing NVIDIA model
   }
 });
 
-test('base runtime retry still runs when real-time is enabled', { skip: !accessPath, timeout: 90_000 }, async () => {
-  const access = JSON.parse(await fs.readFile(accessPath, 'utf8'));
-  const endpoint = `${new URL(access.localAccessUrl).origin}/__verenu_dev/invoke`;
-  const invoke = async (command, args = {}) => {
-    const response = await fetch(endpoint, { method: 'POST', headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-    assert.equal(response.status, 200);
-    return response.json();
-  };
+test('base runtime retry still runs when real-time is enabled', { timeout: 90_000 }, async () => {
   const original = await invoke('get_all_settings');
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -190,19 +140,13 @@ test('base runtime retry still runs when real-time is enabled', { skip: !accessP
   try {
     await invoke('save_setting', { key: 'nvidia_reuse_enabled', value: true });
     await invoke('save_setting', { key: 'nvidia_reuse_realtime_enabled', value: true });
-    await page.route('**/__verenu_dev/invoke', async route => {
-      const { command } = route.request().postDataJSON();
-      if (command === 'nvidia_reuse_status') await route.fulfill({ json: { state: baseStatus, message: 'Synthetic runtime failure', has_files: true } });
-      else if (command === 'nvidia_reuse_realtime_ready') await route.fulfill({ json: true });
-      else if (command === 'nvidia_reuse_install') { baseRetries++; baseStatus = 'ready'; await route.fulfill({ json: null }); }
-      else if (command === 'nvidia_reuse_realtime_install') { realtimeRetries++; await route.fulfill({ json: null }); }
-      else await route.continue();
+    await answer(page, {
+      nvidia_reuse_status: () => ({ json: { state: baseStatus, message: 'Synthetic runtime failure', has_files: true } }),
+      nvidia_reuse_realtime_ready: () => ({ json: true }),
+      nvidia_reuse_install: () => { baseRetries++; baseStatus = 'ready'; },
+      nvidia_reuse_realtime_install: () => { realtimeRetries++; },
     });
-    await page.goto(access.localAccessUrl);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
-    await openMore(page);
-    const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
+    const section = await openSection(page);
     await section.getByRole('switch', { name: 'Use real-time RE-USE for research' }).waitFor();
     baseStatus = 'error';
     await section.getByText('NVIDIA RE-USE needs attention').waitFor({ timeout: 20000 });
@@ -217,16 +161,7 @@ test('base runtime retry still runs when real-time is enabled', { skip: !accessP
   }
 });
 
-test('NVIDIA RE-USE reports availability and preserves audio when the worker fails', { skip: !accessPath, timeout: 300_000 }, async () => {
-  const access = JSON.parse(await fs.readFile(accessPath, 'utf8'));
-  const base = new URL(access.localAccessUrl).origin;
-  const headers = { Authorization: `Bearer ${access.token}` };
-  const request = (route, init = {}) => fetch(`${base}/__verenu_dev${route}`, { ...init, headers: { ...headers, ...init.headers }, signal: AbortSignal.timeout(180_000) });
-  async function invoke(command, args = {}) {
-    const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-    assert.equal(response.status, 200, command);
-    return response.json();
-  }
+test('NVIDIA RE-USE reports availability and preserves audio when the worker fails', { timeout: 300_000 }, async () => {
   if (!runtime) {
     await invoke('nvidia_reuse_check');
     let status = await invoke('nvidia_reuse_status');
@@ -238,7 +173,7 @@ test('NVIDIA RE-USE reports availability and preserves audio when the worker fai
     assert.ok(['unavailable', 'not_installed'].includes(status.state));
     return;
   }
-  assert.equal(path.resolve(runtime), path.join(path.dirname(accessPath), 'data', 'runtimes', 'nvidia-reuse-v1'));
+  assert.equal(path.resolve(runtime), path.join(path.dirname(accessFile), 'data', 'runtimes', 'nvidia-reuse-v1'));
   const received = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
@@ -278,7 +213,7 @@ test('NVIDIA RE-USE reports availability and preserves audio when the worker fai
     assert.equal(audioResponse.status, 200);
     const audio = await audioResponse.arrayBuffer();
     async function run() {
-      const response = await request('/audio?process=synthetic-reuse', { method: 'POST', body: audio });
+      const response = await request('/audio?process=synthetic-reuse', { method: 'POST', body: audio, signal: AbortSignal.timeout(180_000) });
       assert.equal(response.status, 200);
       assert.equal((await response.json()).text, 'Synthetic speech was transcribed.');
     }
@@ -328,18 +263,14 @@ test('NVIDIA RE-USE reports availability and preserves audio when the worker fai
     await new Promise(resolve => server.close(resolve));
   }
   if (process.env.VERENU_REUSE_REMOVE_TEST === '1') {
-    assert.equal(path.resolve(runtime), path.join(path.dirname(accessPath), 'data', 'runtimes', 'nvidia-reuse-v1'));
+    assert.equal(path.resolve(runtime), path.join(path.dirname(accessFile), 'data', 'runtimes', 'nvidia-reuse-v1'));
     await invoke('nvidia_reuse_check');
     assert.equal((await invoke('nvidia_reuse_status')).has_files, true);
     await invoke('save_setting', { key: 'nvidia_reuse_enabled', value: true });
     const browser = await chromium.launch({ headless: true });
     try {
       const page = await browser.newPage();
-      await page.goto(access.localAccessUrl);
-      await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
-      await openMore(page);
-      const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
+      const section = await openSection(page);
       await section.getByRole('button', { name: 'Delete downloaded files' }).click();
       await section.getByRole('button', { name: 'Delete files', exact: true }).click();
       const deadline = Date.now() + 120_000;

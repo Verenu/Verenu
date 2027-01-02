@@ -43,7 +43,7 @@ fn lock_conn(db: &Db) -> Result<MutexGuard<'_, Connection>> {
         .map_err(|_| anyhow::anyhow!("Database lock was poisoned"))
 }
 
-fn query_all<T>(
+pub(crate) fn query_all<T>(
     conn: &Connection,
     sql: &str,
     parameters: impl rusqlite::Params,
@@ -53,6 +53,10 @@ fn query_all<T>(
         .query_map(parameters, map)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
+}
+
+pub(crate) fn row_exists(conn: &Connection, query: &str, parameters: impl rusqlite::Params) -> Result<bool> {
+    Ok(conn.query_row(&format!("SELECT EXISTS({query})"), parameters, |row| row.get(0))?)
 }
 
 /// `query_row` and `execute` that reuse the compiled statement. For statements

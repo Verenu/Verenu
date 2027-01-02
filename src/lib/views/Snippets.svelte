@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatIpcError } from '../errors';
   import { onMount, tick } from 'svelte';
+  import { createListenerScope } from '../listenerScope';
   import { emit, invoke, listen } from '../tauri';
   import { appStore, fetchSnippets, cancelSnippetsFetch, type Snippet } from '../stores';
   import { motionMs } from '../motion';
@@ -48,13 +49,9 @@
 
   onMount(() => {
     fetchSnippets();
-    let mounted = true;
-    let stop: (() => void) | undefined;
-    void listen('verenu:snippets-updated', () => { void fetchSnippets(); }).then((unlisten) => {
-      if (mounted) stop = unlisten;
-      else unlisten();
-    }).catch(() => {});
-    return () => { mounted = false; stop?.(); };
+    const listeners = createListenerScope();
+    listeners.track(listen('verenu:snippets-updated', () => { void fetchSnippets(); })).catch(() => {});
+    return listeners.dispose;
   });
 
   function selectRow(s: Snippet) {

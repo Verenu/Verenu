@@ -86,7 +86,14 @@ pub(crate) async fn network_permit() -> anyhow::Result<tokio::sync::RwLockReadGu
 }
 
 pub(crate) async fn while_network_allowed<F: std::future::Future>(future: F) -> anyhow::Result<F::Output> {
-    while_checked(require_network, future).await
+    require_network()?;
+    tokio::pin!(future);
+    loop {
+        tokio::select! {
+            result = &mut future => return Ok(result),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => require_network()?,
+        }
+    }
 }
 
 /// Mirrors the Settings > Privacy toggle for local model downloads. Defaults on.
@@ -103,24 +110,6 @@ pub(crate) fn require_local_download() -> anyhow::Result<()> {
         Ok(())
     } else {
         anyhow::bail!("Local model downloads are turned off. Turn them on in Settings > Privacy.")
-    }
-}
-
-pub(crate) async fn while_local_download<F: std::future::Future>(future: F) -> anyhow::Result<F::Output> {
-    while_checked(require_local_download, future).await
-}
-
-async fn while_checked<F: std::future::Future>(
-    check: fn() -> anyhow::Result<()>,
-    future: F,
-) -> anyhow::Result<F::Output> {
-    check()?;
-    tokio::pin!(future);
-    loop {
-        tokio::select! {
-            result = &mut future => return Ok(result),
-            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => check()?,
-        }
     }
 }
 
@@ -984,21 +973,42 @@ mod tests {
         ])));
     }
 
-    #[test]
-    fn consent_gate_prevents_mock_transport_when_skipped() {
-        let calls = std::cell::Cell::new(0);
-        let send = |settings: &SettingsSnapshot| {
-            if consent_result(permits_network(settings)).is_ok() {
-                calls.set(calls.get() + 1);
+    /// Answers one request on a non-blocking listener once `complete` accepts what arrived.
+    fn answer_once(
+        listener: std::net::TcpListener,
+        complete: fn(&[u8]) -> bool,
+        body: &'static str,
+    ) -> std::thread::JoinHandle<()> {
+        use std::io::{Read, Write};
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
+                    Err(e) => panic!("mock transport failed: {e}"),
+                }
+            };
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 4096];
+            while !complete(&request) {
+                let size = socket.read(&mut buffer).unwrap();
+                assert!(size > 0);
+                request.extend_from_slice(&buffer[..size]);
+                assert!(request.len() < 1024 * 1024);
             }
-        };
-        send(&SettingsSnapshot::from_pairs([]));
-        assert_eq!(calls.get(), 0);
-        send(&SettingsSnapshot::from_pairs([
-            (ACCEPTED_TERMS.into(), json!(TERMS_VERSION)),
-            (ACCEPTED_PRIVACY.into(), json!(PRIVACY_VERSION)),
-        ]));
-        assert_eq!(calls.get(), 1);
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        })
+    }
+
+    fn whole_request(request: &[u8]) -> bool {
+        let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else { return false };
+        let headers = String::from_utf8_lossy(&request[..end]);
+        let length = headers.lines().filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, value)| value.trim().parse::<usize>().ok()).unwrap();
+        request.len() >= end + 4 + length
     }
 
     #[tokio::test]
@@ -1012,7 +1022,6 @@ mod tests {
             assert!(status.success());
             return;
         }
-        use std::io::{Read, Write};
         let test_dir = std::env::temp_dir().join(format!("verenu-consent-transport-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&test_dir).unwrap();
         std::env::set_var("VERENU_APP_DATA_DIR_OVERRIDE", &test_dir);
@@ -1053,34 +1062,7 @@ mod tests {
         assert_eq!(crate::api::service_status::fetch_raw().await.unwrap_err().to_string(), "consent_required");
         // The terms are still skipped, and the person's own providers keep working.
         assert!(crate::commands::check_domain_exists("127.0.0.1".into()).await.unwrap());
-        let cleanup_server = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut socket = loop {
-                match cleanup_listener.accept() {
-                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                    Err(e) => panic!("mock cleanup transport failed: {e}"),
-                }
-            };
-            socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let size = socket.read(&mut buffer).unwrap();
-                assert!(size > 0);
-                request.extend_from_slice(&buffer[..size]);
-                if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
-                    let headers = String::from_utf8_lossy(&request[..end]);
-                    let length = headers.lines().filter_map(|line| line.split_once(':'))
-                        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                        .and_then(|(_, value)| value.trim().parse::<usize>().ok()).unwrap();
-                    if request.len() >= end + 4 + length { break; }
-                }
-                assert!(request.len() < 1024 * 1024);
-            }
-            let body = r#"{"choices":[{"message":{"content":"fixture"}}]}"#;
-            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
-        });
+        let cleanup_server = answer_once(cleanup_listener, whole_request, r#"{"choices":[{"message":{"content":"fixture"}}]}"#);
         assert_eq!(cleanup_request().await.unwrap(), "fixture");
         cleanup_server.join().unwrap();
         FORCED_OFF.store(true, Ordering::Release);
@@ -1090,71 +1072,14 @@ mod tests {
         assert!(verenu_permit().await.is_err());
         FORCED_OFF.store(false, Ordering::Release);
         settings.set(SYNC_PENDING, json!(true)).unwrap();
-        let acceptance_server = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut socket = loop {
-                match acceptance_listener.accept() {
-                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                    Err(e) => panic!("mock acceptance transport failed: {e}"),
-                }
-            };
-            socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 4096];
-            while !String::from_utf8_lossy(&request).contains("2026-11-03.1") {
-                let size = socket.read(&mut buffer).unwrap();
-                assert!(size > 0);
-                request.extend_from_slice(&buffer[..size]);
-            }
-            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-        });
+        let acceptance_server = answer_once(acceptance_listener, |request| String::from_utf8_lossy(request).contains("2026-11-03.1"), "");
         assert!(!sync_acceptance_to(&settings, "synthetic-id", "synthetic-secret", 1, &acceptance_url).await);
         acceptance_server.join().unwrap();
         assert_eq!(settings.get(SYNC_PENDING), Some(json!(false)));
-        let analytics_server = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut socket = loop {
-                match analytics_listener.accept() {
-                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                    Err(e) => panic!("mock analytics transport failed: {e}"),
-                }
-            };
-            let mut buffer = [0; 4096];
-            let _ = socket.read(&mut buffer);
-            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-        });
+        let analytics_server = answer_once(analytics_listener, |request| !request.is_empty(), "");
         assert!(crate::analytics::deliver_analytics(&analytics_url, "token", &[&json!({"event": "synthetic"})], &analytics_enabled).await.unwrap().is_ok());
         analytics_server.join().unwrap();
-        let server = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut socket = loop {
-                match listener.accept() {
-                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                    Err(e) => panic!("mock transport failed: {e}"),
-                }
-            };
-            socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let size = socket.read(&mut buffer).unwrap();
-                assert!(size > 0);
-                request.extend_from_slice(&buffer[..size]);
-                if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
-                    let headers = String::from_utf8_lossy(&request[..end]);
-                    let length = headers.lines().filter_map(|line| line.split_once(':'))
-                        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                        .and_then(|(_, value)| value.trim().parse::<usize>().ok()).unwrap();
-                    if request.len() >= end + 4 + length { break; }
-                }
-                assert!(request.len() < 1024 * 1024);
-            }
-            let body = r#"{"text":"fixture"}"#;
-            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
-        });
+        let server = answer_once(listener, whole_request, r#"{"text":"fixture"}"#);
         assert_eq!(request().await.unwrap(), "fixture");
         server.join().unwrap();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();

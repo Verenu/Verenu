@@ -21,7 +21,7 @@ pub(crate) const USER_DELETED: &str = "user_deleted_transcription";
 pub(crate) const DELETED_WORDS: &str = "deleted_words";
 
 pub(super) fn ensure_schema(conn: &Connection) -> Result<()> {
-    super::schema::ensure_table_column(conn, "lifetime_stats", "epoch", "ALTER TABLE lifetime_stats ADD COLUMN epoch INTEGER NOT NULL DEFAULT 1;")?;
+    super::schema::ensure_table_column(conn, "lifetime_stats", "epoch", "INTEGER NOT NULL DEFAULT 1")?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS device_word_counters (
            device_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, total_words INTEGER NOT NULL, dictionary_fixes INTEGER NOT NULL) WITHOUT ROWID;

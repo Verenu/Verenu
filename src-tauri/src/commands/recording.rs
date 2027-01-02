@@ -1,9 +1,7 @@
 use super::*;
 use crate::core::window_geometry::{capture_webview_center, WindowTarget};
 
-fn lock_state<'a>(
-    state: &'a tauri::State<'_, SharedState>,
-) -> Result<std::sync::MutexGuard<'a, pipeline::AppState>, String> {
+fn lock_state(state: &SharedState) -> Result<std::sync::MutexGuard<'_, pipeline::AppState>, String> {
     state
         .lock()
         .map_err(|_| "Recording state lock was poisoned".to_string())
@@ -102,65 +100,15 @@ pub async fn start_input_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
 ) -> Result<(), String> {
-    pipeline::reserve_starting(state.inner())?;
-
-    let target = capture_in_app_target(&app);
-    {
-        let mut st = match lock_state(&state) {
-            Ok(st) => st,
-            Err(err) => {
-                pipeline::release_starting_reservation(state.inner());
-                return Err(err);
-            }
-        };
-        st.target = target;
-        st.pill_placement_stale = true;
-    }
-
-    let state_clone = state.inner().clone();
-    let app_clone = app.clone();
-    let start_result = tokio::task::spawn_blocking(move || {
-        pipeline::start_recording_session_ex(
-            &app_clone,
-            &state_clone,
-            "recording",
-            false,
-            pipeline::RecordingStartOptions {
-                show_recording_pill: true,
-                emit_globally: false,
-                start_cue_delay_ms: None,
-                durable: false,
-                // Android dictates through this command and has no caller waiting for the text.
-                on_capture_end: if cfg!(target_os = "android") {
-                    pipeline::CaptureEnd::Insert
-                } else {
-                    pipeline::CaptureEnd::LeaveToCaller
-                },
-                app_session: None,
-            },
-        )
-    })
-    .await;
-
-    let start_result = match start_result {
-        Ok(result) => result,
-        Err(e) => {
-            pipeline::release_starting_reservation(state.inner());
-            return Err(format!("Recording task panicked: {e}"));
-        }
+    let options = |_: &AppHandle| pipeline::RecordingStartOptions {
+        show_recording_pill: true,
+        emit_globally: false,
+        start_cue_delay_ms: None,
+        durable: false,
+        on_capture_end: pipeline::CaptureEnd::Insert,
+        app_session: None,
     };
-
-    match start_result {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let msg = format!(
-                "Failed to start recording: {}",
-                crate::api::user_facing_message(&e)
-            );
-            crate::pipeline::hide_pill(&app);
-            Err(msg)
-        }
-    }
+    start_in_app_recording(app, state.inner(), options).await.map(|_| ())
 }
 
 #[tauri::command]
@@ -168,14 +116,31 @@ pub async fn start_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
 ) -> Result<u64, String> {
-    let recording = pipeline::reserve_starting(state.inner())?;
+    let options = |app: &AppHandle| pipeline::RecordingStartOptions {
+        show_recording_pill: true,
+        // Setup draws the voice itself, also when there is no pill window to relay it.
+        emit_globally: true,
+        start_cue_delay_ms: pipeline::start_stop_sounds_enabled(app).then_some(0),
+        durable: false,
+        on_capture_end: pipeline::CaptureEnd::EventOnly,
+        app_session: None,
+    };
+    start_in_app_recording(app, state.inner(), options).await
+}
+
+async fn start_in_app_recording(
+    app: AppHandle,
+    state: &SharedState,
+    options: impl FnOnce(&AppHandle) -> pipeline::RecordingStartOptions + Send + 'static,
+) -> Result<u64, String> {
+    let recording = pipeline::reserve_starting(state)?;
 
     let target = capture_in_app_target(&app);
     {
-        let mut st = match lock_state(&state) {
+        let mut st = match lock_state(state) {
             Ok(st) => st,
             Err(err) => {
-                pipeline::release_starting_reservation(state.inner());
+                pipeline::release_starting_reservation(state);
                 return Err(err);
             }
         };
@@ -183,48 +148,27 @@ pub async fn start_setup_try_recording(
         st.pill_placement_stale = true;
     }
 
-    let state_clone = state.inner().clone();
+    let state_clone = state.clone();
     let app_clone = app.clone();
     let start_result = tokio::task::spawn_blocking(move || {
-        pipeline::start_recording_session_ex(
-            &app_clone,
-            &state_clone,
-            "recording",
-            false,
-            pipeline::RecordingStartOptions {
-                show_recording_pill: true,
-                // Setup draws the voice itself, also when there is no pill window to relay it.
-                emit_globally: true,
-                start_cue_delay_ms: if pipeline::start_stop_sounds_enabled(&app_clone) {
-                    Some(0)
-                } else {
-                    None
-                },
-                durable: false,
-                on_capture_end: pipeline::CaptureEnd::EventOnly,
-                app_session: None,
-            },
-        )
+        let options = options(&app_clone);
+        pipeline::start_recording_session_ex(&app_clone, &state_clone, "recording", false, options)
     })
     .await;
 
-    let start_result = match start_result {
-        Ok(result) => result,
-        Err(e) => {
-            pipeline::release_starting_reservation(state.inner());
-            return Err(format!("Recording task panicked: {e}"));
-        }
-    };
-
     match start_result {
-        Ok(()) => Ok(recording),
-        Err(e) => {
+        Ok(Ok(())) => Ok(recording),
+        Ok(Err(e)) => {
             let msg = format!(
                 "Failed to start recording: {}",
                 crate::api::user_facing_message(&e)
             );
             crate::pipeline::hide_pill(&app);
             Err(msg)
+        }
+        Err(e) => {
+            pipeline::release_starting_reservation(state);
+            Err(format!("Recording task panicked: {e}"))
         }
     }
 }
@@ -291,16 +235,6 @@ pub async fn discard_setup_try_recording(
         None => {}
     }
     Ok(())
-}
-
-#[tauri::command]
-pub async fn stop_and_transcribe_input(
-    app: AppHandle,
-    state: tauri::State<'_, SharedState>,
-) -> Result<String, String> {
-    pipeline::transcribe_input_only(app, state.inner().clone())
-        .await
-        .map_err(|e| crate::api::user_facing_error(&e))
 }
 
 #[tauri::command]

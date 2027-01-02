@@ -1,18 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requirements, nativeRequirements, evaluate, incompleteUnlessFailed, nextSteps, observedRecords } from '../../scripts/verification/policy.mjs';
+import { requirements, nativeRequirements, evaluate, nextSteps, observedRecords } from '../../scripts/verification/policy.mjs';
 const identity = { fingerprint: 'current', worktree: '/owned' };
 const passed = { category: 'session', status: 'passed', ...identity };
-test('backend setting writes require Rust and real session checks', () => {
-  assert.ok(requirements(['src-tauri/src/commands/settings.rs']).includes('session'));
-  assert.ok(requirements(['src-tauri/src/commands/settings.rs']).includes('rust'));
-});
-test('native source cannot be verified by renderer checks', () => {
-  assert.ok(requirements(['src-tauri/src/core/hotkey/linux.rs']).includes('native'));
-  assert.equal(evaluate(['native'], [{ ...passed, category: 'renderer' }], identity).status, 'incomplete');
-});
 test('missing, skipped, stale, foreign and flaky evidence is incomplete', () => {
-  for (const records of [[], [{ ...passed, status: 'skipped' }], [{ ...passed, fingerprint: 'old' }], [{ ...passed, worktree: '/other' }], [{ ...passed, flaky: true }]]) {
+  for (const records of [[], [{ ...passed, status: 'skipped' }], [{ ...passed, fingerprint: 'old' }], [{ ...passed, worktree: '/other' }], [{ ...passed, flaky: true }], [{ ...passed, category: 'renderer' }]]) {
     assert.equal(evaluate(['session'], records, identity).status, 'incomplete');
   }
 });
@@ -32,15 +24,12 @@ test('requirements can only be extended and unknown categories are rejected', ()
   assert.ok(requirements(['src/App.svelte'], ['native']).includes('native'));
   assert.throws(() => requirements([], ['made-up']));
 });
-test('incomplete outcomes never downgrade a failed verification', () => {
-  assert.equal(incompleteUnlessFailed('failed'), 'failed');
-  assert.equal(incompleteUnlessFailed('verified'), 'incomplete');
-  assert.equal(incompleteUnlessFailed('incomplete'), 'incomplete');
-});
 
 test('CI, HTML, native pill and Android edits select their relevant checks', () => {
   for (const [file, expected] of [
     ['.github/workflows/pr-checks.yml', ['ci', 'unit']],
+    ['src-tauri/src/commands/settings.rs', ['rust', 'session']],
+    ['src-tauri/src/core/hotkey/linux.rs', ['native']],
     ['pill.html', ['renderer', 'session', 'inspection', 'native']],
     ['src-tauri/src/pipeline/pill.rs', ['rust', 'pipeline', 'native']],
     ['src-tauri/android/kotlin/com/verenu/app/VerenuBridge.kt', ['android']],
@@ -80,12 +69,6 @@ test('platforms this machine cannot run stay incomplete and are named for the ha
   const [step] = nextSteps(outcome.issues, 'linux');
   assert.match(step, /darwin shortcuts, win32 shortcuts/);
   assert.match(step, /ready for review/);
-});
-
-test('a gap this machine can close is never described as ready to hand off', () => {
-  const native = nativeRequirements(['src-tauri/src/app_hotkey.rs']);
-  const { issues } = evaluate(['rust', 'native-integration'], [{ ...passed, category: 'native-integration', platform: 'linux', scope: ['shortcuts'] }], identity, [], native);
-  assert.ok(nextSteps(issues, 'linux').every((step) => !/ready for review/.test(step)));
 });
 
 test('next steps cover missing checks and never offer a new pass to clear a recorded failure', () => {

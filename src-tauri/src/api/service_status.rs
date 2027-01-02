@@ -61,8 +61,7 @@ fn filter_global_message(response: GlobalMessageResponse, now_ms: i64) -> Option
         !message.message.trim().is_empty()
             && message
                 .visible_until
-                .map(|until| normalize_timestamp_millis(until) > now_ms)
-                .unwrap_or(true)
+                .is_none_or(|until| normalize_timestamp_millis(until) > now_ms)
     })
 }
 
@@ -99,20 +98,23 @@ fn filter_alerts(
         .collect()
 }
 
+fn request(url: String) -> reqwest::RequestBuilder {
+    super::client::get()
+        .get(url)
+        .header("User-Agent", "verenu")
+        .timeout(STATUS_REQUEST_TIMEOUT)
+}
+
+async fn fetch<T: serde::de::DeserializeOwned>(url: String) -> anyhow::Result<T> {
+    Ok(request(url).send().await?.error_for_status()?.json().await?)
+}
+
 pub async fn fetch_relevant_alerts(
     selected_providers: &[String],
 ) -> anyhow::Result<Vec<ProviderStatusAlert>> {
     let _consent = crate::legal_consent::verenu_permit().await?;
     let Some(url) = verenu::url(PROVIDER_STATUS_PATH) else { return Ok(Vec::new()); };
-    let response: ProviderStatusResponse = super::client::get()
-        .get(url)
-        .header("User-Agent", "verenu")
-        .timeout(STATUS_REQUEST_TIMEOUT)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let response: ProviderStatusResponse = fetch(url).await?;
 
     Ok(filter_alerts(response.providers, selected_providers))
 }
@@ -122,29 +124,13 @@ pub async fn fetch_raw() -> anyhow::Result<serde_json::Value> {
     let Some(url) = verenu::url(PROVIDER_STATUS_PATH) else {
         return Ok(serde_json::json!({ "note": "Test or dev build. Nothing was fetched." }));
     };
-    Ok(super::client::get()
-        .get(url)
-        .header("User-Agent", "verenu")
-        .timeout(STATUS_REQUEST_TIMEOUT)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?)
+    fetch(url).await
 }
 
 pub async fn fetch_global_message() -> anyhow::Result<Option<GlobalMessage>> {
     let _consent = crate::legal_consent::verenu_permit().await?;
     let Some(url) = verenu::url(GLOBAL_MESSAGE_PATH) else { return Ok(None); };
-    let response: GlobalMessageResponse = super::client::get()
-        .get(url)
-        .header("User-Agent", "verenu")
-        .timeout(STATUS_REQUEST_TIMEOUT)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let response: GlobalMessageResponse = fetch(url).await?;
 
     Ok(filter_global_message(
         response,
@@ -155,15 +141,7 @@ pub async fn fetch_global_message() -> anyhow::Result<Option<GlobalMessage>> {
 pub async fn check_health() -> bool {
     let Ok(_consent) = crate::legal_consent::verenu_permit().await else { return false; };
     let Some(url) = verenu::url(HEALTH_PATH) else { return false; };
-    matches!(
-        super::client::get()
-            .get(url)
-            .header("User-Agent", "verenu")
-            .timeout(STATUS_REQUEST_TIMEOUT)
-            .send()
-            .await,
-        Ok(resp) if resp.status().is_success()
-    )
+    request(url).send().await.is_ok_and(|resp| resp.status().is_success())
 }
 
 #[cfg(test)]
@@ -186,97 +164,34 @@ mod tests {
     }
 
     #[test]
-    fn entry_deserializes_when_optional_fields_are_missing() {
-        let json = r#"{"id":"groq","name":"Groq","status":"operational"}"#;
-        let entry: ProviderStatusEntry =
-            serde_json::from_str(json).expect("missing optional fields must not fail");
-        assert_eq!(entry.severity, None);
-        assert_eq!(entry.show_to_users, None);
-        assert_eq!(entry.user_message, None);
-        assert_eq!(entry.details_url, None);
-    }
-
-    #[test]
-    fn entry_deserializes_when_optional_fields_are_explicitly_null() {
-        let json = r#"{
-            "id": "google",
-            "name": "Google",
-            "status": "unknown",
-            "severity": null,
-            "showToUsers": null,
-            "userMessage": null,
-            "detailsUrl": null
-        }"#;
-        let entry: ProviderStatusEntry =
-            serde_json::from_str(json).expect("explicit nulls must not fail");
-        assert_eq!(entry.severity, None);
-        assert_eq!(entry.show_to_users, None);
-        assert_eq!(entry.user_message, None);
-        assert_eq!(entry.details_url, None);
-    }
-
-    #[test]
-    fn response_deserializes_when_providers_key_is_missing() {
-        let response: ProviderStatusResponse =
-            serde_json::from_str("{}").expect("missing providers key must not fail");
+    fn responses_deserialize_when_optional_fields_are_missing_or_null() {
+        for json in [
+            r#"{"id":"google","name":"Google","status":"unknown"}"#,
+            r#"{"id":"google","name":"Google","status":"unknown","severity":null,"showToUsers":null,"userMessage":null,"detailsUrl":null}"#,
+        ] {
+            let entry: ProviderStatusEntry = serde_json::from_str(json).expect(json);
+            assert_eq!((entry.severity, entry.show_to_users, entry.user_message, entry.details_url), (None, None, None, None));
+        }
+        let response: ProviderStatusResponse = serde_json::from_str("{}").expect("missing providers key must not fail");
         assert!(response.providers.is_empty());
     }
 
     #[test]
-    fn filter_ignores_status_casing_from_the_backend() {
-        let providers = vec![entry("groq", "Operational", true)];
-        assert!(filter_alerts(providers, &["groq".to_string()]).is_empty());
-
-        let providers = vec![entry("google", "UNKNOWN", true)];
-        assert!(filter_alerts(providers, &["google".to_string()]).is_empty());
-    }
-
-    #[test]
-    fn filter_ignores_provider_id_casing_from_the_backend() {
-        let providers = vec![entry("GROQ", "degraded", true)];
-        let alerts = filter_alerts(providers, &["groq".to_string()]);
-        assert_eq!(alerts.len(), 1);
-        assert_eq!(alerts[0].provider_id, "GROQ");
-    }
-
-    #[test]
-    fn non_operational_does_not_alert_unless_backend_flagged_it() {
-        let providers = vec![entry("groq", "degraded", false)];
-        assert!(filter_alerts(providers, &["groq".to_string()]).is_empty());
-    }
-
-    #[test]
-    fn unselected_provider_never_alerts_even_when_broken() {
-        let providers = vec![entry("openai", "degraded", true)];
-        assert!(filter_alerts(providers, &["groq".to_string()]).is_empty());
-    }
-
-    #[test]
-    fn selected_flagged_non_operational_provider_alerts() {
-        let providers = vec![entry("groq", "degraded", true)];
-        let alerts = filter_alerts(providers, &["groq".to_string(), "google".to_string()]);
-        assert_eq!(alerts.len(), 1);
-        assert_eq!(alerts[0].provider_id, "groq");
-        assert_eq!(alerts[0].status, "degraded");
-    }
-
-    #[test]
-    fn only_matching_providers_are_kept_from_a_mixed_batch() {
-        let providers = vec![
-            entry("groq", "operational", true),
-            entry("google", "unknown", true),
-            entry("openai", "degraded", true),
-        ];
-        let alerts = filter_alerts(
-            providers,
-            &[
-                "groq".to_string(),
-                "google".to_string(),
-                "openai".to_string(),
-            ],
-        );
-        assert_eq!(alerts.len(), 1);
-        assert_eq!(alerts[0].provider_id, "openai");
+    fn only_selected_flagged_broken_providers_alert() {
+        let selected = ["groq".to_string(), "google".to_string()];
+        for (id, status, show_to_users, alerts) in [
+            ("groq", "degraded", true, true),
+            ("GROQ", "degraded", true, true),
+            ("groq", "degraded", false, false),
+            ("groq", "operational", true, false),
+            ("groq", "Operational", true, false),
+            ("google", "UNKNOWN", true, false),
+            ("openai", "degraded", true, false),
+        ] {
+            let found = filter_alerts(vec![entry(id, status, show_to_users), entry("groq", "operational", true)], &selected);
+            let found: Vec<_> = found.iter().map(|alert| (alert.provider_id.as_str(), alert.status.as_str())).collect();
+            assert_eq!(found, if alerts { vec![(id, status)] } else { vec![] }, "{id} {status} {show_to_users}");
+        }
     }
 
     #[test]

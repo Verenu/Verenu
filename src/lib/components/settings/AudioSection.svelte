@@ -137,10 +137,6 @@
     await handleRealtime(value);
   }
 
-  async function retryRealtime() {
-    await changeRealtime(true);
-  }
-
   async function removeReuse() {
     reuseConfirmRemove = false;
     reuseRemoveError = '';
@@ -528,7 +524,7 @@
         <Toggle checked={realtimeEnabled} onchange={changeRealtime} label="Use real-time RE-USE for research" disabled={reuseBusy} bind:error={realtimeError} />
       </div>
       {#if (realtimeEnabled && !realtimeReady) || realtimeSetupError}
-        <div class="reuse-extra"><Callout severity="warning" compact title="Real-time model unavailable" action={{ label: 'Retry setup', onclick: retryRealtime }}>Noise reduction uses RNNoise until setup succeeds. Turn off real-time RE-USE to use the existing NVIDIA model.</Callout></div>
+        <div class="reuse-extra"><Callout severity="warning" compact title="Real-time model unavailable" action={{ label: 'Retry setup', onclick: () => changeRealtime(true) }}>Noise reduction uses RNNoise until setup succeeds. Turn off real-time RE-USE to use the existing NVIDIA model.</Callout></div>
       {/if}
     {/if}
     {#if reuseStatus.state === 'error' && !reuseRemoveError && !reuseCleanupOnly}

@@ -1280,45 +1280,6 @@ mod linux_tests {
         );
         assert_eq!(super::linux::parse_wpctl_id("Object not found"), None);
     }
-
-    fn wpctl_default_sink_muted() -> bool {
-        let out = std::process::Command::new("wpctl")
-            .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
-            .output()
-            .expect("wpctl");
-        String::from_utf8_lossy(&out.stdout).contains("[MUTED]")
-    }
-
-    #[test]
-    #[ignore = "mutes the real default sink"]
-    fn live_mute_latency() {
-        if wpctl_default_sink_muted() {
-            eprintln!("default sink already muted; skipping");
-            return;
-        }
-        let mut samples = Vec::new();
-        for _ in 0..8 {
-            let start = std::time::Instant::now();
-            let _ = super::mute();
-            let elapsed = start.elapsed();
-            let muted = wpctl_default_sink_muted();
-            super::unmute();
-            assert!(muted, "mute() returned but the sink is not muted");
-            assert!(!wpctl_default_sink_muted(), "unmute() did not restore");
-            samples.push(elapsed.as_secs_f64() * 1000.0);
-        }
-        samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        eprintln!(
-            "LIVE mute() latency ms: min={:.1} median={:.1} max={:.1} all={:?}",
-            samples[0],
-            samples[samples.len() / 2],
-            samples[samples.len() - 1],
-            samples
-                .iter()
-                .map(|s| format!("{s:.1}"))
-                .collect::<Vec<_>>()
-        );
-    }
 }
 
 #[cfg(not(any(

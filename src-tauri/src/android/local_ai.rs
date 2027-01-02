@@ -55,14 +55,6 @@ pub fn runtimes_present(dir: &Path) -> bool {
     dir.join(ONNX_LIBRARY).is_file() && dir.join(LLAMA_BINARY).is_file()
 }
 
-fn onnx_library_path(dir: &Path) -> anyhow::Result<PathBuf> {
-    let path = dir.join(ONNX_LIBRARY);
-    if !path.is_file() {
-        anyhow::bail!("ONNX runtime is missing from this Android build")
-    }
-    Ok(path)
-}
-
 pub fn supported() -> bool {
     SDK_VERSION.get().is_some_and(|sdk| *sdk >= 28)
         && native_library_dir().is_ok_and(runtimes_present)
@@ -80,7 +72,10 @@ pub fn ensure_onnx_runtime() -> anyhow::Result<()> {
     }
     // ort's dynamic loader recursively initializes itself when reporting a
     // missing library, so reject the common optional-runtime case first.
-    let path = onnx_library_path(native_library_dir()?)?;
+    let path = native_library_dir()?.join(ONNX_LIBRARY);
+    if !path.is_file() {
+        anyhow::bail!("ONNX runtime is missing from this Android build")
+    }
     ort::init_from(&path)?.with_name("Verenu").commit();
     let _ = READY.set(());
     Ok(())
@@ -101,20 +96,6 @@ mod tests {
         assert!(runtimes_present(&dir));
         std::fs::remove_file(dir.join("libonnxruntime.so")).unwrap();
         assert!(!runtimes_present(&dir));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn missing_onnx_runtime_is_reported_without_loading_it() {
-        let dir =
-            std::env::temp_dir().join(format!("verenu-missing-onnx-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(onnx_library_path(&dir)
-            .unwrap_err()
-            .to_string()
-            .contains("missing"));
-        std::fs::write(dir.join(ONNX_LIBRARY), b"fixture").unwrap();
-        assert_eq!(onnx_library_path(&dir).unwrap(), dir.join(ONNX_LIBRARY));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

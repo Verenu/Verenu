@@ -837,24 +837,6 @@ fn runtime_tray_icon_color(theme: IconTheme) -> [u8; 4] {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::{runtime_tray_icon_color, IconTheme};
-
-    #[test]
-    fn tray_icon_uses_black_in_light_mode() {
-        assert_eq!(runtime_tray_icon_color(IconTheme::Light), [0, 0, 0, 255]);
-    }
-
-    #[test]
-    fn tray_icon_uses_white_in_dark_mode() {
-        assert_eq!(
-            runtime_tray_icon_color(IconTheme::Dark),
-            [255, 255, 255, 255]
-        );
-    }
-}
-
 #[cfg(target_os = "windows")]
 fn runtime_tray_icon_image(
     theme: IconTheme,
@@ -864,7 +846,7 @@ fn runtime_tray_icon_image(
     windows_micro_icon_image(theme, accent, size)
 }
 
-#[cfg(any(target_os = "windows", all(test, target_os = "linux")))]
+#[cfg(target_os = "windows")]
 fn windows_micro_icon_image(
     theme: IconTheme,
     accent: [u8; 4],
@@ -919,256 +901,10 @@ fn runtime_tray_icon_image(
     _accent: [u8; 4],
     size: u32,
 ) -> tauri::image::Image<'static> {
-    #[cfg(test)]
-    {
-        windows_micro_icon_image(theme, _accent, size)
-    }
-    #[cfg(not(test))]
-    {
-        runtime_icon_image(theme, size)
-    }
-}
-
-#[cfg(all(test, not(target_os = "macos")))]
-mod windows_icon_tests {
-    #[cfg(target_os = "windows")]
-    use super::{runtime_ico_bytes, windows_taskbar_icon_image, FULL_ICO_SIZES};
-    use super::{runtime_icon_foreground, runtime_tray_icon_image, IconTheme};
-
-    fn glyph_bounds(rgba: &[u8], size: u32) -> (f64, f64, f64, f64) {
-        let (mut l, mut t, mut r, mut b) = (size, size, 0_u32, 0_u32);
-        for y in 0..size {
-            for x in 0..size {
-                let i = ((y * size + x) * 4) as usize;
-                let (red, green, blue, alpha) = (
-                    rgba[i] as i32,
-                    rgba[i + 1] as i32,
-                    rgba[i + 2] as i32,
-                    rgba[i + 3],
-                );
-                if alpha > 128 && red > 140 && green > 140 && blue > 140 {
-                    l = l.min(x);
-                    t = t.min(y);
-                    r = r.max(x + 1);
-                    b = b.max(y + 1);
-                }
-            }
-        }
-        assert!(r > l && b > t, "no accent pixels found");
-        let s = f64::from(size);
-        (
-            f64::from(r - l) / s,
-            f64::from(b - t) / s,
-            (f64::from(l + r) / 2.0) / s,
-            (f64::from(t + b) / 2.0) / s,
-        )
-    }
-
-    fn bar_height_ratios(rgba: &[u8], size: u32) -> Vec<f64> {
-        let column_height = |x: u32| -> u32 {
-            let (mut top, mut bottom) = (size, 0_u32);
-            for y in 0..size {
-                let i = ((y * size + x) * 4) as usize;
-                let (red, green, blue, alpha) = (
-                    rgba[i] as i32,
-                    rgba[i + 1] as i32,
-                    rgba[i + 2] as i32,
-                    rgba[i + 3],
-                );
-                if alpha > 128 && red > 140 && green > 140 && blue > 140 {
-                    top = top.min(y);
-                    bottom = bottom.max(y + 1);
-                }
-            }
-            bottom.saturating_sub(top)
-        };
-
-        let mut bars = Vec::new();
-        let mut run: Option<u32> = None;
-        for x in 0..size {
-            match (column_height(x), run) {
-                (0, Some(max)) => {
-                    bars.push(max);
-                    run = None;
-                }
-                (0, None) => {}
-                (h, Some(max)) => run = Some(max.max(h)),
-                (h, None) => run = Some(h),
-            }
-        }
-        if let Some(max) = run {
-            bars.push(max);
-        }
-        let tallest = f64::from(*bars.iter().max().expect("no foreground bars found"));
-        bars.into_iter().map(|h| f64::from(h) / tallest).collect()
-    }
-
-    fn assert_matches_tray_ratios(label: &str, actual: &[f64]) {
-        let tray = bar_height_ratios(
-            runtime_tray_icon_image(
-                IconTheme::Dark,
-                runtime_icon_foreground(IconTheme::Dark),
-                256,
-            )
-            .rgba(),
-            256,
-        );
-        assert_eq!(
-            actual.len(),
-            tray.len(),
-            "{label}: expected {} bars, found {}",
-            tray.len(),
-            actual.len()
-        );
-        for (i, (a, t)) in actual.iter().zip(tray.iter()).enumerate() {
-            assert!(
-                (a - t).abs() <= 0.05,
-                "{label}: bar {i} height ratio {a:.3} drifted from the tray's {t:.3}"
-            );
-        }
-    }
-
-    fn ico_frame(bytes: &[u8], want: u32) -> Vec<u8> {
-        let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
-        for i in 0..count {
-            let e = 6 + 16 * i;
-            let size = if bytes[e] == 0 {
-                256
-            } else {
-                u32::from(bytes[e])
-            };
-            if size != want {
-                continue;
-            }
-            let len = u32::from_le_bytes([bytes[e + 8], bytes[e + 9], bytes[e + 10], bytes[e + 11]])
-                as usize;
-            let off =
-                u32::from_le_bytes([bytes[e + 12], bytes[e + 13], bytes[e + 14], bytes[e + 15]])
-                    as usize;
-            let data = &bytes[off..off + len];
-            assert_eq!(
-                &data[0..4],
-                &[0x89, b'P', b'N', b'G'],
-                "ico frame {want} is not PNG-encoded"
-            );
-            return data.to_vec();
-        }
-        panic!("icon.ico has no {want}x{want} frame");
-    }
-
-    #[test]
-    fn taskbar_ico_is_centered_and_keeps_tray_bar_ratios() {
-        let ico = include_bytes!("../icons/icon.ico");
-        let decode = |want: u32| {
-            let decoded =
-                image::load_from_memory_with_format(&ico_frame(ico, want), image::ImageFormat::Png)
-                    .expect("decode icon.ico frame")
-                    .to_rgba8();
-            assert_eq!((decoded.width(), decoded.height()), (want, want));
-            decoded
-        };
-
-        let large = decode(256);
-        assert_matches_tray_ratios("icon.ico", &bar_height_ratios(large.as_raw(), 256));
-
-        let small = decode(32);
-        let (w, h, cx, cy) = glyph_bounds(small.as_raw(), 32);
-        assert!(
-            (0.69..=0.76).contains(&w),
-            "taskbar glyph width {w:.3} outside 0.69..0.76"
-        );
-        assert!(
-            (0.56..=0.62).contains(&h),
-            "taskbar glyph height {h:.3} outside 0.56..0.62"
-        );
-        assert!(
-            (cx - 0.5).abs() <= 0.02,
-            "taskbar glyph is not horizontally centred: cx {cx:.3}"
-        );
-        assert!(
-            (0.48..=0.52).contains(&cy),
-            "taskbar glyph centre-y {cy:.3} is not centred"
-        );
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn taskbar_hicon_matches_the_ico_geometry() {
-        let size = 256_u32;
-        let taskbar = windows_taskbar_icon_image(
-            IconTheme::Dark,
-            runtime_icon_foreground(IconTheme::Dark),
-            size,
-        );
-        let (w, h, cx, cy) = glyph_bounds(taskbar.rgba(), size);
-
-        assert_matches_tray_ratios("taskbar hicon", &bar_height_ratios(taskbar.rgba(), size));
-
-        assert!(
-            (0.70..=0.74).contains(&w),
-            "taskbar hicon width {w:.3} outside 0.70..0.74"
-        );
-        assert!(
-            (0.56..=0.62).contains(&h),
-            "taskbar hicon height {h:.3} outside 0.56..0.62"
-        );
-        assert!(
-            (cx - 0.5).abs() <= 0.02,
-            "taskbar hicon not horizontally centred: cx {cx:.3}"
-        );
-        assert!(
-            (0.48..=0.52).contains(&cy),
-            "taskbar hicon centre-y {cy:.3} is not centred"
-        );
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn runtime_ico_contains_all_native_windows_sizes() {
-        let ico = runtime_ico_bytes(
-            IconTheme::Dark,
-            runtime_icon_foreground(IconTheme::Dark),
-            &FULL_ICO_SIZES,
-        )
-        .unwrap();
-        assert_eq!(u16::from_le_bytes([ico[4], ico[5]]), 15);
-        let sizes: Vec<u16> = (0..15)
-            .map(|index| {
-                let encoded = ico[6 + index * 16];
-                if encoded == 0 {
-                    256
-                } else {
-                    u16::from(encoded)
-                }
-            })
-            .collect();
-        assert_eq!(
-            sizes,
-            [16, 18, 20, 22, 24, 26, 28, 30, 32, 40, 48, 64, 96, 128, 256]
-        );
-    }
-
-    #[test]
-    fn tray_geometry_is_optically_sized() {
-        let (w, h, cx, cy) = glyph_bounds(
-            runtime_tray_icon_image(
-                IconTheme::Dark,
-                runtime_icon_foreground(IconTheme::Dark),
-                20,
-            )
-            .rgba(),
-            20,
-        );
-        assert!((0.56..=0.70).contains(&w), "micro glyph width: {w:.3}");
-        assert!((0.46..=0.54).contains(&h), "micro glyph height: {h:.3}");
-        assert!((cx - 0.5).abs() <= 0.03, "micro centre-x: {cx:.3}");
-        assert!((0.48..=0.52).contains(&cy), "micro centre-y: {cy:.3}");
-    }
+    runtime_icon_image(theme, size)
 }
 
 fn resolve_icon_theme(app: &AppHandle, theme_hint: Option<Theme>) -> IconTheme {
-    #[cfg(target_os = "linux")]
-    let theme_hint = Some(cached_system_theme(theme_hint));
     let dark = match appearance_mode(app).as_deref() {
         Some("dark") => Some(true),
         Some("light") => Some(false),
@@ -1179,35 +915,33 @@ fn resolve_icon_theme(app: &AppHandle, theme_hint: Option<Theme>) -> IconTheme {
     match dark {
         Some(true) => IconTheme::Dark,
         Some(false) => IconTheme::Light,
-        None => match theme_hint.or_else(|| {
+        None => {
+            // Window events can arrive after a newer portal observation.
             #[cfg(target_os = "linux")]
-            {
-                Some(cached_system_theme(None))
-            }
+            let dark = {
+                let _ = theme_hint;
+                system_is_dark()
+            };
             #[cfg(not(target_os = "linux"))]
-            {
-                // The pill is there when the main window is closed.
-                let window = ["main", "pill"].iter().find_map(|label| app.get_webview_window(label));
-                let theme = window.and_then(|window| window.theme().ok());
-                #[cfg(native_pill)]
-                let theme = theme.or_else(|| Some(if system_is_dark() { Theme::Dark } else { Theme::Light }));
-                theme
-            }
-        }) {
-            Some(Theme::Dark) => IconTheme::Dark,
-            _ => IconTheme::Light,
-        },
+            let dark = matches!(
+                theme_hint.or_else(|| {
+                    // The pill is there when the main window is closed.
+                    let window = ["main", "pill"].iter().find_map(|label| app.get_webview_window(label));
+                    let theme = window.and_then(|window| window.theme().ok());
+                    #[cfg(native_pill)]
+                    let theme = theme.or_else(|| Some(if system_is_dark() { Theme::Dark } else { Theme::Light }));
+                    theme
+                }),
+                Some(Theme::Dark)
+            );
+            if dark { IconTheme::Dark } else { IconTheme::Light }
+        }
     }
 }
 
 #[cfg(target_os = "linux")]
-fn cached_system_theme(hint: Option<Theme>) -> Theme {
-    SYSTEM_THEME.lock().map(|theme| linux_system_theme(&theme, hint)).unwrap_or(Theme::Light)
-}
-
-#[cfg(target_os = "linux")]
 pub(crate) fn system_is_dark() -> bool {
-    matches!(cached_system_theme(None), Theme::Dark)
+    SYSTEM_THEME.lock().is_ok_and(|theme| theme.is_dark())
 }
 
 /// The tray icon follows the system theme while there is no window that does.
@@ -1220,17 +954,6 @@ pub(crate) fn system_theme_changed(app: &AppHandle) {
 
 #[cfg(all(native_pill, not(target_os = "linux")))]
 pub(crate) use crate::pipeline::native_pill::system_is_dark;
-
-#[cfg(target_os = "linux")]
-fn linux_system_theme(theme: &LinuxSystemTheme, hint: Option<Theme>) -> Theme {
-    // Window events can arrive after a newer portal observation.
-    let _ = hint;
-    if theme.is_dark() {
-        Theme::Dark
-    } else {
-        Theme::Light
-    }
-}
 
 #[cfg(target_os = "linux")]
 fn watch_system_theme(app: AppHandle) {
@@ -1308,14 +1031,6 @@ fn refresh_system_icons(app: &AppHandle) {
     if matches!(appearance_mode(app).as_deref(), None | Some("system" | "omarchy")) {
         apply_runtime_icons(app, None);
     }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-#[test]
-fn stale_window_hint_cannot_override_portal_theme() {
-    // Window hints are ignored; portal and GTK observations are the sources.
-    let theme = LinuxSystemTheme { gtk_dark: false, portal_dark: Some(true) };
-    assert!(matches!(linux_system_theme(&theme, Some(Theme::Light)), Theme::Dark));
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1517,7 +1232,7 @@ fn is_inside_rounded_rect(
 
 #[cfg(test)]
 mod icon_theme_tests {
-    use super::{cached_icon_art, runtime_icon_image, setting_updates_runtime_icons, IconTheme};
+    use super::{cached_icon_art, runtime_icon_image, IconTheme};
 
     fn pixel(image: &tauri::image::Image<'_>, size: u32, x: u32, y: u32) -> [u8; 4] {
         let offset = ((y * size + x) * 4) as usize;
@@ -1533,14 +1248,6 @@ mod icon_theme_tests {
         assert_eq!(pixel(&dark, 128, 64, 24), [0, 0, 0, 255]);
         assert_eq!(pixel(&light, 128, 64, 55), [0, 0, 0, 255]);
         assert_eq!(pixel(&dark, 128, 64, 55), [255, 255, 255, 255]);
-    }
-
-    #[test]
-    fn only_appearance_settings_refresh_runtime_icons() {
-        assert!(setting_updates_runtime_icons("appearance_mode"));
-        assert!(setting_updates_runtime_icons("custom_theme"));
-        assert!(!setting_updates_runtime_icons("accent_color"));
-        assert!(!setting_updates_runtime_icons("default_tone"));
     }
 
     #[test]

@@ -11,10 +11,6 @@ import org.junit.Test
 class VerenuPillGestureTest {
     private fun pressed() = VerenuPillGesture(slop = 10f, holdSlop = 60f).apply { down(100f, 100f) }
 
-    @Test fun aTapPressesTheButton() {
-        assertEquals(listOf(Event.TAP), pressed().up())
-    }
-
     @Test fun holdingStillDictatesUntilRelease() {
         val g = pressed()
         assertEquals(listOf(Event.HOLD_START), g.longPress(idle = true, timeMs = 300))

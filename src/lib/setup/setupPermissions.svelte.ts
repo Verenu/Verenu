@@ -131,11 +131,6 @@ export class SetupPermissions {
     }
   }
 
-  async openAccessibilitySettings() {
-    this.askedAccessibility = true;
-    await invoke('open_accessibility_settings').catch((err) => { this.error = formatIpcError(err, 'Could not open System Settings'); });
-  }
-
   /** macOS can keep a grant that belongs to an older copy of the app. Clear it so this copy can be added. */
   async resetStaleGrant() {
     if (!isMac || this.busy) return;

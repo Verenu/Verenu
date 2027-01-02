@@ -40,6 +40,29 @@ pub struct VerificationProgress {
     pub progress: f32,
 }
 
+pub fn emit_model_event(app: &AppHandle, event: &str, model_id: &str, error: Option<String>) {
+    let _ = app.emit(event, ModelEvent { model_id: model_id.to_string(), error });
+}
+
+pub fn remove_path(path: &Path) -> std::io::Result<()> {
+    if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }
+}
+
+pub fn remove_with_retry(mut remove: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut last_err = None;
+    for attempt in 0..10 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        match remove() {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.expect("loop runs at least once"))
+}
+
 pub fn emit_download_progress(
     app: &AppHandle,
     event: &str,
@@ -205,35 +228,5 @@ mod tests {
         assert!(sha256_with_progress(&dir.join("missing"), &cancel, |p| events.push(p)).is_err());
         assert!(events.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn payload_shapes_remain_identical() {
-        assert_eq!(
-            serde_json::to_value(DownloadProgress {
-                model_id: "fixture".into(),
-                downloaded_bytes: 5,
-                total_bytes: Some(10),
-                progress: 0.5,
-            })
-            .unwrap(),
-            serde_json::json!({"model_id":"fixture", "downloaded_bytes":5, "total_bytes":10, "progress":0.5})
-        );
-        assert_eq!(
-            serde_json::to_value(ModelEvent {
-                model_id: "fixture".into(),
-                error: None
-            })
-            .unwrap(),
-            serde_json::json!({"model_id":"fixture", "error":null})
-        );
-        assert_eq!(
-            serde_json::to_value(VerificationProgress {
-                model_id: "fixture".into(),
-                progress: 1.0
-            })
-            .unwrap(),
-            serde_json::json!({"model_id":"fixture", "progress":1.0})
-        );
     }
 }

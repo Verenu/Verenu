@@ -1,6 +1,4 @@
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { test, expect, countWords } from './fixtures.mjs';
+import { test, expect, countWords, openDatabase } from './fixtures.mjs';
 
 const ANDROID = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36';
 test.use({ userAgent: ANDROID, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -270,8 +268,7 @@ test('search reaches matches older than the first page', async ({ page }) => {
 test('Insights keeps the way back from a context group in sight, even with a single group', async ({ page, session }) => {
   const contexts = await session.invoke('get_contexts');
   expect(contexts, 'only the group every install starts with').toHaveLength(1);
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used,app_name,context_id) VALUES('Synthetic group','Synthetic group',2,1000,'fixture','synthetic-app',?) RETURNING id").get(contexts[0].id);
   countWords(db, 2);
   try {
@@ -295,7 +292,7 @@ test('Insights keeps the way back from a context group in sight, even with a sin
 });
 
 test('the GitHub form keeps Cancel beside the box and Connect across the row below', async ({ page, session }) => {
-  await session.invoke('save_setting', { key: 'github_username', value: '' });
+  await session.save({ github_username: '' });
   await page.reload();
   await tab(page, 'Settings').click();
   await pane(page).getByRole('button', { name: /^Integrations/ }).click();

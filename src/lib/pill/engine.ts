@@ -9,7 +9,7 @@ import { cardRows, MAX_ROWS, rowTime, troubleOf, troubleText, type Row } from '.
 import { isListening, isWorking, type PillView } from './controller';
 import type { PillEdge } from './edge';
 import { noticeOf } from './notices';
-import { bent, clockwise, createGlyphs, FIELDS, STROKES, BEND_TIME, type GlyphName, type Point } from './glyphs';
+import { bent, clockwise, createGlyphs, FIELDS, STROKES, BEND_TIME, type Point } from './glyphs';
 import {
   ANCHORS, BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP, LINE, RADIUS, ROW as ROW_H, TIME_W, describe, ellipsis, held, resized,
   type ButtonName, type Layout, type Tone,

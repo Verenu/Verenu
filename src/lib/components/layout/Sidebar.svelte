@@ -8,6 +8,7 @@
   import { appStore } from '../../stores';
   import { isAndroid } from '../../platform';
   import { MOTION_MS, menuPop, motionMs, travel } from '../../motion';
+  import { menuKeys } from '../../radioKeys';
   import { preloadPage } from '../../navigation.svelte';
   import { insightsSession } from '../../views/insights/session.svelte';
   import { lazyComponent } from '../../lazyComponent.svelte';
@@ -190,17 +191,7 @@
       return;
     }
     if (event.key === 'Tab') { closeContextMenu(true); return; }
-    const items = [...(contextMenuEl?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next =
-      event.key === 'ArrowDown' ? (at + 1) % items.length
-      : event.key === 'ArrowUp' ? (at <= 0 ? items.length : at) - 1
-      : event.key === 'Home' ? 0
-      : event.key === 'End' ? items.length - 1
-      : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    items[next]?.focus();
+    menuKeys(event, contextMenuEl);
   }
 
   $effect(() => {

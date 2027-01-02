@@ -1,8 +1,5 @@
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { test, expect, countWords, androidPhone } from './fixtures.mjs';
+import { test, expect, countWords, androidPhone, openDatabase } from './fixtures.mjs';
 
-const KEYS = ['group_suggestion_done', 'group_suggestion_shown_at', 'cleanup_enabled', 'cleanup_intensity', 'default_tone'];
 const api = 'synthetic-group-suggestion';
 /** The session has no speech key, which Home rightly puts first. And without other devices, Home offers to add one. */
 const ANSWERS = {
@@ -12,8 +9,7 @@ const ANSWERS = {
 
 /** Dictations into a mail site and a code editor, in an install that never had a group. */
 async function dictated(page, session, run) {
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'), { timeout: 15_000 });
-  const saved = await session.invoke('get_all_settings');
+  const db = openDatabase();
   const before = (await session.invoke('get_contexts')).map(({ id }) => id);
   const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='contexts'").get()?.seq ?? 1;
   try {
@@ -23,11 +19,7 @@ async function dictated(page, session, run) {
     for (let n = 0; n < 4; n++) row.run('synthetic mail words here', 'Synthetic mail words here.', api, 'chrome', 'mail.google.com');
     for (let n = 0; n < 3; n++) row.run('synthetic editor words here', 'Synthetic editor words here.', api, 'code', null);
     countWords(db, 28);
-    await session.invoke('save_setting', { key: 'group_suggestion_done', value: false });
-    await session.invoke('save_setting', { key: 'group_suggestion_shown_at', value: null });
-    await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'medium' });
-    await session.invoke('save_setting', { key: 'default_tone', value: 'casual' });
-    await session.invoke('save_setting', { key: 'cleanup_enabled', value: true });
+    await session.save({ group_suggestion_done: false, group_suggestion_shown_at: null, cleanup_intensity: 'medium', default_tone: 'casual', cleanup_enabled: true });
     await page.route('**/__verenu_dev/invoke', async route => {
       const answer = ANSWERS[route.request().postDataJSON()?.command];
       if (!answer) return route.fallback();
@@ -41,8 +33,6 @@ async function dictated(page, session, run) {
     countWords(db, -28);
     db.prepare("UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name='contexts'").run(sequence);
     db.close();
-    for (const key of KEYS) await session.invoke('save_setting', { key, value: saved[key] ?? (key === 'group_suggestion_shown_at' ? null : key === 'cleanup_intensity' ? 'medium' : key === 'default_tone' ? 'casual' : key === 'cleanup_enabled') });
-    await page.reload();
   }
 }
 
@@ -107,7 +97,7 @@ for (const phone of [false, true]) {
         await notice.getByRole('button', { name: 'Undo', exact: true }).click();
         await expect(card(page)).toBeVisible();
         await card(page).getByRole('button', { name: 'No thanks', exact: true }).click();
-        await expect.poll(() => session.invoke('get_setting', { key: 'group_suggestion_done' })).toBe(true);
+        await expect.poll(() => session.setting('group_suggestion_done')).toBe(true);
         await page.reload();
         await expect(page.getByText('Synthetic mail words here.').first()).toBeVisible();
         await page.waitForTimeout(600);

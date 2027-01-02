@@ -1,60 +1,33 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { test, expect, countWords } from './fixtures.mjs';
+import { test, expect, countWords, holdCommand, openDatabase } from './fixtures.mjs';
 
 test('history renders while its independent stats request is still pending', async ({ page, session }) => {
-  const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
-  const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
+  const db = openDatabase();
   let row;
-  let releaseStats;
-  const statsHeld = new Promise(resolve => { releaseStats = resolve; });
-  let statsRequested;
-  const requested = new Promise(resolve => { statsRequested = resolve; });
   try {
-    db.exec('PRAGMA busy_timeout=5000');
     const text = 'Synthetic history loads before statistics';
     row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,1,1000,?) RETURNING id').get(text, text, 'fixture');
     countWords(db, 1);
     const expectedStats = await session.invoke('get_stats');
-    await page.route('**/__verenu_dev/invoke', async route => {
-      if (route.request().postDataJSON()?.command !== 'get_stats') return route.continue();
-      const response = await route.fetch();
-      statsRequested();
-      await statsHeld;
-      await route.fulfill({ response });
-    });
+    const held = await holdCommand(page, 'get_stats', null, { answered: true });
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await requested;
+    await held.sent;
     await expect(page.getByText(text, { exact: true })).toBeVisible();
-    releaseStats();
+    held.release();
     // The first figure is every word so far. Today's words are one hover away.
     await expect(page.locator('.stat-line').first()).toContainText('total all-time words');
     await expect(page.locator('.stat-num').first()).toHaveText(expectedStats.total_words.toLocaleString('en-US'));
     await expect(page.locator('.stat-line').first()).toHaveAttribute('title', `${expectedStats.words_today.toLocaleString('en-US')} today`);
   } finally {
-    releaseStats();
-    try {
-      await page.unroute('**/__verenu_dev/invoke');
-    } finally {
-      try {
-        if (row) {
-          db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
-          countWords(db, -1);
-        }
-      } finally {
-        db.close();
-      }
+    if (row) {
+      db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+      countWords(db, -1);
     }
+    db.close();
   }
 });
 
 test('Home stats sit in the page header on desktop and follow the title on phone widths', async ({ page }, testInfo) => {
-  const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
-  const manifest = JSON.parse(await fs.readFile(path.join(directory, 'session.json'), 'utf8'));
-  expect(manifest.syntheticSeed, 'Use disposable public fixture data').toBe(true);
-  const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const insert = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,app_name) VALUES(?,?,10,10,4000,?,?) RETURNING id');
   const ids = [];
   try {
@@ -106,9 +79,7 @@ test('Home stats sit in the page header on desktop and follow the title on phone
 });
 
 test('Home teaches the shortcut until the first dictation, then keeps it to one line', async ({ page, readySpeech }) => {
-  const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
-  const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const lesson = page.locator('.first-dictation');
   const hint = page.locator('.dictate-banner .hint');
   let row;
@@ -135,9 +106,7 @@ test('Home teaches the shortcut until the first dictation, then keeps it to one 
 });
 
 test('Home shows one next step while dictation setup is incomplete', async ({ page, incompleteSpeech }) => {
-  const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
-  const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   let row;
   try {
     const text = 'Synthetic incomplete setup sample';
@@ -154,9 +123,7 @@ test('Home shows one next step while dictation setup is incomplete', async ({ pa
 });
 
 test('a delete shows a minus and takes its words off the total, and opening Home shows nothing', async ({ page, session }) => {
-  const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
-  const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const ids = [];
   let uuids = [];
   const total = page.locator('.stat-num').first();

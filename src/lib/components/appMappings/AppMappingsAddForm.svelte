@@ -116,38 +116,11 @@
     }
   }
 
-  function handleProfileButtonKeydown(event: KeyboardEvent) {
-    if ((event.key === 'Enter' || event.key === ' ') && !profileDropdownOpen) {
-      event.preventDefault();
-      openProfileDropdown();
-      return;
-    }
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      openProfileDropdown();
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      openProfileDropdown(true);
-    }
-  }
-
-  function handleCleanupButtonKeydown(event: KeyboardEvent) {
-    if ((event.key === 'Enter' || event.key === ' ') && !cleanupDropdownOpen) {
-      event.preventDefault();
-      openCleanupDropdown();
-      return;
-    }
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      openCleanupDropdown();
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      openCleanupDropdown(true);
-    }
+  function openOnKey(event: KeyboardEvent, isOpen: boolean, open: (preferLast?: boolean) => void) {
+    const last = event.key === 'ArrowUp';
+    if (!last && event.key !== 'ArrowDown' && (isOpen || (event.key !== 'Enter' && event.key !== ' '))) return;
+    event.preventDefault();
+    open(last);
   }
 
   $effect(() => {
@@ -246,7 +219,7 @@
           class="ui-dropdown-trigger ui-dropdown-trigger--compact profile-drop-btn"
           use:animateWidth={{ text: getProfileLabel(addProfile) }}
           onclick={() => (profileDropdownOpen = !profileDropdownOpen)}
-          onkeydown={handleProfileButtonKeydown}
+          onkeydown={(event) => openOnKey(event, profileDropdownOpen, openProfileDropdown)}
           aria-haspopup="listbox"
           aria-expanded={profileDropdownOpen}
           aria-controls={ADD_PROFILE_MENU_ID}
@@ -298,7 +271,7 @@
           class="ui-dropdown-trigger ui-dropdown-trigger--compact cleanup-drop-btn"
           use:animateWidth={{ text: getCleanupIntensityLabel(addCleanupIntensity) }}
           onclick={() => (cleanupDropdownOpen = !cleanupDropdownOpen)}
-          onkeydown={handleCleanupButtonKeydown}
+          onkeydown={(event) => openOnKey(event, cleanupDropdownOpen, openCleanupDropdown)}
           aria-haspopup="listbox"
           aria-expanded={cleanupDropdownOpen}
           aria-controls={ADD_CLEANUP_MENU_ID}

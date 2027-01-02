@@ -2,18 +2,16 @@ import { test, expect } from './fixtures.mjs';
 
 test('real settings save, reload, and restore through the UI', async ({ page, session }) => {
   const initial = (await session.invoke('get_all_settings')).legacy_features_enabled === true;
-  try {
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    const control = page.getByRole('switch', { name: 'Legacy pages', exact: true });
-    await expect(control).toHaveAttribute('aria-checked', String(initial));
-    await control.click();
-    if (!initial) await page.getByRole('dialog', { name: 'Turn on Legacy pages?' }).getByRole('button', { name: 'Turn on', exact: true }).click();
-    await expect(control).toHaveAttribute('aria-checked', String(!initial));
-    await expect.poll(async () => (await session.invoke('get_all_settings')).legacy_features_enabled).toBe(!initial);
-    await page.reload();
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await expect(control).toHaveAttribute('aria-checked', String(!initial));
-  } finally { await session.invoke('save_setting', { key: 'legacy_features_enabled', value: initial }); }
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  const control = page.getByRole('switch', { name: 'Legacy pages', exact: true });
+  await expect(control).toHaveAttribute('aria-checked', String(initial));
+  await control.click();
+  if (!initial) await page.getByRole('dialog', { name: 'Turn on Legacy pages?' }).getByRole('button', { name: 'Turn on', exact: true }).click();
+  await expect(control).toHaveAttribute('aria-checked', String(!initial));
+  await expect.poll(async () => (await session.invoke('get_all_settings')).legacy_features_enabled).toBe(!initial);
+  await page.reload();
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await expect(control).toHaveAttribute('aria-checked', String(!initial));
 });
 
 test('failed Context validation leaves real data intact and session recovers', async ({ session }) => {

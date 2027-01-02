@@ -3,7 +3,6 @@ import {
   listen,
   emit,
   type LocalSttDownloadProgressPayload,
-  type LocalSttExtractionProgressPayload,
   type LocalSttModelEventPayload,
   type LocalSttModelInfo,
   type LocalSttVerificationProgressPayload,
@@ -11,6 +10,7 @@ import {
 } from './tauri';
 import { ensureNotificationPermission } from './notifications';
 import { formatIpcError } from './errors';
+import { createListenerStarter } from './listenerScope';
 
 export const localSttStore = $state({
   models: [] as LocalSttModelInfo[],
@@ -32,6 +32,22 @@ const cancelledDownloads = new Set<string>();
 
 function setDownloadError(modelId: string, error: string | undefined) {
   localSttStore.downloadError = { ...localSttStore.downloadError, [modelId]: error };
+}
+
+function setStage(modelId: string, stage: 'downloading' | 'verifying' | 'extracting') {
+  localSttStore.downloadStage = { ...localSttStore.downloadStage, [modelId]: stage };
+}
+
+function setProgress(progress: LocalSttDownloadProgressPayload, stage: 'downloading' | 'verifying' | 'extracting') {
+  localSttStore.downloadProgress = { ...localSttStore.downloadProgress, [progress.model_id]: progress };
+  setStage(progress.model_id, stage);
+}
+
+function forgetDownload(modelId: string) {
+  delete localSttStore.downloadProgress[modelId];
+  localSttStore.downloadProgress = { ...localSttStore.downloadProgress };
+  delete localSttStore.downloadStage[modelId];
+  localSttStore.downloadStage = { ...localSttStore.downloadStage };
 }
 
 export async function refreshLocalModels() {
@@ -75,10 +91,7 @@ export async function cancelLocalModelDownload(modelIdValue: string) {
     await invoke('cancel_local_stt_model_download', { modelId: modelIdValue });
     await refreshLocalModels();
     await refreshLocalState();
-    delete localSttStore.downloadProgress[modelIdValue];
-    localSttStore.downloadProgress = { ...localSttStore.downloadProgress };
-    delete localSttStore.downloadStage[modelIdValue];
-    localSttStore.downloadStage = { ...localSttStore.downloadStage };
+    forgetDownload(modelIdValue);
   } catch (err) {
     cancelledDownloads.delete(modelIdValue);
     console.error('cancel local model download failed', err);
@@ -91,10 +104,7 @@ export async function deleteLocalModel(modelIdValue: string) {
     await invoke('delete_local_stt_model', { modelId: modelIdValue });
     await refreshLocalModels();
     await refreshLocalState();
-    delete localSttStore.downloadProgress[modelIdValue];
-    localSttStore.downloadProgress = { ...localSttStore.downloadProgress };
-    delete localSttStore.downloadStage[modelIdValue];
-    localSttStore.downloadStage = { ...localSttStore.downloadStage };
+    forgetDownload(modelIdValue);
   } catch (err) {
     console.error('delete local model failed', err);
     void emit('verenu:error', formatIpcError(err, 'Could not delete the transcription model'));
@@ -110,133 +120,56 @@ export async function openLocalModelsFolder() {
   }
 }
 
-let listenersStarted = false;
-let currentSession = 0;
-
-export function startLocalSttListeners(): () => void {
-  if (listenersStarted) {
-    return () => {};
+export const startLocalSttListeners = createListenerStarter('local STT listeners failed', async (track) => {
+  await track(
+    listen<LocalSttDownloadProgressPayload>('local-stt-model-download-progress', (event) => {
+      if (event.payload?.model_id) setProgress(event.payload, 'downloading');
+    }),
+  );
+  for (const [eventName, stage] of [
+    ['local-stt-model-verification-started', 'verifying'],
+    ['local-stt-model-extraction-started', 'extracting'],
+  ] as const) {
+    await track(
+      listen<LocalSttModelEventPayload>(eventName, (event) => {
+        if (event.payload?.model_id) setStage(event.payload.model_id, stage);
+      }),
+    );
   }
-  listenersStarted = true;
-  const session = ++currentSession;
-  const unlisteners: Array<() => void> = [];
-
-  function registerUnlisten(unlisten: () => void) {
-    if (session !== currentSession) {
-      unlisten();
-    } else {
-      unlisteners.push(unlisten);
-    }
+  for (const [eventName, stage] of [
+    ['local-stt-model-verification-progress', 'verifying'],
+    ['local-stt-model-extraction-progress', 'extracting'],
+  ] as const) {
+    await track(
+      listen<LocalSttVerificationProgressPayload>(eventName, (event) => {
+        if (!event.payload?.model_id) return;
+        const { model_id, progress } = event.payload;
+        setProgress({ model_id, downloaded_bytes: 0, total_bytes: 1, progress }, stage);
+      }),
+    );
   }
-
-  (async () => {
-    registerUnlisten(
-      await listen<LocalSttDownloadProgressPayload>('local-stt-model-download-progress', (event) => {
-        if (!event.payload?.model_id) return;
-        localSttStore.downloadProgress = {
-          ...localSttStore.downloadProgress,
-          [event.payload.model_id]: event.payload,
-        };
-        localSttStore.downloadStage = {
-          ...localSttStore.downloadStage,
-          [event.payload.model_id]: 'downloading',
-        };
+  for (const eventName of [
+    'local-stt-model-download-complete',
+    'local-stt-model-download-failed',
+    'local-stt-model-deleted',
+  ]) {
+    await track(
+      listen<LocalSttModelEventPayload>(eventName, async (event) => {
+        const id = event.payload?.model_id;
+        if (id) {
+          const failed = eventName === 'local-stt-model-download-failed' && !cancelledDownloads.delete(id);
+          setDownloadError(id, failed
+            ? formatIpcError(event.payload.error ?? 'The download stopped before it finished.')
+            : undefined);
+        }
+        await Promise.all([refreshLocalModels(), refreshLocalState()]);
+        if (id) forgetDownload(id);
       }),
     );
-    for (const [eventName, stage] of [
-      ['local-stt-model-verification-started', 'verifying'],
-      ['local-stt-model-extraction-started', 'extracting'],
-    ] as const) {
-      registerUnlisten(
-        await listen<LocalSttModelEventPayload>(eventName, (event) => {
-          if (!event.payload?.model_id) return;
-          localSttStore.downloadStage = {
-            ...localSttStore.downloadStage,
-            [event.payload.model_id]: stage,
-          };
-        }),
-      );
-    }
-    registerUnlisten(
-      await listen<LocalSttVerificationProgressPayload>('local-stt-model-verification-progress', (event) => {
-        if (!event.payload?.model_id) return;
-        localSttStore.downloadProgress = {
-          ...localSttStore.downloadProgress,
-          [event.payload.model_id]: {
-            model_id: event.payload.model_id,
-            downloaded_bytes: 0,
-            total_bytes: 1,
-            progress: event.payload.progress,
-          },
-        };
-        localSttStore.downloadStage = {
-          ...localSttStore.downloadStage,
-          [event.payload.model_id]: 'verifying',
-        };
-      }),
-    );
-    registerUnlisten(
-      await listen<LocalSttExtractionProgressPayload>('local-stt-model-extraction-progress', (event) => {
-        if (!event.payload?.model_id) return;
-        localSttStore.downloadProgress = {
-          ...localSttStore.downloadProgress,
-          [event.payload.model_id]: {
-            model_id: event.payload.model_id,
-            downloaded_bytes: 0,
-            total_bytes: 1,
-            progress: event.payload.progress,
-          },
-        };
-        localSttStore.downloadStage = {
-          ...localSttStore.downloadStage,
-          [event.payload.model_id]: 'extracting',
-        };
-      }),
-    );
-    for (const eventName of [
-      'local-stt-model-download-complete',
-      'local-stt-model-download-failed',
-      'local-stt-model-deleted',
-    ]) {
-      registerUnlisten(
-        await listen<LocalSttModelEventPayload>(eventName, async (event) => {
-          const id = event.payload?.model_id;
-          if (id) {
-            const failed = eventName === 'local-stt-model-download-failed' && !cancelledDownloads.delete(id);
-            setDownloadError(id, failed
-              ? formatIpcError(event.payload.error ?? 'The download stopped before it finished.')
-              : undefined);
-          }
-          await Promise.all([refreshLocalModels(), refreshLocalState()]);
-          if (event.payload?.model_id) {
-            delete localSttStore.downloadProgress[event.payload.model_id];
-            localSttStore.downloadProgress = { ...localSttStore.downloadProgress };
-            delete localSttStore.downloadStage[event.payload.model_id];
-            localSttStore.downloadStage = { ...localSttStore.downloadStage };
-          }
-        }),
-      );
-    }
-    registerUnlisten(
-      await listen<Record<string, unknown>>('local-stt-model-state', async () => {
-        await refreshLocalState();
-      }),
-    );
-  })().catch((err) => {
-    console.error('local STT listeners failed', err);
-    if (session === currentSession) {
-      listenersStarted = false;
-    }
-    for (const unlisten of unlisteners) unlisten();
-    unlisteners.length = 0;
-  });
-
-  return () => {
-    if (session === currentSession) {
-      listenersStarted = false;
-    }
-    currentSession += 1;
-    for (const unlisten of unlisteners) unlisten();
-    unlisteners.length = 0;
-  };
-}
+  }
+  await track(
+    listen<Record<string, unknown>>('local-stt-model-state', async () => {
+      await refreshLocalState();
+    }),
+  );
+});

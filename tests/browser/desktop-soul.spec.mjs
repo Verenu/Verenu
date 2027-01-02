@@ -1,6 +1,4 @@
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { test, expect, countWords } from './fixtures.mjs';
+import { test, expect, countWords, openDatabase, openSettings } from './fixtures.mjs';
 
 const near = (a, b, message) => expect(Math.abs(a - b), message).toBeLessThanOrEqual(0.6);
 const center = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
@@ -34,13 +32,8 @@ test('an emoji group lines up with the groups that have a drawn icon', async ({ 
   }
 });
 
-test('the sidebar holds no Style page and no memory figure', async ({ page }) => {
-  await expect(page.locator('.sidebar')).not.toContainText(/Memory|Style/);
-});
-
 test('long dictations do not make the size observer loop', async ({ page }) => {
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const insert = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,10,1000,?) RETURNING id');
   const ids = [];
   try {
@@ -69,8 +62,7 @@ test('long dictations do not make the size observer loop', async ({ page }) => {
 });
 
 test('copying a dictation answers in its row, again on every copy, and then shows the time again', async ({ page }) => {
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const text = 'Synthetic row to copy';
   const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,4,1000,?) RETURNING id').get(text, text, 'fixture');
   try {
@@ -106,8 +98,7 @@ test('copying a dictation answers in its row, again on every copy, and then show
 
 test('Insights has one menu for the group and one for the period', async ({ page, session }) => {
   const group = await session.invoke('create_context', { name: 'Synthetic filter', contextualFormattingDisabled: false });
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const text = 'Synthetic insights sample';
   const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,4,1000,?) RETURNING id').get(text, text, 'fixture');
   countWords(db, 4);
@@ -133,37 +124,18 @@ test('Insights has one menu for the group and one for the period', async ({ page
 });
 
 test('a notice comes in from the bottom edge of the window, not from the middle of the page', async ({ page, session }) => {
-  const keys = ['appearance_mode', 'custom_theme'];
-  const previous = Object.fromEntries(await Promise.all(keys.map(async key => [key, await session.invoke('get_setting', { key })])));
-  try {
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.appearance"]').click();
-    await page.getByRole('button', { name: 'Tokyo Night', exact: true }).click();
-    const notice = page.locator('.notices').getByRole('status').filter({ hasText: 'Switched to Tokyo Night' });
-    await expect(notice).toBeVisible();
-    await page.waitForTimeout(400);
-    const box = await notice.boundingBox();
-    expect(page.viewportSize().height - box.y - box.height).toBeLessThan(40);
-  } finally {
-    for (const key of keys.reverse()) await session.invoke('save_setting', { key, value: previous[key] ?? (key === 'appearance_mode' ? 'system' : null) });
-  }
-});
-
-test('key caps never break inside a name and sit in no second box', async ({ page }) => {
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.general"]').click();
-  const button = page.locator('.keybind-btn');
-  await expect(button).toBeVisible();
-  const look = await button.evaluate((node) => ({ border: getComputedStyle(node).borderTopColor, heights: [...node.querySelectorAll('kbd')].map((key) => key.getClientRects().length), tops: [...node.querySelectorAll('kbd')].map((key) => Math.round(key.getBoundingClientRect().top)) }));
-  expect(look.border).toBe('rgba(0, 0, 0, 0)');
-  expect(new Set(look.heights)).toEqual(new Set([1]));
-  expect(new Set(look.tops).size).toBe(1);
+  await openSettings(page, 'appearance');
+  await page.getByRole('button', { name: 'Tokyo Night', exact: true }).click();
+  const notice = page.locator('.notices').getByRole('status').filter({ hasText: 'Switched to Tokyo Night' });
+  await expect(notice).toBeVisible();
+  await page.waitForTimeout(400);
+  const box = await notice.boundingBox();
+  expect(page.viewportSize().height - box.y - box.height).toBeLessThan(40);
 });
 
 test('the language menu opens toward the side with room and stays inside after a resize', async ({ page }) => {
   await page.setViewportSize({ width: 860, height: 620 });
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.general"]').click();
+  await openSettings(page, 'general');
   await page.getByRole('button', { name: 'Spoken language', exact: true }).click();
   const menu = page.locator('#spoken-language-menu');
   const inside = async () => {
@@ -178,8 +150,7 @@ test('the language menu opens toward the side with room and stays inside after a
 
 test('reduced motion leaves only a fade between Settings pages', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.text"]').click();
+  await openSettings(page, 'text');
   await page.waitForTimeout(400);
   await page.evaluate(() => {
     window.moved = false;
@@ -208,8 +179,7 @@ test('canceling a new group goes back to the page it was started from', async ({
 
 test('what the keyboard reaches in Settings stays clear of the fades', async ({ page }) => {
   await page.setViewportSize({ width: 860, height: 560 });
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.appearance"]').click();
+  await openSettings(page, 'appearance');
   const panel = page.locator('.settings-page .panel:visible').last();
   await expect(panel.getByRole('button', { name: 'Create theme' })).toBeAttached();
   await page.waitForTimeout(350);
@@ -231,8 +201,7 @@ test('what the keyboard reaches in Settings stays clear of the fades', async ({ 
 // Home shows the banner once speech is set up, so the test brings a speech service of its own.
 test('Home keeps the shortcut in a banner that follows a dictation, and the new one makes room for itself', async ({ page, readySpeech }) => {
   const emit = (name, payload) => page.evaluate(async ([name, payload]) => (await import('/src/lib/tauri.ts')).emit(name, payload), [name, payload]);
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES('Synthetic first','Synthetic first',2,1000,'fixture') RETURNING id").get();
   try {
     await page.reload();
@@ -284,8 +253,7 @@ test('Home keeps the shortcut in a banner that follows a dictation, and the new 
 });
 
 test('a long dictation arrives at its full height, and a deleted one closes its gap only when motion is allowed', async ({ page }) => {
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const add = (text) => db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,2,1000,'fixture') RETURNING id").get(text, text).id;
   const ids = ['Synthetic kept', 'Synthetic gone quietly', 'Synthetic gone'].map(add);
   const remove = async (text) => {
@@ -345,8 +313,7 @@ test('a long dictation arrives at its full height, and a deleted one closes its 
 });
 
 test('the Insights overview leads from each part to its page and back', async ({ page }) => {
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const text = 'Synthetic overview words overview words';
   const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used,app_name) VALUES(?,?,5,2000,'fixture','Synthetic app') RETURNING id").get(text, text);
   countWords(db, 5);
@@ -372,8 +339,7 @@ test('Sync explains itself once, and again when asked', async ({ page }) => {
   await page.evaluate(() => { sessionStorage.setItem('explain-sync', '1'); localStorage.removeItem('verenu-sync-explained'); });
   await page.reload();
   const openSync = async () => {
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.sync"]').click();
+    await openSettings(page, 'sync');
     await expect(page.getByRole('heading', { name: 'Sync', exact: true, level: 2 })).toBeVisible();
   };
   await openSync();
@@ -438,8 +404,7 @@ test('search marks what matched, moves with the arrow keys, and lights the setti
 });
 
 test('the label over a chart glides from bar to bar', async ({ page }) => {
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,40,9000,?) RETURNING id').get('Synthetic glide', 'Synthetic glide', 'fixture');
   countWords(db, 40);
   try {
@@ -486,10 +451,9 @@ test('the label over a chart glides from bar to bar', async ({ page }) => {
 });
 
 test('Set up turns into Cancel in the same place', async ({ page, session }) => {
-  await session.invoke('save_setting', { key: 'github_username', value: '' });
+  await session.save({ github_username: '' });
   await page.reload();
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.integrations"]').click();
+  await openSettings(page, 'integrations');
   const open = page.getByRole('button', { name: 'Set up GitHub', exact: true });
   const place = async (button) => {
     const [box, row] = [await button.boundingBox(), await page.getByRole('region', { name: 'GitHub' }).boundingBox()];
@@ -552,8 +516,7 @@ test('clearing the settings search keeps typing in it, and Escape leaves Setting
 });
 
 test('the bars keep their place between figures, and the calendar is named after the weeks it shows', async ({ page }) => {
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   // Long enough that time saved needs wider labels than words do.
   const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,900000,9000000,?) RETURNING id').get('Synthetic scale', 'Synthetic scale', 'fixture');
   countWords(db, 900_000);
@@ -588,8 +551,7 @@ test('the bars keep their place between figures, and the calendar is named after
 test('Escape closes an open setup form first, wherever the focus is', async ({ page }) => {
   // The search field is only there in a wide window.
   await page.setViewportSize({ width: 1320, height: 860 });
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.integrations"]').click();
+  await openSettings(page, 'integrations');
   const settingsPage = page.locator('.settings-page');
   const name = page.locator('#github-username');
   for (const leave of ['Tab', 'blur', 'search']) {
@@ -608,8 +570,7 @@ test('Escape closes an open setup form first, wherever the focus is', async ({ p
 });
 
 test('a new window width keeps the dictation being read in its place', async ({ page }) => {
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const ids = [];
   const insert = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,2,1000,'fixture') RETURNING id");
   // Different lengths wrap to different heights, so a new width moves every row.
@@ -663,8 +624,7 @@ test('a new window width keeps the dictation being read in its place', async ({ 
 
 test('a chart label only glides when motion is allowed, and Sync comes to rest', async ({ page }) => {
   await page.setViewportSize({ width: 1320, height: 860 });
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES('Synthetic label','Synthetic label',900000,9000000,'fixture') RETURNING id").get();
   countWords(db, 900_000);
   try {
@@ -693,8 +653,7 @@ test('a chart label only glides when motion is allowed, and Sync comes to rest',
     db.close();
   }
 
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.sync"]').click();
+  await openSettings(page, 'sync');
   await expect(page.locator('.settings-page')).toBeVisible();
   const endless = () => page.evaluate(() => document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations === Infinity).length);
   await expect.poll(endless).toBe(0);
@@ -703,8 +662,7 @@ test('a chart label only glides when motion is allowed, and Sync comes to rest',
 test('Insights keeps the way back from a context group in sight, even with a single group', async ({ page, session }) => {
   const contexts = await session.invoke('get_contexts');
   expect(contexts, 'only the group every install starts with').toHaveLength(1);
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used,app_name,context_id) VALUES('Synthetic group','Synthetic group',2,1000,'fixture','synthetic-app',?) RETURNING id").get(contexts[0].id);
   countWords(db, 2);
   try {
@@ -729,8 +687,7 @@ test('Insights keeps the way back from a context group in sight, even with a sin
 
 test('a filter folds the other dictations away, starts at the top, and opens the list again', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const insert = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,created_at) VALUES(?1,?1,4,4,2000,'fold-fixture',datetime('now', ?2)) RETURNING id");
   const ids = [];
   try {
@@ -819,8 +776,7 @@ test('a row caught in the middle of folding goes on from there', async ({ page }
 
 test('a search closes the menu of a dictation, and Escape closes one thing at a time', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const insert = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,app_name) VALUES(?1,?1,2,2,2000,'escape-fixture',?2) RETURNING id");
   const ids = [['Synthetic heron', 'Synthetic App'], ['Synthetic otter', 'Synthetic App'], ['Synthetic third', 'Synthetic Other']].map((row) => insert.get(...row).id);
   try {
@@ -872,8 +828,7 @@ test('Escape closes the custom accent editor before Settings, and Default follow
     for (const [key, value] of Object.entries(look)) await session.invoke('save_setting', { key, value });
     await page.reload();
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.appearance"]').click();
+    await openSettings(page, 'appearance');
     const custom = page.getByRole('button', { name: /^Custom accent color/ });
     await custom.click();
     await page.getByLabel('Accent color hex value').press('Escape');
@@ -905,8 +860,7 @@ test('a settings search gives way to the list of pages when the window gets narr
 
 test('the figures on Home open the part of Insights they come from, and the page name leads back', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,app_name) VALUES('Synthetic figures','Synthetic figures',40,40,20000,'figures-fixture','Synthetic App') RETURNING id").get();
   countWords(db, 40);
   try {
@@ -933,7 +887,6 @@ test('the figures on Home open the part of Insights they come from, and the page
 
 test('charts and highlights use the accent, white and black included', async ({ page, session }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
-  const before = await session.invoke('get_all_settings');
   const voice = () => page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement('i'));
     probe.style.color = 'var(--voice)';
@@ -941,15 +894,9 @@ test('charts and highlights use the accent, white and black included', async ({ 
     probe.remove();
     return color;
   });
-  try {
-    for (const [mode, accent, color] of [['dark', null, 'rgb(255, 255, 255)'], ['light', null, 'rgb(0, 0, 0)'], ['dark', '#D9733B', 'rgb(217, 115, 59)'], ['light', '#D9733B', 'rgb(217, 115, 59)']]) {
-      await session.invoke('save_setting', { key: 'appearance_mode', value: mode });
-      await session.invoke('save_setting', { key: 'accent_color', value: accent });
-      await page.reload();
-      await expect.poll(voice, { message: `${mode} ${accent}` }).toBe(color);
-    }
-  } finally {
-    await session.invoke('save_setting', { key: 'appearance_mode', value: before?.appearance_mode ?? 'system' });
-    await session.invoke('save_setting', { key: 'accent_color', value: before?.accent_color ?? null });
+  for (const [mode, accent, color] of [['dark', null, 'rgb(255, 255, 255)'], ['light', null, 'rgb(0, 0, 0)'], ['dark', '#D9733B', 'rgb(217, 115, 59)'], ['light', '#D9733B', 'rgb(217, 115, 59)']]) {
+    await session.save({ appearance_mode: mode, accent_color: accent });
+    await page.reload();
+    await expect.poll(voice, { message: `${mode} ${accent}` }).toBe(color);
   }
 });

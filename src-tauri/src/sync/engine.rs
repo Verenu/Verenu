@@ -211,7 +211,6 @@ pub(crate) fn cleanup_cache_send_gate() -> &'static tokio::sync::RwLock<()> {
 
 type ExistingCorrection = (i64, Option<String>, bool, i64, String, Option<String>);
 type CorrectionTarget = (i64, Option<String>, i64, bool);
-type CorrectionIdentity = (i64, i64, i64, String, bool);
 
 pub trait SyncHost: Send + Sync {
     fn device_uuid(&self) -> String;
@@ -572,29 +571,18 @@ pub struct ApplySummary {
 
 impl ApplySummary {
     pub fn touched_tables(&self) -> Vec<&'static str> {
-        let mut tables = Vec::new();
-        if self.dictionary {
-            tables.push("dictionary");
-        }
-        if self.dictionary_corrections {
-            tables.push("dictionary_corrections");
-        }
-        if self.snippets {
-            tables.push("snippets");
-        }
-        if self.contexts {
-            tables.push("contexts");
-        }
-        if self.history {
-            tables.push("history");
-        }
-        if self.settings {
-            tables.push("settings");
-        }
-        if self.stats {
-            tables.push("stats");
-        }
-        tables
+        [
+            ("dictionary", self.dictionary),
+            ("dictionary_corrections", self.dictionary_corrections),
+            ("snippets", self.snippets),
+            ("contexts", self.contexts),
+            ("history", self.history),
+            ("settings", self.settings),
+            ("stats", self.stats),
+        ]
+        .into_iter()
+        .filter_map(|(table, touched)| touched.then_some(table))
+        .collect()
     }
 }
 
@@ -652,13 +640,10 @@ fn append_self_log_at(
             row_uuid: row_uuid.to_string(),
             op: op.to_string(),
             ts_ms: ts,
-            origin: origin.clone(),
+            origin,
             origin_seq,
             payload: None,
         },
-        ts,
-        &origin,
-        origin_seq,
     )
 }
 
@@ -674,6 +659,10 @@ fn latest_op_name(conn: &Connection, table: &str, row_uuid: &str) -> Result<Opti
     )
     .optional()
     .map_err(Into::into)
+}
+
+fn is_stale(conn: &Connection, table: &str, op: &SyncOp) -> Result<bool> {
+    Ok(latest_stamp(conn, table, &op.row_uuid)?.is_some_and(|stamp| !op.newer_than(&stamp)))
 }
 
 fn latest_is_delete(conn: &Connection, table: &str, row_uuid: &str) -> Result<bool> {
@@ -1121,7 +1110,7 @@ pub fn collect_ops(
                 18 => "tombstones",
                 _ => unreachable!("snapshot stage is complete"),
             };
-            if stage == 18 {
+            let fetched = if stage == 18 {
                 let mut stmt = conn.prepare_cached(
                     "SELECT seq, table_name, row_uuid, ts_ms, origin, origin_seq, op
                      FROM sync_log AS current
@@ -1162,15 +1151,8 @@ pub fn collect_ops(
                     }
                     ops.push(op);
                 }
-                if fetched < chunk {
-                    progress.stage = 19;
-                    progress.origin_seq = Some(origin_seq);
-                    return Ok((ops, start_cursor, true));
-                }
-                progress.origin_seq = Some(origin_seq);
-                return Ok((ops, 0, false));
-            }
-            if stage == 17 {
+                fetched
+            } else if stage == 17 {
                 let mut stmt = conn.prepare("SELECT rowid,kind,row_uuid,origin,origin_seq FROM vocabulary_review_payloads WHERE rowid>?1 ORDER BY rowid LIMIT ?2")?;
                 let rows = stmt.query_map(params![progress.last_id,chunk], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 let fetched = rows.len() as i64;
@@ -1179,12 +1161,9 @@ pub fn collect_ops(
                     let key = vocabulary_review_key(&kind,&row_uuid,&op_origin,op_seq)?;
                     push(table,key.clone(),row_payload(conn,table,&key)?,latest_stamp(conn,table,&key)?,&mut ops);
                 }
-                if fetched < chunk { progress.stage += 1; progress.last_id = 0; }
-                else { progress.origin_seq = Some(origin_seq); return Ok((ops,0,false)); }
-                continue;
-            }
-            if stage == 4 || stage == 5 || stage == 6 || stage == 7 || stage == 8 || stage == 15 || stage == 16 {
-                let key = if stage == 4 { "link_id" } else if stage == 5 { "dot" } else if stage == 6 { "request_id" } else if stage == 7 { "version_id" } else if stage == 8 { "decision_id" } else { "item_uuid" };
+                fetched
+            } else if matches!(stage, 4..=8 | 15 | 16) {
+                let key = match stage { 4 => "link_id", 5 => "dot", 6 => "request_id", 7 => "version_id", 8 => "decision_id", _ => "item_uuid" };
                 let mut stmt = conn.prepare(&format!("SELECT rowid,{key} FROM {table} WHERE rowid>?1 ORDER BY rowid LIMIT ?2"))?;
                 let rows = stmt.query_map(params![progress.last_id,chunk], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 let fetched = rows.len() as i64;
@@ -1192,11 +1171,8 @@ pub fn collect_ops(
                     progress.last_id = id;
                     push(table, uuid.clone(), row_payload(conn,table,&uuid)?, latest_stamp(conn,table,&uuid)?, &mut ops);
                 }
-                if fetched < chunk { progress.stage += 1; progress.last_id = 0; }
-                else { progress.origin_seq = Some(origin_seq); return Ok((ops, 0, false)); }
-                continue;
-            }
-            if stage == 14 {
+                fetched
+            } else if stage == 14 {
                 let mut stmt = conn.prepare("SELECT rowid, key FROM cleanup_cache WHERE rowid > ?1 AND key LIKE 'cleanup-v3:%' ORDER BY rowid LIMIT ?2")?;
                 let rows = stmt.query_map(params![progress.last_id, chunk], |r| Ok((r.get::<_,i64>(0)?, r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 let fetched = rows.len() as i64;
@@ -1209,72 +1185,61 @@ pub fn collect_ops(
                         }
                     }
                 }
-                if fetched < chunk { progress.stage += 1; progress.last_id = 0; }
-                else { progress.origin_seq = Some(origin_seq); return Ok((ops, 0, false)); }
-                continue;
-            }
-            let row_query = if matches!(table, "transcription_receipts" | "call_receipts") {
-                format!("SELECT rowid, uuid FROM {table} WHERE rowid > ?1 AND counted=1 ORDER BY rowid LIMIT ?2")
-            } else if table == "dictionary_corrections" {
-                format!(
-                    "SELECT id, uuid FROM {table}
-                      WHERE id > ?1 AND uuid IS NOT NULL
-                      ORDER BY id LIMIT ?2"
-                )
+                fetched
             } else {
-                format!("SELECT id, uuid FROM {table} WHERE id > ?1 ORDER BY id LIMIT ?2")
-            };
-            let mut stmt = conn.prepare_cached(&row_query)?;
-            let rows = stmt
-                .query_map(params![progress.last_id, chunk], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let fetched = rows.len() as i64;
-            for (id, uuid) in rows {
-                progress.last_id = id;
-                let wire_table = sync_history_table(conn, table, &uuid)?;
-                let payload = row_payload(conn, wire_table, &uuid)?;
-                if payload.is_none() { continue; }
-                let mut stamp = latest_stamp(conn, table, &uuid)?;
-                if stamp.is_none() && table == "contexts" {
-                    let pristine: bool = conn.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM contexts c WHERE c.uuid=?1 AND c.is_everywhere=1
-                           AND c.name='Everywhere' AND c.icon IS NULL AND c.tone IS NULL
-                           AND c.cleanup_intensity IS NULL AND c.color IS NULL AND c.custom_instructions IS NULL
-                           AND c.contextual_formatting_disabled=0 AND c.contextual_formatting_override IS NULL
-                           AND c.pinned_at IS NULL AND c.paste_in_chunks=0 AND c.t3_skill_mentions_disabled=0
-                           AND c.send_phrase_override IS NULL
-                           AND NOT EXISTS(SELECT 1 FROM dictionary_contexts WHERE context_id=c.id)
-                           AND NOT EXISTS(SELECT 1 FROM snippet_contexts WHERE context_id=c.id)
-                           AND NOT EXISTS(SELECT 1 FROM context_targets WHERE context_id=c.id)
-                           AND NOT EXISTS(SELECT 1 FROM context_website_targets WHERE context_id=c.id))",
-                        [&uuid], |row| row.get(0),
-                    )?;
-                    if pristine {
-                        stamp = Some((0, String::new(), 0));
+                let row_query = if matches!(table, "transcription_receipts" | "call_receipts") {
+                    format!("SELECT rowid, uuid FROM {table} WHERE rowid > ?1 AND counted=1 ORDER BY rowid LIMIT ?2")
+                } else if table == "dictionary_corrections" {
+                    format!(
+                        "SELECT id, uuid FROM {table}
+                          WHERE id > ?1 AND uuid IS NOT NULL
+                          ORDER BY id LIMIT ?2"
+                    )
+                } else {
+                    format!("SELECT id, uuid FROM {table} WHERE id > ?1 ORDER BY id LIMIT ?2")
+                };
+                let mut stmt = conn.prepare_cached(&row_query)?;
+                let rows = stmt
+                    .query_map(params![progress.last_id, chunk], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let fetched = rows.len() as i64;
+                for (id, uuid) in rows {
+                    progress.last_id = id;
+                    let wire_table = sync_history_table(conn, table, &uuid)?;
+                    let payload = row_payload(conn, wire_table, &uuid)?;
+                    if payload.is_none() { continue; }
+                    let mut stamp = latest_stamp(conn, table, &uuid)?;
+                    if stamp.is_none() && table == "contexts" {
+                        let pristine: bool = conn.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM contexts c WHERE c.uuid=?1 AND c.is_everywhere=1
+                               AND c.name='Everywhere' AND c.icon IS NULL AND c.tone IS NULL
+                               AND c.cleanup_intensity IS NULL AND c.color IS NULL AND c.custom_instructions IS NULL
+                               AND c.contextual_formatting_disabled=0 AND c.contextual_formatting_override IS NULL
+                               AND c.pinned_at IS NULL AND c.paste_in_chunks=0 AND c.t3_skill_mentions_disabled=0
+                               AND c.send_phrase_override IS NULL
+                               AND NOT EXISTS(SELECT 1 FROM dictionary_contexts WHERE context_id=c.id)
+                               AND NOT EXISTS(SELECT 1 FROM snippet_contexts WHERE context_id=c.id)
+                               AND NOT EXISTS(SELECT 1 FROM context_targets WHERE context_id=c.id)
+                               AND NOT EXISTS(SELECT 1 FROM context_website_targets WHERE context_id=c.id))",
+                            [&uuid], |row| row.get(0),
+                        )?;
+                        if pristine {
+                            stamp = Some((0, String::new(), 0));
+                        }
                     }
+                    push(wire_table, uuid, payload, stamp, &mut ops);
                 }
-                push(wire_table, uuid, payload, stamp, &mut ops);
-            }
-            if fetched < chunk {
-                progress.stage += 1;
-                progress.last_id = 0;
-                if progress.stage > 17 {
-                    progress.origin_seq = Some(origin_seq);
-                    return Ok((ops, start_cursor, true));
-                }
-            } else {
-                progress.origin_seq = Some(origin_seq);
-                return Ok((ops, 0, false));
-            }
-        }
-        if progress.stage <= 18 {
-            progress.origin_seq = Some(origin_seq);
-            return Ok((ops, 0, false));
+                fetched
+            };
+            if fetched == chunk { break; }
+            progress.stage += 1;
+            progress.last_id = 0;
         }
         progress.origin_seq = Some(origin_seq);
-        return Ok((ops, start_cursor, true));
+        let done = progress.stage > 18;
+        return Ok((ops, if done { start_cursor } else { 0 }, done));
     }
 
     let entries = sync_store::changes_since(conn, since_seq, limit)?;
@@ -1513,7 +1478,7 @@ pub(super) fn apply_received(conn: &Connection, ops: &[SyncOp], days: Option<i64
 }
 
 fn log_applied(conn: &Connection, op: &SyncOp) -> Result<()> {
-    sync_store::append_op(conn, op, op.ts_ms, &op.origin, op.origin_seq)
+    sync_store::append_op(conn, op)
 }
 
 // Identity links are undirected and grow only: concurrent natural-key resolutions
@@ -1625,39 +1590,12 @@ fn apply_vocabulary_mark(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     Ok(Applied::Yes)
 }
 
-fn log_anti_entropy_delete(conn: &Connection, table: &str, row_uuid: &str) -> Result<()> {
-    append_self_log(conn, table, row_uuid, "delete")
-}
-
-fn log_natural_key_delete(conn: &Connection, row_uuid: &str) -> Result<()> {
-    append_self_log(conn, NATURAL_KEY_TOMBSTONE_TABLE, row_uuid, "delete")
-}
-
-fn log_contexts_referencing_dictionary(conn: &Connection, dictionary_uuid: &str) -> Result<()> {
-    let ids: Vec<i64> = {
-        let mut stmt = conn.prepare(
-            "SELECT dc.context_id FROM dictionary_contexts dc
-             JOIN dictionary d ON d.id = dc.dictionary_id WHERE d.uuid = ?1",
-        )?;
-        let collected = stmt
-            .query_map(params![dictionary_uuid], |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        collected
-    };
-    log_context_upserts(conn, &ids)
-}
-
-fn log_contexts_referencing_snippet(conn: &Connection, snippet_uuid: &str) -> Result<()> {
-    let ids: Vec<i64> = {
-        let mut stmt = conn.prepare(
-            "SELECT sc.context_id FROM snippet_contexts sc
-             JOIN snippets s ON s.id = sc.snippet_id WHERE s.uuid = ?1",
-        )?;
-        let collected = stmt
-            .query_map(params![snippet_uuid], |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        collected
-    };
+fn log_contexts_referencing(conn: &Connection, table: &str, uuid: &str) -> Result<()> {
+    let (members, id) = if table == "dictionary" { ("dictionary_contexts", "dictionary_id") } else { ("snippet_contexts", "snippet_id") };
+    let ids: Vec<i64> = conn
+        .prepare(&format!("SELECT m.context_id FROM {members} m JOIN {table} t ON t.id = m.{id} WHERE t.uuid = ?1"))?
+        .query_map(params![uuid], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     log_context_upserts(conn, &ids)
 }
 
@@ -1773,13 +1711,9 @@ fn restore_dictionary_children(
     winner_dictionary_id: i64,
 ) -> Result<()> {
     let mut touched_contexts = Vec::new();
+    let context_exists = |id: i64| conn.query_row("SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)", params![id], |r| r.get::<_, bool>(0));
     for context_id in &children.context_ids {
-        let exists: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)",
-            params![context_id],
-            |r| r.get(0),
-        )?;
-        if !exists {
+        if !context_exists(*context_id)? {
             continue;
         }
         let inserted = conn.execute(
@@ -1793,14 +1727,9 @@ fn restore_dictionary_children(
     }
 
     for source in &children.corrections {
-        let context_exists: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM contexts WHERE id = ?1)",
-            params![source.context_id],
-            |r| r.get(0),
-        )?;
-        if !context_exists {
+        if !context_exists(source.context_id)? {
             if let Some(uuid) = source.uuid.as_deref() {
-                log_anti_entropy_delete(conn, "dictionary_corrections", uuid)?;
+                append_self_log(conn, "dictionary_corrections", uuid, "delete")?;
             }
             continue;
         }
@@ -1829,39 +1758,19 @@ fn restore_dictionary_children(
         if let Some((target_id, target_uuid, target_auto, target_count, target_tier, target_last)) =
             existing
         {
-            let target_is_manual = !target_auto;
-            let source_is_manual = !source.auto_learned;
-            let (auto_learned, correction_count, confidence_tier, last_seen_at) =
-                if source_is_manual || target_is_manual {
-                    if source_is_manual && !target_is_manual {
-                        (
-                            false,
-                            source.correction_count,
-                            "manual".to_string(),
-                            source.last_seen_at.clone(),
-                        )
-                    } else {
-                        (
-                            false,
-                            target_count,
-                            "manual".to_string(),
-                            target_last.clone(),
-                        )
-                    }
-                } else {
-                    (
-                        true,
-                        target_count + source.correction_count,
-                        if correction_confidence_rank(&source.confidence_tier)
-                            > correction_confidence_rank(&target_tier)
-                        {
-                            source.confidence_tier.clone()
-                        } else {
-                            target_tier.clone()
-                        },
-                        later_timestamp(target_last.clone(), source.last_seen_at.clone()),
-                    )
-                };
+            let (auto_learned, correction_count, confidence_tier, last_seen_at) = if target_auto && source.auto_learned {
+                let stronger = correction_confidence_rank(&source.confidence_tier) > correction_confidence_rank(&target_tier);
+                (
+                    true,
+                    target_count + source.correction_count,
+                    if stronger { source.confidence_tier.clone() } else { target_tier },
+                    later_timestamp(target_last, source.last_seen_at.clone()),
+                )
+            } else if target_auto {
+                (false, source.correction_count, "manual".to_string(), source.last_seen_at.clone())
+            } else {
+                (false, target_count, "manual".to_string(), target_last)
+            };
             conn.execute(
                 "UPDATE dictionary_corrections
                     SET auto_learned = ?2, correction_count = ?3,
@@ -1880,7 +1789,7 @@ fn restore_dictionary_children(
             }
             if let Some(source_uuid) = source.uuid.as_deref() {
                 if Some(source_uuid) != target_uuid.as_deref() {
-                    log_anti_entropy_delete(conn, "dictionary_corrections", source_uuid)?;
+                    append_self_log(conn, "dictionary_corrections", source_uuid, "delete")?;
                 }
             }
             continue;
@@ -1890,13 +1799,13 @@ fn restore_dictionary_children(
             .uuid
             .clone()
             .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let inserted = conn.execute(
+        let insert = |uuid: &str| conn.execute(
             "INSERT INTO dictionary_corrections
                (uuid, context_id, dictionary_id, mistake, auto_learned,
                 correction_count, confidence_tier, last_seen_at, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
-                mapping_uuid,
+                uuid,
                 source.context_id,
                 winner_dictionary_id,
                 source.mistake,
@@ -1907,7 +1816,7 @@ fn restore_dictionary_children(
                 source.created_at,
             ],
         );
-        match inserted {
+        match insert(&mapping_uuid) {
             Ok(_) => {
                 append_self_log(conn, "dictionary_corrections", &mapping_uuid, "upsert")?;
                 if !touched_contexts.contains(&source.context_id) {
@@ -1918,26 +1827,10 @@ fn restore_dictionary_children(
                 if err.code == rusqlite::ErrorCode::ConstraintViolation =>
             {
                 let fresh_uuid = Uuid::new_v4().to_string();
-                conn.execute(
-                    "INSERT INTO dictionary_corrections
-                       (uuid, context_id, dictionary_id, mistake, auto_learned,
-                        correction_count, confidence_tier, last_seen_at, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![
-                        fresh_uuid,
-                        source.context_id,
-                        winner_dictionary_id,
-                        source.mistake,
-                        source.auto_learned as i64,
-                        source.correction_count,
-                        source.confidence_tier,
-                        source.last_seen_at,
-                        source.created_at,
-                    ],
-                )?;
+                insert(&fresh_uuid)?;
                 append_self_log(conn, "dictionary_corrections", &fresh_uuid, "upsert")?;
                 if let Some(source_uuid) = source.uuid.as_deref() {
-                    log_anti_entropy_delete(conn, "dictionary_corrections", source_uuid)?;
+                    append_self_log(conn, "dictionary_corrections", source_uuid, "delete")?;
                 }
             }
             Err(err) => {
@@ -2024,7 +1917,7 @@ fn apply_cleanup_cache_rejection(conn: &Connection, op: &SyncOp) -> Result<Appli
     if !op.is_delete() || db::cleanup_cache_rejection_id(key, hash).as_deref() != Some(op.row_uuid.as_str()) {
         return Ok(Applied::Skipped);
     }
-    if latest_stamp(conn, "cleanup_cache_rejection", &op.row_uuid)?.is_some_and(|stamp| !op.newer_than(&stamp)) {
+    if is_stale(conn, "cleanup_cache_rejection", op)? {
         return Ok(Applied::Skipped);
     }
     let current: Option<String> = conn.query_row("SELECT clean_text FROM cleanup_cache WHERE key=?1", [key], |r| r.get(0)).optional()?;
@@ -2253,25 +2146,6 @@ fn correction_target_for_natural_key(
 }
 
 
-fn correction_uuid_exists(conn: &Connection, uuid: &str) -> Result<Option<CorrectionIdentity>> {
-    conn.query_row(
-        "SELECT id, context_id, dictionary_id, mistake, auto_learned
-           FROM dictionary_corrections WHERE uuid = ?1",
-        params![uuid],
-        |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get::<_, i64>(4)? != 0,
-            ))
-        },
-    )
-    .optional()
-    .map_err(Into::into)
-}
-
 fn remote_correction_wins(
     remote_auto_learned: bool,
     local_auto_learned: bool,
@@ -2460,10 +2334,8 @@ fn refresh_vocabulary_memberships(conn: &Connection) -> Result<()> {
 
 fn apply_dictionary_correction_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     if op.is_delete() {
-        if let Some(stamp) = latest_stamp(conn, "dictionary_corrections", &op.row_uuid)? {
-            if !op.newer_than(&stamp) {
-                return Ok(Applied::Skipped);
-            }
+        if is_stale(conn, "dictionary_corrections", op)? {
+            return Ok(Applied::Skipped);
         }
         let context_id: Option<i64> = conn
             .query_row(
@@ -2485,18 +2357,20 @@ fn apply_dictionary_correction_op(conn: &Connection, op: &SyncOp) -> Result<Appl
         return Ok(Applied::Yes);
     }
 
-    if let Some(stamp) = latest_stamp(conn, "dictionary_corrections", &op.row_uuid)? {
-        if !op.newer_than(&stamp) {
-            let row: DictionaryCorrectionRow = op_payload(op, "dictionary correction", "dictionary correction")?;
-            if latest_is_delete(conn, "dictionary", &row.dictionary_uuid)? && !has_seen_sync_op(conn, op)? {
-                archive_vocabulary_review_payload(conn, "correction", &row.dictionary_uuid, op)?;
-                conn.execute("INSERT OR IGNORE INTO vocabulary_membership_reviews(context_uuid,dictionary_uuid,dictionary_term,reason) VALUES (?1,?2,?3,'offline_deletion')", params![row.context_uuid,row.dictionary_uuid,row.dictionary_term])?;
-            }
-            return Ok(Applied::Skipped);
-        }
-    }
+    let stale = is_stale(conn, "dictionary_corrections", op)?;
     let row: DictionaryCorrectionRow =
         op_payload(op, "dictionary correction", "dictionary correction")?;
+    let keep_for_review = || -> Result<()> {
+        archive_vocabulary_review_payload(conn, "correction", &row.dictionary_uuid, op)?;
+        conn.execute("INSERT OR IGNORE INTO vocabulary_membership_reviews(context_uuid,dictionary_uuid,dictionary_term,reason) VALUES (?1,?2,?3,'offline_deletion')", params![row.context_uuid,row.dictionary_uuid,row.dictionary_term])?;
+        Ok(())
+    };
+    if stale {
+        if latest_is_delete(conn, "dictionary", &row.dictionary_uuid)? && !has_seen_sync_op(conn, op)? {
+            keep_for_review()?;
+        }
+        return Ok(Applied::Skipped);
+    }
 
     let Some(context_id) = conn
         .query_row(
@@ -2509,7 +2383,7 @@ fn apply_dictionary_correction_op(conn: &Connection, op: &SyncOp) -> Result<Appl
         .optional()?
     else {
         if latest_is_delete(conn, "contexts", &row.context_uuid)? {
-            log_anti_entropy_delete(conn, "dictionary_corrections", &op.row_uuid)?;
+            append_self_log(conn, "dictionary_corrections", &op.row_uuid, "delete")?;
             return Ok(Applied::Skipped);
         }
         return Ok(Applied::Deferred);
@@ -2524,13 +2398,12 @@ fn apply_dictionary_correction_op(conn: &Connection, op: &SyncOp) -> Result<Appl
     )?;
     let newer_than_delete = latest_stamp(conn, "dictionary", &row.dictionary_uuid)?.is_some_and(|stamp| op.newer_than(&stamp));
     if dictionary_is_deleted && !(restored_parent_conflicted && newer_than_delete) {
-        archive_vocabulary_review_payload(conn, "correction", &row.dictionary_uuid, op)?;
-        conn.execute("INSERT OR IGNORE INTO vocabulary_membership_reviews(context_uuid,dictionary_uuid,dictionary_term,reason) VALUES (?1,?2,?3,'offline_deletion')", params![row.context_uuid,row.dictionary_uuid,row.dictionary_term])?;
+        keep_for_review()?;
         return Ok(Applied::Skipped);
     }
     let Some(dictionary_id) = resolve_correction_dictionary_id(conn, &row)? else {
         if dictionary_is_deleted {
-            log_anti_entropy_delete(conn, "dictionary_corrections", &op.row_uuid)?;
+            append_self_log(conn, "dictionary_corrections", &op.row_uuid, "delete")?;
             return Ok(Applied::Skipped);
         }
         return Ok(Applied::Deferred);
@@ -2548,41 +2421,52 @@ fn apply_dictionary_correction_op(conn: &Connection, op: &SyncOp) -> Result<Appl
         params![row.dictionary_uuid,dictionary_id,context_id,row.context_uuid], |r| r.get(0),
     )?;
     if membership_removed {
-        archive_vocabulary_review_payload(conn, "correction", &row.dictionary_uuid, op)?;
-        conn.execute("INSERT OR IGNORE INTO vocabulary_membership_reviews(context_uuid,dictionary_uuid,dictionary_term,reason) VALUES (?1,?2,?3,'offline_deletion')", params![row.context_uuid,row.dictionary_uuid,row.dictionary_term])?;
+        keep_for_review()?;
         return Ok(Applied::Skipped);
     }
 
-    let existing_by_uuid = correction_uuid_exists(conn, &op.row_uuid)?;
-    if let Some((
-        existing_id,
-        _existing_context_id,
-        _existing_dictionary_id,
-        _existing_mistake,
-        existing_auto,
-    )) = existing_by_uuid.as_ref()
-    {
-        if !*existing_auto && row.auto_learned {
-            append_self_log(conn, "dictionary_corrections", &op.row_uuid, "upsert")?;
-            return Ok(Applied::Skipped);
-        }
-        if let Some(conflict) =
-            correction_target_for_natural_key(conn, context_id, &row.mistake, Some(*existing_id))?
-        {
-            if conflict.2 == dictionary_id {
-            let conflict_stamp = latest_stamp(
-                conn,
-                "dictionary_corrections",
-                conflict.1.as_deref().unwrap_or_default(),
-            )?
-            .unwrap_or((0, String::new(), 0));
+    let existing: Option<(i64, bool)> = conn
+        .query_row(
+            "SELECT id, auto_learned FROM dictionary_corrections WHERE uuid = ?1",
+            params![op.row_uuid],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+        )
+        .optional()?;
+    if row.auto_learned && existing.is_some_and(|(_, auto_learned)| !auto_learned) {
+        append_self_log(conn, "dictionary_corrections", &op.row_uuid, "upsert")?;
+        return Ok(Applied::Skipped);
+    }
+    let existing_id = existing.map(|(id, _)| id);
+    if let Some(conflict) = correction_target_for_natural_key(conn, context_id, &row.mistake, existing_id)? {
+        if conflict.2 == dictionary_id {
+            let conflict_stamp = conflict
+                .1
+                .as_deref()
+                .map(|uuid| latest_stamp(conn, "dictionary_corrections", uuid))
+                .transpose()?
+                .flatten()
+                .unwrap_or((0, String::new(), 0));
             if !remote_correction_wins(row.auto_learned, conflict.3, op.stamp(), conflict_stamp) {
-                log_anti_entropy_delete(conn, "dictionary_corrections", &op.row_uuid)?;
+                append_self_log(conn, "dictionary_corrections", &op.row_uuid, "delete")?;
                 return Ok(Applied::Skipped);
             }
             delete_local_correction_for_remote_winner(conn, conflict.0, conflict.1.as_deref())?;
-            }
         }
+    }
+
+    let keep_word = || -> Result<()> {
+        conn.execute(
+            "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id)
+             VALUES (?1, ?2)",
+            params![context_id, dictionary_id],
+        )?;
+        conn.execute(
+            "UPDATE dictionary SET mistake = NULL WHERE id = ?1",
+            params![dictionary_id],
+        )?;
+        Ok(())
+    };
+    if let Some(existing_id) = existing_id {
         conn.execute(
             "UPDATE dictionary_corrections
                 SET context_id = ?2, dictionary_id = ?3, mistake = ?4,
@@ -2601,64 +2485,27 @@ fn apply_dictionary_correction_op(conn: &Connection, op: &SyncOp) -> Result<Appl
                 row.created_at,
             ],
         )?;
+        keep_word()?;
+    } else {
+        keep_word()?;
         conn.execute(
-            "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id)
-             VALUES (?1, ?2)",
-            params![context_id, dictionary_id],
+            "INSERT INTO dictionary_corrections
+               (uuid, context_id, dictionary_id, mistake, auto_learned,
+                correction_count, confidence_tier, last_seen_at, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                op.row_uuid,
+                context_id,
+                dictionary_id,
+                row.mistake,
+                row.auto_learned as i64,
+                row.correction_count,
+                row.confidence_tier,
+                row.last_seen_at,
+                row.created_at,
+            ],
         )?;
-        conn.execute(
-            "UPDATE dictionary SET mistake = NULL WHERE id = ?1",
-            params![dictionary_id],
-        )?;
-        log_applied(conn, op)?;
-        log_context_upserts(conn, &[context_id])?;
-        return Ok(Applied::Yes);
     }
-
-    if let Some(conflict) = correction_target_for_natural_key(conn, context_id, &row.mistake, None)?
-    {
-        if conflict.2 == dictionary_id {
-        let conflict_stamp = conflict
-            .1
-            .as_deref()
-            .map(|uuid| latest_stamp(conn, "dictionary_corrections", uuid))
-            .transpose()?
-            .flatten()
-            .unwrap_or((0, String::new(), 0));
-        if !remote_correction_wins(row.auto_learned, conflict.3, op.stamp(), conflict_stamp) {
-            log_anti_entropy_delete(conn, "dictionary_corrections", &op.row_uuid)?;
-            return Ok(Applied::Skipped);
-        }
-        delete_local_correction_for_remote_winner(conn, conflict.0, conflict.1.as_deref())?;
-        }
-    }
-
-    conn.execute(
-        "INSERT OR IGNORE INTO dictionary_contexts (context_id, dictionary_id)
-         VALUES (?1, ?2)",
-        params![context_id, dictionary_id],
-    )?;
-    conn.execute(
-        "UPDATE dictionary SET mistake = NULL WHERE id = ?1",
-        params![dictionary_id],
-    )?;
-    conn.execute(
-        "INSERT INTO dictionary_corrections
-           (uuid, context_id, dictionary_id, mistake, auto_learned,
-            correction_count, confidence_tier, last_seen_at, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            op.row_uuid,
-            context_id,
-            dictionary_id,
-            row.mistake,
-            row.auto_learned as i64,
-            row.correction_count,
-            row.confidence_tier,
-            row.last_seen_at,
-            row.created_at,
-        ],
-    )?;
     log_applied(conn, op)?;
     log_context_upserts(conn, &[context_id])?;
     Ok(Applied::Yes)
@@ -2668,10 +2515,8 @@ fn apply_sub_app_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     if op.is_delete() {
         return apply_simple_delete(conn, op, "context_sub_apps", "context_sub_apps");
     }
-    if let Some(stamp) = latest_stamp(conn, "context_sub_apps", &op.row_uuid)? {
-        if !op.newer_than(&stamp) {
-            return Ok(Applied::Skipped);
-        }
+    if is_stale(conn, "context_sub_apps", op)? {
+        return Ok(Applied::Skipped);
     }
     let row: SubAppRow = op_payload(op, "sub-app", "sub-app")?;
     let mode = db::TitleMatchMode::parse(&row.match_mode)?;
@@ -2729,10 +2574,8 @@ fn apply_snippet_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
         }
         return result;
     }
-    if let Some(stamp) = latest_stamp(conn, "snippets", &op.row_uuid)? {
-        if !op.newer_than(&stamp) {
-            return Ok(Applied::Skipped);
-        }
+    if is_stale(conn, "snippets", op)? {
+        return Ok(Applied::Skipped);
     }
     let row: SnippetRow = op_payload(op, "snippet", "snippet")?;
 
@@ -2785,15 +2628,19 @@ fn apply_with_natural_key_resolution(
             };
             let conflict_stamp =
                 latest_stamp(conn, table, &conflict_uuid)?.unwrap_or((0, String::new(), 0));
+            let link = |conn: &Connection| -> Result<()> {
+                if link_vocabulary_identities(conn, &conflict_uuid, &op.row_uuid)? {
+                    let (left, right) = if conflict_uuid < op.row_uuid { (&conflict_uuid, &op.row_uuid) } else { (&op.row_uuid, &conflict_uuid) };
+                    append_self_log(conn, "vocabulary_identity_links", &format!("{left}:{right}"), "upsert")?;
+                }
+                Ok(())
+            };
             if op.newer_than(&conflict_stamp) {
                 if table == "dictionary" {
                     let dictionary_children = capture_dictionary_children(conn, &conflict_uuid)?;
                     return with_sync_savepoint(conn, |conn| {
-                        if link_vocabulary_identities(conn, &conflict_uuid, &op.row_uuid)? {
-                            let (left, right) = if conflict_uuid < op.row_uuid { (&conflict_uuid, &op.row_uuid) } else { (&op.row_uuid, &conflict_uuid) };
-                            append_self_log(conn, "vocabulary_identity_links", &format!("{left}:{right}"), "upsert")?;
-                        }
-                        log_contexts_referencing_dictionary(conn, &conflict_uuid)?;
+                        link(conn)?;
+                        log_contexts_referencing(conn, "dictionary", &conflict_uuid)?;
                         conn.execute(
                             "DELETE FROM dictionary WHERE uuid = ?1",
                             params![conflict_uuid],
@@ -2805,14 +2652,14 @@ fn apply_with_natural_key_resolution(
                             |r| r.get(0),
                         )?;
                         restore_dictionary_children(conn, &dictionary_children, winner_id)?;
-                        log_natural_key_delete(conn, &conflict_uuid)?;
+                        append_self_log(conn, NATURAL_KEY_TOMBSTONE_TABLE, &conflict_uuid, "delete")?;
                         log_applied(conn, op)?;
                         Ok(Applied::Yes)
                     });
                 }
 
                 if table == "snippets" {
-                    log_contexts_referencing_snippet(conn, &conflict_uuid)?;
+                    log_contexts_referencing(conn, "snippets", &conflict_uuid)?;
                 }
                 conn.execute(
                     &format!("DELETE FROM {table} WHERE uuid = ?1"),
@@ -2823,13 +2670,10 @@ fn apply_with_natural_key_resolution(
                 Ok(Applied::Yes)
             } else {
                 if table == "dictionary" {
-                    if link_vocabulary_identities(conn, &conflict_uuid, &op.row_uuid)? {
-                        let (left, right) = if conflict_uuid < op.row_uuid { (&conflict_uuid, &op.row_uuid) } else { (&op.row_uuid, &conflict_uuid) };
-                        append_self_log(conn, "vocabulary_identity_links", &format!("{left}:{right}"), "upsert")?;
-                    }
-                    log_natural_key_delete(conn, &op.row_uuid)?;
+                    link(conn)?;
+                    append_self_log(conn, NATURAL_KEY_TOMBSTONE_TABLE, &op.row_uuid, "delete")?;
                 } else {
-                    log_anti_entropy_delete(conn, table, &op.row_uuid)?;
+                    append_self_log(conn, table, &op.row_uuid, "delete")?;
                 }
                 Ok(Applied::Skipped)
             }
@@ -2877,10 +2721,8 @@ fn apply_simple_delete(
         let observed: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM vocabulary_dictionary_restore_basis b JOIN dictionary d ON d.uuid=b.dictionary_uuid WHERE b.dictionary_uuid=?1 AND b.delete_origin=?2 AND b.delete_seq=?3)", params![op.row_uuid,op.origin,op.origin_seq], |r| r.get(0))?;
         if observed { return Ok(Applied::Skipped); }
     }
-    if let Some(stamp) = latest_stamp(conn, log_table, &op.row_uuid)? {
-        if !op.newer_than(&stamp) {
-            return Ok(Applied::Skipped);
-        }
+    if is_stale(conn, log_table, op)? {
+        return Ok(Applied::Skipped);
     }
     if table == "dictionary" {
         // A pre-upgrade row has no causal evidence proving that this delete
@@ -2907,10 +2749,8 @@ fn apply_simple_delete(
                     SELECT c.uuid,d.uuid,d.term,'offline_deletion' FROM dictionary d JOIN contexts c ON c.is_everywhere=1 WHERE d.uuid=?1 AND NOT EXISTS(SELECT 1 FROM vocabulary_membership_reviews r WHERE r.dictionary_uuid=d.uuid)", [&op.row_uuid])?;
             }
         }
-        log_contexts_referencing_dictionary(conn, &op.row_uuid)?;
-    } else if table == "snippets" {
-        log_contexts_referencing_snippet(conn, &op.row_uuid)?;
     }
+    if matches!(table, "dictionary" | "snippets") { log_contexts_referencing(conn, table, &op.row_uuid)?; }
     let deleted = conn.execute(
         &format!("DELETE FROM {table} WHERE uuid = ?1"),
         params![op.row_uuid],
@@ -2923,10 +2763,8 @@ fn apply_simple_delete(
 }
 
 fn apply_dictionary_natural_key_delete(conn: &Connection, op: &SyncOp) -> Result<Applied> {
-    if let Some(stamp) = latest_stamp(conn, NATURAL_KEY_TOMBSTONE_TABLE, &op.row_uuid)? {
-        if !op.newer_than(&stamp) {
-            return Ok(Applied::Skipped);
-        }
+    if is_stale(conn, NATURAL_KEY_TOMBSTONE_TABLE, op)? {
+        return Ok(Applied::Skipped);
     }
 
     let children = capture_dictionary_children(conn, &op.row_uuid)?;
@@ -2987,18 +2825,15 @@ fn apply_context_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
                 let incoming_membership = (op.ts_ms, op.origin.clone(), op.origin_seq);
                 let (ts_ms, origin, origin_seq) = if membership_newer { local_membership.max(incoming_membership) } else { local_membership };
                 let relay = SyncOp { table: "contexts".into(), row_uuid: local_uuid.clone(),
-                    op: "upsert".into(), ts_ms, origin: origin.clone(), origin_seq, payload: None };
-                sync_store::append_op(conn, &relay, ts_ms, &origin, origin_seq)?;
+                    op: "upsert".into(), ts_ms, origin, origin_seq, payload: None };
+                sync_store::append_op(conn, &relay)?;
             }
         }
         if resolved_alias && !pristine_baseline { log_context_upserts(conn, &[everywhere_id])?; }
         return Ok(if resolved_alias || metadata_newer || membership_newer { Applied::Yes } else { Applied::Skipped });
     }
-    if let Some(stamp) = latest_stamp(conn, "contexts", &op.row_uuid)? {
-        if !op.newer_than(&stamp) {
-            let resolved_alias = if aggregate.is_everywhere { learn_everywhere_alias(conn, &op.row_uuid)? } else { false };
-            return Ok(if resolved_alias { Applied::Yes } else { Applied::Skipped });
-        }
+    if is_stale(conn, "contexts", op)? {
+        return Ok(Applied::Skipped);
     }
     if context_has_missing_members(conn, &aggregate)? {
         return Ok(Applied::Deferred);
@@ -3008,7 +2843,7 @@ fn apply_context_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     if let Some((id, target, original_name)) = alias {
         if original_name.as_deref().is_none_or(|name| name.eq_ignore_ascii_case(aggregate.name.trim())) {
             db::resolve_pending_contexts(conn, &op.row_uuid, id, &target)?;
-            log_anti_entropy_delete(conn, "contexts", &op.row_uuid)?;
+            append_self_log(conn, "contexts", &op.row_uuid, "delete")?;
             return Ok(Applied::Yes);
         }
         conn.execute("DELETE FROM backup_context_aliases WHERE source_uuid=?1", [&op.row_uuid])?;
@@ -3071,14 +2906,14 @@ fn apply_context_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
             let alias: Option<(i64, String)> = conn.query_row("SELECT c.id,c.uuid FROM backup_context_aliases a JOIN contexts c ON c.uuid=a.local_uuid WHERE a.source_uuid=?1 AND c.uuid=?2 AND NOT EXISTS(SELECT 1 FROM contexts WHERE uuid=?1)", params![op.row_uuid,conflict_uuid], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
             if let Some((id, uuid)) = alias {
                 db::resolve_pending_contexts(conn, &op.row_uuid, id, &uuid)?;
-                log_anti_entropy_delete(conn, "contexts", &op.row_uuid)?;
+                append_self_log(conn, "contexts", &op.row_uuid, "delete")?;
                 return Ok(Applied::Yes);
             } else if op.newer_than(&conflict_stamp) {
                 delete_context_by_uuid(conn, &conflict_uuid)?;
                 insert(conn).context("sync: context retry insert failed")?;
             } else {
                 delete_context_by_uuid(conn, &op.row_uuid)?;
-                log_anti_entropy_delete(conn, "contexts", &op.row_uuid)?;
+                append_self_log(conn, "contexts", &op.row_uuid, "delete")?;
                 return Ok(Applied::Yes);
             }
         }
@@ -3189,7 +3024,7 @@ fn delete_context_by_uuid(conn: &Connection, uuid: &str) -> Result<()> {
         if still_exists {
             append_self_log(conn, "dictionary_corrections", &correction_uuid, "upsert")?;
         } else {
-            log_anti_entropy_delete(conn, "dictionary_corrections", &correction_uuid)?;
+            append_self_log(conn, "dictionary_corrections", &correction_uuid, "delete")?;
         }
     }
     log_context_upserts(conn, &[everywhere_id])?;
@@ -3197,10 +3032,8 @@ fn delete_context_by_uuid(conn: &Connection, uuid: &str) -> Result<()> {
 }
 
 fn apply_context_delete(conn: &Connection, op: &SyncOp) -> Result<Applied> {
-    if let Some(stamp) = latest_stamp(conn, "contexts", &op.row_uuid)? {
-        if !op.newer_than(&stamp) {
-            return Ok(Applied::Skipped);
-        }
+    if is_stale(conn, "contexts", op)? {
+        return Ok(Applied::Skipped);
     }
     delete_context_by_uuid(conn, &op.row_uuid)?;
     log_applied(conn, op)?;
@@ -3337,12 +3170,7 @@ fn reconcile_context_members(
     prune: bool,
 ) -> Result<()> {
     if !aggregate.vocabulary_membership_dots {
-    let entry_count = if aggregate.dictionary_entries.is_empty() {
-        aggregate.dictionary_uuids.len()
-    } else {
-        aggregate.dictionary_entries.len()
-    };
-    let mut resolved_dictionary: Vec<i64> = Vec::with_capacity(entry_count);
+    let mut resolved_dictionary: Vec<i64> = Vec::new();
     let mut unresolved_dictionary = false;
     {
         let mut stmt = conn.prepare_cached("SELECT id FROM dictionary WHERE uuid = ?1")?;
@@ -3439,9 +3267,9 @@ fn delete_members_not_in(
     table: &str,
     column: &str,
     context_id: i64,
-    keep_ids: &[i64],
+    keep: &[impl Serialize],
 ) -> Result<()> {
-    let keep_json = serde_json::to_string(keep_ids)?;
+    let keep_json = serde_json::to_string(keep)?;
     let n = conn.execute(
         &format!(
             "DELETE FROM {table}
@@ -3463,24 +3291,8 @@ fn remove_missing(
     context_id: i64,
     keep_values: &[String],
 ) -> Result<()> {
-    let keep_json = serde_json::to_string(
-        &keep_values
-            .iter()
-            .map(|s| s.trim().to_lowercase())
-            .collect::<Vec<_>>(),
-    )?;
-    let n = conn.execute(
-        &format!(
-            "DELETE FROM {table}
-             WHERE context_id = ?1
-               AND {column} NOT IN (SELECT value FROM json_each(?2))"
-        ),
-        params![context_id, keep_json],
-    )?;
-    if n > 0 {
-        log::debug!("sync: pruned {n} stale rows from {table} for context {context_id}");
-    }
-    Ok(())
+    let keep: Vec<String> = keep_values.iter().map(|value| value.trim().to_lowercase()).collect();
+    delete_members_not_in(conn, table, column, context_id, &keep)
 }
 
 fn normalize_domain(domain: &str) -> String {
@@ -3628,7 +3440,6 @@ fn apply_history_with_retention(conn: &Connection, op: &SyncOp, cutoff: Option<&
 }
 
 fn apply_held_transcription_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
-    if op.is_delete() { return Ok(Applied::Skipped); }
     let exists: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
     if exists { return Ok(Applied::Skipped); }
     conn.execute_cached("INSERT OR IGNORE INTO backup_held_history(uuid) VALUES (?1)", [&op.row_uuid])?;
@@ -3640,14 +3451,9 @@ fn apply_held_transcription_op(conn: &Connection, op: &SyncOp) -> Result<Applied
 }
 
 fn apply_transcription_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
-    if op.is_delete() {
-        return Ok(Applied::Skipped);
-    }
     if resolve_replayed_receipt(conn, op)? { return Ok(Applied::Skipped); }
-    if let Some(stamp) = latest_stamp(conn, "transcriptions", &op.row_uuid)? {
-        if !op.newer_than(&stamp) {
-            return Ok(Applied::Skipped);
-        }
+    if is_stale(conn, "transcriptions", op)? {
+        return Ok(Applied::Skipped);
     }
     let row: TranscriptionRow = op_payload(op, "transcription", "transcription")?;
     anyhow::ensure!(row.activity_day.as_ref().is_none_or(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()) && row.activity_hour.is_none_or(|hour| (0..24).contains(&hour)), "Invalid transcription calendar bucket");
@@ -3734,10 +3540,8 @@ fn apply_api_call_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     if conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM call_receipts WHERE uuid = ?1)", [&op.row_uuid], |r| r.get::<_, bool>(0))? {
         return Ok(Applied::Skipped);
     }
-    if let Some(stamp) = latest_stamp(conn, "api_calls", &op.row_uuid)? {
-        if !op.newer_than(&stamp) {
-            return Ok(Applied::Skipped);
-        }
+    if is_stale(conn, "api_calls", op)? {
+        return Ok(Applied::Skipped);
     }
     let row: ApiCallRow = op_payload(op, "api_call", "api call")?;
     anyhow::ensure!(row.activity_day.as_ref().is_none_or(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()), "Invalid provider calendar bucket");
@@ -3746,16 +3550,19 @@ fn apply_api_call_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
         log::warn!("sync: retained provider call already exists; preserving the local record");
         return Ok(Applied::Skipped);
     }
-    let Some(transcription_uuid) = row.transcription_uuid.as_deref() else {
+    let compact = |transcription_uuid: Option<&str>, context_uuid: Option<&str>, context_id: Option<i64>| -> Result<Applied> {
         let day: String = conn.query_row_cached("SELECT COALESCE(?1, date(?2, 'localtime'))", params![row.activity_day, row.created_at], |r| r.get(0))?;
-        let mut call = db::CompactedCall { uuid: &op.row_uuid, transcription_uuid: None, day: &day, context_uuid: None, context_id: None, model: &row.model, provider: &row.provider, task: &row.task, audio_ms: row.audio_ms, input_chars: row.input_chars, output_chars: row.output_chars, counted: op.table != "held_api_calls" };
+        let effective_context = context_id.and(context_uuid);
+        let mut call = db::CompactedCall { uuid: &op.row_uuid, transcription_uuid, day: &day, context_uuid: effective_context, context_id, model: &row.model, provider: &row.provider, task: &row.task, audio_ms: row.audio_ms, input_chars: row.input_chars, output_chars: row.output_chars, counted: op.table != "held_api_calls" };
         call.counted &= !db::has_legacy_provider(conn, &call)?;
-        return match db::insert_compacted_call(conn, &call)? {
+        call.context_uuid = context_uuid;
+        match db::insert_compacted_call(conn, &call)? {
             db::ReceiptOutcome::Inserted => { if call.counted { append_self_log(conn, "call_receipts", &op.row_uuid, "upsert")?; } Ok(Applied::Yes) },
             db::ReceiptOutcome::Existing => Ok(Applied::Skipped),
             db::ReceiptOutcome::Conflict => anyhow::bail!("Conflicting provider receipt"),
-        };
+        }
     };
+    let Some(transcription_uuid) = row.transcription_uuid.as_deref() else { return compact(None, None, None); };
     if latest_is_delete(conn, USER_DELETED_TRANSCRIPTION, transcription_uuid)? {
         return Ok(Applied::Skipped);
     }
@@ -3767,23 +3574,14 @@ fn apply_api_call_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
         )
         .optional()?
     else {
-        let parent: Option<(Option<String>, bool)> = conn.query_row_cached("SELECT context_uuid, counted FROM transcription_receipts WHERE uuid = ?1", [transcription_uuid], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-        if let Some((context_uuid, _parent_counted)) = parent {
-            let day: String = conn.query_row_cached("SELECT COALESCE(?1, date(?2, 'localtime'))", params![row.activity_day, row.created_at], |r| r.get(0))?;
+        let parent: Option<Option<String>> = conn.query_row_cached("SELECT context_uuid FROM transcription_receipts WHERE uuid = ?1", [transcription_uuid], |r| r.get(0)).optional()?;
+        if let Some(context_uuid) = parent {
             let context_id: Option<i64> = conn.query_row_cached("SELECT id FROM contexts WHERE uuid = ?1", [context_uuid.as_deref()], |r| r.get(0)).optional()?;
             if let (Some(id), Some(uuid)) = (context_id, context_uuid.as_deref()) {
                 let pending: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1 AND context_uuid=?2)", params![transcription_uuid,uuid], |r| r.get(0))?;
                 if pending { db::resolve_pending_context(conn, transcription_uuid, id, uuid)?; }
             }
-            let effective_context = if context_id.is_some() { context_uuid.as_deref() } else { None };
-            let mut call = db::CompactedCall { uuid: &op.row_uuid, transcription_uuid: Some(transcription_uuid), day: &day, context_uuid: effective_context, context_id, model: &row.model, provider: &row.provider, task: &row.task, audio_ms: row.audio_ms, input_chars: row.input_chars, output_chars: row.output_chars, counted: op.table != "held_api_calls" };
-            call.counted &= !db::has_legacy_provider(conn, &call)?;
-            call.context_uuid = context_uuid.as_deref();
-            match db::insert_compacted_call(conn, &call)? {
-                db::ReceiptOutcome::Inserted => { if call.counted { append_self_log(conn, "call_receipts", &op.row_uuid, "upsert")?; } return Ok(Applied::Yes); },
-                db::ReceiptOutcome::Existing => return Ok(Applied::Skipped),
-                db::ReceiptOutcome::Conflict => anyhow::bail!("Conflicting provider receipt"),
-            }
+            return compact(Some(transcription_uuid), context_uuid.as_deref(), context_id);
         }
         let rejected: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM sync_rejected_history WHERE uuid=?1)", [transcription_uuid], |r| r.get(0))?;
         if rejected {
@@ -3951,9 +3749,8 @@ pub(super) fn apply_shared_items(conn: &Connection, host: &dyn SyncHost, peer: &
 }
 
 pub(super) fn note_capabilities(conn: &Connection, peer: &str) -> Result<()> {
-    note_receipt_capability(conn, peer, true)?;
-    note_cleanup_cache_capability(conn, peer, true)?;
-    note_vocabulary_usage_capability(conn, peer, true)
+    for capability in ["activity_receipts", "cleanup_cache", "vocabulary_usage"] { note_capability(conn, peer, capability, true)?; }
+    Ok(())
 }
 
 /// An Everywhere Context nobody has edited has no log entry. Sending it once teaches the
@@ -4039,31 +3836,14 @@ fn hello(host: &dyn SyncHost) -> Hello {
     }
 }
 
-fn note_vocabulary_usage_capability(conn: &Connection, peer: &str, supported: bool) -> Result<()> {
-    let previous: Option<bool> = conn.query_row("SELECT vocabulary_usage FROM sync_peer_capabilities WHERE device_uuid=?1", [peer], |r| r.get(0)).optional()?;
+fn note_capability(conn: &Connection, peer: &str, capability: &str, supported: bool) -> Result<()> {
+    let previous: Option<bool> = conn.query_row(&format!("SELECT {capability} FROM sync_peer_capabilities WHERE device_uuid=?1"), [peer], |r| r.get(0)).optional()?;
     if supported && previous != Some(true) {
-        conn.execute("UPDATE sync_peers SET needs_snapshot=1, recv_cursor=0 WHERE device_uuid=?1", [peer])?;
-        conn.execute("UPDATE vocabulary_expiration_settings SET tracking_since=datetime('now') WHERE id=1", [])?;
+        conn.execute("UPDATE sync_peers SET needs_snapshot=1, recv_cursor=CASE WHEN ?2 THEN recv_cursor ELSE 0 END WHERE device_uuid=?1", params![peer, capability == "activity_receipts"])?;
+        if capability == "vocabulary_usage" { conn.execute("UPDATE vocabulary_expiration_settings SET tracking_since=datetime('now') WHERE id=1", [])?; }
     }
-    conn.execute("INSERT INTO sync_peer_capabilities(device_uuid,activity_receipts,vocabulary_usage) VALUES (?1,0,?2) ON CONFLICT(device_uuid) DO UPDATE SET vocabulary_usage=excluded.vocabulary_usage", params![peer,supported])?;
-    Ok(())
-}
-
-fn note_receipt_capability(conn: &Connection, peer: &str, supported: bool) -> Result<()> {
-    let previous: Option<bool> = conn.query_row("SELECT activity_receipts FROM sync_peer_capabilities WHERE device_uuid=?1", [peer], |r| r.get(0)).optional()?;
-    if supported && previous != Some(true) {
-        conn.execute("UPDATE sync_peers SET needs_snapshot=1 WHERE device_uuid=?1", [peer])?;
-    }
-    conn.execute("INSERT INTO sync_peer_capabilities(device_uuid, activity_receipts) VALUES (?1, ?2) ON CONFLICT(device_uuid) DO UPDATE SET activity_receipts=excluded.activity_receipts", params![peer, supported])?;
-    Ok(())
-}
-
-fn note_cleanup_cache_capability(conn: &Connection, peer: &str, supported: bool) -> Result<()> {
-    let previous: Option<bool> = conn.query_row("SELECT cleanup_cache FROM sync_peer_capabilities WHERE device_uuid=?1", [peer], |r| r.get(0)).optional()?;
-    if supported && previous != Some(true) {
-        conn.execute("UPDATE sync_peers SET needs_snapshot=1, recv_cursor=0 WHERE device_uuid=?1", [peer])?;
-    }
-    conn.execute("INSERT INTO sync_peer_capabilities(device_uuid, activity_receipts, cleanup_cache) VALUES (?1, 0, ?2) ON CONFLICT(device_uuid) DO UPDATE SET cleanup_cache=excluded.cleanup_cache", params![peer, supported])?;
+    conn.execute("INSERT OR IGNORE INTO sync_peer_capabilities(device_uuid, activity_receipts) VALUES (?1, 0)", [peer])?;
+    conn.execute(&format!("UPDATE sync_peer_capabilities SET {capability}=?2 WHERE device_uuid=?1"), params![peer, supported])?;
     Ok(())
 }
 
@@ -4091,8 +3871,6 @@ pub async fn run_session_after_hello<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    use super::protocol::{read_message, send_message};
-
     let remote = if initiator {
         send_message(
             stream,
@@ -4128,9 +3906,9 @@ where
     };
     {
         let conn = lock(db)?;
-        note_receipt_capability(&conn, &peer.device_uuid, remote.activity_receipts)?;
-        note_cleanup_cache_capability(&conn, &peer.device_uuid, remote.cleanup_cache)?;
-        note_vocabulary_usage_capability(&conn, &peer.device_uuid, remote.vocabulary_usage)?;
+        for (capability, supported) in [("activity_receipts", remote.activity_receipts), ("cleanup_cache", remote.cleanup_cache), ("vocabulary_usage", remote.vocabulary_usage)] {
+            note_capability(&conn, &peer.device_uuid, capability, supported)?;
+        }
     }
 
     let mut summary = SessionSummary::default();
@@ -4169,20 +3947,14 @@ where
     }
     summary.applied.stats = true;
 
-    let mut pulled = ApplySummary::default();
     let capabilities = TransferCapabilities {
         cache: remote.cleanup_cache,
         vocabulary_usage: remote.vocabulary_usage,
         compression: remote.compressed_frames,
     };
-    if initiator {
-        pulled.merge(pull_from_peer(db, host, stream, peer).await?);
-        serve_peer_pulls(db, stream, peer, capabilities).await?;
-    } else {
-        serve_peer_pulls(db, stream, peer, capabilities).await?;
-        pulled.merge(pull_from_peer(db, host, stream, peer).await?);
-    }
-    summary.applied.merge(pulled);
+    if !initiator { serve_peer_pulls(db, stream, peer, capabilities).await?; }
+    summary.applied.merge(pull_from_peer(db, host, stream, peer).await?);
+    if initiator { serve_peer_pulls(db, stream, peer, capabilities).await?; }
 
     if summary.applied.deferred {
         return Err(anyhow!(
@@ -4261,12 +4033,11 @@ where
                     apply_received(&conn, &resolved_ops, host.history_retention_days())?
                 };
                 summary.merge(applied);
-                let acked = cursor;
-                send_message(stream, Message::Ack { seq: acked }).await?;
+                send_message(stream, Message::Ack { seq: cursor }).await?;
                 if done {
                     if !summary.deferred {
                         let conn = lock(db)?;
-                        sync_store::set_peer_recv_cursor(&conn, &peer.device_uuid, acked)?;
+                        sync_store::set_peer_recv_cursor(&conn, &peer.device_uuid, cursor)?;
                     } else {
                         log::warn!(
                             "sync: retaining peer cursor because a correction dependency was deferred"
@@ -4341,12 +4112,11 @@ where
         };
         if !capabilities.cache { ops.retain(|op| !matches!(op.table.as_str(), "cleanup_cache" | "cleanup_cache_rejection")); }
         if !capabilities.vocabulary_usage { ops.retain(|op| !matches!(op.table.as_str(), "vocabulary_expiration_usage" | "vocabulary_expiration_marks" | "vocabulary_identity_links")); }
-        let final_cursor = cursor;
         tokio::time::timeout(std::time::Duration::from_secs(30), super::protocol::send_message_with_compression(
             stream,
             Message::Ops(OpsBatch {
                 ops,
-                cursor: final_cursor,
+                cursor,
                 done,
                 snapshot,
             }),
@@ -4355,7 +4125,7 @@ where
         drop(send_guard);
         match read_message(stream).await? {
             Message::Ack { seq } => {
-                if seq != final_cursor {
+                if seq != cursor {
                     return Err(anyhow!("peer acknowledged an unexpected sync cursor"));
                 }
                 let conn = lock(db)?;
@@ -5002,12 +4772,12 @@ mod payload_tests {
         let conn = db.lock().unwrap();
         sync_store::upsert_peer(&conn, "peer", "peer", "fingerprint").unwrap();
         sync_store::set_peer_send_position(&conn, "peer", 42, false).unwrap();
-        note_receipt_capability(&conn, "peer", false).unwrap();
+        note_capability(&conn, "peer", "activity_receipts", false).unwrap();
         assert!(!sync_store::peer_send_position(&conn, "peer").unwrap().1);
-        note_receipt_capability(&conn, "peer", true).unwrap();
+        note_capability(&conn, "peer", "activity_receipts", true).unwrap();
         assert!(sync_store::peer_send_position(&conn, "peer").unwrap().1);
         sync_store::set_peer_send_position(&conn, "peer", 42, false).unwrap();
-        note_receipt_capability(&conn, "peer", true).unwrap();
+        note_capability(&conn, "peer", "activity_receipts", true).unwrap();
         assert!(!sync_store::peer_send_position(&conn, "peer").unwrap().1);
     }
 

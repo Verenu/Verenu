@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { invoke, listen } from '../../tauri';
+  import { createListenerScope } from '../../listenerScope';
   import type { Context, DictionaryEntry, Snippet } from '../../stores';
   import { contextsStore, EVERYWHERE_ID } from '../../contextsStore.svelte';
   import {
@@ -81,8 +82,7 @@
   }
 
   onMount(() => {
-    let mounted = true;
-    const stops: Array<() => void> = [];
+    const listeners = createListenerScope();
     const reload = () => { void load(); };
     const refresh = (event: { payload: DictionaryUpdatedPayload }) => { if (shouldRefreshContextDictionary(event.payload, contextId)) reload(); };
     const registrations = [
@@ -95,11 +95,9 @@
       }),
       listen('verenu:agent-contexts-changed', reload),
     ];
-    for (const registration of registrations) {
-      void registration.then((stop) => { if (mounted) stops.push(stop); else stop(); }).catch(() => {});
-    }
+    for (const registration of registrations) void listeners.track(registration).catch(() => {});
     reload();
-    return () => { mounted = false; token++; for (const stop of stops) stop(); };
+    return () => { token++; listeners.dispose(); };
   });
 
   function selectTab(next: Tab) {

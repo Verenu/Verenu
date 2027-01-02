@@ -428,18 +428,10 @@ mod pressure_tests {
     }
 
     #[test]
-    fn nvidia_smi_csv_parses_used_and_total() {
-        let parsed = parse_nvidia_smi_memory_csv("0, 512, 8192\n");
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].index, 0);
-        assert_eq!(parsed[0].used_mb, 512);
-        assert_eq!(parsed[0].total_mb, 8192);
-    }
-
-    #[test]
     fn nvidia_smi_csv_parses_multiple_gpus() {
         let parsed = parse_nvidia_smi_memory_csv("0, 512, 8192\n1, 7900, 8192\n");
         assert_eq!(parsed.len(), 2);
+        assert_eq!((parsed[0].index, parsed[0].used_mb, parsed[0].total_mb), (0, 512, 8192));
         assert_eq!(parsed[1].index, 1);
         assert_eq!(parsed[1].used_mb, 7900);
     }
@@ -452,19 +444,13 @@ mod pressure_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn vm_stat_parses_intel_page_size() {
-        let sample = "Mach Virtual Memory Statistics: (page size of 4096 bytes)\n\
-            Pages free:                              100000.\n\
-            Pages active:                             50000.\n";
-        assert_eq!(parse_vm_stat_free_bytes(sample), Some(100_000 * 4096));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn vm_stat_parses_apple_silicon_page_size() {
-        let sample = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n\
-            Pages free:                               20000.\n";
-        assert_eq!(parse_vm_stat_free_bytes(sample), Some(20_000 * 16384));
+    fn vm_stat_uses_the_reported_page_size() {
+        for page_size in [4096, 16384] {
+            let sample = format!("Mach Virtual Memory Statistics: (page size of {page_size} bytes)\n\
+                Pages free:                              100000.\n\
+                Pages active:                             50000.\n");
+            assert_eq!(parse_vm_stat_free_bytes(&sample), Some(100_000 * page_size));
+        }
     }
 
     #[cfg(target_os = "linux")]

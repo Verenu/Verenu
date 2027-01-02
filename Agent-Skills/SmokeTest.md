@@ -75,10 +75,6 @@ node tests/smoke/playwright-test-state.cjs
 These are not part of any automated profile — run them by hand when investigating
 the relevant subsystem:
 
-- `tests/manual/auto-learn-harness.ps1` — drives the auto-learn correction flow on
-  Windows. Starts the dev server, then exercises dictation/correction so you can
-  watch promotion behavior. Run: `pwsh tests/manual/auto-learn-harness.ps1`.
-- `tests/manual/hotkey.cjs` — manual hotkey/injection probe against the dev server.
 - Pill cross-monitor placement (no script, requires real mixed-DPI hardware):
   on a Windows dual-monitor setup with different scale factors (e.g. 1440p +
   1080p), dictate on one monitor, switch focus to the other, dictate again,

@@ -179,7 +179,7 @@
         downloadStage: localSttStore.downloadStage,
         onDownload: (id) => downloadLocalModel(id).catch((err) => console.error('download stt model failed', err)),
         onCancel: (id) => cancelLocalModelDownload(id).catch((err) => console.error('cancel stt download failed', err)),
-        onDelete: (id) => handleDeleteTranscriptionModel(id).catch((err) => console.error('delete stt model failed', err)),
+        onDelete: (id) => handleDeleteModel('transcription', id).catch((err) => console.error('delete stt model failed', err)),
       };
     }
     return {
@@ -189,7 +189,7 @@
       downloadStage: localLlmStore.downloadStage,
       onDownload: (id) => downloadLocalLlmModel(id).catch((err) => console.error('download llm model failed', err)),
       onCancel: (id) => cancelLocalLlmModelDownload(id).catch((err) => console.error('cancel llm download failed', err)),
-      onDelete: (id) => handleDeleteCleanupModel(id).catch((err) => console.error('delete llm model failed', err)),
+      onDelete: (id) => handleDeleteModel('cleanup', id).catch((err) => console.error('delete llm model failed', err)),
       runtime: {
         info: localLlmStore.runtime,
         progress: localLlmStore.runtimeDownloadProgress,
@@ -269,11 +269,6 @@
     });
   });
 
-  /** From the model picker, whose missing keys are fixed in the list above it. */
-  function openApiKeysSection() {
-    showChoices();
-  }
-
   function cancelPresetDownload(preset: Preset) {
     const target = preset.target;
     if (!target) return;
@@ -290,11 +285,8 @@
     if (!target) return;
     for (const model of target.requiredLocalModels) {
       if (!installedLocal[model.task]?.includes(model.id)) continue;
-      if (model.task === 'transcription') {
-        handleDeleteTranscriptionModel(model.id).catch((err) => console.error('delete preset stt model failed', err));
-      } else {
-        handleDeleteCleanupModel(model.id).catch((err) => console.error('delete preset llm model failed', err));
-      }
+      handleDeleteModel(model.task, model.id).catch((err) =>
+        console.error(model.task === 'transcription' ? 'delete preset stt model failed' : 'delete preset llm model failed', err));
     }
   }
 
@@ -385,24 +377,10 @@
     persistAll().catch((err) => console.error('persist after local model delete failed', err));
   }
 
-  async function handleDeleteTranscriptionModel(localModelId: string) {
-    await deleteLocalModel(localModelId);
-    const stillDownloaded = localSttStore.models.some(
-      (model) => model.id === localModelId && model.is_downloaded,
-    );
-    if (!stillDownloaded) {
-      reassignAfterLocalModelDeleted('transcription', localModelId);
-    }
-  }
-
-  async function handleDeleteCleanupModel(localModelId: string) {
-    await deleteLocalLlmModel(localModelId);
-    const stillDownloaded = localLlmStore.models.some(
-      (model) => model.id === localModelId && model.is_downloaded,
-    );
-    if (!stillDownloaded) {
-      reassignAfterLocalModelDeleted('cleanup', localModelId);
-    }
+  async function handleDeleteModel(type: TaskType, localModelId: string) {
+    await (type === 'transcription' ? deleteLocalModel : deleteLocalLlmModel)(localModelId);
+    const models = type === 'transcription' ? localSttStore.models : localLlmStore.models;
+    if (!models.some((model) => model.id === localModelId && model.is_downloaded)) reassignAfterLocalModelDeleted(type, localModelId);
   }
 
   function ensureDefaultAndFallbacks() {
@@ -1048,7 +1026,7 @@
     onRemoveFallback={removeFallbackModel}
     onMoveFallback={moveFallbackModel}
     onAddCustomModel={addCustomModelForTask}
-    onOpenApiKeys={openApiKeysSection}
+    onOpenApiKeys={showChoices}
     local={localControls('transcription')}
   />
   <ModelTaskTile
@@ -1064,7 +1042,7 @@
     onRemoveFallback={removeFallbackModel}
     onMoveFallback={moveFallbackModel}
     onAddCustomModel={addCustomModelForTask}
-    onOpenApiKeys={openApiKeysSection}
+    onOpenApiKeys={showChoices}
     local={localControls('cleanup')}
   />
 {/snippet}

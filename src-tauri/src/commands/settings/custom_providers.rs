@@ -32,17 +32,20 @@ pub(super) fn clear_changed_custom_provider_keys(
     })
 }
 
+pub(super) fn same_endpoint(
+    a: &crate::api::custom::CustomProvider,
+    b: &crate::api::custom::CustomProvider,
+) -> bool {
+    a.base_url == b.base_url && a.protocol == b.protocol && a.auth_header == b.auth_header
+}
+
 pub(super) fn clear_changed_provider_keys(
     previous: &store::SettingsSnapshot,
     next: &[crate::api::custom::CustomProvider],
     mut delete: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
     for old in crate::api::custom::parse_stored(previous.get(store::CUSTOM_PROVIDERS)) {
-        if next.iter().find(|p| p.id == old.id).is_none_or(|p| {
-            old.base_url != p.base_url
-                || old.protocol != p.protocol
-                || old.auth_header != p.auth_header
-        }) {
+        if !next.iter().any(|p| p.id == old.id && same_endpoint(&old, p)) {
             delete(&old.id)?;
         }
     }
@@ -227,12 +230,7 @@ mod tests {
     const ID: &str = "custom:12345678-1234-1234-8234-123456789012";
 
     fn selected(settings: &[(&str, serde_json::Value)]) -> store::SettingsSnapshot {
-        let path = std::env::temp_dir().join(format!("verenu-provider-repair-{}.json", uuid::Uuid::new_v4()));
-        let handle = store::SettingsHandle::empty_for_test(path.clone());
-        handle.save_values(settings.iter().map(|(key, value)| (*key, value.clone()))).unwrap();
-        let snapshot = handle.snapshot().unwrap();
-        let _ = std::fs::remove_file(path);
-        snapshot
+        store::SettingsSnapshot::from_pairs(settings.iter().map(|(key, value)| (key.to_string(), value.clone())))
     }
 
     fn both_selected() -> store::SettingsSnapshot {
@@ -315,8 +313,7 @@ mod tests {
     #[test]
     fn provider_deletion_rejects_concurrent_model_or_provider_changes_before_credentials() {
         for key in PROVIDER_DELETION_KEYS {
-            let path = std::env::temp_dir().join(format!("verenu-provider-conflict-{}.json", uuid::Uuid::new_v4()));
-            let settings = store::SettingsHandle::empty_for_test(path.clone());
+            let (path, settings) = test_settings();
             let original = settings.snapshot().unwrap();
             settings.save_value(*key, json!("concurrent change")).unwrap();
             let cleared = Cell::new(false);

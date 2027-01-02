@@ -1,11 +1,10 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openSettings } from './fixtures.mjs';
 
 test('T3 integration shows compatibility and protects native pairing in browser sessions', async ({ page, session }) => {
   const status = await session.invoke('get_t3_skills');
   expect(status.minimumVersion).toBe('0.1.16');
   expect(status.connection).toBeNull();
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.integrations"]').click();
+  await openSettings(page, 'integrations');
   const panel = page.getByRole('region', { name: 'T3 Code integration', exact: true });
   await panel.getByRole('button', { name: 'Set up T3 Code', exact: true }).click();
   await expect(panel.getByRole('button', { name: 'Connect T3 Code', exact: true })).toBeDisabled();

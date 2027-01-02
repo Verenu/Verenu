@@ -227,10 +227,6 @@
     else closeCleanupPromptEditor();
   }
 
-  function onBackdropClick() {
-    handleClose();
-  }
-
   function onKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -272,8 +268,8 @@
 <div class="prompt-modal-wrap" use:portal>
   <div
     class="prompt-modal-backdrop"
-    onclick={onBackdropClick}
-    onkeydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onBackdropClick(); } }}
+    onclick={handleClose}
+    onkeydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); handleClose(); } }}
     role="button"
     tabindex="0"
     aria-label="Close dialog"

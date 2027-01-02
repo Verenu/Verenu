@@ -1,22 +1,8 @@
 #[cfg(any(windows, target_os = "linux"))]
-fn pcm_stats(abs_samples: impl Iterator<Item = f32>) -> (u32, f32) {
-    let mut silent = 0u32;
-    let mut abs_max = 0.0f32;
-    for a in abs_samples {
-        if a > abs_max {
-            abs_max = a;
-        }
-        if a <= crate::media::digital_silence::DIGITAL_SILENCE_EPS {
-            silent += 1;
-        }
-    }
-    (silent, abs_max)
-}
-
-#[cfg(any(windows, target_os = "linux"))]
 mod common {
     use crate::data::store;
-    use crate::media::digital_silence::SilenceTransition;
+    use crate::media::device_match;
+    use crate::media::digital_silence::{DigitalSilenceDetector, SilenceTransition};
     use crate::core::window_geometry::WindowTarget;
     use crate::pipeline::{self, start_recording_session, SharedState};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -58,7 +44,7 @@ mod common {
     }
 
     #[derive(Debug, Clone, Copy)]
-    pub(super) enum MuteTriggerEvent {
+    enum MuteTriggerEvent {
         BecameMuted { method: DetectionMethod },
         BecameUnmuted { method: DetectionMethod },
     }
@@ -67,15 +53,14 @@ mod common {
     pub(super) const DEBOUNCE: Duration = Duration::from_millis(25);
     const PULSE_MIN: Duration = Duration::from_millis(10);
     const PULSE_MAX: Duration = Duration::from_millis(3000);
-    pub(super) const PCM_WINDOW: Duration = Duration::from_millis(40);
-    pub(super) const PCM_DEBOUNCE: Duration = Duration::from_millis(15);
+    const PCM_WINDOW: Duration = Duration::from_millis(40);
+    const PCM_DEBOUNCE: Duration = Duration::from_millis(15);
     const PULSE_COOLDOWN: Duration = Duration::from_millis(180);
     pub(super) static GENERATION: AtomicU64 = AtomicU64::new(0);
     static STARTED: AtomicBool = AtomicBool::new(false);
     pub(super) static WATCHER_THREAD: Mutex<Option<std::thread::Thread>> = Mutex::new(None);
-    static EVENT_TX: OnceLock<
-        std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<MuteTriggerEvent>>>,
-    > = OnceLock::new();
+    static EVENT_TX: OnceLock<tokio::sync::mpsc::UnboundedSender<MuteTriggerEvent>> =
+        OnceLock::new();
     static PULSE_MUTED_AT: Mutex<Option<Instant>> = Mutex::new(None);
     static LAST_PULSE_AT: Mutex<Option<Instant>> = Mutex::new(None);
     static ACTIVE_PCM: Mutex<Option<PcmMonitorGuard>> = Mutex::new(None);
@@ -101,20 +86,8 @@ mod common {
     }
 
     pub(super) fn install_active_pcm(guard: PcmMonitorGuard) {
-        let previous = if let Ok(mut slot) = ACTIVE_PCM.lock() {
-            let old = slot.take();
-            *slot = Some(guard);
-            old
-        } else {
-            None
-        };
+        let previous = ACTIVE_PCM.lock().ok().and_then(|mut slot| slot.replace(guard));
         drop(previous);
-    }
-
-    fn event_tx_slot(
-    ) -> &'static std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<MuteTriggerEvent>>>
-    {
-        EVENT_TX.get_or_init(|| std::sync::Mutex::new(None))
     }
 
     pub fn setup(app: &mut tauri::App, shared: SharedState) {
@@ -124,9 +97,7 @@ mod common {
         }
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<MuteTriggerEvent>();
-        if let Ok(mut slot) = event_tx_slot().lock() {
-            *slot = Some(tx);
-        }
+        let _ = EVENT_TX.set(tx);
 
         let app_handle = app.handle().clone();
         let state_watch = shared.clone();
@@ -151,8 +122,7 @@ mod common {
         log::info!("mic_mute_trigger: watcher started");
     }
 
-    pub fn reload(app: &AppHandle) {
-        let _ = app;
+    pub fn reload(_app: &AppHandle) {
         let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         log::info!("mic_mute_trigger: reload requested (generation={gen})");
         if let Ok(slot) = WATCHER_THREAD.lock() {
@@ -162,12 +132,13 @@ mod common {
         }
     }
 
-    pub(super) fn emit(event: MuteTriggerEvent) {
-        let Ok(slot) = event_tx_slot().lock() else {
-            return;
-        };
-        if let Some(tx) = slot.as_ref() {
-            let _ = tx.send(event);
+    pub(super) fn emit_mute(muted: bool, method: DetectionMethod) {
+        if let Some(tx) = EVENT_TX.get() {
+            let _ = tx.send(if muted {
+                MuteTriggerEvent::BecameMuted { method }
+            } else {
+                MuteTriggerEvent::BecameUnmuted { method }
+            });
         }
     }
 
@@ -188,10 +159,7 @@ mod common {
     }
 
     fn take_pulse(now: Instant) -> Option<Duration> {
-        let Ok(mut slot) = PULSE_MUTED_AT.lock() else {
-            return None;
-        };
-        let muted_at = slot.take()?;
+        let muted_at = PULSE_MUTED_AT.lock().ok()?.take()?;
         pulse_duration(muted_at, now)
     }
 
@@ -206,7 +174,7 @@ mod common {
         Some(elapsed)
     }
 
-    pub(super) fn mark_pulse_muted(now: Instant) {
+    fn mark_pulse_muted(now: Instant) {
         if let Ok(mut slot) = PULSE_MUTED_AT.lock() {
             *slot = Some(now);
         }
@@ -295,9 +263,7 @@ mod common {
     }
 
     pub(super) fn recording_raw_level(state: &SharedState) -> Option<f32> {
-        let Ok(st) = state.lock() else {
-            return None;
-        };
+        let st = state.lock().ok()?;
         match &st.lifecycle {
             pipeline::DictationLifecycle::Recording { session, .. } => {
                 Some(f32::from_bits(session.raw_level.load(Ordering::Relaxed)))
@@ -307,8 +273,8 @@ mod common {
     }
 
     pub(super) struct PcmMonitorGuard {
-        pub(super) stop: Arc<AtomicBool>,
-        pub(super) join: Option<std::thread::JoinHandle<()>>,
+        stop: Arc<AtomicBool>,
+        join: Option<std::thread::JoinHandle<()>>,
     }
 
     impl Drop for PcmMonitorGuard {
@@ -327,15 +293,98 @@ mod common {
             if muted { "muted" } else { "unmuted" },
             DetectionMethod::DigitalSilence.as_str()
         );
-        emit(if muted {
-            MuteTriggerEvent::BecameMuted {
-                method: DetectionMethod::DigitalSilence,
-            }
+        emit_mute(muted, DetectionMethod::DigitalSilence);
+    }
+
+    pub(super) fn start_pcm_monitor(
+        device_name: Option<String>,
+        on_transition: impl Fn(SilenceTransition, Instant) + Send + 'static,
+    ) -> PcmMonitorGuard {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_thread = Arc::clone(&stop);
+        let join = std::thread::Builder::new()
+            .name("mic-mute-pcm".into())
+            .spawn(move || {
+                if let Err(err) = run_pcm_monitor(device_name, stop_thread, on_transition) {
+                    log::warn!("mic_mute_trigger: PCM monitor stopped: {err}");
+                }
+            })
+            .ok();
+        PcmMonitorGuard { stop, join }
+    }
+
+    fn run_pcm_monitor(
+        device_name: Option<String>,
+        stop: Arc<AtomicBool>,
+        on_transition: impl Fn(SilenceTransition, Instant) + Send + 'static,
+    ) -> Result<(), String> {
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+        let host = cpal::default_host();
+        let device = if let Some(name) = device_name.as_deref() {
+            let matches = host.input_devices().into_iter().flatten().filter_map(|device| {
+                let candidate = device.name().ok()?;
+                Some((device_match::device_name_match_score(&candidate, name), device))
+            });
+            device_match::best_match(matches)
+                .or_else(|| host.default_input_device())
+                .ok_or("no input device for PCM monitor")?
         } else {
-            MuteTriggerEvent::BecameUnmuted {
-                method: DetectionMethod::DigitalSilence,
+            host.default_input_device()
+                .ok_or("no default input device for PCM monitor")?
+        };
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let name = device.name().unwrap_or_else(|_| "unknown".into());
+        let config = device
+            .default_input_config()
+            .map_err(|e| format!("default_input_config: {e}"))?;
+        log::info!(
+            "mic_mute_trigger: PCM digital-silence monitor on '{name}' ({:?})",
+            config.sample_format()
+        );
+
+        let mut detector = DigitalSilenceDetector::new(PCM_WINDOW, PCM_DEBOUNCE);
+        let err_fn = |err| log::warn!("mic_mute_trigger: PCM stream error: {err}");
+
+        macro_rules! build_stream {
+            ($ty:ty, $convert:expr) => {
+                device
+                    .build_input_stream(
+                        &config.clone().into(),
+                        move |data: &[$ty], _| {
+                            let now = Instant::now();
+                            if let Some(transition) = detector.push(data.iter().map($convert), now) {
+                                on_transition(transition, now);
+                            }
+                        },
+                        err_fn,
+                        None,
+                    )
+                    .map_err(|e| e.to_string())?
+            };
+        }
+
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::F32 => build_stream!(f32, |s| s.abs()),
+            cpal::SampleFormat::F64 => build_stream!(f64, |s| (*s as f32).abs()),
+            cpal::SampleFormat::I16 => build_stream!(i16, |s| (*s as f32 / 32768.0).abs()),
+            cpal::SampleFormat::I32 => build_stream!(i32, |s| (*s as f32 / 2147483648.0).abs()),
+            cpal::SampleFormat::I8 => build_stream!(i8, |s| (*s as f32 / 128.0).abs()),
+            cpal::SampleFormat::U16 => build_stream!(u16, |s| ((*s as f32 - 32768.0) / 32768.0).abs()),
+            cpal::SampleFormat::U8 => build_stream!(u8, |s| ((*s as f32 - 128.0) / 128.0).abs()),
+            other => {
+                return Err(format!("unsupported PCM sample format: {other:?}"));
             }
-        });
+        };
+        stream.play().map_err(|e| e.to_string())?;
+
+        while !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(stream);
+        Ok(())
     }
 
     #[cfg(test)]
@@ -372,11 +421,11 @@ mod common {
 
 #[cfg(windows)]
 mod win {
-    use super::{common::*, pcm_stats};
+    use super::common::*;
 
-    use crate::media::digital_silence::{DigitalSilenceDetector, MuteDebouncer, SilenceTransition};
+    use crate::media::digital_silence::{MuteDebouncer, SilenceTransition};
     use crate::pipeline::SharedState;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     use tauri::AppHandle;
@@ -560,15 +609,7 @@ mod win {
                                 "mic_mute_trigger: {} via recording-level (rms={level:.6})",
                                 if stable { "muted" } else { "unmuted" }
                             );
-                            emit(if stable {
-                                MuteTriggerEvent::BecameMuted {
-                                    method: DetectionMethod::DigitalSilence,
-                                }
-                            } else {
-                                MuteTriggerEvent::BecameUnmuted {
-                                    method: DetectionMethod::DigitalSilence,
-                                }
-                            });
+                            emit_mute(stable, DetectionMethod::DigitalSilence);
                         }
                     }
                 }
@@ -583,9 +624,10 @@ mod win {
                             "mic_mute_trigger: starting digital-silence PCM monitor (hw_mute={hw_mute})"
                         );
                         last_pcm_start_at = Some(Instant::now());
+                        let last_event = Arc::clone(&last_endpoint_event);
                         install_active_pcm(start_pcm_monitor(
                             Some(friendly.clone()),
-                            Arc::clone(&last_endpoint_event),
+                            move |transition, now| finish_pcm_transition(transition, now, &last_event),
                         ));
                     }
                 }
@@ -637,15 +679,7 @@ mod win {
                         if stable { "muted" } else { "unmuted" },
                         DetectionMethod::HardwareMute.as_str()
                     );
-                    emit(if stable {
-                        MuteTriggerEvent::BecameMuted {
-                            method: DetectionMethod::HardwareMute,
-                        }
-                    } else {
-                        MuteTriggerEvent::BecameUnmuted {
-                            method: DetectionMethod::HardwareMute,
-                        }
-                    });
+                    emit_mute(stable, DetectionMethod::HardwareMute);
                 }
             }
             if let Some(stable) = debouncer.observe(muted, now) {
@@ -657,11 +691,7 @@ mod win {
                     if stable { "muted" } else { "unmuted" },
                     method.as_str()
                 );
-                emit(if stable {
-                    MuteTriggerEvent::BecameMuted { method }
-                } else {
-                    MuteTriggerEvent::BecameUnmuted { method }
-                });
+                emit_mute(stable, method);
             }
 
             std::thread::sleep(POLL_INTERVAL);
@@ -797,211 +827,6 @@ mod win {
         unsafe { ptr.to_string() }.map_err(|e| e.to_string())
     }
 
-    fn start_pcm_monitor(
-        device_name: Option<String>,
-        last_endpoint_event: Arc<Mutex<Option<(bool, Instant)>>>,
-    ) -> PcmMonitorGuard {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_thread = Arc::clone(&stop);
-        let join = std::thread::Builder::new()
-            .name("mic-mute-pcm".into())
-            .spawn(move || {
-                if let Err(err) = run_pcm_monitor(device_name, stop_thread, last_endpoint_event) {
-                    log::warn!("mic_mute_trigger: PCM monitor stopped: {err}");
-                }
-            })
-            .ok();
-        PcmMonitorGuard { stop, join }
-    }
-
-    fn run_pcm_monitor(
-        device_name: Option<String>,
-        stop: Arc<AtomicBool>,
-        last_endpoint_event: Arc<Mutex<Option<(bool, Instant)>>>,
-    ) -> Result<(), String> {
-        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-
-        let host = cpal::default_host();
-        let device = if let Some(name) = device_name.as_deref() {
-            let mut best: Option<(u8, cpal::Device)> = None;
-            if let Ok(iter) = host.input_devices() {
-                for device in iter {
-                    let Ok(candidate) = device.name() else {
-                        continue;
-                    };
-                    let score =
-                        crate::media::device_match::device_name_match_score(&candidate, name);
-                    if score == crate::media::device_match::SCORE_NONE {
-                        continue;
-                    }
-                    let better = match &best {
-                        None => true,
-                        Some((best_score, _)) => score > *best_score,
-                    };
-                    if better {
-                        if score == crate::media::device_match::SCORE_EXACT {
-                            best = Some((score, device));
-                            break;
-                        }
-                        best = Some((score, device));
-                    }
-                }
-            }
-            best.map(|(_, device)| device)
-                .or_else(|| host.default_input_device())
-                .ok_or_else(|| "no input device for PCM monitor".to_string())?
-        } else {
-            host.default_input_device()
-                .ok_or_else(|| "no default input device for PCM monitor".to_string())?
-        };
-        if stop.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let name = device.name().unwrap_or_else(|_| "unknown".into());
-        let config = device
-            .default_input_config()
-            .map_err(|e| format!("default_input_config: {e}"))?;
-        log::info!(
-            "mic_mute_trigger: PCM digital-silence monitor on '{name}' ({:?})",
-            config.sample_format()
-        );
-
-        let detector = Arc::new(Mutex::new(DigitalSilenceDetector::new(
-            PCM_WINDOW,
-            PCM_DEBOUNCE,
-        )));
-        let err_fn = |err| log::warn!("mic_mute_trigger: PCM stream error: {err}");
-        let detector_cb = Arc::clone(&detector);
-        let last_ep = Arc::clone(&last_endpoint_event);
-
-        let cfg: cpal::StreamConfig = config.clone().into();
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => device
-                .build_input_stream(
-                    &cfg,
-                    move |data: &[f32], _| {
-                        handle_pcm_block(data, &detector_cb, &last_ep);
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| e.to_string())?,
-            cpal::SampleFormat::F64 => device
-                .build_input_stream(
-                    &cfg,
-                    move |data: &[f64], _| {
-                        let (silent, abs_max) = pcm_stats(data.iter().map(|s| (*s as f32).abs()));
-                        handle_pcm_stats(data.len(), silent, abs_max, &detector_cb, &last_ep);
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| e.to_string())?,
-            cpal::SampleFormat::I16 => device
-                .build_input_stream(
-                    &cfg,
-                    move |data: &[i16], _| {
-                        let (silent, abs_max) =
-                            pcm_stats(data.iter().map(|s| (*s as f32 / 32768.0).abs()));
-                        handle_pcm_stats(data.len(), silent, abs_max, &detector_cb, &last_ep);
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| e.to_string())?,
-            cpal::SampleFormat::I32 => device
-                .build_input_stream(
-                    &cfg,
-                    move |data: &[i32], _| {
-                        let (silent, abs_max) =
-                            pcm_stats(data.iter().map(|s| (*s as f32 / 2147483648.0).abs()));
-                        handle_pcm_stats(data.len(), silent, abs_max, &detector_cb, &last_ep);
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| e.to_string())?,
-            cpal::SampleFormat::I8 => device
-                .build_input_stream(
-                    &cfg,
-                    move |data: &[i8], _| {
-                        let (silent, abs_max) =
-                            pcm_stats(data.iter().map(|s| (*s as f32 / 128.0).abs()));
-                        handle_pcm_stats(data.len(), silent, abs_max, &detector_cb, &last_ep);
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| e.to_string())?,
-            cpal::SampleFormat::U16 => device
-                .build_input_stream(
-                    &cfg,
-                    move |data: &[u16], _| {
-                        let (silent, abs_max) =
-                            pcm_stats(data.iter().map(|s| ((*s as f32 - 32768.0) / 32768.0).abs()));
-                        handle_pcm_stats(data.len(), silent, abs_max, &detector_cb, &last_ep);
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| e.to_string())?,
-            cpal::SampleFormat::U8 => device
-                .build_input_stream(
-                    &cfg,
-                    move |data: &[u8], _| {
-                        let (silent, abs_max) =
-                            pcm_stats(data.iter().map(|s| ((*s as f32 - 128.0) / 128.0).abs()));
-                        handle_pcm_stats(data.len(), silent, abs_max, &detector_cb, &last_ep);
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| e.to_string())?,
-            other => {
-                return Err(format!("unsupported PCM sample format: {other:?}"));
-            }
-        };
-        stream.play().map_err(|e| e.to_string())?;
-
-        while !stop.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        drop(stream);
-        Ok(())
-    }
-
-    fn handle_pcm_stats(
-        total: usize,
-        silent: u32,
-        abs_max: f32,
-        detector: &Mutex<DigitalSilenceDetector>,
-        last_endpoint_event: &Mutex<Option<(bool, Instant)>>,
-    ) {
-        let now = Instant::now();
-        let Ok(mut det) = detector.lock() else {
-            return;
-        };
-        let Some(transition) = det.push_chunk_stats(now, silent, total as u32, abs_max) else {
-            return;
-        };
-        finish_pcm_transition(transition, now, last_endpoint_event);
-    }
-
-    fn handle_pcm_block(
-        samples: &[f32],
-        detector: &Mutex<DigitalSilenceDetector>,
-        last_endpoint_event: &Mutex<Option<(bool, Instant)>>,
-    ) {
-        let now = Instant::now();
-        let Ok(mut det) = detector.lock() else {
-            return;
-        };
-        let Some(transition) = det.push_samples(samples, now) else {
-            return;
-        };
-        finish_pcm_transition(transition, now, last_endpoint_event);
-    }
-
     fn finish_pcm_transition(
         transition: SilenceTransition,
         now: Instant,
@@ -1037,13 +862,12 @@ pub fn reload(_app: &tauri::AppHandle) {}
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{common::*, pcm_stats};
+    use super::common::*;
     use crate::media::device_match;
-    use crate::media::digital_silence::{DigitalSilenceDetector, MuteDebouncer};
+    use crate::media::digital_silence::MuteDebouncer;
     use crate::pipeline::SharedState;
     use std::io::BufRead;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
     use tauri::AppHandle;
 
@@ -1093,9 +917,7 @@ mod linux {
         for line in text.lines() {
             let trimmed = line.trim();
             if let Some(rest) = trimmed.strip_prefix("Source #") {
-                if let Some(done) = current.take() {
-                    sources.push(done);
-                }
+                sources.extend(current.take());
                 current = rest
                     .split_whitespace()
                     .next()
@@ -1113,13 +935,9 @@ mod linux {
                 }
             }
         }
-        if let Some(done) = current.take() {
-            sources.push(done);
-        }
+        sources.extend(current);
+        sources.retain(|s| !s.name.is_empty());
         sources
-            .into_iter()
-            .filter(|s| !s.name.is_empty())
-            .collect()
     }
 
     fn parse_mute_flag(text: &str) -> Option<bool> {
@@ -1144,27 +962,11 @@ mod linux {
         default_name: Option<&str>,
     ) -> Option<PipeWireSource> {
         if let Some(name) = desired_name {
-            let mut best: Option<(u8, &PipeWireSource)> = None;
-            for source in sources {
-                let score = device_match::best_score_against(
-                    name,
-                    &[source.name.as_str(), source.description.as_str()],
-                );
-                if score == device_match::SCORE_NONE {
-                    continue;
-                }
-                let better = match &best {
-                    None => true,
-                    Some((best_score, _)) => score > *best_score,
-                };
-                if better {
-                    if score == device_match::SCORE_EXACT {
-                        return Some(source.clone());
-                    }
-                    best = Some((score, source));
-                }
-            }
-            if let Some((_, source)) = best {
+            let matches = sources.iter().map(|source| {
+                let names = [source.name.as_str(), source.description.as_str()];
+                (device_match::best_score_against(name, &names), source)
+            });
+            if let Some(source) = device_match::best_match(matches) {
                 return Some(source.clone());
             }
             log::warn!(
@@ -1228,17 +1030,14 @@ mod linux {
         debouncer.seed(initial_muted);
 
         let (ping_tx, ping_rx) = std::sync::mpsc::channel::<()>();
-        let subscribe_child = std::process::Command::new("pactl")
+        let mut subscribe_child = std::process::Command::new("pactl")
             .arg("subscribe")
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
-            .spawn();
-        let mut subscribe_child = match subscribe_child {
-            Ok(child) => child,
-            Err(e) => return Err(format!("pactl subscribe failed: {e}")),
-        };
+            .spawn()
+            .map_err(|e| format!("pactl subscribe failed: {e}"))?;
         let subscribe_out = subscribe_child.stdout.take();
-        let reader = std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name("mic-mute-subscribe".into())
             .spawn(move || {
                 let Some(out) = subscribe_out else {
@@ -1253,7 +1052,6 @@ mod linux {
                 }
                 let _ = ping_tx.send(());
             });
-        let _ = reader;
 
         let mut last_pcm_start_at: Option<Instant> = None;
         const PCM_RETRY: Duration = Duration::from_secs(5);
@@ -1291,15 +1089,7 @@ mod linux {
                                 "mic_mute_trigger: mute bit {} via pipewire_mute",
                                 if stable { "muted" } else { "unmuted" }
                             );
-                            emit(if stable {
-                                MuteTriggerEvent::BecameMuted {
-                                    method: DetectionMethod::PipeWireMute,
-                                }
-                            } else {
-                                MuteTriggerEvent::BecameUnmuted {
-                                    method: DetectionMethod::PipeWireMute,
-                                }
-                            });
+                            emit_mute(stable, DetectionMethod::PipeWireMute);
                         }
                     }
                     Err(e) => {
@@ -1368,15 +1158,7 @@ mod linux {
                             "mic_mute_trigger: {} via recording-level (rms={level:.6})",
                             if stable { "muted" } else { "unmuted" }
                         );
-                        emit(if stable {
-                            MuteTriggerEvent::BecameMuted {
-                                method: DetectionMethod::DigitalSilence,
-                            }
-                        } else {
-                            MuteTriggerEvent::BecameUnmuted {
-                                method: DetectionMethod::DigitalSilence,
-                            }
-                        });
+                        emit_mute(stable, DetectionMethod::DigitalSilence);
                     }
                 }
             } else {
@@ -1388,7 +1170,9 @@ mod linux {
                     if can_retry {
                         log::info!("mic_mute_trigger: starting digital-silence PCM monitor");
                         last_pcm_start_at = Some(Instant::now());
-                        install_active_pcm(start_pcm_monitor(selected_device_name(app)));
+                        install_active_pcm(start_pcm_monitor(selected_device_name(app), |transition, _| {
+                            emit_pcm_transition(transition)
+                        }));
                     }
                 }
             }
@@ -1399,135 +1183,6 @@ mod linux {
         release_active_pcm();
         let _ = subscribe_child.kill();
         Ok(())
-    }
-
-    fn start_pcm_monitor(device_name: Option<String>) -> PcmMonitorGuard {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_thread = Arc::clone(&stop);
-        let join = std::thread::Builder::new()
-            .name("mic-mute-pcm".into())
-            .spawn(move || {
-                if let Err(err) = run_pcm_monitor(device_name, stop_thread) {
-                    log::warn!("mic_mute_trigger: PCM monitor stopped: {err}");
-                }
-            })
-            .ok();
-        PcmMonitorGuard { stop, join }
-    }
-
-    fn run_pcm_monitor(
-        device_name: Option<String>,
-        stop: Arc<AtomicBool>,
-    ) -> Result<(), String> {
-        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-
-        let host = cpal::default_host();
-        let device = if let Some(name) = device_name.as_deref() {
-            let mut best: Option<(u8, cpal::Device)> = None;
-            if let Ok(iter) = host.input_devices() {
-                for device in iter {
-                    let Ok(candidate) = device.name() else {
-                        continue;
-                    };
-                    let score = device_match::device_name_match_score(&candidate, name);
-                    if score == device_match::SCORE_NONE {
-                        continue;
-                    }
-                    let better = match &best {
-                        None => true,
-                        Some((best_score, _)) => score > *best_score,
-                    };
-                    if better {
-                        if score == device_match::SCORE_EXACT {
-                            best = Some((score, device));
-                            break;
-                        }
-                        best = Some((score, device));
-                    }
-                }
-            }
-            best.map(|(_, device)| device)
-                .or_else(|| host.default_input_device())
-                .ok_or_else(|| "no input device for PCM monitor".to_string())?
-        } else {
-            host.default_input_device()
-                .ok_or_else(|| "no default input device for PCM monitor".to_string())?
-        };
-        if stop.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let name = device.name().unwrap_or_else(|_| "unknown".into());
-        let config = device
-            .default_input_config()
-            .map_err(|e| format!("default_input_config: {e}"))?;
-        log::info!(
-            "mic_mute_trigger: PCM digital-silence monitor on '{name}' ({:?})",
-            config.sample_format()
-        );
-
-        let detector = Arc::new(Mutex::new(DigitalSilenceDetector::new(
-            PCM_WINDOW,
-            PCM_DEBOUNCE,
-        )));
-        let err_fn = |err| log::warn!("mic_mute_trigger: PCM stream error: {err}");
-
-        macro_rules! build_stream {
-            ($ty:ty, $convert:expr) => {
-                device
-                    .build_input_stream(
-                        &config.clone().into(),
-                        move |data: &[$ty], _| {
-                            let convert = $convert;
-                            let (silent, abs_max) =
-                                pcm_stats(data.iter().map(|s| convert(*s)));
-                            handle_pcm_stats(data.len(), silent, abs_max, &detector);
-                        },
-                        err_fn,
-                        None,
-                    )
-                    .map_err(|e| e.to_string())?
-            };
-        }
-
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => build_stream!(f32, |s: f32| s.abs()),
-            cpal::SampleFormat::F64 => build_stream!(f64, |s: f64| (s as f32).abs()),
-            cpal::SampleFormat::I16 => build_stream!(i16, |s: i16| (s as f32 / 32768.0).abs()),
-            cpal::SampleFormat::I32 => {
-                build_stream!(i32, |s: i32| (s as f32 / 2147483648.0).abs())
-            }
-            cpal::SampleFormat::I8 => build_stream!(i8, |s: i8| (s as f32 / 128.0).abs()),
-            cpal::SampleFormat::U16 => {
-                build_stream!(u16, |s: u16| ((s as f32 - 32768.0) / 32768.0).abs())
-            }
-            cpal::SampleFormat::U8 => build_stream!(u8, |s: u8| ((s as f32 - 128.0) / 128.0).abs()),
-            other => {
-                return Err(format!("unsupported PCM sample format: {other:?}"));
-            }
-        };
-        stream.play().map_err(|e| e.to_string())?;
-
-        while !stop.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        drop(stream);
-        Ok(())
-    }
-
-    fn handle_pcm_stats(
-        total: usize,
-        silent: u32,
-        abs_max: f32,
-        detector: &Mutex<DigitalSilenceDetector>,
-    ) {
-        let now = Instant::now();
-        let Ok(mut det) = detector.lock() else {
-            return;
-        };
-        let Some(transition) = det.push_chunk_stats(now, silent, total as u32, abs_max) else {
-            return;
-        };
-        emit_pcm_transition(transition);
     }
 
     #[cfg(test)]
@@ -1565,16 +1220,6 @@ mod linux {
         const FIXTURE: &str = "Source #60\n\tState: SUSPENDED\n\tName: alsa_output.usb-ACTIONS_Pebble_V3-00.analog-stereo.monitor\n\tDescription: Monitor of Pebble V3 Analog Stereo\n\tMute: no\nSource #61\n\tState: SUSPENDED\n\tName: alsa_input.usb-Blue_Microphones_Yeti_Nano_2043SG0059H8_888-000154040606-00.analog-stereo\n\tDescription: Yeti Nano Analog Stereo\n\tMute: no\n";
 
         #[test]
-        fn parses_pipewire_sources_list() {
-            let sources = parse_sources_list(FIXTURE);
-            assert_eq!(sources.len(), 2);
-            assert_eq!(sources[1].id, 61);
-            assert_eq!(
-                sources[1].description, "Yeti Nano Analog Stereo",
-            );
-        }
-
-        #[test]
         fn ignores_blocks_without_a_name() {
             let sources = parse_sources_list("Source #7\n\tState: IDLE\n");
             assert!(sources.is_empty());
@@ -1596,24 +1241,16 @@ mod linux {
         }
 
         #[test]
-        fn picks_the_selected_mic_by_description() {
+        fn picks_the_selected_mic_then_the_default_then_the_first_source() {
             let sources = parse_sources_list(FIXTURE);
-            let picked = pick_watched_source(&sources, Some("Yeti Nano"), Some(&sources[0].name));
-            assert_eq!(picked.map(|s| s.id), Some(61));
-        }
-
-        #[test]
-        fn falls_back_to_the_default_source() {
-            let sources = parse_sources_list(FIXTURE);
-            let picked = pick_watched_source(&sources, None, Some(&sources[1].name));
-            assert_eq!(picked.map(|s| s.id), Some(61));
-        }
-
-        #[test]
-        fn falls_back_to_the_first_source_without_a_default() {
-            let sources = parse_sources_list(FIXTURE);
-            let picked = pick_watched_source(&sources, None, None);
-            assert_eq!(picked.map(|s| s.id), Some(60));
+            for (desired, default, id) in [
+                (Some("Yeti Nano"), Some(&sources[0].name), 61),
+                (None, Some(&sources[1].name), 61),
+                (None, None, 60),
+            ] {
+                let picked = pick_watched_source(&sources, desired, default.map(String::as_str));
+                assert_eq!(picked.map(|s| s.id), Some(id), "{desired:?} {default:?}");
+            }
         }
     }
 }

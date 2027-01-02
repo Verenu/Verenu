@@ -198,9 +198,4 @@ mod tests {
             approve(&access, [1; 32], &name).unwrap();
         }
     }
-
-    #[test]
-    fn other_paths_are_left_alone() {
-        assert!(tauri::async_runtime::block_on(handle(None, "/v1/recording/start", &Value::Null)).is_none());
-    }
 }

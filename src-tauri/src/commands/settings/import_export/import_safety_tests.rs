@@ -1,15 +1,11 @@
 use super::*;
 
 #[test]
-fn autostart_is_device_local_and_not_restored_from_backups() {
-    assert!(!is_exportable_setting_key(store::AUTOSTART_ENABLED));
-    assert!(!exportable_setting_keys().any(|key| key == store::AUTOSTART_ENABLED));
-}
-
-#[test]
-fn hotkey_is_device_local_and_not_restored_from_backups() {
-    assert!(!is_exportable_setting_key(store::HOTKEY));
-    assert!(!exportable_setting_keys().any(|key| key == store::HOTKEY));
+fn device_local_settings_are_not_restored_from_backups() {
+    for key in [store::AUTOSTART_ENABLED, store::HOTKEY] {
+        assert!(!is_exportable_setting_key(key), "{key}");
+        assert!(!exportable_setting_keys().any(|exported| exported == key), "{key}");
+    }
 }
 
 fn valid_backup(version: &str) -> serde_json::Value {

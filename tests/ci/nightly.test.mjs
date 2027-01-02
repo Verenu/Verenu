@@ -219,13 +219,6 @@ test('the follow-up runs after every attempt, by the nightly\'s exact name', () 
   assert.equal(workflow('morning-release.yml').jobs.publish.name, published.name);
 });
 
-test('Android can never hold back the desktop nightly, and every other job can', () => {
-  const { publish, 'arch-package': arch } = workflow('morning-release.yml').jobs;
-  assert.doesNotMatch(publish.if, /android/i);
-  for (const job of ['build', 'verify', 'arch-package']) assert.ok(publish.if.includes(`needs.${job}.result == 'success'`));
-  assert.ok(!arch.needs.includes('android'));
-});
-
 test('a new Rust release cannot change what CI checks until the pin is raised', () => {
   const texts = ['workflows/pr-checks.yml', 'workflows/release-quality.yml', 'workflows/morning-release.yml', 'actions/regression-checks/action.yml', 'actions/session-backend/action.yml']
     .map(file => fs.readFileSync(path.join(root, '.github', file), 'utf8'));

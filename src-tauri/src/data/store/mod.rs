@@ -1,14 +1,14 @@
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tauri::{AppHandle, Manager};
 
 const SETTINGS_FILE: &str = "settings.json";
 pub(crate) const STORAGE_FULL_ERROR: &str = "STORAGE_FULL";
 
 static SIMULATE_STORAGE_FULL: AtomicBool = AtomicBool::new(false);
-static SETTINGS_FILE_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static SETTINGS_FILE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 pub(crate) fn set_storage_full_simulation(enabled: bool) {
     SIMULATE_STORAGE_FULL.store(enabled, Ordering::Relaxed);
@@ -39,6 +39,10 @@ impl SettingsSnapshot {
         self.values.get(key).cloned()
     }
 
+    pub fn flag(&self, key: &str, default: bool) -> bool {
+        self.get(key).and_then(Value::as_bool).unwrap_or(default)
+    }
+
     #[cfg(test)]
     pub fn from_pairs(pairs: impl IntoIterator<Item = (String, Value)>) -> Self {
         SettingsSnapshot {
@@ -62,12 +66,7 @@ pub fn analytics_feature_breadth(settings: &SettingsSnapshot, context_group_coun
     ];
     let enabled_flags = flags
         .iter()
-        .filter(|(key, default)| {
-            settings
-                .get(key)
-                .and_then(|value| value.as_bool())
-                .unwrap_or(*default)
-        })
+        .filter(|(key, default)| settings.flag(key, *default))
         .count() as i64;
     enabled_flags + i64::from(context_group_count > 0)
 }
@@ -135,28 +134,26 @@ impl SettingsHandle {
         })
     }
 
+    fn read_values(&self) -> Result<RwLockReadGuard<'_, Arc<Map<String, Value>>>, String> {
+        self.values.read().map_err(|_| "Settings lock was poisoned".to_string())
+    }
+
+    fn write_values(&self) -> Result<RwLockWriteGuard<'_, Arc<Map<String, Value>>>, String> {
+        let values = self.values.write().map_err(|_| "Settings lock was poisoned".to_string())?;
+        self.ensure_writable()?;
+        Ok(values)
+    }
+
     pub fn snapshot(&self) -> Result<SettingsSnapshot, String> {
-        let values = self
-            .values
-            .read()
-            .map_err(|_| "Settings lock was poisoned".to_string())?
-            .clone();
-        Ok(SettingsSnapshot { values })
+        Ok(SettingsSnapshot { values: self.read_values()?.clone() })
     }
 
     pub(crate) fn with_snapshot<T>(
         &self,
         read: impl FnOnce(&SettingsSnapshot) -> Result<T, String>,
     ) -> Result<T, String> {
-        let values = self
-            .values
-            .read()
-            .map_err(|_| "Settings lock was poisoned".to_string())?;
-        let result = read(&SettingsSnapshot {
-            values: values.clone(),
-        });
-        drop(values);
-        result
+        let values = self.read_values()?;
+        read(&SettingsSnapshot { values: values.clone() })
     }
 
     pub fn get(&self, key: &str) -> Option<Value> {
@@ -170,19 +167,14 @@ impl SettingsHandle {
     }
 
     pub fn set(&self, key: impl Into<String>, value: Value) -> Result<(), String> {
-        let mut settings = self
-            .values
-            .write()
-            .map_err(|_| "Settings lock was poisoned".to_string())?;
-        self.ensure_writable()?;
+        let mut settings = self.write_values()?;
         Arc::make_mut(&mut *settings).insert(key.into(), value);
         Ok(())
     }
 
     #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
     pub(crate) fn swap_test_settings(&self, values: &Map<String, Value>) -> Result<Map<String, Value>, String> {
-        let mut settings = self.values.write().map_err(|_| "Settings lock was poisoned".to_string())?;
-        self.ensure_writable()?;
+        let mut settings = self.write_values()?;
         let mut next = (**settings).clone();
         let mut previous = Map::new();
         for (key, state) in values {
@@ -204,19 +196,12 @@ impl SettingsHandle {
     }
 
     pub fn delete(&self, key: &str) -> Result<Option<Value>, String> {
-        let mut settings = self
-            .values
-            .write()
-            .map_err(|_| "Settings lock was poisoned".to_string())?;
-        self.ensure_writable()?;
+        let mut settings = self.write_values()?;
         Ok(Arc::make_mut(&mut *settings).remove(key))
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let values = self
-            .values
-            .read()
-            .map_err(|_| "Settings lock was poisoned".to_string())?;
+        let values = self.read_values()?;
         self.ensure_writable()?;
         write_settings_file(&self.path, &values)
     }
@@ -238,26 +223,11 @@ impl SettingsHandle {
         I: IntoIterator<Item = (K, Value)>,
         K: Into<String>,
     {
-        let pending: Vec<(String, Value)> = values
-            .into_iter()
-            .map(|(key, value)| (key.into(), value))
-            .collect();
-        let mut settings = self
-            .values
-            .write()
-            .map_err(|_| "Settings lock was poisoned".to_string())?;
-        self.ensure_writable()?;
-        if pending
-            .iter()
-            .all(|(key, value)| settings.get(key) == Some(value))
-        {
+        let pending: Vec<(K, Value)> = values.into_iter().collect();
+        let mut settings = self.write_values()?;
+        let Some(next) = with_changes(&settings, pending) else {
             return Ok(false);
-        }
-
-        let mut next = (**settings).clone();
-        for (key, value) in pending {
-            next.insert(key, value);
-        }
+        };
         write_settings_file(&self.path, &next)?;
         *settings = Arc::new(next);
         Ok(true)
@@ -273,29 +243,14 @@ impl SettingsHandle {
         I: IntoIterator<Item = (K, Value)>,
         K: Into<String>,
     {
-        let pending: Vec<(String, Value)> = values
-            .into_iter()
-            .map(|(key, value)| (key.into(), value))
-            .collect();
-        let mut settings = self
-            .values
-            .write()
-            .map_err(|_| "Settings lock was poisoned".to_string())?;
-        self.ensure_writable()?;
+        let pending: Vec<(K, Value)> = values.into_iter().collect();
+        let mut settings = self.write_values()?;
         prepare(&SettingsSnapshot {
             values: settings.clone(),
         })?;
-        if pending
-            .iter()
-            .all(|(key, value)| settings.get(key) == Some(value))
-        {
+        let Some(next) = with_changes(&settings, pending) else {
             return commit().map(|result| (false, result));
-        }
-
-        let mut next = (**settings).clone();
-        for (key, value) in pending {
-            next.insert(key, value);
-        }
+        };
         let previous = match std::fs::read(&*self.path) {
             Ok(bytes) => Some(bytes),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -320,17 +275,6 @@ impl SettingsHandle {
         Ok((true, result))
     }
 
-    #[cfg(test)]
-    pub fn save_value_if_owner_matches(
-        &self,
-        owner_key: &str,
-        owner: &Value,
-        key: &str,
-        value: Value,
-    ) -> Result<bool, String> {
-        self.save_value_if_owner_matches_when(owner_key, owner, key, value, || true)
-    }
-
     pub fn save_value_if_owner_matches_when<F>(
         &self,
         owner_key: &str,
@@ -342,11 +286,7 @@ impl SettingsHandle {
     where
         F: FnOnce() -> bool,
     {
-        let mut settings = self
-            .values
-            .write()
-            .map_err(|_| "Settings lock was poisoned".to_string())?;
-        self.ensure_writable()?;
+        let mut settings = self.write_values()?;
         if !should_commit() || settings.get(owner_key) != Some(owner) {
             return Ok(false);
         }
@@ -371,6 +311,15 @@ impl SettingsHandle {
         *values = Arc::new(pending);
         Ok(())
     }
+}
+
+fn with_changes<K: Into<String>>(
+    current: &Map<String, Value>,
+    changes: Vec<(K, Value)>,
+) -> Option<Map<String, Value>> {
+    let mut next = current.clone();
+    next.extend(changes.into_iter().map(|(key, value)| (key.into(), value)));
+    (next != *current).then_some(next)
 }
 
 fn settings_path() -> Result<PathBuf, String> {
@@ -450,18 +399,12 @@ fn read_settings_file(path: &Path) -> Result<Map<String, Value>, String> {
         return Ok(Map::new());
     }
     match serde_json::from_str::<Value>(&raw) {
-        Ok(Value::Object(map)) => Ok(map),
-        Ok(_) => {
-            log::error!("settings.json did not contain a JSON object; backing up and resetting");
-            backup_corrupt_settings(path);
-            Ok(Map::new())
-        }
-        Err(e) => {
-            log::error!("Failed to parse settings.json: {e}; backing up and resetting");
-            backup_corrupt_settings(path);
-            Ok(Map::new())
-        }
+        Ok(Value::Object(map)) => return Ok(map),
+        Ok(_) => log::error!("settings.json did not contain a JSON object; backing up and resetting"),
+        Err(e) => log::error!("Failed to parse settings.json: {e}; backing up and resetting"),
     }
+    backup_corrupt_settings(path);
+    Ok(Map::new())
 }
 
 fn backup_corrupt_settings(path: &Path) {
@@ -484,7 +427,6 @@ fn write_settings_bytes(path: &Path, json: &[u8]) -> Result<(), String> {
             .map_err(|e| settings_write_error("Failed to create settings directory", &e))?;
     }
     let _write_guard = SETTINGS_FILE_WRITE_LOCK
-        .get_or_init(|| Mutex::new(()))
         .lock()
         .map_err(|_| "Settings write lock was poisoned".to_string())?;
     let tmp_path = path.with_extension("json.tmp");
@@ -516,14 +458,9 @@ fn settings_write_error(operation: &str, error: &impl std::fmt::Display) -> Stri
 
 pub(crate) fn is_storage_full_error(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
-    lower.contains("storage_full")
-        || lower.contains("no space left on device")
-        || lower.contains("not enough space")
-        || lower.contains("disk is full")
-        || lower.contains("disk full")
-        || lower.contains("database or disk is full")
-        || lower.contains("os error 112")
-        || lower.contains("error 112")
+    ["storage_full", "no space left on device", "not enough space", "disk is full", "disk full", "error 112"]
+        .iter()
+        .any(|text| lower.contains(text))
 }
 
 pub const KEY_GROQ: &str = "api_key_groq";

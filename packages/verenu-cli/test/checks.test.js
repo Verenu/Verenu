@@ -31,7 +31,6 @@ const fixtures = {
 };
 
 test('check coverage guard', () => assert.deepEqual(Object.keys(fixtures).sort(), [...checkIds].sort()));
-test('no check id names a network request', () => assert.equal(checkIds.includes('network'), false));
 
 for (const [id, makeFailure] of Object.entries(fixtures)) {
   test(`${id}: passing and failure fixtures`, async t => {

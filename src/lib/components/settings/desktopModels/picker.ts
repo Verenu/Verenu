@@ -9,7 +9,6 @@ import { CATALOG, migrateSpeechModelId, modelId, splitModelId, type TaskType } f
 
 export const STEPS = ['transcription', 'cleanup'] as const satisfies TaskType[];
 export type Priority = 'price' | 'balanced' | 'accuracy';
-export const PRIORITIES: Priority[] = ['price', 'balanced', 'accuracy'];
 type PerStep = Record<TaskType, string[]>;
 
 export type PickerSettings = {

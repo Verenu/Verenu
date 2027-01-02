@@ -46,6 +46,17 @@ fn delivery(for_app: bool, event_only: bool, self_inject: bool) -> Delivery {
     }
 }
 
+fn not_inserted(text: &str, context_state: &'static str, case_decision: &'static str) -> injection::InjectionOutcome {
+    injection::InjectionOutcome {
+        text: text.to_string(),
+        context_state,
+        case_decision,
+        probe_source: "unavailable",
+        selection_state: "unknown",
+        enter: injection::Enter::NotAsked,
+    }
+}
+
 fn dictionary_protects_initial_case(text: &str, entries: &[db::DictionaryEntry]) -> bool {
     let Some(start) = text
         .char_indices()
@@ -266,9 +277,7 @@ pub(super) async fn finalize_pipeline_completion(
                 if app_session.is_none() {
                     super::failover::discard_durable();
                 }
-                st.failover_session_id = None;
-                st.failover_reuse_id = false;
-                st.failover_started_at_unix = 0;
+                st.forget_recovery();
             }
             entry
         }
@@ -364,14 +373,7 @@ pub(super) async fn finalize_pipeline_completion(
         )
     };
     let injected = if matches!(delivery, Delivery::App | Delivery::Events) {
-        injection::InjectionOutcome {
-            text: delivered_text.clone(),
-            context_state: "event_only",
-            case_decision: "setup_try_event",
-            probe_source: "unavailable",
-            selection_state: "unknown",
-            enter: injection::Enter::NotAsked,
-        }
+        not_inserted(&delivered_text, "event_only", "setup_try_event")
     } else if delivery == Delivery::Clipboard {
         log::info!("pipeline: self-inject detected — clipboard fallback");
         if let Err(e) = injection::copy_to_clipboard(&delivered_text).await {
@@ -381,14 +383,7 @@ pub(super) async fn finalize_pipeline_completion(
             }
         }
         show_copied_pill(app, "Text copied — press Ctrl+V to paste");
-        injection::InjectionOutcome {
-            text: delivered_text.clone(),
-            context_state: "self_inject",
-            case_decision: "clipboard_fallback",
-            probe_source: "unavailable",
-            selection_state: "unknown",
-            enter: injection::Enter::NotAsked,
-        }
+        not_inserted(&delivered_text, "self_inject", "clipboard_fallback")
     } else {
         match injection::inject_text(
             &delivered_text,
@@ -435,14 +430,7 @@ pub(super) async fn finalize_pipeline_completion(
                 } else {
                     show_paste_failed_pill(app);
                 }
-                injection::InjectionOutcome {
-                    text: delivered_text.clone(),
-                    context_state: "unknown",
-                    case_decision: "inject_failed",
-                    probe_source: "unavailable",
-                    selection_state: "unknown",
-                    enter: injection::Enter::NotAsked,
-                }
+                not_inserted(&delivered_text, "unknown", "inject_failed")
             }
         }
     };
@@ -531,7 +519,7 @@ pub(super) async fn finalize_pipeline_completion(
             injected.case_decision
         );
     } else if let injection::Enter::Withheld(_) = injected.enter {
-        super::pill::show_hint_pill(app, "Pasted, but Enter was not pressed");
+        super::show_clipboard_warning_pill(app, "Pasted, but Enter was not pressed");
     } else if let Some(message) = clipboard_warning {
         super::show_clipboard_warning_pill(app, message);
     } else {
@@ -662,14 +650,7 @@ mod tests {
             "unchanged",
         ] {
             let (db, counts) = usage_fixture();
-            let delivered = injection::InjectionOutcome {
-                text: "synthetic".into(),
-                context_state: "unknown",
-                case_decision,
-                probe_source: "unavailable",
-                selection_state: "unknown",
-                enter: injection::Enter::NotAsked,
-            };
+            let delivered = not_inserted("synthetic", "unknown", case_decision);
             counts.record_after_delivery(&db, &delivered).await;
             // Awaited, so a reload triggered straight afterwards sees all three.
             assert_eq!(count(&db, FIXES), 2, "{case_decision}");
