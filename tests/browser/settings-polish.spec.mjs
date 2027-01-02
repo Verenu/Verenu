@@ -18,6 +18,7 @@ test('the About footer disappears while an unopened section loads', async ({ pag
     footers: document.querySelectorAll('.settings-foot').length,
   }));
   expect(state).toEqual({ selected: 'settings.privacy', footers: 0 });
+  delayed.resolve();
   await expect(page.getByRole('heading', { name: 'Privacy', exact: true })).toBeVisible();
 });
 

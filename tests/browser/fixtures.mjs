@@ -56,12 +56,14 @@ export const test = base.extend({
       ? process.env.VERENU_SNAPSHOT_SOURCE_FINGERPRINT : sourceIdentity().fingerprint;
     expect(metadata.fingerprint).toBe(expected);
     const save = async (values) => { for (const [key, value] of Object.entries(values)) await invoke('save_setting', { key, value }); };
-    const before = await invoke('get_all_settings');
+    const setting = key => invoke('get_setting', { key });
+    const readSettings = async () => ({ ...await invoke('get_all_settings'), setup_complete: await setting('setup_complete') });
+    const before = await readSettings();
     try {
-      await use({ access, invoke, save, setting: key => invoke('get_setting', { key }) });
+      await use({ access, invoke, save, setting });
     } finally {
       for (let round = 0; round < 2; round += 1) {
-        const after = await invoke('get_all_settings');
+        const after = await readSettings();
         for (const [key, unset] of Object.entries(SETTINGS)) {
           const value = before[key] ?? unset;
           if (!isDeepStrictEqual(after[key] ?? unset, value)) await save({ [key]: value });
@@ -82,7 +84,9 @@ export const test = base.extend({
       await Promise.all(page.heldCommands.map(release => release()));
       await page.unrouteAll({ behavior: 'ignoreErrors' });
     }
-    expect(errors, 'No uncaught application errors').toEqual([]);
+    const uncaught = [...errors];
+    if (!page.isClosed()) await page.goto('about:blank');
+    expect(uncaught, 'No uncaught application errors').toEqual([]);
   },
 });
 export { expect };
