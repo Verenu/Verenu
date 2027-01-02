@@ -87,6 +87,8 @@ pub(crate) struct Memory {
     pub broken: Option<StoreProblem>,
     /// Only saving fails.
     pub full: bool,
+    /// Breaks right after the next removal.
+    pub jams: bool,
 }
 
 #[cfg(any(test, feature = "dev-session"))]
@@ -104,7 +106,12 @@ impl Store for MemoryStore {
         memory.items.insert(name.to_owned(), value.clone());
         Ok(())
     }
-    fn delete(&self, name: &str) -> Result<(), StoreProblem> { self.open()?.items.remove(name); Ok(()) }
+    fn delete(&self, name: &str) -> Result<(), StoreProblem> {
+        let mut memory = self.open()?;
+        memory.items.remove(name);
+        if memory.jams { memory.broken = Some(StoreProblem::Failed); }
+        Ok(())
+    }
 }
 
 /// The store of this system.

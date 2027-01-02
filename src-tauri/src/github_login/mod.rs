@@ -412,9 +412,10 @@ impl Desk {
             let poll = self.place.poll(client, &device);
             tokio::pin!(poll);
             let answer = tokio::select! {
-                answer = &mut poll => answer,
+                biased;
                 // The code is over. A login that still comes finds nobody waiting, and is canceled.
                 _ = tokio::time::sleep_until(until) => { self.fail(number, Reason::CodeExpired, None); poll.await }
+                answer = &mut poll => answer,
             };
             let reason = match answer {
                 Poll::Waiting => continue,
@@ -650,9 +651,10 @@ impl Desk {
         let before = Mark::read(&self.settings);
         // Before it is gone, or nobody would ever hear of it.
         self.mark(&Mark { reason: Some(Reason::EarlierLogin), revoked: Some(false), ..Default::default() }).map_err(|_| Reason::SettingsFailed)?;
-        if let Err(problem) = self.store(Vault::remove).await { let _ = self.mark(&before); return Err(problem.into()); }
+        let removed = self.store(Vault::remove).await;
+        // Even if that failed, because it may be gone all the same.
         if !tokens.is_empty() && self.revoke(&tokens).await { let _ = self.mark(&before); }
-        Ok(())
+        removed.map_err(Reason::from)
     }
 
     /// Removes a login that no longer belongs to the username, or that was not saved completely.
@@ -676,8 +678,8 @@ impl Desk {
     }
 
     /// Before everything is deleted, while there still is a network. Refused with `NOT_CANCELED`
-    /// if GitHub may still know a login, unless it is to go on `anyway`. Refused in any case while
-    /// a login cannot be removed here, because `remove_for_deletion` would then wait for that.
+    /// if GitHub may still know a login, unless it is to go on `anyway`. Refused in any case until
+    /// no login is left on this device, as far as its store can tell.
     pub(crate) async fn leave(&self, anyway: bool) -> Result<(), String> {
         let all = async {
             let _ = self.sign_out().await;
@@ -688,19 +690,18 @@ impl Desk {
             matches!(self.end_unknown(&turn).await, Ok(()) | Err(Reason::StoreMissing))
         };
         let done = tokio::time::timeout(Duration::from_secs(40), all).await.unwrap_or(false);
+        if !done { return Err(MAY_BE_HERE.into()); }
         let mark = Mark::read(&self.settings);
-        if mark.account.is_some() { return Err(STILL_HERE.into()); }
         // A login that GitHub refused to renew can have a successor that never got here.
-        let canceled = done && mark.revoked != Some(false) && mark.reason != Some(Reason::LoginExpired);
-        if !canceled && !anyway { return Err(NOT_CANCELED.into()); }
-        removed_for_deletion(self.store(Vault::remove).await, false).map_err(|_| STILL_HERE.into())
+        let canceled = mark.revoked != Some(false) && mark.reason != Some(Reason::LoginExpired);
+        if canceled || anyway { Ok(()) } else { Err(NOT_CANCELED.into()) }
     }
 }
 
 const NOT_OFFERED: &str = "Signing in with GitHub is not available in this version.";
 /// The page knows this one and offers to delete anyway.
 const NOT_CANCELED: &str = "github_login_not_canceled";
-const STILL_HERE: &str = "Nothing is deleted yet. Verenu could not remove the GitHub login from this device's password store. Unlock the store and try again.";
+const MAY_BE_HERE: &str = "Nothing is deleted yet. This device's password store may still have a GitHub login that Verenu cannot remove right now. Unlock the store and try again.";
 const CANCELED: &str = "The sign-in was canceled.";
 /// Nobody reads this: whoever asked for counts finds out that the login has changed.
 const OVER: &str = "You are not signed in with GitHub any more.";

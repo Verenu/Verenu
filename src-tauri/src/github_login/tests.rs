@@ -620,15 +620,14 @@ async fn deleting_everything_says_whether_the_login_is_canceled() {
     device.sign_in().await;
     device.store.lock().broken = Some(StoreProblem::Locked);
     // The deletion would only wait for the store afterwards.
-    for anyway in [false, true] { assert_eq!(device.desk.leave(anyway).await, Err(STILL_HERE.into())); }
+    for anyway in [false, true] { assert_eq!(device.desk.leave(anyway).await, Err(MAY_BE_HERE.into())); }
     device.store.lock().broken = None;
     device.desk.leave(false).await.unwrap();
 
     // Nothing says that there is a login, and the store cannot tell.
     let device = Device::new().await;
     device.store.lock().broken = Some(StoreProblem::Hidden);
-    assert_eq!(device.desk.leave(false).await, Err(NOT_CANCELED.into()));
-    device.desk.leave(true).await.unwrap();
+    for anyway in [false, true] { assert_eq!(device.desk.leave(anyway).await, Err(MAY_BE_HERE.into())); }
     device.store.lock().broken = Some(StoreProblem::Missing);
     device.desk.leave(false).await.expect("a device without a store never had one");
 }
@@ -663,6 +662,18 @@ async fn a_login_the_settings_do_not_know_is_canceled_before_it_is_replaced() {
     device.settings.save_value(store::GITHUB_SIGN_IN, Value::Null).unwrap();
     device.desk.leave(false).await.unwrap();
     assert!(device.is_empty() && device.github.lock().is_all_dead());
+
+    // It is canceled, or mentioned, even if the store breaks just when it is gone.
+    for (status, confirmed) in [(202, true), (503, false)] {
+        let device = Device::new().await;
+        device.sign_in().await;
+        device.settings.save_value(store::GITHUB_SIGN_IN, Value::Null).unwrap();
+        device.github.lock().revoke_status = status;
+        device.store.lock().jams = true;
+        assert!(device.desk.start().await.is_err());
+        assert!(device.is_empty());
+        assert_eq!((device.github.lock().is_all_dead(), device.notice().contains("did not confirm")), (confirmed, !confirmed));
+    }
 
     // If nobody could be told that it may be alive, it stays.
     let device = Device::new().await;
