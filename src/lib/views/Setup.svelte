@@ -34,6 +34,9 @@
 
   type Screen = Scene | 'terms';
 
+  const CLICK_GUARD_MS = 350;
+  const DOUBLE_CLICK_GUARD_MS = 600;
+
   const flow = new SetupFlow();
   const permissions = new SetupPermissions();
   const mark = new LivingMark();
@@ -142,7 +145,7 @@
   function recorderReset() { if (recorder.phase === 'failed' || recorder.phase === 'done') recorder.reset(); }
 
   function guardClick(event: MouseEvent) {
-    if (performance.now() - shownAt > (event.detail > 1 ? 600 : 350)) return;
+    if (performance.now() - shownAt > (event.detail > 1 ? DOUBLE_CLICK_GUARD_MS : CLICK_GUARD_MS)) return;
     event.preventDefault();
     event.stopPropagation();
   }

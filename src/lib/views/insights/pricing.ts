@@ -59,7 +59,7 @@ const TASK_OVERRIDES: Record<string, Rate> = {
   'gemini-3.5-transcribe#transcription': { kind: 'audio', usd_per_hour: 0.306 },
 };
 
-const CHARS_PER_TOKEN = 4;
+export const CHARS_PER_TOKEN = 4;
 
 function normalizeModelId(model: string | null | undefined): string {
   return String(model ?? '').trim().toLowerCase();

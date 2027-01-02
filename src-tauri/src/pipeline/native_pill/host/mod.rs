@@ -39,7 +39,7 @@ const EXPLAINED: u32 = 10;
 static OPEN: AtomicBool = AtomicBool::new(false);
 static REFUSED: AtomicBool = AtomicBool::new(false);
 static INBOX: Mutex<Vec<Message>> = Mutex::new(Vec::new());
-static SCALE: AtomicU64 = AtomicU64::new(0x3ff0_0000_0000_0000);
+static SCALE: AtomicU64 = AtomicU64::new(1.0f64.to_bits());
 static PLACE: Mutex<(i32, i32)> = Mutex::new((0, 0));
 
 thread_local! {

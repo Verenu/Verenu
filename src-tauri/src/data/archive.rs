@@ -313,7 +313,8 @@ impl Draft {
 }
 
 fn scrub_keys(payload: &mut Value, keys: &[String]) {
-    let real: Vec<String> = keys.iter().filter(|key| key.len() >= 8).cloned().collect();
+    const REAL_KEY_MIN_LEN: usize = 8;
+    let real: Vec<String> = keys.iter().filter(|key| key.len() >= REAL_KEY_MIN_LEN).cloned().collect();
     scrub(payload, &real);
     scrub(&mut payload["errors"], keys);
     for call in payload["cleanup_calls"].as_array_mut().into_iter().flatten() {

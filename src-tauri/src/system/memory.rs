@@ -454,12 +454,12 @@ mod pressure_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_measure_reads_this_process_rss() {
-        assert!(measure() > 0);
+        assert!(measure_private_mb() > 0);
         assert!(system_memory_status().is_some());
     }
 }
 
-pub fn measure() -> u64 {
+pub fn measure_private_mb() -> u64 {
     #[cfg(target_os = "linux")]
     {
         crate::system::linux_proc::process_tree_memory_bytes(std::process::id())

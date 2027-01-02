@@ -125,7 +125,7 @@ export function appLabel(executable: string, savedName?: string | null): string 
   return displayName(installed?.name || savedName || appBadges.names[exe] || executable);
 }
 
-let saving: Promise<unknown> = Promise.resolve();
+let saveQueue: Promise<unknown> = Promise.resolve();
 
 export type ContextPatch = Partial<Pick<Context,
   'name' | 'icon' | 'color' | 'tone' | 'cleanup_intensity' | 'custom_instructions' | 'contextual_formatting_override' | 'send_phrase_override' | 'paste_in_chunks' | 't3_skill_mentions_disabled'>>;
@@ -143,8 +143,8 @@ export function saveContextChanges(id: number, patch: ContextPatch): Promise<voi
       throw error;
     }
   };
-  const next = saving.then(run, run);
-  saving = next.catch(() => {});
+  const next = saveQueue.then(run, run);
+  saveQueue = next.catch(() => {});
   return next;
 }
 

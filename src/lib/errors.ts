@@ -280,10 +280,12 @@ export function formatIpcError(err: unknown, action?: string): string {
     ? `${action.replace(/[.!?]+$/, '')}. ${message}` : message;
 }
 
+const LEGACY_SAME_VERSION_REFUSAL = /protocol version \d+ not supported|peer (?:speaks|runs) sync protocol/i;
+
 export function outdatedDevice(raw: string): 'here' | 'there' | 'either' | null {
   if (/verenu on this device is too old/i.test(raw)) return 'here';
   if (/verenu on the other device is too old|must run the same verenu version/i.test(raw)) return 'there';
-  if (/protocol version \d+ not supported|peer (?:speaks|runs) sync protocol/i.test(raw)) return 'either';
+  if (LEGACY_SAME_VERSION_REFUSAL.test(raw)) return 'either';
   return null;
 }
 

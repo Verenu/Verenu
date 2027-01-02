@@ -96,7 +96,7 @@ struct Bench {
     corpus: Corpus,
     random: Random,
     terms: usize,
-    retries: usize,
+    retry_percent: usize,
 }
 
 impl Bench {
@@ -124,7 +124,7 @@ impl Bench {
             Some(app.unwrap_or(usual)), Some(context), None, Some((0, 0))).unwrap();
         if let Some(created) = created { entry.created_at = created; }
         let mut calls = db::build_api_calls(entry.id, &entry.created_at, &api_used, duration, &raw, &clean);
-        if self.random.below(100) < self.retries { calls.extend(calls.last().cloned().map(|call| db::ApiCall { model: "openai/gpt-oss-20b".into(), ..call })); }
+        if self.random.below(100) < self.retry_percent { calls.extend(calls.last().cloned().map(|call| db::ApiCall { model: "openai/gpt-oss-20b".into(), ..call })); }
         db::insert_api_calls(&self.db, &calls).unwrap();
         db::transcription_uuid(&self.db, entry.id).unwrap().unwrap()
     }
@@ -190,7 +190,7 @@ impl Bench {
                 json!({ "uuid": info.uuid, "port": info.port, "name": info.name, "has_page": true })
             }
             "seed" => {
-                self.retries = number("retries");
+                self.retry_percent = number("retries");
                 self.seed(number("contexts"), number("terms"), number("dictations"));
                 self.old_receipts(number("receipts"));
                 json!({})
@@ -394,7 +394,7 @@ fn device() {
     app.manage(db.clone());
     let deadline = Instant::now() + Duration::from_secs(20);
     while sync.device_info().port == 0 && sync.snapshot().start_trouble.is_none() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
-    let mut bench = Bench { db, db_path, sync, corpus, random: Random(seed), terms: seed as usize * 400, retries: 0 };
+    let mut bench = Bench { db, db_path, sync, corpus, random: Random(seed), terms: seed as usize * 400, retry_percent: 0 };
 
     let mut output = std::fs::File::create(std::env::var("VERENU_SYNC_BENCH_OUT").unwrap()).unwrap();
     writeln!(output, "{}", json!({ "ready": true })).unwrap();

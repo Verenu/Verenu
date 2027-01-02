@@ -33,7 +33,7 @@ pub async fn local_models_supported_on_this_platform() -> bool {
 
 #[tauri::command]
 pub async fn get_memory_mb() -> u64 {
-    match run_blocking("get_memory_mb", || Ok(crate::system::memory::measure())).await {
+    match run_blocking("get_memory_mb", || Ok(crate::system::memory::measure_private_mb())).await {
         Ok(v) => v,
         Err(e) => {
             log::error!("{e}");

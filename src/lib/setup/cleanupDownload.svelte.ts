@@ -47,7 +47,7 @@ class CleanupDownload {
   private retry = false;
   private engineMb = $state(0);
   private ours = { model: false, engine: false };
-  private turn: Promise<unknown> = Promise.resolve();
+  private startStopQueue: Promise<unknown> = Promise.resolve();
 
   get level(): string | null { return read(LEVEL_FLAG); }
   rememberLevel(level: string | null): void { if (level) write(LEVEL_FLAG, level); else remove(LEVEL_FLAG); }
@@ -101,8 +101,8 @@ class CleanupDownload {
     this.planned = id;
     write(FLAG, id);
     this.starts++;
-    const turn = this.turn.then(() => this.fetch(id)).finally(() => { this.starts--; });
-    this.turn = turn.catch(() => {});
+    const turn = this.startStopQueue.then(() => this.fetch(id)).finally(() => { this.starts--; });
+    this.startStopQueue = turn.catch(() => {});
     await turn;
   }
 
@@ -149,8 +149,8 @@ class CleanupDownload {
   async cancel(): Promise<void> {
     const id = this.planned;
     this.forget();
-    this.turn = this.turn.then(() => this.stop(id)).catch(() => {});
-    await this.turn;
+    this.startStopQueue = this.startStopQueue.then(() => this.stop(id)).catch(() => {});
+    await this.startStopQueue;
   }
 
   private async stop(id: string | null): Promise<void> {

@@ -49,13 +49,13 @@ export function startDictationFailureTracking(): () => void {
   let stopped = false;
   const stops: (() => void)[] = [];
   const track = (promise: Promise<() => void>) => void promise.then(stop => { if (stopped) stop(); else stops.push(stop); }).catch(() => {});
-  let last: { failure: DictationFailure | null; at: number } | null = null;
+  let lastDictationFailure: { failure: DictationFailure | null; at: number } | null = null;
   track(listen<string>('verenu:error', event => {
-    last = { failure: failureFromError(event.payload ?? ''), at: Date.now() };
+    lastDictationFailure = { failure: failureFromError(event.payload ?? ''), at: Date.now() };
   }));
   track(listen('verenu:pipeline-failed', () => {
-    if (last && Date.now() - last.at < 5000) failed(last.failure);
-    last = null;
+    if (lastDictationFailure && Date.now() - lastDictationFailure.at < 5000) failed(lastDictationFailure.failure);
+    lastDictationFailure = null;
   }));
   track(listen('verenu:transcribed', worked));
   const clear = () => { dictationHealth.failure = null; };

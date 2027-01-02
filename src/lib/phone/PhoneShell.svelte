@@ -16,7 +16,7 @@
 
   const groups = lazyComponent(() => import('./PhoneGroups.svelte'));
   const PAGER = { k: 300, c: 33 };
-  const EDGE = 26;
+  const SYSTEM_BACK_GESTURE_EDGE = 26;
   const NO_SWIPE = 'input, textarea, [role="slider"], [role="radiogroup"], [data-no-swipe], .plot';
 
   const setup = $derived(appStore.setupComplete === false);
@@ -75,7 +75,7 @@
   function onpointerdown(event: PointerEvent) {
     if (event.pointerType !== 'touch' || !event.isPrimary || blocked || setup) return;
     const target = event.target as Element;
-    if (event.clientX < EDGE || event.clientX > innerWidth - EDGE || currentSlot()?.open || target.closest(NO_SWIPE)) return;
+    if (event.clientX < SYSTEM_BACK_GESTURE_EDGE || event.clientX > innerWidth - SYSTEM_BACK_GESTURE_EDGE || currentSlot()?.open || target.closest(NO_SWIPE)) return;
     swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, on: false, dir: 0, q: 0, lastX: event.clientX, lastAt: event.timeStamp, speed: 0 };
   }
 

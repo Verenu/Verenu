@@ -913,12 +913,10 @@ impl<'a> Session<'a> {
             && self.line.map_or(self.in_flight().0 == 0, |line| !line.trouble && self.unanswered.is_empty());
         let Some(badges) = self.badges.clone().filter(|_| idle && self.their.is_some_and(|their| their.data.0 >= ANSWERS_ABOUT_APPS)) else { return };
         let answers: Vec<_> = self.answer.take().into_iter().collect();
-        if answers.is_empty() && self.looking_up.is_none() {
-            if !self.questions.is_empty() {
-                match self.setup.quota.left(Kind::App) {
-                    Ok(_) => { self.setup.quota.spend(Kind::App); self.looking_up = self.questions.pop_front().map(|question| badges.answer(question)); }
-                    Err(at) => self.pause(at),
-                }
+        if answers.is_empty() && self.looking_up.is_none() && !self.questions.is_empty() {
+            match self.setup.quota.left(Kind::App) {
+                Ok(_) => { self.setup.quota.spend(Kind::App); self.looking_up = self.questions.pop_front().map(|question| badges.answer(question)); }
+                Err(at) => self.pause(at),
             }
         }
         let most = if self.line.is_some() { MOST_QUESTIONS } else { 1 };

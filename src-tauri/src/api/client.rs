@@ -39,11 +39,12 @@ static ROUND_TRIP_MS: AtomicU64 = AtomicU64::new(0);
 pub(crate) async fn keep_open(origin: &'static str, needed: impl Fn() -> bool) {
     const AGAIN: Duration = Duration::from_secs(40);
     const AFTER_FAILURE: Duration = Duration::from_secs(2);
+    const HANDSHAKE_ROUND_TRIPS: u64 = 4;
     let mut measured = false;
     while needed() {
         let Ok(permit) = crate::legal_consent::network_permit().await else { return };
         let started = Instant::now();
-        let round_trip = || started.elapsed().as_millis() as u64 / 4;
+        let round_trip = || started.elapsed().as_millis() as u64 / HANDSHAKE_ROUND_TRIPS;
         let request = get().head(origin).timeout(Duration::from_secs(30)).send();
         tokio::pin!(request);
         let answered = loop {

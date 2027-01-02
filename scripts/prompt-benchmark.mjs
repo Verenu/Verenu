@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { archiveCases, assertOutsideRepository, canReplayRecorded, checkoutPromptVersion, defaultArchive, fixtureCases, SPLITS } from './prompt-benchmark/cases.mjs';
 import { answersText, compare, comparisonText, scoreTable, summarize } from './prompt-benchmark/report.mjs';
-import { estimateCost } from '../src/lib/views/insights/pricing.ts';
+import { CHARS_PER_TOKEN, estimateCost } from '../src/lib/views/insights/pricing.ts';
 
 const ANSWER = 'VERENU_BENCHMARK_ANSWER=';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -137,7 +137,7 @@ function runJobs(jobs, onAnswer) {
 function costOf({ model, input_tokens: input, output_tokens: output }) {
   if (input == null || output == null) return null;
   const [provider, ...rest] = model.split('/');
-  const usage = { provider, model: rest.join('/'), task: 'cleanup', input_chars: input * 4, output_chars: output * 4, audio_ms: 0 };
+  const usage = { provider, model: rest.join('/'), task: 'cleanup', input_chars: input * CHARS_PER_TOKEN, output_chars: output * CHARS_PER_TOKEN, audio_ms: 0 };
   return estimateCost([usage]).rows[0].cost;
 }
 

@@ -212,9 +212,11 @@ const sites = index(SITES);
 
 const EDITION = / (?:\d[\d.]*|beta|alpha|nightly|insiders?|preview|canary|ptb|dev|stable|eap|ce|oss|community|ultimate|professional)$/;
 
+const WINDOWS_BITNESS_SUFFIX = /([a-z])64$/;
+
 function plainName(exe: string): string {
   let name = exe.replace(/\.(exe|app)$/, '').replace(/\(.*?\)/g, ' ').replace(/^jetbrains-/, '').replace(/[\s_-]+/g, ' ').trim()
-    .replace(/([a-z])64$/, '$1');
+    .replace(WINDOWS_BITNESS_SUFFIX, '$1');
   for (let shorter = name.replace(EDITION, ''); shorter !== name; shorter = name.replace(EDITION, '')) name = shorter;
   return name;
 }

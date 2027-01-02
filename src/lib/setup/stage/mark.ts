@@ -12,7 +12,7 @@ export type Pose = {
 const SHAPE = [70, 140, 208, 120, 62].map((v) => v / 208);
 const BAR = 38 / 208;
 const PITCH = 54 / 208;
-const BASE = 40;
+const BAR_WIDTH = 40;
 const LONG = 900;
 const BREATH_MS = 9000;
 
@@ -158,7 +158,7 @@ export class LivingMark {
       const el = this.root!.children[i] as HTMLElement;
       const w = Math.max(1, b.w.x);
       const h = Math.max(w, b.h.x);
-      const s = w / BASE;
+      const s = w / BAR_WIDTH;
       const local = h / s;
       el.style.transform = `translate3d(${b.x.x - w / 2}px,${this.floor.x - b.up.x - LONG * s}px,0) scale(${s})`;
       (el.children[1] as HTMLElement).style.opacity = b.ink.x < 0.005 ? '0' : '1';
