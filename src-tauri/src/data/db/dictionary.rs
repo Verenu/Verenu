@@ -75,7 +75,6 @@ pub struct AutoLearnEvent {
     pub mistake_hash: String,
     pub correction_hash: String,
     pub confidence: f64,
-    pub created_at: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1291,7 +1290,7 @@ pub fn get_recent_auto_learn_activity(db: &Db, limit: i64) -> Result<Vec<AutoLea
     let conn = lock_conn(db)?;
     query_all(
         &conn,
-        "SELECT id, event_type, reason_code, context_id, app_context, mistake_hash, correction_hash, confidence, created_at
+        "SELECT id, event_type, reason_code, context_id, app_context, mistake_hash, correction_hash, confidence
          FROM auto_learn_events
          ORDER BY created_at DESC
          LIMIT ?1",
@@ -1305,7 +1304,6 @@ pub fn get_recent_auto_learn_activity(db: &Db, limit: i64) -> Result<Vec<AutoLea
                 mistake_hash: r.get(5)?,
                 correction_hash: r.get(6)?,
                 confidence: r.get(7)?,
-                created_at: r.get(8)?,
             })
         },
     )

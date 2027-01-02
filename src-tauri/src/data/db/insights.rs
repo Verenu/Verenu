@@ -1108,14 +1108,14 @@ mod tests {
     #[test]
     fn streak_calendar_retains_one_compact_year() {
         let db = test_db();
-        insert_on_day(&db, 2, "recent activity", 3, 1_500);
+        insert_on_day(&db, 2, "recent activity", 2, 1_500);
 
         let insights = query_insights(&db, 7, None).expect("insights");
         assert_eq!(insights.daily.len(), 7, "page data respects the selected range");
         let calendar: Vec<_> = insights.streak_daily.iter().map(|d| d.day.clone()).collect();
         let expected: Vec<_> = (0..365).rev().map(local_day_string).collect();
         assert_eq!(calendar, expected);
-        assert_eq!(insights.streak_daily[362].words, 3);
+        assert_eq!(insights.streak_daily[362].words, 2);
     }
 
     #[test]
