@@ -9,7 +9,7 @@ export async function generate() {
   const fluid = JSON.parse(await readFile(resolve(root, 'src-tauri/src/local_stt/fluid_assets.json'), 'utf8'));
   const files = [];
   const speech = [];
-  for (const match of llm.matchAll(/LocalLlmArtifact\s*\{\s*filename:\s*"([^"]+)",\s*sha256:\s*Some\("([a-f0-9]{64})"\)/g)) files.push({ name: match[1], sha256: match[2] });
+  for (const match of llm.matchAll(/LocalLlmArtifact\s*\{\s*filename:\s*"([^"]+)",\s*sha256:\s*"([a-f0-9]{64})"/g)) files.push({ name: match[1], sha256: match[2] });
   for (const match of stt.matchAll(/LocalSttModelManifest\s*\{([^{}]+)\}/g)) {
     const block = match[1];
     const name = block.match(/filename:\s*"([^"]+)"/), sha = block.match(/sha256:\s*Some\("([a-f0-9]{64})"\)/);
