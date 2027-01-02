@@ -510,6 +510,8 @@ fn open_recording(
     if has_captured_context {
         crate::pipeline::pill::queue_pill_context(&recording_context.label);
     }
+    let late_site = (!has_captured_context && super::stages_style::tells_site_late(&target))
+        .then(|| super::stages_style::LateSite::ask(app, &target));
 
     let (durable_id, prepend_for_lifecycle, mute_claim) = {
         let mut st = match lock_state(state) {
@@ -717,7 +719,11 @@ fn open_recording(
             }
             if options.show_recording_pill {
                 show_pill(app, pill_state);
-                super::stages_style::announce_cleanup_in_background(app, target.clone(), recording_context.id);
+                if let Some(site) = late_site {
+                    follow_late_site(app.clone(), state.clone(), active_arc.clone(), target.clone(), recording_context, site);
+                } else {
+                    super::stages_style::announce_cleanup_in_background(app, target.clone(), recording_context.id);
+                }
             }
             #[cfg(target_os = "windows")]
             if options.app_session.is_none() {
@@ -1149,6 +1155,33 @@ fn follow_late_start(
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
+    });
+}
+
+/// Gives the recording the context of the site once it is known, if it still runs. Until then it has the one of the app.
+/// The pill names the context only now, so it never shows two.
+fn follow_late_site(
+    app: AppHandle,
+    state: SharedState,
+    active: Arc<std::sync::atomic::AtomicBool>,
+    target: crate::core::window_geometry::WindowTarget,
+    app_context: ResolvedContextIdentity,
+    site: super::stages_style::LateSite,
+) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = site.answer();
+        let context = {
+            let Ok(mut st) = lock_state(&state) else { return };
+            if !recording_is_current(&st.lifecycle, &active) {
+                return;
+            }
+            if found.is_some() {
+                st.recording_context.clone_from(&found);
+            }
+            found.unwrap_or(app_context)
+        };
+        crate::pipeline::emit_pill_context(&app, &context.label);
+        super::stages_style::announce_cleanup_in_background(&app, target, context.id);
     });
 }
 

@@ -90,11 +90,62 @@ pub(super) fn resolve_context_for_window(
     target: &WindowTarget,
 ) -> Option<crate::core::context::ResolvedContextIdentity> {
     let process_name = target.process_name().unwrap_or_default();
-    let browser_domain = if window_context::is_browser_target(&process_name, target.id) {
+    let browser_domain = if window_context::is_browser_target(&process_name, target.id) && !tells_site_late(target) {
         crate::core::browser_probe::read_browser_domain_for_target(target)
     } else {
         None
     };
+    resolve_context_on_site(app, target, browser_domain)
+}
+
+/// Ardia takes longer than other browsers to tell its site, so the recording does not wait for it.
+pub(super) fn tells_site_late(target: &WindowTarget) -> bool {
+    #[cfg(target_os = "linux")]
+    return target.linux.as_ref().is_some_and(|window| window_context::is_ardia(&window.class_name));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = target;
+        false
+    }
+}
+
+/// The question for the site in Ardia, asked while the microphone opens.
+pub(super) struct LateSite {
+    answer: std::sync::mpsc::Receiver<crate::core::context::ResolvedContextIdentity>,
+    deadline: std::time::Instant,
+}
+
+impl LateSite {
+    pub(super) fn ask(app: &AppHandle, target: &WindowTarget) -> Self {
+        let (app, target) = (app.clone(), target.clone());
+        Self::start(std::time::Duration::from_millis(350), move || {
+            let domain = crate::core::browser_probe::read_browser_domain_for_target(&target)?;
+            resolve_context_on_site(&app, &target, Some(domain))
+        })
+    }
+
+    pub(super) fn start(
+        limit: std::time::Duration,
+        find: impl FnOnce() -> Option<crate::core::context::ResolvedContextIdentity> + Send + 'static,
+    ) -> Self {
+        let (sender, answer) = std::sync::mpsc::channel();
+        let deadline = std::time::Instant::now() + limit;
+        std::thread::spawn(move || find().map(|context| sender.send(context)));
+        Self { answer, deadline }
+    }
+
+    /// The context for the site, or `None` if there is no site or it took too long.
+    pub(super) fn answer(self) -> Option<crate::core::context::ResolvedContextIdentity> {
+        self.answer.recv_timeout(self.deadline.saturating_duration_since(std::time::Instant::now())).ok()
+    }
+}
+
+fn resolve_context_on_site(
+    app: &AppHandle,
+    target: &WindowTarget,
+    browser_domain: Option<String>,
+) -> Option<crate::core::context::ResolvedContextIdentity> {
+    let process_name = target.process_name().unwrap_or_default();
     let window_title = target.window_title();
     let db_handle = app.state::<crate::DbHandle>().inner().clone();
     let (context, sub_app) = crate::core::context::resolve_context_for_captured_window(
@@ -128,7 +179,9 @@ pub(super) fn emit_context_for_window(
     target: &WindowTarget,
 ) -> Option<crate::core::context::ResolvedContextIdentity> {
     let context = resolve_context_for_window(app, target)?;
-    crate::pipeline::pill::queue_pill_context(&context.label);
+    if !tells_site_late(target) {
+        crate::pipeline::pill::queue_pill_context(&context.label);
+    }
     Some(context)
 }
 
