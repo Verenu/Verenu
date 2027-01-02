@@ -6,6 +6,7 @@ use std::time::Duration;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
 pub mod caret;
+mod ardia;
 mod blocking;
 #[cfg(test)]
 mod fake;
@@ -37,9 +38,11 @@ const WALK_BUDGET: usize = 600;
 const ADDRESS_BAR_DEADLINE: Duration = Duration::from_millis(250);
 const ADDRESS_BAR_TIMEOUT: Duration = Duration::from_millis(350);
 static ADDRESS_BAR_BUSY: AtomicBool = AtomicBool::new(false);
+/// Of its own, so that a hung Ardia does not block the read in another browser.
+static ARDIA_BUSY: AtomicBool = AtomicBool::new(false);
 pub const LOCAL_TEXT_CHARS: i32 = 2048;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct ObjRef {
     bus: String,
     path: OwnedObjectPath,
@@ -480,7 +483,7 @@ fn address_text(conn: &Connection, obj: &ObjRef) -> Option<String> {
     call(conn, obj, TEXT, "GetText", &(0i32, count))
 }
 
-fn address_bar_via_collection(conn: &Connection, frame: &ObjRef) -> Option<Option<String>> {
+fn address_bar_object(conn: &Connection, frame: &ObjRef) -> Option<ObjRef> {
     let rule = (
         vec![1i32 << STATE_SHOWING, 0i32], 1i32,
         HashMap::from([("class".to_string(), "OmniboxViewViews".to_string())]), 1i32,
@@ -489,9 +492,11 @@ fn address_bar_via_collection(conn: &Connection, frame: &ObjRef) -> Option<Optio
     );
     let matches: Vec<(String, OwnedObjectPath)> =
         call(conn, frame, COLLECTION, "GetMatches", &(rule, 1u32, 8i32, true))?;
-    matches.into_iter().map(ObjRef::from)
-        .find(|obj| is_browser_chrome(conn, obj, frame))
-        .map(|obj| address_text(conn, &obj))
+    matches.into_iter().map(ObjRef::from).find(|obj| is_browser_chrome(conn, obj, frame))
+}
+
+fn address_bar_via_collection(conn: &Connection, frame: &ObjRef) -> Option<Option<String>> {
+    address_bar_object(conn, frame).map(|obj| address_text(conn, &obj))
 }
 
 pub fn read_address_bar_for_window(pid: u32, title: &str) -> Option<String> {
@@ -501,6 +506,18 @@ pub fn read_address_bar_for_window(pid: u32, title: &str) -> Option<String> {
     bounded_address_read(&ADDRESS_BAR_BUSY, ADDRESS_BAR_TIMEOUT, {
         let title = title.to_owned();
         move || read_address_bar_inner(pid, &title)
+    })
+}
+
+/// Like `read_address_bar_for_window`, for Ardia. Returns the address only up to the end of its host.
+pub fn read_ardia_address_for_window(pid: u32, title: &str) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    bounded_address_read(&ARDIA_BUSY, ADDRESS_BAR_TIMEOUT, {
+        let title = title.to_owned();
+        let deadline = std::time::Instant::now() + ADDRESS_BAR_DEADLINE;
+        move || with_connection(|conn| ardia::read_site(conn, pid, &title, deadline))
     })
 }
 

@@ -1636,3 +1636,18 @@ async fn pipeline_fixture_keeps_dictated_text_out_of_diagnostics() {
     assert!(answer.contains(&format!("\"history_id\":{}", result.history_entry.id)));
     assert_no_canary(&answer);
 }
+
+#[test]
+fn a_late_site_counts_only_before_its_deadline() {
+    use super::stages_style::LateSite;
+    use crate::core::context::ResolvedContextIdentity;
+    use std::time::Duration;
+    let found = || Some(ResolvedContextIdentity::everywhere());
+    assert!(LateSite::start(Duration::from_secs(20), found).answer().is_some());
+    assert!(LateSite::start(Duration::from_secs(20), || None).answer().is_none(), "no site does not wait");
+    let slow = move || { std::thread::sleep(Duration::from_millis(300)); found() };
+    assert!(LateSite::start(Duration::from_millis(20), slow).answer().is_none());
+    let collected_late = LateSite::start(Duration::from_millis(20), slow);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(collected_late.answer().is_none(), "an answer that came too late");
+}

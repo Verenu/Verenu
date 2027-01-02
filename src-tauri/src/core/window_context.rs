@@ -30,7 +30,14 @@ const BROWSER_EXES: &[&str] = &[
     "vivaldi-snapshot", "opera", "google-chrome-beta", "google-chrome-unstable",
     "org.mozilla.firefox", "org.chromium.chromium", "com.google.chrome", "com.brave.browser",
     "io.gitlab.librewolf-community", "app.zen_browser.zen",
+    "ardia", "ardia-little", "dev.ardia.ardia",
 ];
+
+/// Ardia's windows with a website in them: main, Little Ardia and Flatpak. Its settings and import windows have none.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_ardia(class: &str) -> bool {
+    ["ardia", "ardia-little", "dev.ardia.Ardia"].iter().any(|known| known.eq_ignore_ascii_case(class))
+}
 
 pub fn get_foreground_hwnd() -> usize {
     #[cfg(windows)]
@@ -218,10 +225,10 @@ fn get_window_title_platform(target_id: usize) -> Option<String> {
 mod browser_identity_tests {
     #[test]
     fn recognizes_linux_browser_classes_channels_and_flatpaks_only() {
-        for browser in ["Google-Chrome", "chrome", "brave", "firefox", "org.mozilla.firefox", "com.brave.Browser", "vivaldi-snapshot", "zen", "microsoft-edge-dev", "opera"] {
+        for browser in ["Google-Chrome", "chrome", "brave", "firefox", "org.mozilla.firefox", "com.brave.Browser", "vivaldi-snapshot", "zen", "microsoft-edge-dev", "opera", "ardia", "ardia-little", "dev.ardia.Ardia"] {
             assert!(super::is_browser_exe(browser), "browser identity: {browser}");
         }
-        for app in ["com.t3tools.T3Code", "electron", "chromium-editor", "firefox-notes", "unknown"] {
+        for app in ["com.t3tools.T3Code", "electron", "chromium-editor", "firefox-notes", "ardia-notes", "unknown"] {
             assert!(!super::is_browser_target(app, 0), "non-browser identity: {app}");
         }
     }

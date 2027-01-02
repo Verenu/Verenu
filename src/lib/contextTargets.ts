@@ -29,9 +29,12 @@ export const nameContexts = (contexts: ContextAssignment[]) =>
   joinNames(contexts.map((context) => context.is_everywhere ? 'Everywhere' : context.name), Infinity);
 
 const BROWSER = /^(app\.zen_browser\.|com\.(brave|google)\.|io\.gitlab\.|org\.(mozilla|chromium)\.)?(arc|brave|brave[- ]browser|chrome|chromium|chromium-browser|firefox|google[- ]chrome|librewolf|librewolf-community|microsoft[- ]edge|msedge|opera|safari|vivaldi|waterfox|zen)([-_](beta|bin|dev|esr|nightly|snapshot|stable|unstable))?(\.exe|\.app)?$/;
+// Verenu reads the website in Ardia only on Linux.
+const ARDIA = /^(ardia|ardia-little|dev\.ardia\.ardia)$/;
 
 export function isBrowser(executable: string): boolean {
-  return BROWSER.test(normalizeExe(executable));
+  const name = normalizeExe(executable);
+  return BROWSER.test(name) || ARDIA.test(name);
 }
 
 export type Overlap = {

@@ -25,10 +25,10 @@ describe('joinNames', () => {
 
 describe('isBrowser', () => {
   it('knows the browsers the backend reads addresses from', () => {
-    for (const exe of ['firefox', 'chrome.exe', 'Google Chrome.app', 'org.mozilla.firefox', 'vivaldi-stable', 'app.zen_browser.zen', 'msedge.exe', 'io.gitlab.librewolf-community', 'google-chrome-unstable']) {
+    for (const exe of ['firefox', 'chrome.exe', 'Google Chrome.app', 'org.mozilla.firefox', 'vivaldi-stable', 'app.zen_browser.zen', 'msedge.exe', 'io.gitlab.librewolf-community', 'google-chrome-unstable', 'ardia', 'ardia-little', 'dev.ardia.Ardia']) {
       expect(isBrowser(exe), exe).toBe(true);
     }
-    for (const exe of ['code', 'zenmonitor', 'slack.exe', 'archive']) expect(isBrowser(exe), exe).toBe(false);
+    for (const exe of ['code', 'zenmonitor', 'slack.exe', 'archive', 'ardia.exe', 'Ardia.app', 'ardia-settings']) expect(isBrowser(exe), exe).toBe(false);
   });
 });
 

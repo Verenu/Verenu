@@ -165,6 +165,16 @@ pub fn read_browser_domain_for_target(target: &crate::core::window_geometry::Win
         let still_focused = || crate::core::hyprland::active_window()
             .is_some_and(|active| active.address == window.address && active.pid == window.pid);
         if !still_focused() { return None; }
+        if crate::core::window_context::is_ardia(&window.class_name) {
+            let address = crate::core::atspi::read_ardia_address_for_window(window.pid, &window.title)?;
+            // The title says which tab was read, so a new one means that another tab may be in front.
+            let same_tab = crate::core::hyprland::active_window()
+                .is_some_and(|active| active.address == window.address && active.title == window.title);
+            return same_tab.then(|| extract_domain(&address)).flatten();
+        }
+        // Its settings have no website, and the search for an address bar would only hold up the recording.
+        if crate::core::window_context::linux_executable_for_pid(window.pid as usize)
+            .is_some_and(|exe| crate::core::window_context::is_ardia(&exe)) { return None; }
         let raw = crate::core::atspi::read_address_bar_for_window(window.pid, &window.title)?;
         still_focused().then(|| extract_domain(&raw)).flatten()
     }
