@@ -1346,6 +1346,10 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value, String> {
             if !WRITABLE_SETTINGS.contains(&args.key.as_str()) {
                 return Err("Setting is not agent-writable; use describe".into());
             }
+            // Another username ends the sign-in, and only the person at this device may do that.
+            if args.key == store::GITHUB_USERNAME && app.try_state::<std::sync::Arc<crate::github_login::Desk>>().is_some_and(|desk| desk.holds_username()) {
+                return Err("Somebody is signed in with GitHub on this device. Only they can change the GitHub username, in Settings > Integrations.".into());
+            }
             if args.key == store::SUB_APP_CAPTURE_HOTKEY {
                 commands::save_sub_app_shortcut_for_agent(app.clone(), args.value, args.expected).await?;
             } else {

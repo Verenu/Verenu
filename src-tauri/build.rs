@@ -28,11 +28,12 @@ fn main() {
         "cargo:rustc-env=VERENU_BUILD_FINGERPRINT={}",
         std::env::var("VERENU_BUILD_FINGERPRINT").unwrap_or_default()
     );
-    if (std::env::var_os("CARGO_FEATURE_NATIVE_TESTING").is_some()
+    // `native-testing` turns on `dev-session` too. Neither may reach somebody who installs Verenu.
+    if (std::env::var_os("CARGO_FEATURE_DEV_SESSION").is_some()
         || std::env::var_os("CARGO_FEATURE_ANDROID_LOCAL_TESTING").is_some())
         && std::env::var("PROFILE").as_deref() == Ok("release")
     {
-        panic!("native testing features are forbidden in release builds");
+        panic!("dev-session and native testing features are forbidden in release builds");
     }
     println!("cargo:rerun-if-env-changed=VERENU_REQUIRE_POSTHOG");
     println!("cargo:rerun-if-env-changed=POSTHOG_PROJECT_TOKEN");

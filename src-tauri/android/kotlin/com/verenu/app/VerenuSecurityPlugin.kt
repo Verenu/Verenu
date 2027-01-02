@@ -23,6 +23,12 @@ internal class CredentialWriteArgs {
   var key: String = ""
 }
 
+@InvokeArg
+internal class GithubLoginArgs {
+  lateinit var name: String
+  var value: String = ""
+}
+
 @TauriPlugin
 class VerenuSecurityPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
@@ -111,5 +117,33 @@ class VerenuSecurityPlugin(private val activity: Activity) : Plugin(activity) {
       Log.e(TAG, "secure credential status unavailable", e)
       invoke.reject("Secure credential storage is unavailable")
     }
+  }
+
+  // The three below are only for Rust. `security_plugin` refuses them when a page asks. They log
+  // nothing, and a failure has a fixed text.
+
+  @Command
+  fun readGithubLogin(invoke: Invoke) {
+    try {
+      val value = VerenuKeystore(activity).readGithubLogin(invoke.parseArgs(GithubLoginArgs::class.java).name)
+      invoke.resolveObject(mapOf("value" to value))
+    } catch (_: Exception) { invoke.reject("Secure storage is unavailable") }
+  }
+
+  @Command
+  fun saveGithubLogin(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(GithubLoginArgs::class.java)
+      VerenuKeystore(activity).saveGithubLogin(args.name, args.value)
+      invoke.resolve()
+    } catch (_: Exception) { invoke.reject("Secure storage is unavailable") }
+  }
+
+  @Command
+  fun deleteGithubLogin(invoke: Invoke) {
+    try {
+      VerenuKeystore(activity).deleteGithubLogin(invoke.parseArgs(GithubLoginArgs::class.java).name)
+      invoke.resolve()
+    } catch (_: Exception) { invoke.reject("Secure storage is unavailable") }
   }
 }

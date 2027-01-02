@@ -516,6 +516,8 @@ pub(super) struct TestHost {
     pub(super) stamps: std::sync::Mutex<std::collections::HashMap<String, (i64, String)>>,
     pub(super) contributions: std::sync::Mutex<Option<serde_json::Value>>,
     pub(super) answers: std::sync::Mutex<serde_json::Value>,
+    /// Everything other devices said, as text.
+    pub(super) received: std::sync::Mutex<Vec<String>>,
     setting_batch_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     fail_setting_batch: bool,
 }
@@ -534,6 +536,7 @@ impl TestHost {
             stamps: Default::default(),
             contributions: Default::default(),
             answers: Default::default(),
+            received: Default::default(),
             setting_batch_calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             fail_setting_batch: false,
         }
@@ -588,6 +591,7 @@ impl SyncHost for TestHost {
     }
 
     fn hear_news(&self, key: &str, value: &serde_json::Value) {
+        self.received.lock().unwrap().push(format!("{key} {value}"));
         if key == "github" {
             let mut cache = self.contributions.lock().unwrap();
             if let Some(new) = crate::commands::github::heard(cache.clone(), &self.github_username(), value, &crate::commands::github::Here::read()) { *cache = Some(new); }
@@ -641,6 +645,7 @@ impl SyncHost for TestHost {
         }
         let mut values = self.settings.lock().expect("settings");
         for (key, value) in settings {
+            self.received.lock().unwrap().push(format!("{key} {value}"));
             values.insert(key.clone(), value.clone());
         }
         Ok(())

@@ -174,6 +174,10 @@ fn refresh_attempt_is_throttled(
     (0..cooldown).contains(&elapsed).then_some(cooldown)
 }
 
+pub(crate) fn to_cache(snapshot: CommitSnapshot) -> serde_json::Value {
+    serde_json::json!(CachedCommitSnapshot { snapshot, timezone_id: current_timezone_id() })
+}
+
 pub(crate) fn told(cache: serde_json::Value, username: &str) -> Option<serde_json::Value> {
     let snapshot = cached_snapshot_for_user(Some(cache), username)?.snapshot;
     if snapshot.source != ActivitySource::Contributions || !snapshot.complete { return None; }
@@ -193,6 +197,8 @@ impl Here {
 pub(crate) fn heard(cache: Option<serde_json::Value>, username: &str, value: &serde_json::Value, here: &Here) -> Option<serde_json::Value> {
     use crate::api::github::{CommitDay, HISTORY_DAYS};
     const MOST: u64 = 100_000;
+    // The public numbers of another device must not replace what this one counts while signed in.
+    if cache.as_ref().is_some_and(crate::github_login::is_private) { return None; }
     let (name, fetched_at, end_day, counts): (String, i64, String, Vec<u64>) = serde_json::from_value(value.clone()).ok()?;
     let fits = !username.is_empty() && name.eq_ignore_ascii_case(username) && end_day == here.today.to_string()
         && counts.len() as i64 == HISTORY_DAYS && counts.iter().all(|count| *count <= MOST) && fetched_at <= here.now + CLOCKS;
@@ -224,6 +230,7 @@ pub(crate) fn contributions_to_tell(settings: &store::SettingsHandle) -> Option<
 pub(crate) fn hear_contributions(settings: &store::SettingsHandle, value: &serde_json::Value) -> bool {
     let generation = REFRESH_GENERATION.load(Ordering::Acquire);
     let Some(username) = saved_username(settings) else { return false };
+    if crate::github_login::signed_in(settings).is_some() { return false; }
     let Some(cache) = heard(settings.get(store::GITHUB_COMMIT_CACHE), &username, value, &Here::read()) else { return false };
     settings.save_value_if_owner_matches_when(store::GITHUB_USERNAME, &serde_json::json!(username), store::GITHUB_COMMIT_CACHE, cache,
         || REFRESH_GENERATION.load(Ordering::Acquire) == generation).inspect_err(|error| log::warn!("could not save shared contributions: {error}")).unwrap_or(false)
@@ -247,7 +254,7 @@ fn cached_failure_snapshot(
         }
         _ => "",
     };
-    let partial = if cache.snapshot.complete {
+    let partial = if cache.snapshot.complete || cache.snapshot.source == ActivitySource::SignedIn {
         ""
     } else {
         " Returned public counts may be incomplete; days without indexed results are unknown."
@@ -446,6 +453,12 @@ pub async fn get_github_commits(
 ) -> Result<Option<CommitSnapshot>, String> {
     crate::legal_consent::require_network().map_err(|e| e.to_string())?;
     let settings = store::settings_handle(&app)?;
+    let desk = app.try_state::<std::sync::Arc<crate::github_login::Desk>>().map(|desk| desk.inner().clone());
+    // A login that no longer fits, or that a locked store kept from being removed.
+    if let Some(desk) = &desk { desk.reconcile().await; }
+    // Before asking who is signed in: a sign-in that is saved after this makes it an old one.
+    let refresh_generation = REFRESH_GENERATION.load(Ordering::Acquire);
+    let signed_in = desk.filter(|_| crate::github_login::signed_in(&settings).is_some());
     let username = settings
         .get(store::GITHUB_USERNAME)
         .and_then(|value| value.as_str().map(str::to_owned))
@@ -456,17 +469,17 @@ pub async fn get_github_commits(
     if !crate::api::github::valid_username(&username) {
         return Err("Enter a valid GitHub username.".to_owned());
     }
-    let refresh_generation = REFRESH_GENERATION.load(Ordering::Acquire);
     let local_now = chrono::Local::now();
     let today = local_now.date_naive();
     let current_offset = local_now.offset().local_minus_utc();
     let timezone_id = current_timezone_id();
     let manual_refresh = refresh.unwrap_or(false);
-    let cached = cached_snapshot_for_user(settings.get(store::GITHUB_COMMIT_CACHE), &username);
+    let cached = cached_snapshot_for_user(settings.get(store::GITHUB_COMMIT_CACHE), &username)
+        .filter(|cache| signed_in.is_some() || cache.snapshot.source != ActivitySource::SignedIn);
     let now = chrono::Utc::now().timestamp();
     if !manual_refresh {
         if let Some(cache) = cached.as_ref().filter(|cache| {
-            cache_is_fresh(
+            signed_in.is_some() == (cache.snapshot.source == ActivitySource::SignedIn) && cache_is_fresh(
                 cache,
                 &username,
                 today,
@@ -491,6 +504,9 @@ pub async fn get_github_commits(
         },
         manual_refresh,
         cancel_on_generation_change(refresh_generation, refresh_cancellation, async {
+            if let Some(desk) = signed_in {
+                return tokio::time::timeout(std::time::Duration::from_secs(60), desk.counts()).await.unwrap_or_else(|_| Err("GitHub took too long to respond. Try again later.".to_owned()));
+            }
             if !manual_refresh && others_may_know(&app, &settings, &username).await { return Err(HEARD.to_owned()); }
             if let Some(limited) = crate::api::github_access::must_wait().filter(|_| !manual_refresh) { return Err(limited.to_string()); }
             match tokio::time::timeout(
@@ -552,6 +568,29 @@ pub async fn get_github_commits(
             None => Err(error),
         },
     }
+}
+
+type Desk<'a> = State<'a, std::sync::Arc<crate::github_login::Desk>>;
+
+/// Only the page on this device may use these. The agent API, other apps, browser extensions, and
+/// the Android bridge have no way to them.
+#[tauri::command]
+pub(crate) fn github_sign_in_state(desk: Desk<'_>) -> crate::github_login::State { desk.state() }
+
+#[tauri::command]
+pub(crate) async fn github_sign_in_start(desk: Desk<'_>) -> Result<crate::github_login::State, String> {
+    desk.start().await?;
+    Ok(desk.state())
+}
+
+/// The form was closed: stops waiting for a code, and puts away what was said about the last one.
+#[tauri::command]
+pub(crate) fn github_sign_in_close(desk: Desk<'_>) -> Result<(), String> { desk.close() }
+
+#[tauri::command]
+pub(crate) async fn github_sign_out(desk: Desk<'_>) -> Result<crate::github_login::State, String> {
+    desk.sign_out().await?;
+    Ok(desk.state())
 }
 
 #[cfg(test)]

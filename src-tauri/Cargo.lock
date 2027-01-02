@@ -7020,6 +7020,7 @@ dependencies = [
  "windows-numerics 0.2.0",
  "wl-clipboard-rs",
  "zbus",
+ "zeroize",
  "zip",
 ]
 

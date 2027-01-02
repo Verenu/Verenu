@@ -351,7 +351,7 @@ export function scrubReport(text: string): string {
     .replace(/verenu-sync:\/\/\S+/g, '[device]')
     .replace(/(?:file:\/\/)?(?:\/(?:home|Users|root|media|mnt|run\/user|var\/home|private|data\/user)\/?|[A-Za-z]:\\+Users\\+)[^\s"'`,;)\]]*/g, '[path]')
     .replace(/\b(?:Bearer\s+)\S+/gi, 'Bearer [key]')
-    .replace(/\b(?:sk|gsk|xai|pk|rk|ghp|gho|github_pat)[-_][A-Za-z0-9_-]{8,}/g, '[key]')
+    .replace(/\b(?:sk|gsk|xai|pk|rk|ghp|gho|ghr|github_pat)[-_][A-Za-z0-9_-]{8,}/g, '[key]')
     .replace(/\bAIza[A-Za-z0-9_-]{16,}/g, '[key]')
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, '[address]')
     .replace(/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{32,}\b/g, '[key]')

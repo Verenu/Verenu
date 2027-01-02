@@ -221,12 +221,7 @@ pub async fn export_data(
     let db = db.inner().clone();
     run_blocking("export_data", move || {
         let settings = store::settings_snapshot(&app)?;
-        let mut settings_map = serde_json::Map::new();
-        for key in exportable_setting_keys() {
-            if let Some(value) = settings.get_cloned(key) {
-                settings_map.insert(key.to_string(), value);
-            }
-        }
+        let settings_map = exported_settings(&settings);
 
         let stats = db::query_stats(&db).map_err(|e| e.to_string())?;
         let (dictionary, contexts, sub_apps, activity, history) = {
@@ -334,6 +329,12 @@ pub async fn import_data(
         })
     })
     .await
+}
+
+/// The settings that a backup may hold. Everything else stays out, above all what belongs to a
+/// login or only to this device.
+fn exported_settings(settings: &store::SettingsSnapshot) -> serde_json::Map<String, serde_json::Value> {
+    exportable_setting_keys().filter_map(|key| Some((key.to_owned(), settings.get_cloned(key)?))).collect()
 }
 
 struct ImportEffects {

@@ -380,7 +380,7 @@ Counts refresh automatically once an hour while the app is running, and
 cached counts remain available when GitHub cannot be reached with their source
 label intact. Paired devices share the username, so you enter it once.
 One of them asks GitHub and sends the others the daily counts over the encrypted
-link. A GitHub login or token is never sent, and Verenu does not have one.
+link. A GitHub login is never sent to them.
 Disconnecting removes the username and the counts on every paired device. Both
 are excluded from settings exports.
 
@@ -388,6 +388,69 @@ Settings > Integrations can suggest the active GitHub CLI username, or an
 explicit global `github.user` Git setting. The CLI authenticates its own request
 to GitHub; Verenu receives only the username and never reads its credentials.
 Suggestions do not connect an account until you choose Connect GitHub.
+
+#### Signing in with GitHub
+
+Signing in is optional. It lets the graph count private contributions. If your
+GitHub profile already shows private contributions, your username is enough.
+
+**What Verenu gets.** Verenu asks GitHub for two permissions. `read:user` lets it
+read your profile information. That includes how many private repositories you
+have and whether two-factor authentication is on. It does not include code, and
+Verenu cannot change anything. `offline_access` makes the login expire: an access
+token works for 8 hours, and a refresh token stops working after 6 months without
+use. Verenu refuses a login that is wider than this or that does not expire.
+
+**What Verenu reads.** One request asks for your account number, your username,
+and a date and a count for each of the last 90 days. It never asks for repository
+names or commits. If an organization blocks Verenu, GitHub may leave its work out.
+
+**Where the login is.** Verenu keeps it in the secret store of your system:
+Windows Credential Manager, macOS Keychain, Linux Secret Service, or encrypted
+with the Android Keystore. There is no other place. If the store is missing or
+locked, you cannot sign in. With KeePassXC, the login is in the database that was
+open in front when you signed in, and Verenu only notices that it is locked while
+it is in front. The login is not in `settings.json`, the database,
+logs, backups, or settings exports, and it is not sent to paired devices,
+analytics, agents, or other apps. `settings.json` has the account name, and why
+the last sign-in ended. The login goes only to `api.github.com` and to
+`github.com/login/oauth/access_token`. Updates never use it.
+
+**Where the counts are.** The daily counts are in `settings.json`, like public
+counts, but marked as private. Verenu never sends them to paired devices and
+leaves them out of exports and backups. Private work only shows on devices where
+you sign in. Your other devices keep reading the public calendar.
+
+**How it ends.** When you sign out, Verenu deletes the login and the private
+counts from this device. Then it asks GitHub to cancel the login. GitHub only says
+that it accepted the request, not that it is done, and it may send you a message.
+If GitHub cannot be reached, Verenu says so and links to GitHub's page for
+removing Verenu. The same happens when the GitHub username is changed or cleared,
+here or on a paired device. Your username stays when you sign out.
+
+**Delete my data** signs you out first. If GitHub does not confirm that the login
+is canceled, Verenu tells you and links to GitHub's page before it deletes
+anything, and you can go on anyway. If the login cannot be removed from the
+password store, nothing is deleted until you unlock the store. Quitting waits up to 10 seconds for a login
+that GitHub is sending at that moment.
+
+**What Verenu cannot cancel.** If Verenu crashes, is ended by the system, or loses
+the connection while GitHub sends a new login, nobody on this device knows that
+login. If a password store loses a login, Verenu cannot cancel it either. An older
+Verenu without this sign-in does not know about the login: **Delete my data**
+there leaves it in the password store. Verenu cancels and removes it the next time
+you sign in or delete your data with a version that has the sign-in. In all of
+these cases you can remove Verenu on GitHub's page under **Settings >
+Applications**.
+
+**What stays risky.**
+
+- On Windows and Linux, other programs that run as your user can read the secret
+  store, and with it this login.
+- Verenu is open source, and its app ID at GitHub is public. Anybody can create a
+  sign-in code in Verenu's name and send it to you. Only enter a code that Verenu
+  shows you right now, on your own device.
+- Whoever controls your unlocked device can use what the login allows.
 
 ### Context website checks
 
@@ -495,6 +558,7 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Context vocabulary and snippets | SQLite | vocabulary words to OpenAI when it transcribes with `gpt-transcribe` and to AssemblyAI when it transcribes, and cleanup context to the selected cleanup provider |
 | Context website check | current app state stays local | the typed domain, via a plain DNS lookup, when you attach a website to a context group |
 | Auto-learn | local monitoring data and promoted entries | nothing by default |
+| GitHub contributions | username and 90 daily counts | the username and a date range to github.com. After you sign in, the login and a date range to `api.github.com` |
 | Update check | newest known version | request for the public release feed and checksums on github.com |
 | Connectivity check | current app state stays local | native OS network-state check; a short active probe only after a real request fails |
 | Provider status check | current app state stays local | optional periodic GET to `api.verenu.com/v1/provider-status` (every 30 to 35 min, skipped while idle in the tray, plus an immediate recheck after a provider-side pipeline failure) |

@@ -246,7 +246,7 @@ pub(crate) async fn stop_network(app: &AppHandle) -> Result<NetworkStop, String>
 }
 
 #[tauri::command]
-pub(crate) async fn delete_my_data(app: AppHandle) -> Result<ConsentState, String> {
+pub(crate) async fn delete_my_data(app: AppHandle, leave_github_login: Option<bool>) -> Result<ConsentState, String> {
     let _delete_guard = DELETE_LOCK.lock().await;
     let data_dir = crate::app_data_dir();
     crate::legal_deletion::validate_data_directory(&app, &data_dir)?;
@@ -256,6 +256,14 @@ pub(crate) async fn delete_my_data(app: AppHandle) -> Result<ConsentState, Strin
     let id = get_install_id(app.clone()).await?;
     let secret = legal_secret(&app).await?;
     if secret.len() != 64 { return Err("The installation secret is unavailable".into()); }
+    {
+        // Needs the network to cancel the login at GitHub. If GitHub does not confirm that, the
+        // person has to hear it now, because nothing is left to tell them afterwards.
+        use tauri::Manager;
+        if let Some(desk) = app.try_state::<std::sync::Arc<crate::github_login::Desk>>() {
+            desk.leave(leave_github_login == Some(true)).await?;
+        }
+    }
     let _sync_guard = SYNC_LOCK.lock().await;
     skip_legal_locked(app.clone()).await?;
     let _network_stop = stop_network(&app).await?;

@@ -524,9 +524,14 @@ shared values as settings (`news:` in `engine.rs`).
   and 90 daily counts, less than 400 bytes. A device takes it only for its own username and
   its own day, and then does not ask for an hour. Counts from the public commit search are
   not shared.
+- **Private contributions.** A device that is signed in with GitHub has counts with a source
+  of their own, `signed_in`. It tells nobody about them, and it does not take public counts
+  from others. Its paired devices read the public calendar themselves.
 - **GitHub username.** It is a synced setting, and the last change wins. Pairing does not
-  count as a change, so a device without a username takes the one of the other. A login or
-  token is never sent.
+  count as a change, so a device without a username takes the one of the other. Signing in
+  with GitHub sets it to the name of that account. A login, or whether a device has one, is
+  never sent. If another username arrives, a device that is signed in removes its login and
+  asks GitHub to cancel it (`github_login`).
 - **Older versions.** A device from before data version 5 is told nothing, one from before
   version 6 nothing about the username and contributions. They keep asking GitHub
   themselves. They get the latest answer once they are updated. The answer to the offer for

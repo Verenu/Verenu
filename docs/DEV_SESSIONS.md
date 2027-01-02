@@ -84,6 +84,11 @@ to use a stand-in, such as `tests/dev-session/helpers/github.mjs`, or to `live`
 when you have to test against the real one. Other debug builds ask only when you
 press a button.
 
+**Sign in with GitHub** only shows in a session with a stand-in, never with `live`.
+It uses a made-up app ID and keeps the login in memory. Set
+`VERENU_DEV_GITHUB_STORE` to `missing` or `locked` to see what happens without a
+working secret store, or to `system` to use the real one under a test name.
+
 `npm run dev:fixtures` creates public synthetic speech and silence in
 `~/.cache/verenu/test-audio`. It requires `espeak-ng` and `ffmpeg`. The manifest
 in `tests/fixtures/dev-audio.json` covers plain speech, punctuation, correction,

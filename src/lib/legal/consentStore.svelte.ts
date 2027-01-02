@@ -1,7 +1,7 @@
 import { formatIpcError } from '../errors';
 import { listen } from '../tauri';
 import * as api from './consent';
-import { CONSENT_CHANGED_EVENT, isConsentBlocked, isConsentRequiredError, isVersionConflictError, NOT_ACCEPTED_NOTICE, PRIVACY_VERSION, TERMS_VERSION, VERSION_CONFLICT_NOTICE } from './consent';
+import { CONSENT_CHANGED_EVENT, GITHUB_LOGIN_LEFT, isConsentBlocked, isConsentRequiredError, isVersionConflictError, NOT_ACCEPTED_NOTICE, PRIVACY_VERSION, TERMS_VERSION, VERSION_CONFLICT_NOTICE } from './consent';
 import type { ConsentState } from './consent';
 
 export const consentStore = $state<{
@@ -11,7 +11,9 @@ export const consentStore = $state<{
   error: string;
   notice: string;
   deletionConfirmed: boolean;
-}>({ state: null, loaded: false, busy: false, error: '', notice: '', deletionConfirmed: false });
+  /** Nothing was deleted yet, because GitHub may still accept the login of this device. */
+  githubLoginLeft: boolean;
+}>({ state: null, loaded: false, busy: false, error: '', notice: '', deletionConfirmed: false, githubLoginLeft: false });
 
 export function currentVersions(): { termsVersion: string; privacyVersion: string } {
   return {
@@ -62,6 +64,7 @@ async function run(action: () => Promise<ConsentState>, expect?: ConsentState['s
   consentStore.busy = true;
   consentStore.error = '';
   consentStore.notice = '';
+  consentStore.githubLoginLeft = false;
   try {
     const next = await action();
     latestRequest++;
@@ -76,6 +79,8 @@ async function run(action: () => Promise<ConsentState>, expect?: ConsentState['s
     if (isVersionConflictError(err)) {
       consentStore.notice = VERSION_CONFLICT_NOTICE;
       await loadConsent();
+    } else if (String(err).includes(GITHUB_LOGIN_LEFT)) {
+      consentStore.githubLoginLeft = true;
     } else {
       consentStore.error = formatIpcError(err);
     }
@@ -87,7 +92,7 @@ async function run(action: () => Promise<ConsentState>, expect?: ConsentState['s
 
 export const acceptConsent = () => run(() => api.accept(currentVersions()), 'accepted');
 export const skipConsent = () => run(api.skip);
-export const requestDataDeletion = () => run(api.deleteMyData);
+export const requestDataDeletion = (leaveGithubLogin = false) => run(() => api.deleteMyData(leaveGithubLogin));
 
 export const consentFlow = $state<{ open: boolean; pending: (() => void | Promise<void>) | null }>({
   open: false,
@@ -136,6 +141,7 @@ export function dismissConsentFlow() {
 }
 
 export function resetConsentStoreForTests() {
+  consentStore.githubLoginLeft = false;
   consentFlow.open = false;
   consentFlow.pending = null;
   consentStore.state = null;

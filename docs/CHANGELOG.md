@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- **Sign in with GitHub** to count private contributions in Insights. It is optional, and entering your username works as before. Verenu gets read-only access to your profile information and cannot see your code. The login stays in the password store of your device, and the private counts are not sent to your paired devices, so private work only shows where you sign in. Find it under **Settings → Integrations → GitHub**.
 - On Windows, Verenu no longer quits at launch on a PC without Microsoft's Windows App Runtime. The title bar now uses the files that come with Verenu, so nothing else has to be installed. If they are damaged, Verenu opens with the standard Windows title bar.
 - Setup can now set up everything on your device. With on-device speech, it also offers the AI model that cleans up your text, shows its size, and picks one that fits your memory. You can use Verenu while it downloads, skip it, or stop it. If the download fails, setup says why, and a restart continues it.
 - Setup offers every built-in service: xAI, OpenRouter, and AssemblyAI are now there next to Groq, Gemini, and OpenAI. Paste a key, and setup finds the service it belongs to when the key says so.

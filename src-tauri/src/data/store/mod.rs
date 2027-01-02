@@ -399,16 +399,33 @@ fn read_settings_file(path: &Path) -> Result<Map<String, Value>, String> {
         Ok(_) => log::error!("settings.json did not contain a JSON object; backing up and resetting"),
         Err(e) => log::error!("Failed to parse settings.json: {e}; backing up and resetting"),
     }
-    backup_corrupt_settings(path);
+    backup_corrupt_settings(path, &raw);
     Ok(Map::new())
 }
 
-fn backup_corrupt_settings(path: &Path) {
+/// The file without the saved GitHub counts. Those can be private, and a sign-out has to remove
+/// them, but it never looks into a backup.
+fn without_counts(raw: &str) -> String {
+    let key = format!("\"{GITHUB_COMMIT_CACHE}\"");
+    let (mut kept, mut rest) = (String::new(), raw);
+    while let Some(start) = rest.find(&key) {
+        kept.push_str(&rest[..start]);
+        rest = &rest[start + key.len()..];
+        let mut depth = 0_usize;
+        // The counts have no text with braces. If they never end, everything after them goes too.
+        let end = rest.char_indices().find_map(|(at, letter)| {
+            match letter { '{' => depth += 1, '}' => depth = depth.saturating_sub(1), _ => {} }
+            (depth == 0 && matches!(letter, '}' | ',')).then(|| at + usize::from(letter == '}' && at > 0))
+        });
+        rest = &rest[end.unwrap_or(rest.len())..];
+    }
+    kept + rest
+}
+
+fn backup_corrupt_settings(path: &Path, raw: &str) {
     let backup_path = path.with_extension("json.bak");
     let _ = std::fs::remove_file(&backup_path);
-    if let Err(e) = std::fs::rename(path, &backup_path) {
-        log::warn!("Failed to back up corrupt settings.json: {e}");
-    }
+    if let Err(e) = std::fs::write(&backup_path, without_counts(raw)).and_then(|()| std::fs::remove_file(path)) { log::warn!("Failed to back up corrupt settings.json: {e}"); }
 }
 
 fn write_settings_file(path: &Path, values: &Map<String, Value>) -> Result<(), String> {
@@ -574,6 +591,9 @@ pub(crate) const T3_INTEGRATION_ALTERNATE: &str = "t3_integration_alternate";
 pub(crate) const KEY_T3_INTEGRATION_ALTERNATE: &str = "key_t3_integration_alternate";
 pub(crate) const BROWSER_APPS: &str = "browser_apps";
 pub(crate) const GITHUB_COMMIT_CACHE: &str = "github_commit_cache";
+/// Whether the secret store has a GitHub login, for whom, and why the last one ended. Never the
+/// login itself. Only `github_login` writes it.
+pub(crate) const GITHUB_SIGN_IN: &str = "github_sign_in";
 pub const AUTOSTART_ENABLED: &str = "autostart_enabled";
 pub const CAPS_LOCK_UPPERCASE: &str = "caps_lock_uppercase_enabled";
 pub const DEFAULT_CLIPBOARD_PHRASE: &str = "paste clipboard here";

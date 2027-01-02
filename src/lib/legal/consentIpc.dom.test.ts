@@ -255,7 +255,7 @@ describe('Settings > Privacy over IPC', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Delete my data' }));
     expect(ran('delete_my_data')).toHaveLength(0);
     const dialog = screen.getByRole('dialog', { name: 'Delete your data?' });
-    expect(dialog.textContent).toMatch(/history, settings, words, and API keys on this device/);
+    expect(dialog.textContent).toMatch(/history, settings, words, API keys, and GitHub login on this device/);
     expect(dialog.textContent).toMatch(/restarts/);
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete my data' }));
     await waitFor(() => expect(ran('delete_my_data')).toHaveLength(1));

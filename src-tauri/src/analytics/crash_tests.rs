@@ -108,6 +108,30 @@ fn sent(report: impl FnOnce(&Analytics)) -> Vec<Value> {
     bodies
 }
 
+/// The sign-in with GitHub is in no event, no crash report, and no line about a crash.
+#[test]
+fn a_github_sign_in_is_in_no_request() {
+    use crate::data::store;
+    let without = tests::settings(&[(store::GITHUB_USERNAME, json!("octo-fixture"))]);
+    let with = tests::settings(&[
+        (store::GITHUB_USERNAME, json!("octo-fixture")),
+        (store::GITHUB_SIGN_IN, json!({ "account": "octo-fixture", "reason": "login_expired", "revoked": false })),
+        (store::GITHUB_COMMIT_CACHE, json!({ "source": "signed_in", "username": "octo-fixture", "daily": [{ "day": "2026-01-01", "commits": 79_193 }] })),
+    ]);
+    assert_eq!(setting_facts(&with), setting_facts(&without));
+    let bodies = sent(|analytics| {
+        analytics.app_launched(&with, 0);
+        analytics.settings_changed(&without, &with);
+        analytics.settings_snapshot(&with, 0, "app_launched");
+        analytics.capture_panic(CrashLocation::from_rust_path("src/github_login/mod.rs", 1));
+    });
+    assert!(bodies.len() >= 3 && !bodies.iter().any(|body| body["event"] == "setting_changed"), "{bodies:?}");
+    for body in &bodies {
+        let text = body.to_string().replace("src-tauri/src/github_login/mod.rs", "");
+        for private in ["octo", "github", "79193", "login_expired", "sign_in"] { assert!(!text.contains(private), "{private}: {text}"); }
+    }
+}
+
 #[test]
 fn a_panic_sends_only_its_repository_file_and_line() {
     let cases = [

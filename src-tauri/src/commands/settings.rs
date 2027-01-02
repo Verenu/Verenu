@@ -74,10 +74,7 @@ fn save_github_username(
         github_identity_changed(current.as_deref(), value.as_str().unwrap_or_default());
     if changed {
         crate::commands::github::invalidate_github_refresh_owner();
-        settings.save_values([
-            (store::GITHUB_USERNAME, value),
-            (store::GITHUB_COMMIT_CACHE, serde_json::Value::Null),
-        ])
+        settings.save_values(std::iter::once((store::GITHUB_USERNAME, value)).chain(crate::github_login::with_new_username(settings)))
     } else {
         Ok(())
     }
@@ -1134,7 +1131,7 @@ async fn save_setting_inner(
                 value.as_str().unwrap_or_default(),
             );
         if github_changed {
-            values.push((store::GITHUB_COMMIT_CACHE.into(), serde_json::Value::Null));
+            values.extend(crate::github_login::with_new_username(&settings).into_iter().map(|(key, value)| (key.to_owned(), value)));
         }
         let snapshot = settings.snapshot()?;
         let repairs = providers
@@ -1169,6 +1166,9 @@ async fn save_setting_inner(
             .map(|_| ())
     })
     .await?;
+    if key == store::GITHUB_USERNAME {
+        crate::github_login::username_changed(&app);
+    }
     if let Some(text) = archive_text_off {
         crate::data::archive::stop_pending(&crate::data::archive::root(), text);
     }

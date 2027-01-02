@@ -30,6 +30,9 @@ pub struct CommitDay {
 #[serde(rename_all = "snake_case")]
 pub enum ActivitySource {
     Contributions,
+    /// What GitHub shows the person who signed in, private contributions included. It stays on
+    /// this device: only `Contributions` is ever told to paired devices.
+    SignedIn,
     #[default]
     PublicCommits,
 }
