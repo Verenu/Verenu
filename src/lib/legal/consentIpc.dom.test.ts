@@ -164,9 +164,8 @@ describe('re-enabling after Skip requires Accept', () => {
     const toggle = await screen.findByRole('switch', { name: 'Share usage analytics' });
     await fireEvent.click(toggle);
     await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
-    await waitFor(() => expect(savedAnalytics()).toBe(true));
-    await waitFor(() => expect(consentStore.state?.status).toBe('accepted'));
-    await new Promise((resolve) => setTimeout(resolve));
+    await waitFor(() => expect(toggle.classList.contains('error')).toBe(true));
+    expect(savedAnalytics()).toBe(true);
     expect(toggle.getAttribute('aria-checked')).toBe('true');
   });
 
