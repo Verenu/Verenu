@@ -2,7 +2,8 @@
 //!
 //! Ardia draws its own window and keeps every tab in a hidden Chromium window behind it. Both are on the accessibility
 //! bus. The drawn window has the title of the tab in front, but no readable address. The hidden windows have the address
-//! bar of their tab, but none of them says which one is in front. So the page with the title of the window is the one.
+//! bar of their tab. The one with the title of the window is the tab in front, if it also has the keyboard focus. The title
+//! alone does not do, because a tab can be renamed to the title of another one.
 //! Anything that leaves a doubt gives no site.
 use super::*;
 use std::time::Instant;
@@ -117,7 +118,8 @@ fn front_tab(conn: &Connection, pid: u32, title: &str, deadline: Instant) -> Opt
     let shells: Vec<_> = shells.into_iter().map(|(window, _)| window).collect();
     // First the window in front, so that a page that went to the background is not asked.
     let shell = clear_shell(conn, &shells, deadline)?;
-    (page_title(conn, page).as_deref() == Some(title)).then(|| (shell.clone(), page.clone()))
+    let has_focus = states(conn, page).is_some_and(|s| has(s, STATE_ACTIVE));
+    (has_focus && page_title(conn, page).as_deref() == Some(title)).then(|| (shell.clone(), page.clone()))
 }
 
 /// Reads no address before it is clear which tab is in front.
@@ -155,6 +157,11 @@ mod tests {
             .child(node("document web").role(ROLE_DOCUMENT_WEB).name(title))
     }
 
+    /// A tab with the keyboard focus in its page.
+    fn front(window: &str, title: &str, address: &str) -> Node {
+        tab(window, title, address).active()
+    }
+
     fn open(shells: Vec<Node>, tabs: Vec<Node>) -> App {
         let group = |windows: Vec<Node>| windows.into_iter().fold(node("application"), Node::child);
         App::start(&[group(shells), group(tabs)])
@@ -169,7 +176,7 @@ mod tests {
     fn reads_only_the_host_of_the_tab_in_front() {
         let app = open(vec![shell("Notes"), shell("Inbox").active()], vec![
             tab("Notes - Ardia", "Notes", "docs.example.com/d/1"),
-            tab("Inbox - Ardia", "Inbox", "https://mail.example.com/u/0?secret=1#inbox"),
+            front("Inbox - Ardia", "Inbox", "https://mail.example.com/u/0?secret=1#inbox"),
         ]);
         assert_eq!(site(&app, "Inbox").as_deref(), Some("mail.example.com"));
         assert_eq!(app.longest_text_read(), 1, "the path must not leave the browser");
@@ -183,7 +190,7 @@ mod tests {
     fn knows_the_page_by_its_own_title_in_any_language_and_profile() {
         for window in ["Inbox \u{2013} Ardia", "Inbox - Audio playing - Ardia", "Inbox - Ardia - Work (old)", "\u{201e}Inbox\u{201c} \u{2013} \u{201e}Ardia\u{201c}"] {
             let app = open(vec![shell("Inbox").active()], vec![
-                tab(window, "Inbox", "mail.example.com/u/0"),
+                front(window, "Inbox", "mail.example.com/u/0"),
                 tab("Help - Inbox - Ardia", "Help - Inbox", "help.example.com"),
             ]);
             assert_eq!(site(&app, "Inbox").as_deref(), Some("mail.example.com"), "{window}");
@@ -194,7 +201,7 @@ mod tests {
     fn a_private_window_gives_no_site_even_if_a_normal_tab_has_the_same_title() {
         for private in ["Inbox - Ardia (Incognito)", "Inbox - Ardia\u{ff08}\u{65e0}\u{75d5}\u{ff09}", "Inbox - Ardia(x)", "\u{201e}Inbox \u{2013} \u{201e}Ardia\u{201c}\u{201c} (Inkognito)"] {
             let app = open(vec![shell("Inbox").active()], vec![
-                tab("Inbox - Ardia", "Inbox", "mail.example.com/"),
+                front("Inbox - Ardia", "Inbox", "mail.example.com/"),
                 tab(private, "Inbox", "mail.example.com/"),
             ]);
             assert_eq!(site(&app, "Inbox"), None, "{private}");
@@ -205,7 +212,7 @@ mod tests {
     #[test]
     fn a_private_window_without_a_page_yet_gives_no_site() {
         let app = open(vec![shell("Inbox").active()], vec![
-            tab("Inbox - Ardia", "Inbox", "mail.example.com/"),
+            front("Inbox - Ardia", "Inbox", "mail.example.com/"),
             node("frame").name("Inbox - Ardia (Incognito)"),
         ]);
         assert_eq!(site(&app, "Inbox"), None);
@@ -213,7 +220,7 @@ mod tests {
 
     #[test]
     fn nothing_in_a_private_window_is_asked_for() {
-        let app = open(vec![shell("Inbox").active()], vec![tab("Inbox - Ardia (Incognito)", "Inbox", "mail.example.com/")]);
+        let app = open(vec![shell("Inbox").active()], vec![front("Inbox - Ardia (Incognito)", "Inbox", "mail.example.com/")]);
         assert_eq!(site(&app, "Inbox"), None);
         assert_eq!(app.looks(), 0);
     }
@@ -221,7 +228,7 @@ mod tests {
     #[test]
     fn no_address_is_read_when_two_tabs_have_the_title() {
         let app = open(vec![shell("Inbox").active()], vec![
-            tab("Inbox - Ardia", "Inbox", "mail.example.com/u/0"),
+            front("Inbox - Ardia", "Inbox", "mail.example.com/u/0"),
             tab("Inbox - Ardia", "Inbox", "mail.example.org/"),
         ]);
         assert_eq!(site(&app, "Inbox"), None);
@@ -233,7 +240,7 @@ mod tests {
         // The note could be a part of the title, or the title could be "Inbox" with a note.
         for other in ["Inbox - Help - Ardia", "Uso de memoria de Inbox: 2 MB - Ardia"] {
             let app = open(vec![shell("Inbox").active()], vec![
-                tab("Inbox - Ardia", "Inbox", "mail.example.com/"),
+                front("Inbox - Ardia", "Inbox", "mail.example.com/"),
                 tab(other, "Inbox - Help", "help.example.com"),
             ]);
             assert_eq!(site(&app, "Inbox"), None, "{other}");
@@ -245,14 +252,24 @@ mod tests {
     fn a_tab_that_is_still_loading_is_not_mistaken_for_another_one() {
         let app = open(vec![shell("Inbox").active()], vec![
             node("frame").name("Inbox - Ardia"),
-            tab("Inbox - Ardia", "Inbox", "mail.example.com/"),
+            front("Inbox - Ardia", "Inbox", "mail.example.com/"),
         ]);
         assert_eq!(site(&app, "Inbox"), None);
     }
 
     #[test]
+    fn a_tab_renamed_to_the_title_of_another_one_does_not_give_the_site_of_that_one() {
+        let app = open(vec![shell("Inbox").active()], vec![
+            front("Draft - Ardia", "Draft", "docs.example.com/"),
+            tab("Inbox - Ardia", "Inbox", "mail.example.com/"),
+        ]);
+        assert_eq!(site(&app, "Inbox"), None);
+        assert_eq!(app.furthest_text_read(), 0);
+    }
+
+    #[test]
     fn no_address_is_read_when_the_window_is_not_in_front() {
-        let app = open(vec![shell("Inbox")], vec![tab("Inbox - Ardia", "Inbox", "mail.example.com/")]);
+        let app = open(vec![shell("Inbox")], vec![front("Inbox - Ardia", "Inbox", "mail.example.com/")]);
         assert_eq!(site(&app, "Inbox"), None);
         assert_eq!(app.furthest_text_read(), 0);
         assert_eq!(app.looks(), 1, "the state of the window, and nothing about the page");
@@ -274,7 +291,7 @@ mod tests {
             ("how to bake bread", "how ", None),
             ("example.com is down", "example.com ", None),
         ] {
-            let app = open(vec![shell("Page").active()], vec![tab("Page - Ardia", "Page", address)]);
+            let app = open(vec![shell("Page").active()], vec![front("Page - Ardia", "Page", address)]);
             assert_eq!(site(&app, "Page").as_deref(), host, "{address}");
             assert!(app.furthest_text_read() <= end.len() as i32, "{address}");
         }
@@ -284,7 +301,7 @@ mod tests {
     fn a_peek_over_the_tab_gives_no_site() {
         for label in CLOSE_PEEK {
             let app = open(vec![shell("Inbox").active().child(node("button").name(label))], vec![
-                tab("Inbox - Ardia", "Inbox", "mail.example.com/"),
+                front("Inbox - Ardia", "Inbox", "mail.example.com/"),
             ]);
             assert_eq!(site(&app, "Inbox"), None);
         }
@@ -292,7 +309,7 @@ mod tests {
 
     #[test]
     fn an_answer_that_takes_too_long_gives_no_site() {
-        let app = open(vec![shell("Inbox").active()], vec![tab("Inbox - Ardia", "Inbox", "mail.example.com/")]);
+        let app = open(vec![shell("Inbox").active()], vec![front("Inbox - Ardia", "Inbox", "mail.example.com/")]);
         assert_eq!(read_site(&app.conn, app.pid(), "Inbox", Instant::now()), None);
         assert_eq!(app.furthest_text_read(), 0);
     }

@@ -19,7 +19,7 @@ Verenu chooses one active context for each dictation:
 
 Website matching is more specific than app matching. A website target such as `mail.google.com` can therefore use a different context from the rest of the browser. Verenu reads the active tab's domain from the browser address bar. No browser extension is required.
 
-In Ardia, this works on Linux. If Verenu cannot tell which tab you are in, it uses no website context. That happens in a private window, in a tab you renamed, in a page opened in Peek, and when another tab has the same title or one that starts with it, such as "Inbox - Help" for "Inbox". Ardia from Flatpak, and Ardia on Windows and macOS, match by app only.
+In Ardia, this works on Linux. If Verenu cannot tell which tab you are in, it uses no website context. That happens in a private window, in a tab you renamed, in a page opened in Peek, while you type in the address bar, and when another tab has the same title or one that starts with it, such as "Inbox - Help" for "Inbox". Ardia from Flatpak, and Ardia on Windows and macOS, match by app only.
 
 The app target is the executable name on Windows, the bundle identifier on macOS, or the desktop application ID/window class on Linux. On Linux, if no website or window-class target matches, Verenu also checks the captured app's executable basename. Context targets are normalized when saved. A website is normalized to its hostname, and Verenu checks that the domain exists before saving it.
 
