@@ -37,12 +37,6 @@ export function isTauriRuntime(): boolean {
   return hasTauriInternals();
 }
 
-/**
- * A command rejected with `consent_required` means the stored consent no longer
- * permits it. Refresh the consent state so gated controls dim and hints appear.
- * This never opens the dialog: background calls hit this too, and only a user
- * action should prompt. Loaded lazily to avoid an import cycle.
- */
 let consentRefreshQueued = false;
 function noteConsentRejection(command: string, error: unknown): void {
   if (command === 'get_consent_state' || consentRefreshQueued) return;
@@ -74,7 +68,6 @@ export function invoke<T = unknown>(command: string, args?: CommandArgs): Promis
 
 const startingListeners = new Set<Promise<unknown>>();
 
-/** Resolves when every listener asked for so far receives events. */
 export async function listenersReady(): Promise<void> {
   while (startingListeners.size) await Promise.allSettled(startingListeners);
 }

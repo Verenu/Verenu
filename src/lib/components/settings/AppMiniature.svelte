@@ -20,13 +20,11 @@
 
   const days = [32, 26, 54, 69, 78, 72, 81, 40, 35, 68, 84, 92];
   const step = (WIDTH - LEFT - 20) / days.length;
-  // All bars as one shape, so the chart is one element. Drawn by the real chart's own rule.
   const bars = days.map((value, index) => {
     const height = value * 1.12;
     return barPath(Number((LEFT + index * step).toFixed(1)), Number((HEIGHT - height).toFixed(1)), Number((step * 0.72).toFixed(1)), Number(height.toFixed(1)));
   }).join('');
 
-  // The pill as it looks while someone talks.
   const pill = { width: 78, height: 26, x: SIDE + (WIDTH - SIDE - 78) / 2, y: HEIGHT - 42 };
   const voice = [5, 9, 14, 8, 12, 16, 10, 6, 11, 7, 4].map((height, index) =>
     `M${(pill.x + 14 + index * 5).toFixed(1)} ${pill.y + 13 - height / 2}v${height}`).join('');
@@ -71,7 +69,6 @@
   .title { fill: var(--ink); font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
   .number { fill: var(--ink); font-size: 26px; font-weight: 650; letter-spacing: -0.03em; }
   .caption { fill: var(--ink-mute); font-size: 12px; }
-  /* What the charts use, see ui.css. A card sets its own accent, so it asks for that directly. */
   .bars { fill: var(--live); }
   .bars.hue { fill: var(--voice); }
   .pill { fill: var(--pill-bg); stroke: var(--pill-line); }

@@ -25,10 +25,8 @@ export type BrowserApps = { apps: string[]; browsers: BrowserStatus[] };
 const EXTENSION_ID = 'dljgkicopabbnkkpdlfchhcoaafimjfc';
 const EXTENSION_GRANT = 'Mic buttons in your browser';
 
-/** What Verenu knows about its own extension. Access does not record an ID, so its name has to do. */
 export function extensionAccess({ apps, browsers }: BrowserApps, grants: readonly AccessGrant[]): { added: boolean; allowed: boolean; lastUsedAt: number | null } {
   const added = apps.includes(EXTENSION_ID) && browsers.some((browser) => browser.registered);
-  // Every browser profile has access of its own.
   const own = grants.filter(({ kind, name }) => kind === 'browser_app' && name === EXTENSION_GRANT);
   return { added, allowed: own.length > 0, lastUsedAt: Math.max(...own.map((grant) => grant.last_used_at ?? 0), 0) || null };
 }
@@ -47,7 +45,6 @@ export const ACCESS_PERMISSIONS = [
   { id: 'integrations', label: 'Manage sync and integrations' },
 ];
 
-/** Recording and reading dictations always need their own switch. */
 export const NEVER_IN_ALLOW_ALL: readonly string[] = ['dictation', 'history_text'];
 
 export const KIND_LABELS: Record<AccessKind, string> = {
@@ -57,7 +54,6 @@ export const KIND_LABELS: Record<AccessKind, string> = {
   android_app: 'Android app',
 };
 
-/** Unknown permissions keep their id, so the list never hides one. */
 export function permissionLabels(scopes: readonly string[]): string[] {
   return scopes.map((scope) => ACCESS_PERMISSIONS.find(({ id }) => id === scope)?.label ?? scope);
 }
@@ -66,7 +62,6 @@ export function isDictationOnly(scopes: readonly string[]): boolean {
   return scopes.length > 0 && scopes.every((scope) => scope === 'dictation');
 }
 
-/** One plain sentence per app. A dictation-only app is the common case. */
 export function permissionText(scopes: readonly string[]): string {
   if (!scopes.length) return 'No permissions.';
   if (isDictationOnly(scopes)) return 'Can record with your microphone when you use it, and gets the text. Nothing else.';
@@ -84,7 +79,6 @@ export function expiryText(grant: AccessGrant): string {
   return `Temporary, until ${time}`;
 }
 
-/** An app picks its own name, so the approval says where the request comes from. */
 export function askerText(client: AccessClient | null): string {
   const who = !client ? 'An agent on this computer' : client.kind === 'browser_app' ? 'An app in your browser' : 'Another app on this device';
   return `${who} is asking, not Verenu itself.`;

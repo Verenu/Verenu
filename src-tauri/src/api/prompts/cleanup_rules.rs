@@ -2,8 +2,6 @@ use super::count_words;
 use crate::api::cleanup::escape_transcript_xml as escape_markup;
 use crate::data::store;
 
-/// The same at every level. The first line only says what counts as a filler, so
-/// saved or spoken instructions to keep them still decide.
 const FORMATTING_RULES: &str = r#"Meaningless "like", "you know", "I mean" are fillers; "looks like", "apps like X", "like ten minutes", "was like, no" are not.
 Split dictations over 100 words into paragraphs at topic changes, blank line between. Make lists only from dictated ones ("first, second")."#;
 
@@ -176,10 +174,6 @@ pub fn cleanup_max_output_tokens(provider_id: &str, intensity: &str, input_text:
     }
 }
 
-/// Sized from bytes, because words undercount tokens and Chinese and Japanese
-/// have no spaces. Half the longer transcript's bytes is about twice the tokens
-/// English needs, and 1.5 per Chinese or Japanese character. The cap covers a
-/// 15 minute English recording and still stops runaway replies.
 pub fn fusion_max_output_tokens(primary: &str, alternate: &str) -> u32 {
     let longest = primary.len().max(alternate.len());
     (longest / 2 + 32).clamp(64, 4096) as u32

@@ -53,10 +53,8 @@ test('required CI aggregate cannot pass when a job fails, skips or is cancelled'
   for (const job of ['frontend', 'dependency-audits', 'rust', 'all-in-one-fast', 'owned-sessions', 'workflow-tests', 'android', 'native', 'linux-arm64']) assert.ok(gate.needs.includes(job));
   assert.equal(jobs['linux-arm64']['runs-on'], 'ubuntu-24.04-arm');
   const packaging = jobs['linux-arm64'].steps.find(step => step.run?.includes('tauri build -- --bundles deb')).run;
-  // Only pull requests may skip the optimized build.
   assert.match(packaging, /\$\{\{ github\.event_name == 'pull_request' && '--debug' \|\| '' \}\}$/);
   assert.match(jobs['linux-arm64'].steps.find(step => step.uses === 'actions/upload-artifact@v4').with.path, /_arm64\.deb/);
-  // tests/ci/pr-plan.test.mjs covers which results the gate accepts.
   for (const aggregate of [gate, jobs['all-in-one-fast'], jobs.rust]) {
     assert.equal(aggregate.if, 'always()');
     assert.equal(aggregate.needs[0], 'changes');
@@ -107,7 +105,6 @@ test('free GitHub runners execute every owned file once and both full browser pr
   assert.deepEqual(jobs['all-in-one-fast'].needs, ['changes', 'fast-partitions', 'linux-regressions']);
   const shared = YAML.parse(fs.readFileSync(path.join(root, '.github/actions/regression-checks/action.yml'), 'utf8'));
   assert.equal(shared.inputs.profile.default, 'all');
-  // Node transport tests launch Chromium; only these two fast partitions do not.
   assert.equal(shared.runs.steps.find(step => step.name === 'Install browser').if, "inputs.profile != 'linux' && !(inputs.profile == 'fast' && (inputs.fast-suites == 'preflight,contract' || inputs.fast-suites == 'rust'))");
   assert.deepEqual(workflow('pr-checks.yml').env, { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' });
   assert.equal(shared.runs.steps.find(step => step.run?.includes('test:session:owned')).if, "inputs.profile == 'all' || inputs.profile == 'owned'");
@@ -145,7 +142,6 @@ test('only master pushes save Rust caches, and the nightly reuses them', () => {
 
 test('Rust partitions retain every platform check and required status fails closed', () => {
   const jobs = workflow('pr-checks.yml').jobs;
-  // Which checks each OS runs, according to the matrix and each step's condition.
   const coverage = (job, os, matrix = job.strategy.matrix.include) => job.steps.flatMap(step => {
     const checks = step.if?.match(/^\$\{\{ !cancelled\(\) && contains\(fromJSON\('(.+)'\), matrix\.check\) \}\}$/)?.[1];
     if (!checks || !step.run?.startsWith('cargo ')) return [];
@@ -238,7 +234,7 @@ test('an unpublished nightly tag cannot hide changes from the next run', () => {
     fs.writeFileSync(path.join(checkout, 'changes.txt'), 'change\n'.repeat(20));
     git('add', 'changes.txt');
     git('commit', '-m', 'Changes');
-    git('tag', 'Verenu-9.99.0'); // An unpublished tag at master is not a baseline.
+    git('tag', 'Verenu-9.99.0');
     git('push', 'origin', 'master', '--tags');
     fs.writeFileSync(path.join(checkout, 'snapshot.txt'), 'failed snapshot\n');
     fs.writeFileSync(path.join(checkout, 'src-tauri/Cargo.lock'), '[[package]]\nname = "verenu"\nversion = "0.20.0"\n');
@@ -381,7 +377,6 @@ test('PR checks compile and run Android native regressions and native WebViews',
   assert.equal(jobs.android.steps.find(step => step.uses === 'android-actions/setup-android@v3').with.packages, 'platform-tools');
   assert.equal(jobs.android.steps.find(step => step.with?.name === 'android-unit-reports').with['if-no-files-found'], 'ignore');
   assert.deepEqual(matrices.native.map(row => row.os), ['windows-latest', 'ubuntu-latest']);
-  // macOS runs the native test in the combined Rust job, so each change needs one Mac.
   const rust = jobs['rust-partitions'];
   assert.deepEqual(matrices['rust-partitions'].filter(row => row.os === 'macos-latest'), [{ os: 'macos-latest', check: 'all' }]);
   const macNative = rust.steps.find(step => step.run?.includes('test:native:webview'));

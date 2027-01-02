@@ -60,7 +60,6 @@ pub fn get_icon_data_uri(app: &tauri::AppHandle, exe: &str) -> Option<String> {
     png_bytes_to_data_uri(&bytes)
 }
 
-/// An icon as pixels, at any size.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn icon_image(app: &tauri::AppHandle, exe: &str) -> Option<image::RgbaImage> {
     let uri = get_icon_data_uri(app, exe)?;
@@ -793,7 +792,6 @@ pub fn normalize_favicon_host(input: &str) -> Option<String> {
     Some(host.to_string())
 }
 
-/// With `saved_only`, nothing is asked for online.
 pub async fn get_site_icon_data_uri(app: &tauri::AppHandle, domain: &str, saved_only: bool) -> Option<String> {
     let host = normalize_favicon_host(domain)?;
     let cache_path = hashed_cache_path(app, "favicon-cache", &host, "img")?;

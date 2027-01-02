@@ -1,10 +1,6 @@
 <script lang="ts">
   import { icons } from '../icons';
 
-  /**
-   * "Copied", said with the logo: its bars speak once in the voice color, then settle into a check that draws itself.
-   * Mount it when something was copied and remove it again after a moment.
-   */
   const BARS = [0.45, 0.8, 1, 0.65, 0.35];
 </script>
 

@@ -9,10 +9,9 @@
 
 use std::borrow::Cow;
 
-const FRAME: usize = 320; // 20 ms at 16 kHz
+const FRAME: usize = 320;
 const MODEL_FRAME: usize = 80; // `frame_len` in streaming_config.json
 const MIN_SPEECH_RMS: f32 = 1e-3;
-/// Speech onset is the first frame within 20 dB of the loudest frame.
 const ONSET_RATIO: f32 = 0.1;
 /// Audio kept before the onset on each retry. More than one is needed because
 /// the first-token choice is a near tie that small shifts can flip.
@@ -40,7 +39,6 @@ fn pad_to_model_frame(samples: &[f32]) -> Cow<'_, [f32]> {
     Cow::Owned(padded)
 }
 
-/// Runs `transcribe`, and retries an empty result from the start of speech.
 pub(super) fn transcribe_with_retry(
     samples: &[f32],
     mut transcribe: impl FnMut(&[f32]) -> anyhow::Result<String>,
@@ -70,10 +68,6 @@ pub(super) fn transcribe_with_retry(
     Ok(text)
 }
 
-/// Last resort for audio that contains speech but came back empty from every
-/// attempt. `force` decodes without end-of-text as the first token, so it always
-/// produces words, even from noise. Callers must know that speech was detected.
-/// Text that only repeats itself is dropped.
 pub(super) fn transcribe_forced(
     samples: &[f32],
     force: impl FnOnce(&[f32]) -> anyhow::Result<String>,
@@ -87,8 +81,6 @@ pub(super) fn transcribe_forced(
     Ok(text)
 }
 
-/// True when most of the text is one unit, such as a word or a phrase, said at
-/// least four times in a row. Spacing, case, and punctuation are ignored.
 fn is_repetition(text: &str) -> bool {
     const MIN_REPEATS: usize = 4;
     let letters: Vec<char> = text

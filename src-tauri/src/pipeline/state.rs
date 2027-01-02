@@ -21,10 +21,7 @@ pub struct AppState {
     pub pill_placement_stale: bool,
     pub recording_context: Option<ResolvedContextIdentity>,
     pub retry_capture: Option<RetryCapture>,
-    /// False once a newer recording began and until its audio is kept, so the pill
-    /// never retries an older dictation than the one it shows.
     pub retry_is_newest: bool,
-    /// What the user was last told went wrong.
     pub last_error: Option<String>,
     pub cancelled_capture: Option<CancelledCapture>,
     pub paste_failure: Option<PasteFailure>,
@@ -34,14 +31,9 @@ pub struct AppState {
     pub failover_session_id: Option<String>,
     pub failover_reuse_id: bool,
     pub failover_started_at_unix: i64,
-    /// The app that owns this dictation. Every reservation sets or clears it, so while
-    /// idle it describes the dictation before.
     pub(crate) app_session: Option<AppSession>,
-    /// Older dictations that are still being worked on.
     pub(crate) queue: super::queue::Queue,
-    /// Counts start reservations, so a late cleanup cannot release a newer one.
     pub(crate) reservation: u64,
-    /// The app is about to restart into an update, so nothing new may start.
     pub(crate) restarting: bool,
 }
 
@@ -50,13 +42,11 @@ impl AppState {
         self.app_session.as_ref().filter(|_| !self.lifecycle.is_idle())
     }
 
-    /// While an app opens or uses the microphone, the pill shows that and nothing else.
     pub(super) fn pill_is_held_by_app(&self) -> bool {
         self.current_app().is_some()
             && matches!(self.lifecycle, DictationLifecycle::Starting { .. } | DictationLifecycle::Recording { .. })
     }
 
-    /// An app's recording does not count, so it cannot cost the user a cancelled dictation.
     pub(super) fn user_is_dictating(&self) -> bool {
         !self.lifecycle.is_idle() && self.current_app().is_none()
     }
@@ -125,13 +115,10 @@ pub struct ActivePipeline {
     pub cancel_tx: tokio::sync::watch::Sender<bool>,
     pub captured_audio: CapturedAudio,
     pub context: ResolvedContextIdentity,
-    /// Belongs to another app, so its audio is never kept for this user to resume.
     pub for_app: bool,
     pub(super) ids: RunIds,
 }
 
-/// What one recording is called on disk and in analytics. It travels with the recording,
-/// because the shared state describes the next one as soon as that starts.
 #[derive(Clone, Default)]
 pub(super) struct RunIds {
     pub(super) analytics: Option<String>,
@@ -169,7 +156,6 @@ pub struct RetryCapture {
     pub profile: String,
     pub caps_lock_on: bool,
     pub paste_in_chunks: bool,
-    /// Dictations that failed before this one and are retried with it, oldest first.
     pub before: Vec<RetryCapture>,
 }
 
@@ -308,7 +294,6 @@ pub(super) fn reserve_provided_capture(state: &SharedState) -> Result<u64, Strin
     Ok(generation)
 }
 
-/// Returns a number that names the recording this start leads to.
 pub fn reserve_starting(state: &SharedState) -> Result<u64, String> {
     let reservation = reserve(state, None)?;
     if let Ok(mut st) = lock_state(state) {
@@ -318,8 +303,6 @@ pub fn reserve_starting(state: &SharedState) -> Result<u64, String> {
     Ok(reservation)
 }
 
-/// The recording to retry, or why there is none. The pill passes `newest_only`, because it
-/// stands for the latest dictation. The entry on Home stands for the last one that was kept.
 pub(super) fn retry_source(state: &SharedState, newest_only: bool) -> Result<RetryCapture, String> {
     let mut st = lock_state(state).map_err(|e| e.to_string())?;
     let nothing = || "There is no recording to retry. Dictate it again.".to_string();
@@ -336,11 +319,9 @@ pub(super) fn retry_source(state: &SharedState, newest_only: bool) -> Result<Ret
     }
 }
 
-/// Keeps the state busy for a retry and releases it on drop, unless another start replaced it.
 pub(super) struct RetryReservation {
     state: SharedState,
     reservation: u64,
-    /// Lets the next dictation start during the retry. Android has one at a time.
     pub(super) generation: Option<u64>,
 }
 
@@ -402,8 +383,6 @@ pub(crate) fn is_dictating(app: &AppHandle) -> bool {
     app.state::<SharedState>().lock().is_ok_and(|st| !st.lifecycle.is_idle())
 }
 
-/// Whether nothing of a dictation is left to do or to offer: none runs, the pill has left,
-/// and no recording waits for Undo or Retry.
 #[cfg(lean_tray)]
 pub(crate) fn rests(app: &AppHandle) -> bool {
     let fresh = |at: std::time::Instant, window| at.elapsed() < window;
@@ -417,7 +396,6 @@ pub(crate) fn rests(app: &AppHandle) -> bool {
         })
 }
 
-/// Refuses new dictations from now on. False when one is running, which then goes on.
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub(crate) fn hold_new_dictations(app: &AppHandle) -> bool {
     hold(app.state::<SharedState>().inner())
@@ -434,10 +412,8 @@ pub(crate) fn allow_new_dictations(app: &AppHandle) {
     app.state::<SharedState>().lock().unwrap_or_else(|error| error.into_inner()).restarting = false;
 }
 
-/// Clears the hands-free flag that a failed start left behind. Returns whether nothing runs.
 pub(crate) fn clear_handless_if_idle(state: &SharedState) -> bool {
     let Ok(st) = lock_state(state) else { return false };
-    // An older dictation can still be worked on.
     if !st.is_capturing() {
         crate::core::hotkey::set_handless_active(false);
     }
@@ -539,7 +515,6 @@ pub(crate) enum AppTake {
     Processing(ActivePipeline),
 }
 
-/// Takes whatever this app session still holds, and nothing that belongs to anyone else.
 pub(crate) fn take_for_app_cancel(state: &SharedState, session: &AppSession) -> Option<AppTake> {
     let mut st = lock_state(state).ok()?;
     if st.current_app().is_none_or(|current| current.id() != session.id()) {
@@ -560,8 +535,6 @@ pub(crate) enum OwnTake {
     Recording(audio::RecordingSession, Option<u64>),
 }
 
-/// Takes the user's own recording, or the start of one while the microphone still opens.
-/// Leaves another app's recording alone.
 pub(crate) fn take_own_recording_for_cancel(state: &SharedState) -> Option<OwnTake> {
     let mut st = lock_state(state).ok()?;
     if st.current_app().is_some() {
@@ -589,7 +562,6 @@ pub fn take_recording_for_cancel(state: &SharedState) -> Option<TakenRecording> 
     take_recording_with_prepend(state, crate::system::media_control::end_dictation_media_pause)
 }
 
-/// The same, only if it is still the start or recording that `reserve_starting` named.
 pub(crate) fn take_reserved_recording(
     state: &SharedState,
     reservation: u64,
@@ -600,7 +572,6 @@ pub(crate) fn take_reserved_recording(
         .flatten()
 }
 
-/// Identifies the recording that `reserve_starting` named, for `run_pipeline_for_ended_capture`.
 pub(crate) fn reserved_capture(state: &SharedState, reservation: u64) -> Option<Arc<std::sync::atomic::AtomicBool>> {
     let st = lock_state(state).ok()?;
     match &st.lifecycle {
@@ -609,7 +580,6 @@ pub(crate) fn reserved_capture(state: &SharedState, reservation: u64) -> Option<
     }
 }
 
-/// Cancels only the start that `reserve_starting` named.
 pub(crate) fn cancel_reserved_start(state: &SharedState, reservation: u64) -> bool {
     cancel_starting_reservation_with(state, Some(reservation), crate::media::sound::coordinated_unmute)
 }
@@ -621,7 +591,6 @@ fn take_recording_with_prepend(
     take_recording(&mut *lock_state(state).ok()?, release_media)
 }
 
-/// Discards the recording or a pending start. Every caller cancels.
 fn take_recording(
     st: &mut AppState,
     release_media: impl FnOnce(),
@@ -637,7 +606,6 @@ fn take_recording(
             prepend_audio,
             ..
         } => {
-            // Before anyone can start the next one.
             session.closing = Some(super::failover::Closing::begin());
             release_media();
             if let Some(claim) = mute_claim {
@@ -747,9 +715,6 @@ pub(super) type StoppingHandoff = (
     RunIds,
 );
 
-/// Takes the recording to stop it. With `only_if`, takes nothing unless that
-/// flag belongs to the current recording, so a late watcher leaves a newer
-/// recording or pending start alone.
 pub(super) fn take_recording_for_stopping(
     state: &SharedState,
     only_if: Option<&Arc<std::sync::atomic::AtomicBool>>,
@@ -1083,7 +1048,6 @@ pub(super) mod tests {
         }
     }
 
-    /// An app dictation that has reached `lifecycle`.
     fn app_state(lifecycle: DictationLifecycle) -> (SharedState, AppSession) {
         let state = fresh_state();
         let app = AppSession::fixture();
@@ -1141,7 +1105,6 @@ pub(super) mod tests {
         keep_for_retry(&state, std::time::Instant::now());
         assert!(retry_source(&state, true).is_ok());
 
-        // The next recording is silent, so its audio is never kept.
         let start = reserve_starting(&state).unwrap();
         lock_state(&state).unwrap().last_error = Some("Audio too quiet".into());
         assert!(cancel_starting_reservation_with(&state, Some(start), || {}));

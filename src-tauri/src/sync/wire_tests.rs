@@ -76,7 +76,6 @@ fn every_real_row_is_exact_and_small() {
     for op in &super::compat::tests::real_rows() { round_trip(&mut writer, &mut reader, op, None); }
 }
 
-/// Only one side may be at rest, so it must not change a single byte.
 #[test]
 fn a_compressor_that_rested_goes_on_as_if_it_had_not() {
     let (mut steady, mut writer, mut reader) = (Wire::new(A, B), Wire::new(A, B), Wire::new(A, B));

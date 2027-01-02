@@ -77,7 +77,6 @@ internal class VerenuHideArea(private val context: Context, private val windowMa
         }
     }
 
-    /** [height] is the part of the screen that hides the pill, and [bottomInset] the system's own bar. */
     fun show(text: String, armed: Boolean, dark: Boolean, height: Int, bottomInset: Int) {
         if (!attached) return
         label.text = text
@@ -127,7 +126,6 @@ internal class VerenuHideArea(private val context: Context, private val windowMa
         }
     }
 
-    /** [afterMs] leaves it up while the pill sinks into it. */
     fun hide(afterMs: Long = 0L) {
         if (!shown) return
         shown = false

@@ -50,7 +50,6 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-/** Allow buttons open after one second, so wait like a person would. */
 async function allowButton(name: string) {
   const button = await screen.findByRole('button', { name }) as HTMLButtonElement;
   await waitFor(() => expect(button.disabled).toBe(false), { timeout: 2000 });
@@ -170,7 +169,6 @@ describe('protection against a request swapped under a click', () => {
     await open();
     await advance(1100);
     const [old, oldDeny] = [allow(), deny()];
-    // This fade never ends, so both dialogs stay on the page.
     Element.prototype.animate = () => ({ cancel() {}, effect: null, onfinish: null }) as unknown as Animation;
     replies.agent_pending_request = null;
     window.dispatchEvent(new Event('focus'));
@@ -293,7 +291,6 @@ describe('browser apps', () => {
   const none = { apps: [], browsers: [chrome, { ...chrome, id: 'vivaldi', name: 'Vivaldi', detected: false }] };
   const one = { apps: [id], browsers: [{ ...chrome, registered: true }] };
 
-  /** The row stays short until someone wants to add or remove an app. */
   const open = async (name = 'Add a browser app') => fireEvent.click(await screen.findByRole('button', { name }));
 
   it('adds an app by its ID and removes it', async () => {

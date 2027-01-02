@@ -3,7 +3,6 @@ import { reducedMotionEnabled } from '../motion';
 
 const AHEAD_PX = 700;
 
-/** Changes a list and lets everything that moved slide to its new place, instead of jumping. */
 export async function flip(root: HTMLElement | null, selector: string, change: () => void): Promise<void> {
   if (!root || reducedMotionEnabled()) {
     change();

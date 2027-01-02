@@ -6,7 +6,6 @@ import { contextsStore, deleteContext, loadContexts } from './contextsStore.svel
 import type { ToneId } from './settings';
 import { invoke } from './tauri';
 
-/** One app or website that dictations went to. A page in a browser has both. */
 export type DictatedPlace = { app_name: string | null; website_domain: string | null; dictations: number };
 export type GroupSuggestionUsage = { had_groups: boolean; dictating: boolean; places: DictatedPlace[] };
 
@@ -15,15 +14,11 @@ export type SuggestedPlace =
   | { kind: 'website'; key: string; label: string; domain: string };
 export type SuggestedGroup = { template: ContextTemplate; places: SuggestedPlace[] };
 
-/** Enough dictations to know someone a little, and enough of one kind to call it a habit. */
 const MIN_DICTATIONS = 5;
 const MIN_OF_A_KIND = 3;
-/** Three out of two hundred is no habit. */
 const MIN_SHARE = 0.05;
-/** An offer nobody answers ends by itself. */
 export const OFFER_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** The same words as the app writes them now, in the tone it uses now, and as the group would. */
 const EXAMPLES: Record<PlaceKind, { now: Record<ToneId, string>; then: string }> = {
   email: {
     now: {
@@ -68,7 +63,6 @@ function placeOf(place: DictatedPlace): { kind: PlaceKind; target: SuggestedPlac
   if (place.website_domain) {
     const domain = place.website_domain.toLowerCase();
     const site = knownSite(domain);
-    // Never the browser itself: a group for it would take every other page along.
     return site && { kind: site.kind, target: { kind: 'website', key: `site:${domain}`, label: site.label, domain } };
   }
   if (!place.app_name || isBrowser(place.app_name)) return null;
@@ -77,12 +71,10 @@ function placeOf(place: DictatedPlace): { kind: PlaceKind; target: SuggestedPlac
   return app && { kind: app.kind, target: { kind: 'app', key: `app:${exe}`, label: app.label, exe } };
 }
 
-/** Groups that fit where someone really dictates, most used first. Empty when it is too early to say. */
 export function suggestGroups(places: DictatedPlace[], tone: string): SuggestedGroup[] {
   const total = places.reduce((sum, place) => sum + place.dictations, 0);
   if (total < MIN_DICTATIONS) return [];
   const found = new Map<PlaceKind, { count: number; places: Map<string, SuggestedPlace> }>();
-  // The most used place of a group is the one it shows.
   for (const place of [...places].sort((a, b) => b.dictations - a.dictations)) {
     const match = placeOf(place);
     if (!match) continue;
@@ -95,7 +87,6 @@ export function suggestGroups(places: DictatedPlace[], tone: string): SuggestedG
     .filter(([, entry]) => entry.count >= Math.max(MIN_OF_A_KIND, total * MIN_SHARE))
     .sort(([, a], [, b]) => b.count - a.count)
     .map(([kind, entry]) => ({ template: CONTEXT_TEMPLATES.find(({ id }) => id === kind)!, places: [...entry.places.values()] }))
-    // Someone who writes very casually everywhere would see no difference.
     .filter(({ template }) => template.id !== 'chat' || tone !== 'very_casual');
 }
 
@@ -109,28 +100,24 @@ export function offerTitle(groups: SuggestedGroup[]): string {
   return `Give ${joinNames(groups.map(({ template }) => template.id), groups.length)} ${one ? 'its' : 'their'} own style?`;
 }
 
-/** `of` is how many were offered. */
 export function addLabel(groups: SuggestedGroup[], of = groups.length): string {
   if (groups.length === 1) return `Add ${groups[0].template.name}`;
   if (groups.length < of) return groups.length === 0 ? 'Add' : `Add ${groups.length} groups`;
   return groups.length === 2 ? 'Add both' : `Add all ${groups.length}`;
 }
 
-/** What the places are called, each once: Outlook has several websites. */
 export const placeNames = (places: SuggestedPlace[]): string[] => [...new Set(places.map(({ label }) => label))];
 
 export const groupNames = (groups: SuggestedGroup[]): string => joinNames(groups.map(({ template }) => template.name), groups.length);
 
 export function startsIn(groups: SuggestedGroup[]): string {
   const labels = placeNames(groups.flatMap(({ places }) => places));
-  // "Gmail or Slack", "Gmail, Slack, or 2 more places".
   const where = joinNames(labels).replace(/ and (?=[^,]*$)/, ' or ').replace(/\d+ more$/, '$& places');
   return `${groups.length === 1 ? 'It starts' : 'They start'} with your next dictation in ${where}.`;
 }
 
 export const hasOwnGroups = (): boolean => contextsStore.contexts.some((context) => !context.is_everywhere);
 
-/** Makes all of them or none. Null when a group of their own appeared meanwhile, such as through sync. */
 export async function createSuggestedGroups(groups: SuggestedGroup[]): Promise<number[] | null> {
   const ids = await invoke<number[] | null>('add_suggested_groups', {
     groups: groups.map(({ template, places }) => ({
@@ -148,9 +135,7 @@ export async function createSuggestedGroups(groups: SuggestedGroup[]): Promise<n
   return ids;
 }
 
-/** Takes each id out of `ids` once its group is gone, so a second try only does what is left. */
 export async function removeSuggestedGroups(ids: number[]): Promise<void> {
-  // They may have deleted one by hand in the meantime.
   const there = new Set((await invoke<{ id: number }[]>('get_contexts')).map(({ id }) => id));
   while (ids.length > 0) {
     const id = ids[ids.length - 1];

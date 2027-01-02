@@ -23,13 +23,10 @@ const MAX_FRAME: usize = 64 * 1024;
 const MAX_TEXT_FRAME: usize = 1024 * 1024;
 const MAX_RESPONSE: usize = 2 * MAX_TEXT_FRAME;
 const MAX_REQUESTS: usize = 16;
-// Stop and cancel keep working when long polls use up every other slot.
 const MAX_URGENT_REQUESTS: usize = 32;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Runs the relay when a browser started this process. Returns its exit code,
-/// or `None` for an ordinary launch.
 pub fn run_native_host() -> Option<i32> {
     match requested_origin(std::env::args_os().skip(1)) {
         Origin::None => None,
@@ -191,7 +188,6 @@ impl Op {
         self.token().is_none_or(valid_token)
             && self.session().is_none_or(valid_session)
             && match self {
-                // The app checks the name properly.
                 Op::Pair { name, .. } => name.len() <= 256,
                 Op::Start { site: Some(site), .. } => valid_site(site),
                 Op::Status { wait_ms: Some(wait), .. } => *wait <= 25_000,
@@ -199,7 +195,6 @@ impl Op {
             }
     }
 
-    /// The only requests this process can ever make.
     fn call(self) -> Option<Call> {
         let mut timeout = ANSWER_TIMEOUT;
         let (path, token, bearer, body) = match self {
@@ -307,8 +302,6 @@ fn open_descriptor(data: &Path) -> io::Result<std::fs::File> {
     std::fs::File::open(data.join("agent-session.json"))
 }
 
-/// The writer and the readers of `agent-session.json` must agree on this, so
-/// another user can never point a client at their own server.
 #[cfg(unix)]
 pub(crate) fn check_private_directory(directory: &Path) -> anyhow::Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -360,9 +353,6 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Connects to the app and checks its proof. The port and instance are public,
-/// so another process can copy them after Verenu exits. Send tokens only on the
-/// returned connection, because a new one could reach a different process.
 fn connect(data: &Path) -> io::Result<Connection> {
     let unusable = || io::Error::from(io::ErrorKind::InvalidData);
     let mut contents = Vec::new();
@@ -382,7 +372,6 @@ fn connect(data: &Path) -> io::Result<Connection> {
     let request = format!("GET /v1/status?nonce={nonce}");
     let (status, body) = connection.exchange(&request, None, b"", Duration::from_secs(2))?;
     let reply: Value = serde_json::from_slice(&body).map_err(|_| unusable())?;
-    // A server gets one guess per nonce, so comparing in constant time would add nothing.
     let proven = reply["proof"] == server_proof(&connection.secret, &nonce).as_str();
     if status != 200 || reply["instance"] != descriptor.instance.as_str() || !proven {
         return Err(unusable());
@@ -489,7 +478,6 @@ fn http_failure(status: u16, reply: Value, token: &str) -> Failure {
 }
 
 struct State {
-    /// Sessions this process started that have not ended, with their token.
     sessions: HashMap<String, String>,
     starting: usize,
     active: usize,
@@ -510,7 +498,6 @@ impl<W: Write + Send + 'static> Host<W> {
     fn reply(&self, id: &str, outcome: Result<Value, Failure>) {
         let frame = reply_frame(id, outcome);
         let mut output = self.output.lock().unwrap_or_else(|error| error.into_inner());
-        // A closed pipe also ends stdin, which shuts the host down.
         let _ = output.write_all(&frame).and_then(|()| output.flush());
     }
 
@@ -577,8 +564,6 @@ impl<W: Write + Send + 'static> Host<W> {
         outcome
     }
 
-    /// Cancels every recording this process started, including one whose start
-    /// request is still being answered.
     fn shut_down(&self) {
         let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
         let mut state = self.state();

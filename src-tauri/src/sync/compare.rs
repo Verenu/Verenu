@@ -1,14 +1,3 @@
-//! Finds out which changes two devices both have already, without sending them.
-//!
-//! Two devices that got the same history from a third one have the same newest version of
-//! almost every row. Whoever is about to send everything first asks about ranges of its change
-//! log, sorted by time. The other device says for each range whether it has exactly the same,
-//! something else, or nothing at all. Ranges that differ are split until single changes are
-//! left. Two equal logs take one question of about 20 bytes, whatever their size.
-//!
-//! The device that answers keeps nothing between two questions. The one that asks holds 24 bytes
-//! for each row until it is through.
-
 use std::collections::{HashMap, VecDeque};
 
 use anyhow::Result;
@@ -18,27 +7,18 @@ use sha2::{Digest, Sha256};
 use super::ledger;
 use super::wire::Damaged;
 
-/// With fewer log entries than this on either side, asking is not worth a round trip.
 pub const WORTH_IT: i64 = 200;
-/// More bytes than this are not read from the link.
 pub const MOST_BYTES: usize = 16 << 10;
 const FULL: usize = MOST_BYTES - 512;
-/// Into how many parts a range is split.
 const SPLIT: usize = 16;
-/// Ranges up to this size are listed change by change.
 const LIST: usize = 16;
-/// Then the rest is sent without asking.
 const MOST_QUESTIONS: u32 = 60;
-/// Bytes of a hash. One wrong match in about ten million comparisons of two full histories.
 const HASH: usize = 5;
 const MASK: u64 = (1 << (8 * HASH)) - 1;
-/// Later than any change.
 const END: i64 = 1 << 61;
 
-/// Where a change is in the order: its time, and its hash among those of the same time.
 type Place = (i64, u64);
 
-/// Calls `each` with every row's newest entry in the log.
 fn walk(conn: &Connection, mut each: impl FnMut(Place, i64)) -> Result<()> {
     let mut statement = conn.prepare_cached(&format!(
         "SELECT seq, table_name, row_uuid, op, ts_ms, origin, origin_seq FROM sync_log AS entry
@@ -64,7 +44,6 @@ fn put_number(bytes: &mut Vec<u8>, mut number: u64) {
 
 fn put_hash(bytes: &mut Vec<u8>, hash: u64) { bytes.extend(&hash.to_le_bytes()[..HASH]); }
 
-/// Written as the step from `last`. Most places are between two times and need no hash.
 fn put_place(bytes: &mut Vec<u8>, last: Place, place: Place) {
     put_number(bytes, ((place.0 - last.0) as u64) << 1 | u64::from(place.1 != 0));
     if place.1 != 0 { put_hash(bytes, place.1); }
@@ -116,7 +95,6 @@ impl Bits {
     }
 }
 
-/// What this device has of the ranges and changes in a question.
 pub fn answer(conn: &Connection, question: &[u8]) -> Result<Vec<u8>> {
     struct Part { from: Place, to: Place, sum: u64, found: bool, hash: u64, list: Option<(usize, usize)> }
     let mut reader = Reader(question);
@@ -155,10 +133,8 @@ pub fn answer(conn: &Connection, question: &[u8]) -> Result<Vec<u8>> {
 
 struct Row { place: Place, seq: i64 }
 
-/// The questions of one device, and what it has learned so far.
 pub struct Comparison {
     rows: Vec<Row>,
-    /// Ranges of `rows` to ask about, in order.
     todo: VecDeque<(usize, usize)>,
     asked: Vec<(usize, usize)>,
     turn: u8,
@@ -166,7 +142,6 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    /// `turn` tells the answers to this comparison from those to an earlier one.
     pub fn new(conn: &Connection, turn: u8) -> Result<Self> {
         let mut rows = Vec::new();
         walk(conn, |place, seq| rows.push(Row { place, seq }))?;
@@ -179,8 +154,6 @@ impl Comparison {
     pub fn is_waiting(&self) -> bool { !self.asked.is_empty() }
     pub fn is_done(&self) -> bool { self.asked.is_empty() && (self.todo.is_empty() || self.questions >= MOST_QUESTIONS) }
 
-    /// The border before `index`. Everything before the first row and after the last one counts
-    /// as well, so that changes that only the other device has are noticed.
     fn border(&self, index: usize) -> Place {
         if index == 0 { return (0, 0); }
         let Some(row) = self.rows.get(index) else { return (END, 0) };
@@ -207,7 +180,6 @@ impl Comparison {
         bytes
     }
 
-    /// Returns the log entries that the other device turned out to have.
     pub fn hear(&mut self, answer: Vec<u8>) -> Result<Vec<i64>> {
         if self.asked.is_empty() || answer.first() != Some(&self.turn) { return Ok(Vec::new()); }
         let mut bits = Bits { bytes: answer, count: 8 };
@@ -232,7 +204,6 @@ impl Comparison {
     }
 }
 
-/// Notes that the other device has these entries' versions, so that they are never sent to it.
 pub fn note_shared(conn: &Connection, tag: &str, entries: &[i64]) -> Result<()> {
     let mut statement = conn.prepare_cached("UPDATE sync_log SET known_by=COALESCE(known_by,'')||?1 WHERE seq=?2 AND (known_by IS NULL OR instr(known_by, ?1)=0)")?;
     for seq in entries { statement.execute(params![tag, seq])?; }
@@ -251,7 +222,6 @@ mod tests {
         conn
     }
 
-    /// Which rows are taken for known, and the bytes in both directions.
     fn compare(own: &Connection, other: &Connection) -> (Vec<String>, usize, u32) {
         let mut comparison = Comparison::new(own, 3).unwrap();
         let mut bytes = 0;
@@ -282,7 +252,6 @@ mod tests {
     fn finds_exactly_what_the_other_device_has() {
         let time = |row: u32| 1_766_966_000_000 + i64::from(row) * 7000;
         let all = log((0..5000).map(|row| (row, time(row))));
-        // One is missing in the middle, one has another version, and a few new ones are only there.
         let other = log((0..5000).filter(|row| *row != 1234).map(|row| (row, time(row) + i64::from(row == 4000))).chain((5000..5010).map(|row| (row, time(row)))));
         let (known, bytes, _) = compare(&all, &other);
         assert_eq!(known, names((0..5000).filter(|row| ![1234, 4000].contains(row))));

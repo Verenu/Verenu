@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 
 use super::{lock_conn, Db};
 
-// The audit intentionally stores no supplied text, setting values, or tokens.
 pub fn begin_agent_change(db: &Db, command: &str, target_id: Option<i64>, actor_id: &str) -> Result<i64> {
     let mut conn = lock_conn(db)?;
     let tx = conn.transaction()?;

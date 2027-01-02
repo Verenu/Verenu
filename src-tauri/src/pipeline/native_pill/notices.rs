@@ -1,6 +1,3 @@
-//! Port of `src/lib/pill/notices.ts` and of what it uses from `src/lib/errors.ts`:
-//! the few words for everything that can go wrong or needs a choice, and the
-//! longer explanation the pill shows when someone points at it. Pure.
 use super::card::why_no_text;
 use super::controller::{State, View};
 use super::glyphs::Glyph;
@@ -15,9 +12,7 @@ pub(super) enum Action {
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(serde::Serialize))]
 pub(super) struct Notice {
-    /// Fits on one line on every edge.
     pub(super) text: String,
-    /// Empty if there is nothing to add.
     pub(super) detail: String,
     pub(super) sign: Glyph,
     pub(super) tone: Tone,
@@ -28,7 +23,6 @@ fn notice(text: &str, detail: &str, sign: Glyph, tone: Tone, action: Option<Acti
     Notice { text: text.into(), detail: detail.into(), sign, tone, action }
 }
 
-/// What the pipeline says in its own words. Without a detail, its sentence is the detail.
 struct Known {
     any: &'static [&'static str],
     text: &'static str,
@@ -57,7 +51,6 @@ const KNOWN: [Known; 28] = {
         known(&["too old to retry"], "Recording is gone", None, None, None),
         known(&["already running"], "Already dictating", None, None, None),
         known(&["could not read its settings"], "Couldn’t read settings", None, None, None),
-        // The provider's answer, already put into a sentence by the backend.
         known(&["took too long to respond"], "Took too long", None, None, WARNING),
         known(&["could not connect to the provider"], "No connection", None, None, WARNING),
         known(&["temporarily unavailable"], "Service isn’t answering", None, None, WARNING),
@@ -86,7 +79,6 @@ fn find(lower: &str) -> Option<&'static Known> {
 
 const UNKNOWN: &str = "Verenu could not complete this action. Try again. If it keeps happening, restart Verenu.";
 
-/// The first of these names in `text`, as it is written there. It has to be a word of its own.
 fn service_in(text: &str) -> Option<&str> {
     let lower = text.to_ascii_lowercase();
     let part_of_word = |byte: Option<&u8>| byte.is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
@@ -102,9 +94,7 @@ fn service_in(text: &str) -> Option<&str> {
     })
 }
 
-/// What kind of problem a message describes: the words for the pill, the full sentence, and how it looks.
 struct Kind {
-    /// `None` is a kind the pill has no words of its own for.
     words: Option<&'static str>,
     message: Option<&'static str>,
     warning: bool,
@@ -136,7 +126,6 @@ const NO_SERVICE: &str = "Verenu could not reach the other device. Open Verenu o
 
 const TOO_QUIET: &str = "The microphone captured very quiet audio. Check that it is unmuted, move closer, or raise its gain in Settings > Microphone & sound.";
 
-/// The first kind with a hint in the message wins, so the order matters.
 const KINDS: [(Kind, &[&str]); 34] = [
     (wordless(Some("Accept the Terms and Privacy Policy to use product analytics and Verenu service checks. Everything else keeps working."), true),
         &["consent_required", "accept the current terms and privacy policy", "accept the terms and privacy policy to use"]),
@@ -200,7 +189,6 @@ const LATE_KINDS: [(Kind, &[&str]); 3] = [
     (NO_ANSWER, &["no choices in", "no candidates", "no transcript", "response parse error", "finish_reason", "gemini blocked"]),
 ];
 
-/// Cuts what only a log needs.
 fn without_markers(message: &str) -> String {
     let mut text = message;
     for marker in ["— recent runtime log:", "- recent runtime log:", "body_preview="] {
@@ -211,7 +199,6 @@ fn without_markers(message: &str) -> String {
     while let Some(at) = rest.find("request_id=") {
         let after = &rest[at + "request_id=".len()..];
         let end = after.find(|c: char| c.is_whitespace() || c == '|').unwrap_or(after.len());
-        // Without a value it is no marker.
         out.push_str(&rest[..if end == 0 { at + "request_id=".len() } else { at }]);
         rest = &after[end..];
     }
@@ -238,7 +225,6 @@ fn without_markers(message: &str) -> String {
     }
 }
 
-/// An HTTP status between 400 and 599 that the message names.
 fn http_status(lower: &str) -> Option<u16> {
     let bytes = lower.as_bytes();
     let digits = |at: usize| {
@@ -263,12 +249,10 @@ fn http_status(lower: &str) -> Option<u16> {
     })
 }
 
-/// `a.*b` in one line.
 fn in_order(text: &str, a: &str, b: &str) -> bool {
     text.lines().any(|line| line.find(a).is_some_and(|at| line[at + a.len()..].contains(b)))
 }
 
-/// Mirrors `classifyIpcError`.
 fn classify(raw: &str) -> (Kind, String) {
     let raw = if raw.trim().is_empty() { UNKNOWN } else { raw.trim() };
     let safe = without_markers(raw);
@@ -309,7 +293,6 @@ fn with_message(kind: Kind) -> (Kind, String) {
     (kind, message)
 }
 
-/// The kinds that say more, depending on the message.
 fn special_message(kind: &Kind, safe: &str, lower: &str) -> Option<String> {
     let has = |words: &str| lower.contains(words);
     let fixed = match kind.words {
@@ -353,7 +336,6 @@ fn special_message(kind: &Kind, safe: &str, lower: &str) -> Option<String> {
     Some(fixed.into())
 }
 
-/// The people who read this do not call it a provider.
 fn plain(message: &str) -> String {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
     let mut out = String::with_capacity(message.len());
@@ -387,7 +369,6 @@ fn explain(raw: &str) -> Notice {
     notice(text, &message, if kind.mic { Glyph::Micoff } else { Glyph::Bang }, tone, None)
 }
 
-/// What the pill has to say in this state, or `None` while everything is going well.
 pub(super) fn notice_of(view: &View) -> Option<Notice> {
     let lower = view.message.to_lowercase();
     Some(match view.state {
@@ -396,7 +377,6 @@ pub(super) fn notice_of(view: &View) -> Option<Notice> {
             if !why.is_empty() {
                 return Some(notice("Couldn’t get the text", &format!("{why} Try again, or check your services in Settings."), Glyph::Bang, Tone::Warning, Some(Action::Retry)));
             }
-            // Trying again cannot find words in a recording without any sound.
             Notice { action: (!lower.contains(NO_AUDIO)).then_some(Action::Retry), ..explain(&view.message) }
         }
         State::ClipboardWarning => {

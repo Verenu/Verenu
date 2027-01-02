@@ -10,8 +10,6 @@ fn primary_local_model(id: &str) -> Option<String> {
         .and_then(|(provider, model)| (provider == store::LOCAL).then_some(model))
 }
 
-/// The prompt the next on-device cleanup will start with, or `None` when this
-/// dictation will not send one.
 fn local_cleanup_prompt(cfg: &store::PipelineConfig, profile: &str, model: &str) -> Option<String> {
     should_run_cleanup_llm(cfg.cleanup_enabled, true, true, &cfg.cleanup_intensity, false)
         .then(|| {
@@ -28,7 +26,6 @@ fn local_cleanup_prompt(cfg: &store::PipelineConfig, profile: &str, model: &str)
         })
 }
 
-/// Applies the recording's Context to `cfg` as the pipeline will, and returns the tone.
 fn apply_recording_style(
     app: &AppHandle,
     state: &SharedState,
@@ -61,7 +58,6 @@ fn recording_check(
     move || lock_state(&state).is_ok_and(|st| recording_is_current(&st.lifecycle, &active))
 }
 
-/// Where this dictation will be sent first, once per service.
 fn cloud_origins(cfg: &store::PipelineConfig) -> Vec<&'static str> {
     let cleans = should_run_cleanup_llm(cfg.cleanup_enabled, true, true, &cfg.cleanup_intensity, false);
     let cleanup = cleans.then_some(cfg.cleanup_default_model.as_str());
@@ -69,7 +65,6 @@ fn cloud_origins(cfg: &store::PipelineConfig) -> Vec<&'static str> {
     for (id, speech) in [(Some(cfg.transcription_default_model.as_str()), true), (cleanup, false)] {
         let Some(id) = id else { continue };
         let Some((provider, model)) = store::parse_model_id(id) else { continue };
-        // Cleanup is chosen by default. Without a key, nothing will be sent there.
         if !cfg.provider_has_auth(&provider) { continue; }
         let Some(crate::api::Target::Builtin(service)) = crate::api::Target::resolve(&provider, &[]) else { continue };
         let origin = if speech { service.speech_origin(&model, &cfg.transcription_language) } else { service.origin() };
@@ -79,16 +74,13 @@ fn cloud_origins(cfg: &store::PipelineConfig) -> Vec<&'static str> {
     origins
 }
 
-/// Connects to the cloud services while the user is still talking.
 fn spawn_early_connections(app: AppHandle, state: SharedState, active: Arc<std::sync::atomic::AtomicBool>) {
     let recording = recording_check(state.clone(), active);
     tauri::async_runtime::spawn(async move {
-        // A quick tap by mistake contacts nobody.
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         if !recording() { return; }
         let Ok(settings) = store::settings_snapshot(&app) else { return };
         let mut cfg = store::load_pipeline_config(&settings);
-        // This Context may leave cleanup to the rules on this device.
         apply_recording_style(&app, &state, &settings, &mut cfg);
         if validate_transcription_chain(&cfg, None).is_err() { return; }
         for origin in cloud_origins(&cfg) {
@@ -147,7 +139,6 @@ fn spawn_local_preload(
                 tauri::async_runtime::spawn(async move {
                     while recording() {
                         match manager.preload_if_idle(&app, &model, prompt.as_deref(), &recording, || {
-                            // A normal stop keeps the lifecycle busy until the text is delivered.
                             lock_state(&state).is_ok_and(|st| !st.lifecycle.is_idle())
                         }).await {
                             Ok(true) => break,
@@ -274,8 +265,6 @@ mod local_preload_tests {
     }
 }
 
-/// Whether any dictation can end with Enter. The group is not known for certain yet, so one
-/// group that has it on is enough.
 #[cfg(desktop)]
 fn send_phrase_may_be_used(app: &AppHandle) -> bool {
     store::settings_handle(app)
@@ -309,13 +298,10 @@ mod output_volume_policy_tests {
     }
 }
 
-/// What to do with a recording whose capture ends before anyone stops it.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum CaptureEnd {
-    /// Finish it as a normal dictation.
     #[default]
     Insert,
-    /// Finish it and return the text through events only.
     EventOnly,
 }
 
@@ -326,11 +312,9 @@ pub struct RecordingStartOptions {
     pub start_cue_delay_ms: Option<u64>,
     pub durable: bool,
     pub on_capture_end: CaptureEnd,
-    /// The app session that reserved this start. `None` for the user's own dictation.
     pub app_session: Option<uuid::Uuid>,
 }
 
-/// Someone cancelled the start while the microphone was still opening.
 pub(crate) const START_CANCELLED: &str = "Recording start reservation was lost before the microphone opened";
 
 pub fn start_recording_session(
@@ -411,7 +395,6 @@ pub fn start_recording_session_ex_with_context(
     #[cfg(target_os = "macos")]
     let _urgent = crate::system::mac_app::Urgent::begin();
     open_recording(app, state, pill_state, handless, options, captured_context)
-        // The recording before it may have left this to the new one.
         .inspect_err(|_| super::stages_transcription::note_recording_ended(app))
 }
 
@@ -437,8 +420,6 @@ fn open_recording(
 
     #[cfg(target_os = "macos")]
     {
-        // Setup tests dictation inside Verenu itself, which types into no other app, and asks for
-        // Accessibility after that test. Pasting still checks it.
         let in_setup = settings.as_ref().is_ok_and(|settings| {
             settings.get(store::SETUP_COMPLETE).and_then(|value| value.as_bool()) != Some(true)
         });
@@ -503,7 +484,6 @@ fn open_recording(
         .then(crate::system::volume::register_session);
 
     let target = lock_state(state).map(|st| st.target.clone()).unwrap_or_default();
-    // Apps that build their accessibility tree on demand get the length of the recording to do it.
     #[cfg(target_os = "linux")]
     if let Some(window) = &target.linux {
         crate::core::atspi::caret::prewarm(window.pid);
@@ -737,7 +717,6 @@ fn open_recording(
             }
             if options.show_recording_pill {
                 show_pill(app, pill_state);
-                // Afterwards, because a new recording clears what the last one said.
                 super::stages_style::announce_cleanup_in_background(app, target.clone(), recording_context.id);
             }
             #[cfg(target_os = "windows")]
@@ -787,14 +766,12 @@ fn open_recording(
     }
 }
 
-/// These reports tell whether setup worked for the user, so another app's attempt has none.
 fn report_refusal(app: &AppHandle, app_session: Option<uuid::Uuid>, refusal: StartRefusal) {
     if app_session.is_none() {
         crate::analytics::recording_refused(app, refusal);
     }
 }
 
-/// Reports a recording that never started. The error text stays local.
 fn report_start_failure(app: &AppHandle, app_session: Option<uuid::Uuid>, error: &anyhow::Error) {
     let outcome = start_failure_outcome(&format!("{error:#}"));
     crate::analytics::with(app, |analytics| {
@@ -832,8 +809,6 @@ fn start_failure_outcome(message: &str) -> &'static str {
     }
 }
 
-/// Closes a cancelled run however the cancellation ends. The run is captured up
-/// front because a new dictation can replace the one in the shared state.
 struct CancelledRun<'a> {
     app: &'a AppHandle,
     run_id: Option<String>,
@@ -864,7 +839,6 @@ impl Drop for CancelledRun<'_> {
     }
 }
 
-/// Drops a recording that nobody may resume: one an app asked for, or practice during setup. The microphone closes before the pill hides.
 pub(crate) async fn discard_recording(
     app: &AppHandle,
     state: &SharedState,
@@ -903,7 +877,6 @@ pub async fn cancel_recording_with_resume(
         return discard_recording(app, state, session, exclusive_mic_session_id).await;
     }
     keep_cancelled_recording(app, state, session, exclusive_mic_session_id, prepend_audio, recording_context).await;
-    // An older dictation may still be going.
     super::settle_pill(app);
 }
 
@@ -981,7 +954,6 @@ async fn keep_cancelled_recording(
 
     if captured_audio.duration_ms < MIN_RECORDING_MS || gate_rms < min_rms {
         log::info!("recording: cancelled — capture discarded (duration/quiet gate)");
-        // The same result as a stopped recording that fails this gate.
         run.report(|analytics, run_id| {
             analytics.recording_discarded(
                 run_id,
@@ -1021,7 +993,6 @@ pub fn stash_cancelled_capture(
 ) {
     #[allow(clippy::large_enum_variant)]
     enum StashOutcome {
-        /// `quiet` while an app records, because the pill and the sounds are the app's then.
         Stashed { capture: CancelledCapture, quiet: bool },
         LockPoisoned,
         SessionActive,
@@ -1044,7 +1015,6 @@ pub fn stash_cancelled_capture(
                     CaptureOrigin::UserCancelled => super::failover::FailoverKind::Cancelled,
                     CaptureOrigin::Interrupted => super::failover::FailoverKind::Recording,
                 };
-                // An app that started since then replaced the target. Resume finds a new one.
                 let target = if st.current_app().is_some() { Default::default() } else { st.target.clone() };
                 drop(st);
                 super::failover::commit_capture_with_context(
@@ -1137,8 +1107,6 @@ pub(super) fn release_starting_reservation_for_claim(
     }
 }
 
-/// Runs the pipeline when capture ends without the user stopping it.
-/// Aims the recording at Start when Start opens only after the shortcut was pressed. See `start_menu::LateStart`.
 #[cfg(target_os = "windows")]
 fn follow_late_start(
     app: AppHandle,
@@ -1172,7 +1140,6 @@ fn follow_late_start(
                     Turn::Back => (before.clone(), context.clone()),
                 };
                 let Ok(mut st) = lock_state(&state) else { return };
-                // The next recording has its own target.
                 if !active.load(Ordering::Acquire) || !st.is_capturing() {
                     return;
                 }
@@ -1195,7 +1162,6 @@ fn spawn_capture_end_watcher(
 ) {
     tauri::async_runtime::spawn(async move {
         loop {
-            // Read before the reasons: each is set before `active` is cleared.
             let still_active = active.load(Ordering::Acquire);
             if stream_error.load(Ordering::Acquire) || ended_early.load(Ordering::Acquire) {
                 log::warn!("pipeline: capture ended unexpectedly; stopping the active dictation");
@@ -1216,18 +1182,13 @@ fn spawn_capture_end_watcher(
     });
 }
 
-/// What the pill hears about the microphone, in one message.
 #[derive(Clone, serde::Serialize)]
 pub(super) struct VoiceUpdate<'a> {
-    /// One loudness value per `ENVELOPE_WINDOW_MS`.
     pub(super) levels: &'a [f32],
-    /// Whether the speech detector hears a voice, or null without one.
     pub(super) voice: Option<bool>,
-    /// The unprocessed microphone level, which tells a muted microphone from a quiet one.
     pub(super) raw: f32,
 }
 
-/// Short enough that the first word shows at once, and no faster than audio arrives.
 #[cfg(not(target_os = "android"))]
 const LEVEL_INTERVAL_MS: u64 = 33;
 #[cfg(target_os = "android")]

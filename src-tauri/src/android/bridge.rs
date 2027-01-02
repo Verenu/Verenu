@@ -8,7 +8,6 @@ use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone)]
 pub struct InsertionFormat {
-    /// The text as it should look in a search box.
     pub search_text: String,
     pub contextual_caps: bool,
     pub auto_spacing: bool,
@@ -52,20 +51,17 @@ pub fn publish_android_insertion_with(text: &str, format: Option<InsertionFormat
     seq
 }
 
-/// What the accessibility service read around the caret.
 pub(crate) struct CaretText {
     pub left: String,
     pub right: String,
     pub selected: String,
     pub left_reliable: bool,
     pub right_reliable: bool,
-    /// What the field is called. Used to recognise a search box and never kept.
     pub field: FieldNames,
 }
 
 #[derive(Default)]
 pub(crate) struct FieldNames {
-    /// The view's ID without its package, and the role that a web page gives the field.
     pub view_id: String,
     pub web_role: String,
     pub hint: String,
@@ -78,7 +74,6 @@ impl FieldNames {
         use crate::core::search_field::{inside_search_area, look, Signals};
         look(&Signals {
             kinds: &[&self.view_id, &self.web_role],
-            // Apps name their own views "search_edit_text" and the like.
             labels: &[&self.hint, &self.description, &self.view_id],
             multiline: self.multiline,
             combobox: false,
@@ -174,7 +169,6 @@ pub(crate) fn clear_outbox_for_tests() {
     lock(&OUTBOX).current = None;
 }
 
-/// How the accessibility service left the text it was asked to insert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InsertionReport {
     Inserted,
@@ -222,7 +216,6 @@ impl InsertionReport {
     }
 }
 
-/// A dictation whose text is with the accessibility service.
 struct HandedOffRun {
     seq: u64,
     id: String,
@@ -230,8 +223,6 @@ struct HandedOffRun {
     failed_once: bool,
 }
 
-/// The service can answer before the pipeline has handed over the run, so an
-/// early answer waits here.
 #[derive(Default)]
 struct Handoff {
     run: Option<HandedOffRun>,
@@ -239,10 +230,8 @@ struct Handoff {
 }
 
 impl Handoff {
-    /// Returns every run that is now finished.
     fn track(&mut self, run: HandedOffRun) -> Vec<(HandedOffRun, InsertionReport)> {
         let mut finished = Vec::new();
-        // The newer text replaced the older one before it was inserted.
         if let Some(replaced) = self.run.take() {
             let report = if replaced.failed_once { InsertionReport::Failed } else { InsertionReport::NoTarget };
             finished.push((replaced, report));
@@ -275,7 +264,6 @@ impl Handoff {
 
 static HANDOFF: Mutex<Handoff> = Mutex::new(Handoff { run: None, early: None });
 
-/// Keeps a run open until the accessibility service says what it did with the text.
 pub(crate) fn track_insertion_run(analytics: &crate::analytics::Analytics, id: String, words: i64) {
     let seq = {
         let guard = lock(&OUTBOX);
@@ -524,7 +512,6 @@ fn state_payload(state: &BridgeState) -> Value {
         "dictationActive": dictation_active,
         "audioMuteRequested": crate::system::volume::android_mute_requested(),
         "mutedBy": state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).and_then(|sync| sync.muted_by()),
-        // The service looks more often while another device may ask for silence at any moment.
         "syncMutingEnabled": may_be_muted_value(settings.as_ref()),
         "pillStage": last_pill_stage(),
         "audioLevel": last_audio_level(),
@@ -648,7 +635,6 @@ fn uptime() -> Duration {
     Duration::ZERO
 }
 
-/// When the uptime was `then`, given that it is `uptime` at `now`.
 fn at_uptime(then: Duration, now: Instant, uptime: Duration) -> Instant {
     now.checked_sub(uptime.saturating_sub(then)).unwrap_or(now)
 }
@@ -716,7 +702,6 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                 Err(e) => err(500, "Internal Server Error", &e),
             }
         }
-        // Android refused the foreground service that recording needs.
         ("POST", "/v1/recording/service-failed") => {
             if let Some(app) = &state.app {
                 crate::analytics::with(app, |analytics| {
@@ -831,7 +816,6 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(sync) = state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).map(|sync| sync.inner().clone()) else {
                 return err(503, "Service Unavailable", "backend not ready");
             };
-            // The tap can have waited behind other requests, so it says when it was.
             let Some(tapped) = body_json["uptimeMs"].as_u64() else {
                 return err(400, "Bad Request", "uptimeMs is missing");
             };
@@ -847,7 +831,6 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(app) = state.app.clone() else {
                 return err(503, "Service Unavailable", "backend not ready");
             };
-            // Dropping the pill off or on the keyboard's mic button changes both.
             let cover = body_json.get("cover").and_then(Value::as_bool);
             let changes = [
                 Some((key, json!(value))),
@@ -895,7 +878,6 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
         }
         ("POST", path) => match super::app_dictation::handle(state.app.as_ref(), path, &body_json).await {
             Some(Ok(answer)) => ok(answer),
-            // Never 401 or 403, which tell the Kotlin client that its token is stale.
             Some(Err(refusal)) => http_response(
                 409,
                 "Conflict",
@@ -1086,7 +1068,6 @@ mod tests {
             hint: hint.into(),
             ..FieldNames::default()
         };
-        // Android's own search widget, Chrome's address bar, a web page, and apps that only name their view or hint.
         assert!(is_search(named("search_src_text", "")));
         assert!(is_search(named("url_bar", "Ask Google or type URL")));
         assert!(is_search(FieldNames { web_role: "searchBox".into(), ..FieldNames::default() }));
@@ -1148,13 +1129,11 @@ mod tests {
         let (run, report) = handoff.answered(1, InsertionReport::Inserted, false).unwrap();
         assert_eq!((run.id.as_str(), report), ("a", InsertionReport::Inserted));
 
-        // The service answered before the pipeline handed the run over.
         assert!(handoff.answered(2, InsertionReport::CopiedInstead, false).is_none());
         let finished = handoff.track(handed_off(2, "b"));
         assert_eq!(finished.len(), 1);
         assert_eq!((finished[0].0.id.as_str(), finished[0].1), ("b", InsertionReport::CopiedInstead));
 
-        // A newer dictation replaces text that was never inserted.
         assert!(handoff.track(handed_off(3, "c")).is_empty());
         let finished = handoff.track(handed_off(4, "d"));
         assert_eq!((finished[0].0.id.as_str(), finished[0].1), ("c", InsertionReport::NoTarget));
@@ -1316,7 +1295,6 @@ mod tests {
         let (status, body) = call(addr, &token, "GET", "/v1/state", "").await;
         assert_eq!(status, 200);
         assert!(body["mutedBy"].is_null());
-        // There is no app behind this bridge, so nobody can be overruled.
         assert_eq!(call(addr, &token, "POST", "/v1/unmute", "").await.0, 503);
         assert_eq!(body["ok"], true);
         assert!(body["pendingInsertion"].is_null());
@@ -1326,7 +1304,6 @@ mod tests {
     fn a_tap_keeps_its_time_however_long_the_request_takes() {
         let start = Instant::now();
         let at = |micros: u64| start + Duration::from_micros(micros);
-        // The uptime is 100 ms at the start. Android rounds a tap 0.1 ms later down to 100 ms.
         let tapped = Duration::from_millis(100);
         for handled in [100, 900, 20_900, 3_000_000] {
             let counted = at_uptime(tapped, at(handled), tapped + Duration::from_micros(handled));

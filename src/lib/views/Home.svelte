@@ -2,19 +2,14 @@
   import { listen as listenWhileUnmounted } from '../tauri';
   import type { Entry as CachedEntry, Stats as CachedStats } from './home/helpers';
 
-  // The last unfiltered first page and stats, kept in memory so returning to Home paints the
-  // previous content at once instead of flashing the loading state while the refresh runs.
   let homeCache: { recents: CachedEntry[]; stats: CachedStats; hasMore: boolean } | null = null;
   let pruneWatched = false;
 
-  // One offer on Home at a time. The one for a second device waits for the next start once context
-  // groups were offered. An offer still open then is remembered, so Home does not swap the two.
   const GROUPS_OFFER_KEY = 'verenu-home-groups';
   let offeredGroups = false;
   let groupsOpen = false;
-  try { offeredGroups = groupsOpen = localStorage.getItem(GROUPS_OFFER_KEY) === 'open'; } catch { /* Then the two swap once. */ }
+  try { offeredGroups = groupsOpen = localStorage.getItem(GROUPS_OFFER_KEY) === 'open'; } catch { }
 
-  /** Deleting history elsewhere must also drop the remembered rows, even while Home is not mounted. */
   function watchHistoryPruned() {
     if (pruneWatched) return;
     pruneWatched = true;
@@ -59,8 +54,6 @@
   import { currentTab, phone } from '../phone/phone.svelte';
   import PhoneHome from '../phone/PhoneHome.svelte';
 
-  // Remember whether someone has dictated, so a returning user's first paint has no teaching
-  // card that disappears once the readiness check and history arrive.
   const HERO_COMPACT_KEY = 'verenu-home-hero-compact';
   function readHeroMemory(): string | null {
     try { return localStorage.getItem(HERO_COMPACT_KEY); } catch { return null; }
@@ -75,7 +68,6 @@
   $: keyLabels = hotkey.filter(Boolean).map(formatKeyLabel);
   $: shortcutUnavailable = dictationShortcut?.active === null;
   $: hasDictated = stats.total_words > 0 || recents.length > 0;
-  // Someone new keeps the teaching card for the whole visit in which they first dictate.
   let teaching = false;
   $: if (heroSettled && readinessKnown && !hasDictated) teaching = true;
   $: showLesson = !setupIncomplete && !shortcutUnavailable &&
@@ -103,8 +95,6 @@
   let resumingCancelled = false;
   let cancelledTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Each visit takes the remembered page and leaves nothing behind, so rows deleted or
-  // filtered during this visit cannot be repainted by a later one unless it re-remembers them.
   const restored = homeCache;
   homeCache = null;
   let recents: Entry[] = restored?.recents ?? [];
@@ -129,24 +119,19 @@
   $: groupsBlocked = addingDevice || !heroSettled || !readinessKnown || !cleanupReady || shortcutUnavailable
     || Boolean(historyError || failedEntry || cancelledEntry || appStore.recoveryStorageWarning || appStore.globalMessage) || appStore.providerStatusAlerts.length > 0;
   let groupsLooked = false;
-  // An offer that was still open takes its place at once, without the shortcut first.
   const groupsWereOpen = groupsOpen;
   $: awaitingGroups = groupsWereOpen && !groupsLooked && (!heroSettled || !readinessKnown || !groupsBlocked);
   function rememberGroupsOffer(showing: boolean) {
     if (showing) groupsOffered = offeredGroups = true;
-    // By the time there are groups to offer, the lesson has done its job.
     if (showing) teaching = false;
     if (showing || currentTab() === 'home') groupsOpen = showing;
     try {
       if (showing) localStorage.setItem(GROUPS_OFFER_KEY, 'open');
-      // On another tab of the phone the card is only out of sight.
       else if (currentTab() === 'home') localStorage.removeItem(GROUPS_OFFER_KEY);
-    } catch { /* As above. */ }
+    } catch { }
   }
-  /** The search and app the rows on screen answer. Empty for the whole history. */
   let resultsFor = '';
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
-  // Words this page deleted: already in the figures on screen, and still to come off them.
   let deletedWords = 0;
   let deletedSince = 0;
   const statsGate = createLatestGate();
@@ -246,7 +231,6 @@
     try {
       await navigator.clipboard.writeText(entry.clean_text);
       clearTimeout(copiedTimer);
-      // Copying the same one again plays the answer again.
       if (copiedId === entry.id) { copiedId = null; await tick(); }
       copiedId = entry.id;
       copiedTimer = setTimeout(() => { copiedId = null; }, 1700);
@@ -311,14 +295,11 @@
   async function deleteEntry(entry: Entry) {
     try {
       await invoke('delete_history_entry', { id: entry.id });
-      // Home may have been left while the delete was in flight, after remembering this row.
       if (homeCache) homeCache = { ...homeCache, recents: homeCache.recents.filter((item) => item.id !== entry.id) };
       forgetInsights();
       recents = recents.filter((item) => item.id !== entry.id);
-      // The next page starts after the last row that is still there.
       if (historyCursor === entry.id) historyCursor = recents[recents.length - 1]?.id ?? null;
       historyOffset = Math.max(0, historyOffset - 1);
-      // A get_recent issued before the delete may still be in flight and would restore the row.
       const interrupted = sequencer.interrupt();
       if (interrupted?.reset) void load(true);
       if (logEntry?.id === entry.id) closeLogs();
@@ -382,8 +363,6 @@
   });
 
   function load(reset = true, withStats = false) {
-    // Rows on screen may predate this request (a cleared filter, a prune), so they are not
-    // remembered for the next visit until the replacement page arrives.
     if (reset) unfilteredPageCurrent = false;
     return sequencer.load(reset, withStats);
   }
@@ -403,7 +382,6 @@
       await installAvailableUpdate();
     } catch (e) {
       console.error('Install failed:', e);
-      // On a computer the update card says what went wrong.
       if (isAndroid) void emit('verenu:error', appStore.updateInstallError || formatIpcError(e, 'Could not install the update'));
     }
   }
@@ -576,7 +554,6 @@
 <div class="content-inner">
   <header class="ui-page-head home-head">
     <h1 class="ui-page-title page-h">Welcome back</h1>
-    <!-- Three zeros tell someone new nothing. -->
     {#if !statsLoaded || stats.total_words > 0}
       <div class="stat-stack" class:pending={!statsLoaded}>
         <StatsCard {stats} loaded={statsLoaded} deleted={deletedWords} />
@@ -586,7 +563,6 @@
 
   <HomeHero {keyLabels} {offerable} shortcut={showHint && !suggestingGroups && !awaitingGroups} groups={groupsOffer} onadd={() => (addingDevice = true)} />
 
-  <!-- What stops dictation comes first, then news. -->
   <div class="home-notices">{@render notices()}</div>
 
   <HistoryList
@@ -641,18 +617,15 @@
 
 <style>
   .content-inner {
-    /* One reading column. Wider rows push history text past a comfortable line length. */
     width: min(100%, var(--page-column));
     margin-inline: auto;
     padding: var(--page-pad-y) var(--page-pad-x) 36px;
     min-width: 0;
   }
 
-  /* Stats stay invisible until the first read so the header never shows zeros that then change width. */
   .stat-stack { flex: none; transition: opacity var(--ui-duration-base) var(--ui-ease-out); }
   .stat-stack.pending { opacity: 0; }
 
-  /* Over the padding of the sticky heading below, which reaches up to here. */
   .home-head, .content-inner > :global(.home-hero), .home-notices { position: relative; z-index: 7; }
 
   .home-notices { display: flex; flex-direction: column; gap: 8px; }

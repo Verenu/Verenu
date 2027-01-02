@@ -1,9 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-    Rust and the AccessibilityService communicate over an authenticated,
-    loopback-only HTTP socket. Keep cleartext disabled everywhere else,
-    including provider traffic, which uses HTTPS in Rust.
--->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">

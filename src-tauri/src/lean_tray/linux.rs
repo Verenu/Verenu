@@ -1,4 +1,3 @@
-//! Linux: a `memfd` carries the luggage, and `/proc` knows the running program.
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
@@ -10,7 +9,6 @@ use std::sync::OnceLock;
 /// the program away again as soon as they are closed.
 static MOUNT: OnceLock<Vec<(RawFd, PathBuf)>> = OnceLock::new();
 
-/// What this process was started with and holds the folder of the AppImage in place.
 fn mount(folder: &Path) -> Vec<(RawFd, PathBuf)> {
     let Ok(files) = std::fs::read_dir("/proc/self/fd") else { return Vec::new() };
     files
@@ -24,7 +22,6 @@ fn mount(folder: &Path) -> Vec<(RawFd, PathBuf)> {
         .collect()
 }
 
-/// Lets the next copy have them too, unless a number belongs to something else by now.
 fn pass_on(mount: &[(RawFd, PathBuf)]) {
     for (number, target) in mount {
         if std::fs::read_link(format!("/proc/self/fd/{number}")).is_ok_and(|now| now == *target) {
@@ -33,7 +30,6 @@ fn pass_on(mount: &[(RawFd, PathBuf)]) {
     }
 }
 
-/// Runs first in every process.
 pub(super) fn started() {
     if let Some(folder) = std::env::var_os("APPDIR").filter(|folder| !folder.is_empty()) {
         let _ = MOUNT.set(mount(Path::new(&folder)));
@@ -51,7 +47,6 @@ pub(super) fn store(text: &[u8]) -> std::io::Result<OwnedFd> {
     Ok(file.into())
 }
 
-/// Closes the file too. None if it is not from `store`, whatever a stray variable points to.
 pub(super) fn load(number: RawFd) -> Option<std::io::Result<Vec<u8>>> {
     let is_ours = std::fs::read_link(format!("/proc/self/fd/{number}")).is_ok_and(|path| path.to_string_lossy().starts_with("/memfd:verenu"));
     is_ours.then(|| {
@@ -60,8 +55,6 @@ pub(super) fn load(number: RawFd) -> Option<std::io::Result<Vec<u8>>> {
     })
 }
 
-/// The running program. None if an update has replaced it on disk: that must not start
-/// behind the user's back.
 pub(super) fn executable() -> Option<PathBuf> {
     std::fs::read_link("/proc/self/exe").ok().filter(|path| path.is_file())
 }

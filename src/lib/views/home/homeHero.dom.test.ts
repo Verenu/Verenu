@@ -11,7 +11,6 @@ import HomeHero from './HomeHero.svelte';
 
 const status = (over = {}) => ({ this_device: { uuid: 'me', name: 'Studio PC' }, listener_active: true, pairing: null, discovered: [], peers: [], last_error_hint: null, ...over });
 const peer = { uuid: 'p', name: 'Pixel Fold', added_at: null, last_sync_at: null, state: 'synced', error: null, online: true };
-/** A fresh start of the app, with what it remembered. */
 async function home(next: object | null, offerable = true) {
   cleanup();
   devicesOffer.recall();

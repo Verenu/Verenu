@@ -1,10 +1,3 @@
-//! What the speakers are playing, as the reference for echo cancellation.
-//!
-//! `pw-record` reads the monitor of the default output and follows it when it
-//! changes. The microphone is not involved, so any microphone can be used and a
-//! failure here never stops a recording. No node outlives a dictation. The child
-//! is killed when the recording ends, and the kernel kills it if Verenu dies.
-
 use std::collections::VecDeque;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -13,7 +6,6 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use verenu_echo_canceller::{EchoCanceller, REFERENCE_CHANNELS};
 
-/// Why a dictation was recorded without echo cancellation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EchoProblem {
     ToolMissing,
@@ -33,12 +25,10 @@ impl EchoProblem {
 
 static LAST_PROBLEM: Mutex<Option<EchoProblem>> = Mutex::new(None);
 
-/// Remembers how the latest dictation went. Returns whether that changed.
 pub fn record_outcome(outcome: Result<(), EchoProblem>) -> bool {
     std::mem::replace(&mut *lock(&LAST_PROBLEM), outcome.err()) != outcome.err()
 }
 
-/// What stops echo cancellation from working, as far as is known without recording.
 pub fn current_problem() -> Option<EchoProblem> {
     if tool_is_installed() {
         lock(&LAST_PROBLEM).filter(|problem| *problem != EchoProblem::ToolMissing)
@@ -59,8 +49,6 @@ pub(super) struct SpeakerCapture {
     reader: Option<std::thread::JoinHandle<()>>,
 }
 
-/// Several seconds of audio. If the recording falls further behind, or its
-/// microphone stalls, echo cancellation ends instead of using ever more memory.
 const SPEAKER_QUEUE_CHUNKS: usize = 1024;
 
 fn tool_is_installed() -> bool {
@@ -94,7 +82,6 @@ fn spawn(sample_rate: u32) -> std::io::Result<Child> {
 }
 
 impl SpeakerCapture {
-    /// Returns at once. Problems arrive through [`Self::receive`].
     pub(super) fn start(sample_rate: u32) -> Self {
         let (sender, audio) = mpsc::sync_channel(SPEAKER_QUEUE_CHUNKS);
         let child = Arc::new(Mutex::new(None));
@@ -163,7 +150,6 @@ impl SpeakerCapture {
                     Err(_) => break,
                 }
             }
-            // Never blocks, because dropping the capture waits for this thread.
             let _ = sender.try_send(SpeakerAudio::Ended(if heard {
                 EchoProblem::SpeakerAudioLost
             } else {
@@ -192,7 +178,6 @@ impl SpeakerCapture {
 
 impl Drop for SpeakerCapture {
     fn drop(&mut self) {
-        // Held while spawning, so a child is either visible here or never started.
         *lock(&self.stopped) = true;
         stop_child(&self.child);
         if let Some(reader) = self.reader.take() {
@@ -201,7 +186,6 @@ impl Drop for SpeakerCapture {
     }
 }
 
-/// Cleans microphone audio on the recording's worker thread.
 pub(super) struct EchoRemoval {
     speakers: Option<SpeakerCapture>,
     canceller: EchoCanceller,
@@ -209,14 +193,12 @@ pub(super) struct EchoRemoval {
     last_speaker_audio: Instant,
     cleaned: Vec<f32>,
     ready: VecDeque<f32>,
-    /// What the microphone heard, for the samples in `ready` and those still held.
     heard: VecDeque<f32>,
     remainder: Remainder,
     finished: bool,
     problem: Arc<OnceLock<EchoProblem>>,
 }
 
-/// PipeWire normally delivers within a tenth of a second, even in silence.
 const SPEAKER_START_SECONDS: f64 = 2.0;
 /// Without any output, pw-record keeps running but delivers nothing. Moving to
 /// another output takes less than this.
@@ -284,7 +266,6 @@ impl EchoRemoval {
         }
     }
 
-    /// The microphone has stopped. Everything still held becomes ready.
     pub(super) fn finish(&mut self) {
         if self.finished {
             return;
@@ -310,8 +291,6 @@ impl EchoRemoval {
         }
     }
 
-    /// Whether the audio last taken holds only traces of echo. They can still
-    /// sound like speech, so they must not be amplified like it.
     pub(super) fn only_traces_left(&self) -> bool {
         self.remainder.is_trace()
     }
@@ -321,7 +300,6 @@ impl EchoRemoval {
     }
 }
 
-/// Compares the power before and after over about the last 100 ms.
 struct Remainder {
     heard: f32,
     cleaned: f32,
@@ -342,7 +320,6 @@ impl Remainder {
         self.cleaned += self.smoothing * (cleaned * cleaned - self.cleaned);
     }
 
-    /// 12 dB. Speech that far below the echo keeps the microphone's normal gain.
     fn is_trace(&self) -> bool {
         self.cleaned * 16.0 < self.heard
     }

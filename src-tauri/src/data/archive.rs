@@ -1,9 +1,3 @@
-//! The dictation archive: an opt-in developer record of every dictation, kept until
-//! the user deletes it.
-//!
-//! It lives in its own directory and its own database, not in `verenu.db`. Sync,
-//! backups, diagnostics and analytics all read `verenu.db`, settings or logs, so a
-//! separate file keeps archived text out of them without a filter in each one.
 use anyhow::{Context as _, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -18,8 +12,6 @@ const AUDIO: &str = "audio";
 const SCHEMA_VERSION: i64 = 1;
 const REDACTED: &str = "[redacted]";
 
-/// What history rows can never tell us. Imported records list these instead of
-/// filling them from today's settings, which may differ from those used at the time.
 const NOT_IN_HISTORY: &[&str] = &[
     "prompt_inputs",
     "cleanup_calls",
@@ -53,8 +45,6 @@ pub fn root() -> PathBuf {
     crate::app_data_dir().join(DIRECTORY)
 }
 
-/// Serializes writes, imports, exports and deletion, and holds the last write failure so
-/// Settings can show that a dictation was missed.
 pub(super) fn guard() -> MutexGuard<'static, Option<String>> {
     static STATE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
     STATE
@@ -63,7 +53,6 @@ pub(super) fn guard() -> MutexGuard<'static, Option<String>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// What was withdrawn while work for one archive was still pending.
 #[derive(Default)]
 struct Revocations {
     text: u64,
@@ -71,7 +60,6 @@ struct Revocations {
     history: HashSet<String>,
 }
 
-/// Has its own short lock, so starting a dictation never waits for a long export.
 fn revocations<T>(root: &Path, use_them: impl FnOnce(&mut Revocations) -> T) -> T {
     static REVOKED: OnceLock<Mutex<HashMap<PathBuf, Revocations>>> = OnceLock::new();
     let mut revoked = REVOKED
@@ -81,8 +69,6 @@ fn revocations<T>(root: &Path, use_them: impl FnOnce(&mut Revocations) -> T) -> 
     use_them(revoked.entry(root.to_owned()).or_default())
 }
 
-/// Turning a switch off also drops what was captured but not written yet, even if the
-/// switch is turned on again before that write runs.
 pub fn stop_pending(root: &Path, text: bool) {
     revocations(root, |revoked| if text { revoked.text += 1 } else { revoked.audio += 1 });
 }
@@ -101,7 +87,6 @@ pub(super) fn open(root: &Path) -> Result<Connection> {
     create_private_dir(root)?;
     let conn = Connection::open(root.join(DATABASE))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    // Checked before anything is created, so a newer archive is left as it was.
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     anyhow::ensure!(version <= SCHEMA_VERSION, "The dictation archive was written by a newer Verenu");
     conn.execute_batch(
@@ -139,7 +124,6 @@ pub(super) fn exists(root: &Path) -> bool {
     root.join(DATABASE).is_file()
 }
 
-/// Replaces known credentials wherever they appear, and any credential-named field.
 fn scrub(value: &mut Value, secrets: &[String]) {
     match value {
         Value::String(text) => {
@@ -167,7 +151,6 @@ fn scrub(value: &mut Value, secrets: &[String]) {
     }
 }
 
-/// One dictation while it runs. Dropping the pipeline's telemetry saves it.
 pub(crate) struct Draft {
     root: PathBuf,
     app: Option<tauri::AppHandle>,
@@ -176,7 +159,6 @@ pub(crate) struct Draft {
     secrets: Mutex<Vec<String>>,
     audio: Mutex<Option<(Arc<Vec<f32>>, u32)>>,
     keep_audio: bool,
-    /// The text and audio revocation counts when this draft began.
     began: (u64, u64),
     pub(crate) calls: crate::api::cleanup_capture::Calls,
 }
@@ -193,7 +175,6 @@ fn switches(app: &tauri::AppHandle) -> (bool, bool) {
 
 impl Draft {
     pub(crate) fn start(app: &tauri::AppHandle) -> Option<Self> {
-        // Counted before the switches are read, so turning one off in between is noticed.
         let began = revocations(&root(), |revoked| (revoked.text, revoked.audio));
         let (text, audio) = switches(app);
         text.then(|| Self::new(root(), Some(app.clone()), audio, began))
@@ -253,7 +234,6 @@ impl Draft {
         }
     }
 
-    /// Saves in the background.
     pub(crate) fn save(self) {
         let work = move || self.write();
         if cfg!(test) {
@@ -263,8 +243,6 @@ impl Draft {
         }
     }
 
-    /// Writes unless the archive was turned off or deleted, or the history entry was
-    /// deleted, since the draft began. All of it is decided under the archive lock.
     fn write(self) {
         let mut state = guard();
         let (text, audio) = self.app.as_ref().map_or((true, true), switches);
@@ -290,7 +268,6 @@ impl Draft {
         };
     }
 
-    /// Returns why the recording is missing if only the text could be saved.
     fn try_write(self, keep_audio: bool) -> Result<Option<String>> {
         let unlock = |_| anyhow::anyhow!("archive draft lock was poisoned");
         let mut fields = self.fields.into_inner().map_err(|_| unlock(()))?;
@@ -304,7 +281,6 @@ impl Draft {
         fields.insert("cleanup_calls".into(), json!(calls));
         fields.insert("errors".into(), json!(self.errors.into_inner().map_err(|_| unlock(()))?));
         let audio = self.audio.into_inner().map_err(|_| unlock(()))?;
-        // A discarded clip is silence or a stray tap, with nothing to replay.
         let audio = audio.filter(|_| keep_audio && fields.get("outcome") != Some(&json!("discarded")));
         let secrets = self.secrets.into_inner().map_err(|_| unlock(()))?;
 
@@ -321,7 +297,6 @@ impl Draft {
 
         let saved = (|| {
             let tx = conn.transaction()?;
-            // An import can copy the history row first. The live record knows more.
             tx.execute("DELETE FROM records WHERE history_uuid = ?1 AND source = 'history'", [payload["history_uuid"].as_str()])?;
             tx.execute(
                 "INSERT INTO records (id, created_at, source, history_uuid, audio_file, payload) VALUES (?1, ?2, 'live', ?3, ?4, ?5)",
@@ -337,9 +312,6 @@ impl Draft {
     }
 }
 
-/// Keys can be echoed back in an error. A real key is removed everywhere. A shorter one is
-/// a placeholder such as "none", which would blank out ordinary dictated words, so it is
-/// removed from error messages only.
 fn scrub_keys(payload: &mut Value, keys: &[String]) {
     let real: Vec<String> = keys.iter().filter(|key| key.len() >= 8).cloned().collect();
     scrub(payload, &real);
@@ -362,7 +334,6 @@ fn write_audio(root: &Path, id: &str, (samples, rate): (Arc<Vec<f32>>, u32)) -> 
     Ok(name)
 }
 
-/// Splits `api_used`, the only trace of models in older rows.
 fn models_from_history(api_used: &str) -> (Option<&str>, Option<&str>) {
     let cleanup = api_used.split(';').find_map(|part| part.strip_prefix("cleanup="));
     let transcription = api_used.split(';').next()
@@ -372,9 +343,7 @@ fn models_from_history(api_used: &str) -> (Option<&str>, Option<&str>) {
     (transcription, cleanup)
 }
 
-/// Copies saved history into the archive. Only reads `verenu.db`. Safe to repeat.
 pub fn import_history(db: &super::db::Db, root: &Path) -> Result<ImportSummary> {
-    // Collected first so a long import never holds up a dictation being saved.
     let began = revocations(root, |revoked| revoked.text);
     let rows = history_payloads(db)?;
     let _state = guard();
@@ -415,7 +384,6 @@ fn history_payloads(db: &super::db::Db) -> Result<Vec<Value>> {
         let (transcription_model, cleanup_model) = models_from_history(&api_used);
         let mut missing = NOT_IN_HISTORY.to_vec();
         if transcription_model.is_none() { missing.push("transcription_model"); }
-        // No cleanup model means it was off, cached or failed. History cannot say which.
         if cleanup_model.is_none() { missing.extend(["cleanup_model", "cleanup_result"]); }
         if log.is_none() { missing.extend(["timings", "errors"]); }
         payloads.push(json!({
@@ -467,7 +435,6 @@ pub fn status(root: &Path) -> Result<ArchiveStatus> {
     Ok(status)
 }
 
-/// Writes `records.jsonl` and an `audio` folder to a new private directory.
 pub fn export(root: &Path, destination: &Path) -> Result<usize> {
     use std::io::Write;
     let _state = guard();
@@ -520,9 +487,7 @@ pub fn delete_all(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Deleting one dictation from history is a request to forget it, so the archive follows.
 pub fn delete_history_copy(root: &Path, history_uuid: &str) -> Result<()> {
-    // Remembered even without a copy yet: a write or import for it may still be pending.
     let _state = guard();
     revocations(root, |revoked| revoked.history.insert(history_uuid.to_owned()));
     if !exists(root) {

@@ -12,10 +12,8 @@
     title: string;
     description?: string;
     class?: string;
-    /** Extra class on the heading, for a selector a test relies on. */
     titleClass?: string;
     actions?: Snippet;
-    /** Rich description, when plain text is not enough. */
     children?: Snippet;
   } = $props();
 </script>

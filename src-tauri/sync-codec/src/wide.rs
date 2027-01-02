@@ -4,7 +4,6 @@
 //!
 //! Inputs lie within +-2047 and errors within +-24576, so both fit into 16 bits.
 
-/// The sum of all inputs times their weights.
 pub fn dot<const N: usize>(inputs: &[i32; N], weights: &[i32; N]) -> i64 {
     const { assert!(N <= 32) };
     let (inputs_4, inputs) = inputs.as_chunks::<4>();
@@ -12,7 +11,6 @@ pub fn dot<const N: usize>(inputs: &[i32; N], weights: &[i32; N]) -> i64 {
     four::dot(inputs_4, weights_4) + plain::dot(inputs, weights)
 }
 
-/// Moves each weight by its input times `error`, rounded.
 pub fn learn<const N: usize>(inputs: &[i32; N], error: i32, weights: &mut [i32; N]) {
     let (inputs_4, inputs) = inputs.as_chunks::<4>();
     let (weights_4, weights) = weights.as_chunks_mut::<4>();
@@ -107,7 +105,6 @@ mod four {
     pub fn learn(inputs: &[[i32; 4]], error: i32, weights: &mut [[i32; 4]]) { super::plain::learn(inputs.as_flattened(), error, weights.as_flattened_mut()); }
 }
 
-/// Tells the processor that this will be needed soon. It changes no result.
 pub fn prefetch<T>(place: &T) {
     // SAFETY: a hint about a valid reference. The program sees nothing of it.
     #[cfg(target_arch = "x86_64")]

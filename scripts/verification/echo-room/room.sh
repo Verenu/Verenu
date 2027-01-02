@@ -1,14 +1,4 @@
 #!/bin/sh
-# Runs COMMAND against a private PipeWire server that contains a simulated room.
-#
-#   room_speakers  the default output. Nothing is audible.
-#   room_mic       hears room_speakers through a reverberant stereo path, and
-#                  anything played to room_air (the person talking).
-#   decoy_mic      a silent microphone.
-#
-# ALSA, and so Verenu's microphone picker, sees "room_named_mic" (room_mic).
-# The default microphone is room_mic, or decoy_mic when ROOM_DEFAULT_MIC says so.
-# The real server, its devices, and its defaults are never contacted.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -99,7 +89,6 @@ tries=0
 until pw-metadata 0 default.audio.source 2>/dev/null | grep -q "\"$default_mic\"" &&
   pw-metadata 0 default.audio.sink 2>/dev/null | grep -q '"room_speakers"' &&
   pw-link -l 2>/dev/null | grep -q room_path_in; do
-  # Written to the private server's metadata only.
   pw-metadata 0 default.configured.audio.source "{\"name\":\"$default_mic\"}" Spa:String:JSON >/dev/null 2>&1 || true
   tries=$((tries + 1))
   [ "$tries" -lt 50 ] || { cat "$room"/*.log >&2; pw-cli ls Node >&2; exit 1; }

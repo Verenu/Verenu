@@ -80,7 +80,6 @@ async fn live_t3_dictionary_sync_preserves_native_entries() {
         let config = call(&mut socket, "1", "server.getConfig", json!({}), "read failed").await.unwrap();
         config.pointer("/settings/speechProjectCustomWords").cloned().unwrap()
     };
-    // A native entry added in T3 itself.
     let mut socket = open_socket(base, &granted.token, "open failed").await.unwrap();
     call(&mut socket, "1", "server.updateSettings", json!({"patch":{"speechProjectCustomWords":[{"term":"NativeT3Term","aliases":["native alias"]}]}}), "seed failed").await.unwrap();
     let wanted = [
@@ -93,7 +92,6 @@ async fn live_t3_dictionary_sync_preserves_native_entries() {
     assert_eq!(after_first.as_array().unwrap().len(), 3);
     assert_eq!(after_first[0]["term"], "NativeT3Term");
     assert_eq!(after_first[1]["aliases"], json!(["Vreenu", "ver new"]));
-    // Removing Omarchy in Verenu removes only Omarchy.
     let second = sync_dictionary(base, &granted.token, &first.synced_terms, &first.synced_entries, &[], &wanted[..1], |_| Ok(())).await.expect("second sync");
     assert_eq!(second.synced_terms, ["Verenu"]);
     let after_second = read().await;

@@ -6,14 +6,11 @@
   let { summary, thisIcon, otherIcon, count, syncing = false, onsync, restarting = false, onrestart }: {
     summary: SyncSummary | null;
     thisIcon: keyof typeof icons;
-    /** Icon of the only other device. Several devices show their number instead. */
     otherIcon: keyof typeof icons;
     count: number;
     syncing?: boolean;
-    /** Syncs every device that can be reached. Left out when there is none. */
     onsync?: () => void;
     restarting?: boolean;
-    /** Starts sync on this device again. Left out while it runs. */
     onrestart?: () => void;
   } = $props();
 
@@ -56,7 +53,6 @@
   .all { flex: 0 0 auto; }
   .glyph { display: grid; }
   .glyph.spin { animation: turn 1s linear infinite; }
-  /* The line is drawn from this device to the others when a sync lands. */
   [data-tone='ok'] .wire { transform-origin: 0 50%; animation: join 420ms var(--ui-ease-out); }
   @keyframes join { from { transform: scaleX(0); } }
   @keyframes turn { to { transform: rotate(360deg); } }

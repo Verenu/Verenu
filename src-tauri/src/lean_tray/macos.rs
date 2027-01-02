@@ -1,4 +1,3 @@
-//! macOS: shared memory without a name carries the luggage.
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
@@ -10,19 +9,16 @@ use std::sync::OnceLock;
 const MARK: &[u8; 8] = b"verenu-1";
 const HEAD: usize = MARK.len() + size_of::<u64>();
 
-/// The file this process was started from.
 static STARTED: OnceLock<Option<(PathBuf, [u64; 2])>> = OnceLock::new();
 
 fn identity(path: &PathBuf) -> Option<[u64; 2]> {
     std::fs::metadata(path).ok().map(|file| [file.dev(), file.ino()])
 }
 
-/// Runs first in every process.
 pub(super) fn started() {
     let _ = STARTED.set(std::env::current_exe().ok().and_then(|path| identity(&path).map(|identity| (path, identity))));
 }
 
-/// Gives `work` the memory behind the file.
 fn mapped<T>(file: RawFd, length: usize, access: i32, work: impl FnOnce(*mut u8) -> T) -> std::io::Result<T> {
     unsafe {
         let memory = libc::mmap(std::ptr::null_mut(), length, access, libc::MAP_SHARED, file, 0);
@@ -44,7 +40,6 @@ pub(super) fn store(text: &[u8]) -> std::io::Result<OwnedFd> {
             return Err(std::io::Error::last_os_error());
         }
         let file = OwnedFd::from_raw_fd(number);
-        // From here on only this file number leads to it.
         libc::shm_unlink(name.as_ptr());
         libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC);
         if libc::ftruncate(number, length as libc::off_t) != 0 {
@@ -60,7 +55,6 @@ pub(super) fn store(text: &[u8]) -> std::io::Result<OwnedFd> {
     Ok(file)
 }
 
-/// Closes the file too. None if it is not from `store`, whatever a stray variable points to.
 pub(super) fn load(number: RawFd) -> Option<std::io::Result<Vec<u8>>> {
     let mut status: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(number, &mut status) } != 0 || (status.st_size as usize) < HEAD {
@@ -77,8 +71,6 @@ pub(super) fn load(number: RawFd) -> Option<std::io::Result<Vec<u8>>> {
     Some(text)
 }
 
-/// The running program. None if an update has replaced it on disk: that must not start
-/// behind the user's back.
 pub(super) fn executable() -> Option<PathBuf> {
     let (path, started) = STARTED.get()?.as_ref()?;
     (identity(path)? == *started).then(|| path.clone())

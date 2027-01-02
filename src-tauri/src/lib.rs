@@ -201,12 +201,10 @@ fn init_android_audio_context() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The one place that embeds the page files, shared by the app and the update page.
 fn app_context() -> tauri::Context {
     tauri::generate_context!()
 }
 
-/// Shortcut helpers only talk to a running Verenu. Without one there is nothing to do.
 #[cfg(target_os = "linux")]
 fn is_shortcut_helper() -> bool {
     std::env::args().any(|arg| {
@@ -233,10 +231,8 @@ pub fn run() {
     if lean_tray::is_continuation() {
         crate::system::plain_theme::begin();
     }
-    // Starts a program, which must not get the files that `arrive` took over.
     #[cfg(target_os = "linux")]
     system::output_duck::start_recovery();
-    // Where WebKit loads later, this happens then.
     #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     crate::system::linux_webview::install_memory_release_policy();
 
@@ -258,7 +254,6 @@ pub fn run() {
 
     #[cfg(target_os = "windows")]
     let single_instance = (!is_dev_session()).then(crate::single_instance::acquire);
-    // Setup is replacing the program and would end or trip over this process.
     #[cfg(target_os = "windows")]
     if single_instance.is_some() && crate::single_instance::open_after_install() {
         return;
@@ -296,7 +291,6 @@ pub fn run() {
     if is_shortcut_helper() {
         return;
     }
-    // Before anything needs the database. May show its own page and start again.
     #[cfg(desktop)]
     let mut prepared_database = if is_dev_session() {
         None
@@ -340,7 +334,6 @@ pub fn run() {
             "Object.defineProperty(window, '__VERENU_ANDROID__', { value: true, configurable: false });",
         );
     }
-    // Windows decides this before Tauri starts, in `single_instance`.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if !is_dev_session() {
         builder = builder.plugin(crate::instance_handoff::init(instance, |app, _argv| {
@@ -508,8 +501,6 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main").filter(|_| is_dev_session()) {
                 crate::system::linux_webview::configure_window(&window);
             }
-            // A dev session leaves setup before the main window gets its title bar. The native
-            // WebView test checks it there.
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main").filter(|_| is_dev_session()) {
                 crate::system::windows_titlebar::enable(&window, window.theme().ok());
@@ -690,8 +681,6 @@ pub fn run() {
                 );
             }
             start_frontend_watchdog(app.handle(), frontend_readiness.clone());
-            // Keep the paired environment current even when the settings
-            // window is closed or its WebView timers are suspended.
             #[cfg(desktop)]
             if !is_dev_session() {
                 let t3_app = app.handle().clone();
@@ -824,7 +813,6 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // The tray icon follows the system theme while the main window is closed too.
             #[cfg(desktop)]
             if let (tauri::WindowEvent::ThemeChanged(theme), "pill") = (event, window.label()) {
                 let app = window.app_handle();
@@ -1156,7 +1144,6 @@ pub fn run() {
                     window.focus = false;
                 }
             }
-            // It has no window yet, and gets one when the user opens it.
             #[cfg(lean_tray)]
             if lean_tray::is_continuation() {
                 for window in &mut context.config_mut().app.windows {
@@ -1175,7 +1162,6 @@ pub fn run() {
                 show_main_window(_app);
             }
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &_event {
-                // The tray keeps Verenu running after its last window is gone.
                 #[cfg(desktop)]
                 if code.is_none() && !crate::system::session::system_is_shutting_down() {
                     api.prevent_exit();

@@ -16,7 +16,6 @@ const tempDir = async (t, prefix = 'verenu-triage-') => {
   return dir;
 };
 
-// One failing fixture per check. Each fixture is applied on top of a passing baseline.
 const fixtures = {
   settings: async d => writeFile(join(d, 'settings.json'), '{invalid'),
   sqlite: async d => writeFile(join(d, 'verenu.db'), 'broken database'),

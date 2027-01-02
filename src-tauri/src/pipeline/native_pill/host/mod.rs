@@ -1,7 +1,3 @@
-//! The native pill's life outside of its picture: what reaches it from the rest of
-//! Verenu, and what it asks for in return. Everything that belongs to the pill lives on
-//! one thread, and the rest of Verenu reaches it through one queue, so nothing arrives
-//! out of order. The window itself is the only part that each system has its own of.
 use super::controller::{Command, Update};
 #[cfg(not(target_os = "linux"))]
 use super::engine::{HIDDEN, SHOWN};
@@ -37,17 +33,13 @@ use system::{Shell, Surface};
 
 const WIDTH: i32 = PILL_CANVAS_WIDTH as i32;
 const HEIGHT: i32 = PILL_CANVAS_HEIGHT as i32;
-/// A pressed button keeps its place for the length of a double click.
 const DOUBLE_CLICK_MS: f64 = 400.0;
 const EXPLAINED: u32 = 10;
 
 static OPEN: AtomicBool = AtomicBool::new(false);
-/// The system refused a window, so the page is the pill until the next start.
 static REFUSED: AtomicBool = AtomicBool::new(false);
 static INBOX: Mutex<Vec<Message>> = Mutex::new(Vec::new());
-/// Device pixels per canvas unit, as the bits of an `f64`, for other threads.
 static SCALE: AtomicU64 = AtomicU64::new(0x3ff0_0000_0000_0000);
-/// Where the window is, in the units of `PillPlacement`.
 static PLACE: Mutex<(i32, i32)> = Mutex::new((0, 0));
 
 thread_local! {
@@ -72,22 +64,18 @@ enum Message {
     Hide,
     #[cfg(target_os = "linux")]
     Region(Region),
-    /// Whether the window takes the pointer.
     #[cfg(not(target_os = "linux"))]
     TakeClicks(bool),
-    /// The system switched between light and dark.
     #[cfg(not(target_os = "linux"))]
     Theme,
     Place([i32; 2]),
     Choose(Change),
     Scale,
     Motion,
-    /// A screen came, went or changed its size, or the taskbar moved.
     #[cfg(not(target_os = "linux"))]
     Screens,
 }
 
-/// What Settings said about colors.
 enum Change {
     Mode(String),
     Accent(Option<String>),
@@ -95,13 +83,11 @@ enum Change {
     Everything,
 }
 
-/// The pill's own clock, in milliseconds.
 pub(in crate::pipeline) fn now() -> f64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
 }
 
-/// The page is the fallback until the native pill has proven itself.
 pub(in crate::pipeline) fn is_replaced_by_page(app: &AppHandle) -> bool {
     REFUSED.load(Ordering::SeqCst) || prefers_page(app)
 }
@@ -120,7 +106,6 @@ fn prefers_page(app: &AppHandle) -> bool {
             .unwrap_or(false)
 }
 
-/// The desktop or Omarchy switched to other colors.
 #[cfg(target_os = "linux")]
 pub(crate) fn theme_changed() {
     if OPEN.load(Ordering::SeqCst) {
@@ -193,7 +178,6 @@ fn shell() -> Option<Shell> {
     HOST.with(|host| Some(host.borrow().as_ref()?.surface.shell()))
 }
 
-/// Does something with the pill, and then everything the pill asks for in return.
 fn with_host(change: impl FnOnce(&mut Host)) {
     let effects = HOST.with(|host| {
         // The system can call a handler from inside one of its own functions.
@@ -298,7 +282,6 @@ impl Window {
 
 #[cfg(target_os = "windows")]
 impl Window {
-    /// Puts the window there. How large it is says which scale that monitor has.
     pub(in crate::pipeline) fn place(&self, to: crate::pipeline::pill_position::PillPlacement) {
         let scale = f64::from(to.width) / f64::from(WIDTH);
         self.set_position(PhysicalPosition::new(to.x, to.y).into());
@@ -308,7 +291,6 @@ impl Window {
     }
 }
 
-/// Listens to the same events as the page. Once, however often the window is opened.
 fn follow(app: &AppHandle) {
     static FOLLOWS: AtomicBool = AtomicBool::new(false);
     if FOLLOWS.swap(true, Ordering::SeqCst) {
@@ -349,7 +331,6 @@ fn choice(app: &AppHandle) -> Choice {
     }
 }
 
-/// What the pill remembers, in a file of its own: it is not a setting.
 fn memory_file() -> std::path::PathBuf {
     crate::app_data_dir().join("pill.json")
 }
@@ -358,7 +339,6 @@ fn recall(app: &AppHandle) -> Memory {
     if let Some(memory) = std::fs::read_to_string(memory_file()).ok().and_then(|text| serde_json::from_str(&text).ok()) {
         return memory;
     }
-    // The page counted on its own. Whoever has dictated this often knows the marks.
     let known = app
         .try_state::<crate::DbHandle>()
         .is_some_and(|db| crate::data::db::has_dictations(&db, EXPLAINED).unwrap_or(false));
@@ -374,12 +354,9 @@ fn remember(memory: &Memory) {
     });
 }
 
-/// Tells the rest of Verenu where the capsule is and whether it takes clicks.
-/// The same rules as `src/lib/pill/clickArea.ts`.
 #[derive(Default)]
 struct Reach {
     latest: Option<([f64; 4], bool)>,
-    /// The pill may shrink away from the pointer, so its old place still catches the second click.
     pressed: Option<([f64; 4], f64)>,
     sent: Option<([f64; 4], bool, String)>,
 }
@@ -393,7 +370,6 @@ impl Reach {
         })
     }
 
-    /// What has to be reported now, if that is news.
     fn news(&mut self, state: &str) -> Option<([f64; 4], bool, String)> {
         let (rect, interactive) = self.wanted()?;
         let news = (rect, interactive, state.to_string());
@@ -423,7 +399,6 @@ struct Host {
     surface: Surface,
     pill: Pill,
     writer: Rc<RefCell<Writer>>,
-    /// Only while the pill is on screen.
     canvas: Option<Canvas>,
     #[cfg(not(target_os = "linux"))]
     on_screen: bool,
@@ -431,17 +406,12 @@ struct Host {
     look: Look,
     touch: Touch,
     pointer: Option<[f64; 2]>,
-    /// Someone points at the pill, so its buttons light up.
     near: bool,
-    /// Verenu follows the pointer itself, and then it is the only judge.
     follows: bool,
     reach: Reach,
     ticking: bool,
-    /// When the system was asked to call `run_timers`.
     due: Option<f64>,
-    /// Something other than the engine changed what is on screen.
     stale: bool,
-    /// Calls into the rest of Verenu, made once this is no longer borrowed.
     wishes: Vec<Wish>,
 }
 
@@ -487,9 +457,6 @@ fn open(app: AppHandle) {
     });
 }
 
-/* ---------- what the window calls ---------- */
-
-/// What the pointer did to the window, in units of the canvas.
 enum Pointer {
     Entered([f64; 2]),
     Moved([f64; 2]),
@@ -508,10 +475,8 @@ fn pointer(what: Pointer) {
     });
 }
 
-/// The screen refreshes. Returns whether the pill still moves.
 fn frame() -> bool {
     with_host(Host::frame);
-    // Decided last, because what came of this frame can call for more of them.
     HOST.with(|host| {
         host.borrow_mut().as_mut().is_some_and(|host| {
             host.ticking = host.moves(now());
@@ -520,7 +485,6 @@ fn frame() -> bool {
     })
 }
 
-/// The wait that `Surface::set_timer` was asked for is over.
 fn timer_fired() {
     with_host(|host| {
         host.due = None;
@@ -528,7 +492,6 @@ fn timer_fired() {
     });
 }
 
-/// The picture as it is now, for a window that is asked to draw itself again.
 #[cfg(target_os = "linux")]
 fn with_canvas(draw: impl FnOnce(Option<&Canvas>)) {
     HOST.with(|host| {
@@ -605,15 +568,12 @@ impl Host {
         }
     }
 
-    /* ---------- pointer ---------- */
-
     fn point(&mut self, on: bool) {
         self.near = on;
         self.pill.point(now(), on);
     }
 
     fn moved(&mut self, at: [f64; 2]) {
-        // A pill that appears under a resting pointer must not open by itself.
         let moved = self.pointer.is_some_and(|before| before != at);
         self.pointer = Some(at);
         if moved && !self.follows && !self.near {
@@ -647,8 +607,6 @@ impl Host {
         self.pill.press(now(), button);
     }
 
-    /* ---------- what the pill asks for ---------- */
-
     fn settle(&mut self) {
         let now = now();
         for effect in self.pill.take_effects() {
@@ -665,7 +623,6 @@ impl Host {
                 Effect::Hidden => {}
             }
         }
-        // On Linux the pipeline hides the window, which takes a trip to the compositor.
         #[cfg(not(target_os = "linux"))]
         if self.on_screen && self.has_left() {
             self.on_screen = false;
@@ -704,10 +661,7 @@ impl Host {
         }
     }
 
-    /* ---------- drawing ---------- */
-
     fn moves(&self, now: f64) -> bool {
-        // A hidden window is painted when it returns.
         #[cfg(not(target_os = "linux"))]
         let stale = self.stale && self.on_screen;
         #[cfg(target_os = "linux")]
@@ -750,15 +704,12 @@ impl Host {
         }
     }
 
-    /// Nothing is painted, and nothing will be. A recording that has just begun is not
-    /// painted either: the pill waits a moment, in case it was only a tap of the shortcut.
     #[cfg(not(target_os = "linux"))]
     fn has_left(&self) -> bool {
         let engine = self.pill.engine();
         self.pill.backend_state() == "idle" && !engine.wants_frame() && engine.springs.position[SHOWN] < HIDDEN
     }
 
-    /// The window is hidden, so nothing of the last picture may show when it returns.
     fn rest_unseen(&mut self) {
         self.canvas = None;
         #[cfg(target_os = "windows")]
@@ -774,10 +725,8 @@ impl Host {
     }
 }
 
-/// Does what a button or the end of a message calls for, and tells the pill how it went.
 fn carry_out(app: AppHandle, command: Command) {
     use crate::commands;
-    // Now, because it is about who asks for silence at the time of the click.
     let unmuted = (command == Command::Unmute).then(|| commands::overrule_mutes(app.clone()));
     tauri::async_runtime::spawn(async move {
         let state = || app.state::<crate::pipeline::SharedState>();
@@ -812,7 +761,6 @@ mod tests {
         assert_eq!(reach.wanted(), Some((large, true)));
         reach.pressed = None;
         assert_eq!(reach.news("error"), Some((small, false, "error".into())));
-        // The same place belongs to another state now.
         assert_eq!(reach.news("idle"), Some((small, false, "idle".into())));
     }
 

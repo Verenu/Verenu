@@ -1,5 +1,3 @@
-//! The number of all-time words on several devices, over real links.
-
 use rusqlite::params;
 use serde_json::{json, Value};
 
@@ -8,13 +6,11 @@ use super::ledger::Item;
 use super::link_tests::{join, Device, A, B, C, CLEAN, RAW};
 use crate::data::db::{self, word_counts};
 
-/// The words in `RAW`.
 const WORDS: i64 = 17;
 
 impl Device {
     fn total(&self) -> i64 { db::query_stats(&self.db).unwrap().total_words }
     fn run_sql(&self, sql: &str) { self.db.lock().unwrap().execute_batch(sql).unwrap(); }
-    /// A row from a version that counted every word between spaces.
     fn inflated(&self, spoken: i64, counted: i64) {
         self.db.lock().unwrap().execute("INSERT INTO transcriptions(raw_text, clean_text, words, spoken_words, duration_ms, api_used) VALUES ('made up','made up',?1,?2,4000,'test')", params![counted, spoken]).unwrap();
         self.run_sql(&format!("UPDATE lifetime_stats SET total_words=total_words+{counted}"));
@@ -29,20 +25,17 @@ impl Device {
         let id = self.db.lock().unwrap().query_row("SELECT id FROM transcriptions WHERE uuid=?1", [uuid], |r| r.get(0)).unwrap();
         self.delete_dictation(id);
     }
-    /// What Insights shows for all days together, by day and by hour.
     fn insights(&self) -> (i64, i64, i64) {
         let conn = self.db.lock().unwrap();
         let sum = |sql: &str| conn.query_row(sql, [], |r| r.get(0)).unwrap();
         (sum("SELECT COALESCE(SUM(total_words),0) FROM transcription_daily_stats"), sum("SELECT COALESCE(SUM(total_words),0) FROM transcription_context_daily_stats"),
             sum("SELECT COALESCE((SELECT SUM(total_words) FROM transcription_hourly_stats),0)+COALESCE((SELECT SUM(words) FROM transcriptions),0)"))
     }
-    /// What another device says about counters.
     fn hears(&self, from: &Device, key: &str, value: Value) {
         let item = Item { key: key.into(), ts_ms: 0, origin: String::new(), value };
         engine::apply_shared_items(&self.db.lock().unwrap(), self.host.as_ref(), from.uuid, &[item]).unwrap();
         self.poke();
     }
-    /// Everything older than a day goes, the way the history setting does it.
     fn clean_up(&self) -> usize { db::prune_transcriptions_older_than(&self.db, 1).unwrap() }
 }
 
@@ -79,7 +72,6 @@ async fn a_number_that_was_too_high_is_corrected_everywhere() {
     three.a.launch();
     three.sync().await;
     three.agree_on(100 + WORDS);
-    // An older version still has the old number and passes it on.
     three.b.hears(&three.c, &format!("stats:{A}"), json!([130, 0]));
     three.c.hears(&three.b, &format!("count:{A}"), json!([1, 130, 0]));
     three.sync().await;
@@ -106,7 +98,6 @@ async fn a_device_only_corrects_what_it_counted_itself() {
     a.inflated(100, 130);
     b.say();
     sync(&a, &b).await;
-    // Both start a version that repairs the same row.
     a.launch();
     b.launch();
     sync(&a, &b).await;
@@ -119,7 +110,6 @@ async fn a_delete_takes_off_its_words_once_on_every_device() {
     let mine: Vec<String> = [&three.a, &three.b, &three.c].iter().flat_map(|device| (0..3).map(|_| device.say()).collect::<Vec<_>>()).collect();
     three.sync().await;
     three.insights_agree_on(9 * WORDS);
-    // Each deletes something while nobody is there: its own, somebody else's, and the same one twice.
     three.a.delete(&mine[0]);
     assert_eq!(three.a.total(), 8 * WORDS, "at once on this device");
     three.a.delete(&mine[4]);
@@ -128,7 +118,6 @@ async fn a_delete_takes_off_its_words_once_on_every_device() {
     three.c.delete(&mine[4]);
     three.sync().await;
     three.insights_agree_on(6 * WORDS);
-    // Again, from the start.
     for device in [&three.a, &three.b, &three.c] { for peer in [A, B, C] { super::ledger::start_over(&device.db.lock().unwrap(), peer, 0).unwrap(); } }
     three.sync().await;
     three.insights_agree_on(6 * WORDS);
@@ -164,11 +153,9 @@ async fn cleaning_up_old_history_is_not_a_delete() {
     three.sync().await;
     three.agree_on(2 * WORDS);
     assert_eq!((three.a.count("SELECT COUNT(*) FROM transcriptions"), three.b.count("SELECT COUNT(*) FROM transcriptions"), three.c.count("SELECT COUNT(*) FROM deleted_words")), (2, 1, 0));
-    // One that is still there on another device can be deleted there.
     three.c.delete(&old);
     three.sync().await;
     three.insights_agree_on(WORDS);
-    // The counts of the cleaned up one do not come back either.
     assert_eq!(three.b.count("SELECT COUNT(*) FROM transcription_receipts"), 0);
 }
 
@@ -179,7 +166,6 @@ async fn a_delete_from_an_older_version_counts_for_everybody() {
     three.sync().await;
     three.c.run_sql(&format!("UPDATE transcriptions SET created_at=datetime('now','-9 days') WHERE uuid='{second}'"));
     three.c.clean_up();
-    // It only says which one, and it still counts the words itself.
     for uuid in [&first, &second] { three.a.delete(uuid); }
     three.a.run_sql("DELETE FROM deleted_words; DELETE FROM sync_log WHERE table_name='deleted_words'");
     sync(&three.a, &three.b).await;
@@ -225,7 +211,6 @@ fn a_device_gets_back_what_it_lost_but_never_an_old_mistake() {
     device.hears(&other, &format!("count:{A}"), json!([1, 900, 0]));
     device.hears(&other, &format!("count:{A}"), json!([2, -5, 0]));
     assert_eq!(device.total(), 500);
-    // This device went back to older data, and the others know better.
     device.hears(&other, &format!("count:{A}"), json!([2, 560, 0]));
     assert_eq!(device.total(), 560);
 }

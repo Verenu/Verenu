@@ -5,14 +5,12 @@ import type { UpdateProgress } from './updateActions';
 export type RestartPhase = 'none' | 'dictation' | 'download' | 'unsaved' | 'restarting';
 type RestartStatus = { phase: RestartPhase; version: string };
 
-/** What the update card shows on top of the update fields in `appStore`. */
 export const updateFlow = $state({
   progress: null as UpdateProgress | null,
   restart: 'none' as RestartPhase,
   version: '',
 });
 
-/** The Home banner makes room for the card, so an update is described once. */
 export function updateCardOpen(): boolean {
   return appStore.updateInstalled || appStore.updateInstallError !== ''
     || (appStore.updateInstalling && appStore.updateInfo?.installMode !== 'download');
@@ -37,7 +35,6 @@ function apply(status: RestartStatus | null | undefined) {
 
 export async function listenForRestart(): Promise<() => void> {
   const stop = await listen<RestartStatus>('verenu:update-restart', ({ payload }) => apply(payload));
-  // The page may have been reloaded while the restart was already waiting.
   await invoke<RestartStatus>('get_update_restart').then(apply).catch(() => {});
   return stop;
 }
@@ -55,11 +52,6 @@ function isOlder(version: string, than: string): boolean {
   return false;
 }
 
-/**
- * Whether to say "you're on version X". A new install and a step back to an
- * older version are not updates. Versions before this one saved nothing, so a
- * set-up app without a saved version was updated.
- */
 export function wasUpdated(lastSeen: string | null, current: string, setupComplete: boolean): boolean {
   if (lastSeen === null) return setupComplete;
   return lastSeen !== current && !isOlder(current, lastSeen);

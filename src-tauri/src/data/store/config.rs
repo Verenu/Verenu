@@ -32,7 +32,6 @@ pub struct PipelineConfig {
     pub caps_lock_uppercase_enabled: bool,
     pub clipboard_phrase_enabled: bool,
     pub clipboard_phrase: String,
-    /// Set per group by `apply_app_style_overrides`. Always off where Enter cannot be pressed safely.
     pub send_phrase_enabled: bool,
     pub send_phrase: String,
     pub advanced_model_ui: bool,
@@ -54,7 +53,6 @@ pub const GROQ_QWEN_3_6_27B_MODEL: &str = "qwen/qwen3.6-27b";
 pub const GROQ_QWEN_3_8_27B_MODEL: &str = "qwen/qwen3.8-27b";
 pub const GPT_TRANSCRIBE_MODEL: &str = "gpt-transcribe";
 pub const ASSEMBLYAI_STT_MODEL: &str = "assemblyai-stt-3-7";
-/// Answers in one request through AssemblyAI's Sync API.
 pub const ASSEMBLYAI_SYNC_MODEL: &str = "universal-3-6-pro";
 pub const DEPRECATED_GROQ_LLAMA_8B_MODEL: &str = "llama-3.1-8b-instant";
 pub const DEPRECATED_GROQ_LLAMA_70B_MODEL: &str = "llama-3.3-70b-versatile";
@@ -74,8 +72,6 @@ pub fn default_transcription_model_for(provider: &str) -> &'static str {
         LOCAL => "parakeet-v3",
         OPENAI => GPT_TRANSCRIBE_MODEL,
         GOOGLE => "gemini-3.5-transcribe",
-        // Only for settings that name no model. New picks start with the Sync model, which costs
-        // more, so nobody is moved to it here.
         ASSEMBLYAI => ASSEMBLYAI_STT_MODEL,
         OPENROUTER => "openai/whisper-large-v3",
         XAI => "grok-voice-transcribe-2.0",
@@ -456,8 +452,6 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
             transcription_fallback_models.push(id);
         }
     }
-    // Comparing needs two different models. When both picks became the same one,
-    // it is off, so dictation does not report a missing second model every time.
     let only_duplicates =
         !saved_transcription_fallbacks.is_empty() && transcription_fallback_models.is_empty();
     let dual_transcription_enabled = !only_duplicates

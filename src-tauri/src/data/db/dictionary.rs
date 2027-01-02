@@ -32,14 +32,10 @@ pub struct DictionaryEntry {
     pub created_at: String,
     #[serde(default)]
     pub corrections: Vec<DictionaryCorrection>,
-    /// The selected group's own mappings, used for scoped edit/delete IDs
-    /// when `corrections` also contains inherited Everywhere mappings.
     #[serde(default)]
     pub context_corrections: Vec<DictionaryCorrection>,
-    /// True when the canonical entry is available through Everywhere.
     #[serde(default)]
     pub inherited_from_everywhere: bool,
-    /// True when this group has its own dictionary assignment.
     #[serde(default)]
     pub assigned_to_context: bool,
 }
@@ -113,10 +109,6 @@ pub fn query_dictionary_for_context(db: &Db, context_id: i64) -> Result<Vec<Dict
     Ok(entries)
 }
 
-/// Returns the additive vocabulary available to a context. Everywhere
-/// corrections are inherited, while a local correction with the same
-/// case-insensitive mistake variant takes precedence and distinct local
-/// variants are added.
 pub fn query_effective_dictionary_for_context(
     db: &Db,
     context_id: i64,
@@ -139,10 +131,6 @@ fn query_effective_dictionary_for_context_conn(
         return Ok(local);
     }
 
-    // A group's spoken variant wins across the whole effective vocabulary,
-    // including when it names a different canonical term than Everywhere.
-    // Resolve this before prompt ranking and substitutions, which otherwise
-    // could choose different winners for the same variant.
     let local_variants = local
         .iter()
         .flat_map(|entry| &entry.corrections)
@@ -1482,9 +1470,6 @@ pub(crate) fn update_dictionary_entry_for_context_conn(
         if !inherited {
             anyhow::bail!("Dictionary entry {id} is not assigned to this context");
         }
-        // Saving an edit to inherited vocabulary creates a Context-owned
-        // correction override atomically. Opening and cancelling the editor
-        // therefore never leaves a redundant local assignment behind.
         assign_dictionary_conn(conn, context_id, id)?;
     }
     check_dictionary_mistake_conflicts(conn, context_id, Some(id), normalized_mistake)?;
@@ -1510,7 +1495,6 @@ pub(crate) fn update_dictionary_entry_for_context_conn(
     )
 }
 
-/// Rename the canonical term in every Context without changing its corrections.
 pub fn rename_dictionary_entry_global(db: &Db, id: i64, term: &str, expected_term: &str) -> Result<()> {
     let term = require_nonempty_trimmed("Term", term)?;
     validate_char_limit("Term", &term, DICTIONARY_ENTRY_CHAR_LIMIT)?;

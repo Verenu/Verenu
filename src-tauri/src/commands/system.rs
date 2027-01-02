@@ -1089,12 +1089,10 @@ pub async fn check_connectivity() -> bool {
         return true;
     }
 
-    // A test session asks nobody, and counts as online.
     let Ok(github) = crate::api::github_access::Site::Web.address() else { return true };
     let online = crate::api::client::get()
         .head(github)
         .header("User-Agent", "verenu")
-        // On a very weak signal the greeting alone takes five seconds.
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
@@ -1133,10 +1131,7 @@ const FRONTEND_LOG_SOURCES: &[&str] = &[
     "console.warn",
 ];
 
-/// One line of webview text, bounded and with control characters flattened, so a
-/// message cannot forge extra session-log lines.
 pub(crate) fn frontend_log_text(message: &str) -> String {
-    // Redact before truncating so a cut-off value cannot slip past the redactor.
     crate::system::logger::redact_message(message)
         .chars()
         .take(FRONTEND_LOG_CHARS)
@@ -1147,9 +1142,6 @@ pub(crate) fn frontend_log_text(message: &str) -> String {
         .join(" ")
 }
 
-/// Forward a webview error to the session log under `verenu::frontend`, so triage can
-/// see frontend failures next to backend ones. Only allowlisted sources and levels are
-/// accepted. The message is bounded, and it should never carry dictated text.
 #[tauri::command]
 pub fn frontend_log(level: String, source: String, message: String) -> Result<(), String> {
     if !FRONTEND_LOG_SOURCES.contains(&source.as_str()) {

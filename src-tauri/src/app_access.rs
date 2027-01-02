@@ -1,4 +1,3 @@
-//! Apps the user has allowed to use Verenu. Shared by the desktop API and Android.
 #![cfg_attr(target_os = "android", allow(dead_code))]
 use serde::Serialize;
 use std::{
@@ -26,7 +25,6 @@ pub(crate) const MAX_GRANTS: usize = 128;
 const MAX_NAME_CHARS: usize = 40;
 const TOUCH_INTERVAL_MS: i64 = 60_000;
 
-/// SHA-256 of the bearer token, or on Android of package name and signing certificate.
 pub(crate) type Digest = [u8; 32];
 
 #[derive(Clone, Debug)]
@@ -48,7 +46,6 @@ impl Grant {
     }
 }
 
-/// Access until a certain time is never on disk. This is for the next copy of the same process.
 #[cfg(lean_tray)]
 #[derive(Debug, serde::Deserialize, Serialize)]
 pub(crate) struct Kept {
@@ -68,11 +65,9 @@ pub(crate) struct NewGrant {
     pub(crate) name: String,
     pub(crate) kind: &'static str,
     pub(crate) scopes: Vec<String>,
-    /// `None` survives restarts until it is revoked.
     pub(crate) lifetime: Option<Duration>,
 }
 
-/// Times are Unix milliseconds. `created_at` is null for grants made before it was recorded.
 #[derive(Serialize, Debug)]
 pub struct AccessEntry {
     id: String,
@@ -88,7 +83,6 @@ pub struct AccessEntry {
 
 struct Store {
     grants: HashMap<Digest, Grant>,
-    /// Ids of revoked grants whose row is still on disk. They stay refused in this run.
     undeleted: HashMap<Digest, String>,
     recording: Option<String>,
     database: rusqlite::Connection,
@@ -111,7 +105,6 @@ static MISLEADING_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
     .expect("valid pattern")
 });
 
-/// Trims a display name and rejects one that could mislead in a dialog or on the pill.
 pub(crate) fn clean_name(name: &str) -> Option<String> {
     let name = name.trim();
     ((1..=MAX_NAME_CHARS).contains(&name.chars().count())
@@ -122,7 +115,6 @@ pub(crate) fn clean_name(name: &str) -> Option<String> {
 
 fn looks_like_verenu(name: &str) -> bool {
     let decomposed = icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd().normalize(name).into_owned();
-    // Capitals that stop looking like a Latin letter, or do not change, in lower case.
     let capital = |c| match c {
         'Ν' | 'ꓠ' => 'n',
         'Ꮩ' | 'Ꮴ' | 'ꓦ' => 'v',
@@ -163,7 +155,6 @@ fn migrate(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         .prepare("SELECT name FROM pragma_table_info('agent_persistent_grants')")?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    // Defaults keep inserts from an older Verenu version valid.
     for (column, definition) in [
         ("name", "TEXT NOT NULL DEFAULT 'Agent'"),
         ("kind", "TEXT NOT NULL DEFAULT 'agent'"),
@@ -213,8 +204,6 @@ impl AppAccess {
         Self::kept_of(&self.lock())
     }
 
-    /// The same, at the very end. Whoever wants to give or take access from here on waits
-    /// until this copy is gone, instead of being told that it worked.
     #[cfg(lean_tray)]
     pub(crate) fn kept_for_good(&self) -> Vec<Kept> {
         let store = self.lock();
@@ -242,7 +231,6 @@ impl AppAccess {
     pub(crate) fn restore(&self, kept: Vec<Kept>) {
         let mut store = self.lock();
         for grant in kept {
-            // The clock counts the time in between, unless someone set it back.
             let left = grant.left_ms.min((grant.expires_at - now_ms()).max(0) as u64);
             store.grants.insert(grant.digest, Grant {
                 id: grant.id,
@@ -258,7 +246,6 @@ impl AppAccess {
         }
     }
 
-    /// Whether ended access is still on disk. It would come back with the next copy.
     #[cfg(lean_tray)]
     pub(crate) fn has_undeleted(&self) -> bool {
         !self.lock().undeleted.is_empty()
@@ -282,7 +269,6 @@ impl AppAccess {
         self.lock().grants.len() >= MAX_GRANTS
     }
 
-    /// Replaces a grant with the same digest, under a new id.
     pub(crate) fn insert(&self, new: NewGrant) -> Result<Grant, String> {
         let name = clean_name(&new.name).ok_or("Invalid app name")?;
         if !KINDS.contains(&new.kind) || new.scopes.iter().any(|scope| !SCOPES.contains(&scope.as_str())) {
@@ -317,7 +303,6 @@ impl AppAccess {
         Ok(grant)
     }
 
-    /// Records use of a grant. Writes to disk at most once a minute.
     pub(crate) fn touch(&self, digest: &Digest) {
         let now = now_ms();
         let mut store = self.lock();
@@ -351,7 +336,6 @@ impl AppAccess {
         entries
     }
 
-    /// Marks whether this grant is recording, for `list`.
     pub(crate) fn set_recording(&self, id: &str, recording: bool) {
         let mut store = self.lock();
         if recording {
@@ -361,8 +345,6 @@ impl AppAccess {
         }
     }
 
-    /// Ends access before touching the disk, which can fail. `on_removed` gets the id of a
-    /// grant that was in use, and runs without the lock.
     pub(crate) fn revoke(&self, digest: &Digest, on_removed: impl FnOnce(&str)) -> Result<(), String> {
         let removed = {
             let mut store = self.lock();
@@ -514,7 +496,6 @@ mod tests {
             let kept = access.get(&[7; 32]).unwrap();
             assert_eq!((kept.id, kept.scopes, kept.expires_at), (granted.id.clone(), granted.scopes.clone(), granted.expires_at));
             assert!(!kept.persistent && kept.last_used_at.is_some());
-            // What is left is counted in whole milliseconds of the wall clock.
             let rounding = Duration::from_millis(1);
             assert!(kept.expires <= granted.expires.map(|at| at + rounding), "a restart must not give more time");
         }

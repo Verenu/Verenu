@@ -21,7 +21,6 @@ pub async fn save_api_key(app: AppHandle, provider: String, key: String) -> Resu
     result
 }
 
-/// Sends only the provider name and the result category, never the key.
 pub(crate) fn report_key_result(app: &AppHandle, provider: &str, result: &'static str) {
     let during_setup = crate::analytics::during_setup(app);
     crate::analytics::with(app, |analytics| analytics.api_key_checked(provider, result, during_setup));

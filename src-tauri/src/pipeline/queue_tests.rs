@@ -26,7 +26,6 @@ fn owner(state: &SharedState, run: u64) -> PillOwner {
     lock_state(state).unwrap().pill_owner(Some(run))
 }
 
-/// Records and stops another dictation on top of whatever is running, up to its processing.
 fn speak_another(state: &SharedState) -> u64 {
     reserve_next(state).unwrap();
     set(state, recording());
@@ -76,7 +75,6 @@ fn a_quick_tap_leaves_the_dictation_before_it_running() {
     let state = fresh_state();
     let (busy, cancelled) = processing(1);
     set(&state, busy);
-    // A double-tap is two of these in a row, and the first is let go before it recorded anything.
     for _ in 0..2 {
         reserve_next(&state).unwrap();
         set(&state, recording());
@@ -121,7 +119,6 @@ async fn texts_are_inserted_in_the_order_they_were_spoken() {
     assert!(first < second && second < third);
 
     let inserted = Arc::new(Mutex::new(Vec::new()));
-    // The last one is ready first, and the first one last.
     let mut waiting = tokio::task::JoinSet::new();
     for generation in [third, second] {
         let (state, inserted) = (state.clone(), inserted.clone());
@@ -181,7 +178,6 @@ async fn cancelling_a_waiting_dictation_ends_its_wait() {
     tokio::task::yield_now().await;
     assert_eq!(take_active_pipeline_for_escape(&state).map(|active| active.generation), Some(second));
     assert!(!tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.unwrap().unwrap());
-    // Escape reaches the older one next.
     assert_eq!(take_active_pipeline_for_escape(&state).map(|active| active.generation), Some(first));
 }
 
@@ -206,7 +202,6 @@ fn one_retry_covers_every_failed_dictation_in_order() {
     let state = fresh_state();
     let first = speak_another(&state);
     let second = speak_another(&state);
-    // The newer one fails first.
     for (generation, spoken) in [(second, 0.2), (first, 0.1)] {
         let mut failed = retry(spoken);
         failed.process_name = format!("app {spoken}");
@@ -229,7 +224,6 @@ async fn a_dictation_can_start_during_a_retry_and_follows_it() {
         let state = state.clone();
         tokio::spawn(async move { enter_finalizing_in_turn(&state, next).await })
     };
-    // Two texts of the same retry.
     for _ in 0..2 {
         assert!(retry_in_turn(&state, generation).await);
         tokio::task::yield_now().await;
@@ -312,7 +306,6 @@ fn each_recording_keeps_its_own_ids() {
     reserve_next(&state).unwrap();
     name("second");
     assert!(cancel_starting_reservation(&state));
-    // Escape now stops the first one, which is stored under its own name.
     assert!(take_active_pipeline_for_escape(&state).is_some());
     let st = lock_state(&state).unwrap();
     assert_eq!(st.failover_session_id.as_deref(), Some("first"));

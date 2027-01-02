@@ -1,5 +1,3 @@
-//! Lets apps that run inside a Chromium browser reach Verenu's native messaging host.
-//! Nothing is written until the user adds an app's ID in Settings > Integrations.
 use crate::{
     data::store,
     native_host::{is_app_origin, HOST_NAME},
@@ -59,7 +57,6 @@ const SNAPS: &[(&str, &str, &str)] = &[
     ("vivaldi-snap", "Vivaldi (Snap)", "vivaldi"),
 ];
 
-/// Keys are relative to `HKEY_CURRENT_USER`; the value is the key's default.
 trait Registry {
     fn get(&self, key: &str) -> Option<String>;
     fn set(&self, key: &str, value: &str) -> io::Result<()>;
@@ -68,9 +65,7 @@ trait Registry {
 
 struct Places {
     platform: Platform,
-    /// Holds each browser's profile directory.
     profiles: PathBuf,
-    /// The user's data folder on Linux. Only Ardia keeps its profile there.
     linux_data: PathBuf,
     data: PathBuf,
     flatpak: Vec<PathBuf>,
@@ -89,7 +84,6 @@ pub struct BrowserStatus {
 
 #[derive(Serialize)]
 pub struct BrowserApps {
-    /// Browser IDs of the apps that may start the host.
     apps: Vec<String>,
     browsers: Vec<BrowserStatus>,
 }
@@ -106,7 +100,6 @@ fn parse_id(input: &str) -> Option<String> {
     is_app_origin(&origin(id)).then(|| id.to_owned())
 }
 
-/// Trims the IDs and drops repeats.
 fn parse_ids(inputs: &[String]) -> Result<Vec<String>, String> {
     let mut ids = Vec::new();
     for input in inputs {
@@ -223,7 +216,6 @@ impl Places {
             .then(|| format!(r"Software\{}\NativeMessagingHosts\{HOST_NAME}", browser.registry))
     }
 
-    /// A key that points at a missing file is left over from an older install.
     fn is_our_key(&self, target: &str) -> bool {
         !matches!(inspect(Path::new(target)), Existing::Foreign)
     }
@@ -261,7 +253,6 @@ impl Places {
         browsers
     }
 
-    /// Sets up every browser it finds and reports the ones that failed.
     fn register(&self, host: &Path, apps: &[String]) -> Result<(), String> {
         let contents = manifest(host, apps)?;
         report(BROWSERS.iter().filter(|browser| self.profile(browser).is_dir()).map(|browser| {
@@ -291,7 +282,6 @@ impl Places {
             };
             (browser.name, result)
         }));
-        // A key that stays must not keep a manifest that still lets apps in.
         report(BROWSERS.iter().map(|browser| (browser.name, remove_manifest(&self.manifest_path(browser))))).and(keys)
     }
 }
@@ -492,8 +482,6 @@ pub async fn browser_apps_status(app: AppHandle) -> Result<BrowserApps, String> 
         .map_err(|_| "Could not check your browsers.".to_string())?
 }
 
-/// Replaces the whole list. It is saved even when one browser fails, so
-/// `browser_apps_status` shows which browsers still need attention.
 #[tauri::command]
 pub async fn browser_apps_set(app: AppHandle, apps: Vec<String>) -> Result<BrowserApps, String> {
     let settings = store::settings_handle(&app)?;
@@ -512,9 +500,6 @@ pub async fn browser_apps_set(app: AppHandle, apps: Vec<String>) -> Result<Brows
     .map_err(|_| "Could not change the browser apps.".to_string())?
 }
 
-/// Follows an update, a moved app or a newly installed browser, and finishes a
-/// removal that failed. Debug builds share the data directory with the installed
-/// app and must not take it over.
 pub(crate) fn refresh_at_startup(settings: &store::SettingsHandle) {
     let apps = saved_apps(settings);
     if cfg!(debug_assertions) || crate::is_dev_session() {

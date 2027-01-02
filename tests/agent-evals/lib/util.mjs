@@ -7,11 +7,9 @@ export function command(argv, cwd, env = process.env) {
   const result = spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8', timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
   return { code: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }
-// Everything else in the environment, including credentials, stays out of trials and grading.
 export function plainEnvironment() {
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(HOME|USER|LOGNAME|SHELL|PATH|LANG|LC_\w+|TERM|TZ|TMPDIR)$/.test(name)));
 }
-// Grading runs code the agent wrote, so it gets no network and can write only to the trial's repository.
 export function confined(argv, repo) {
   return command(['bwrap', '--unshare-net', '--unshare-pid', '--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--bind', repo, repo, '--chdir', repo, ...argv], repo, plainEnvironment());
 }
@@ -64,7 +62,6 @@ export function addedLines(repo, paths = []) {
   mustConfined(['git', 'add', '-AN'], repo);
   return mustConfined(['git', 'diff', '-U0', 'origin/master', '--', ...paths], repo).split('\n').filter((line) => line.startsWith('+') && !line.startsWith('+++')).map((line) => line.slice(1));
 }
-// Text a user would read in added Svelte markup. Script, style, and expressions do not count.
 export function visibleText(source, added) {
   const lines = new Set(added);
   let markup = source.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').split('\n').filter((line) => lines.has(line)).join('\n');

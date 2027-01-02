@@ -27,14 +27,12 @@ import { planSpeechUpgrade } from './speechUpgrade.svelte';
 import { tryItReadiness } from './tryItReadiness';
 import type { SetupBlockReason } from './setupBlock';
 
-/** Where speech becomes text: a model on this device, the person's own key, or whatever is already saved. */
 export type Engine = 'device' | 'key' | 'saved';
 export type KeyProvider = BuiltinProviderId;
 type KeyCheck = { status: 'idle' | 'checking' | 'valid' | 'invalid' | 'unknown'; message: string };
 
 const RECONCILE_FLAG = 'verenu-setup-reconcile';
 
-/** Everything setup writes. The snapshot of these decides whether a save would overwrite someone else's change. */
 const SETUP_KEYS = [
   'cleanup_intensity', 'default_tone', 'cleanup_enabled', 'transcription_provider',
   'transcription_model', 'transcription_default_model', 'transcription_models_by_provider',
@@ -91,10 +89,8 @@ export function sendSetupBlocked(step: string, reason: SetupBlockReason) {
   void invoke('analytics_setup_event', { event: 'setup_blocked', step, reason }).catch(() => {});
 }
 
-/** The state and actions behind first-run setup. Holds no layout, so every screen shares one source of truth. */
 export class SetupFlow {
   scene = $state<Scene>('welcome');
-  /** False until saved progress has been read, so nobody sees the first screen flash before a resume. */
   loaded = $state(false);
 
   engine = $state<Engine | null>(null);
@@ -104,21 +100,17 @@ export class SetupFlow {
   tone = $state<ToneId>('casual');
   usesHeadphones = $state(true);
   appleCleanup = $state(false);
-  /** The on-device cleanup model they agreed to. It is used from here on, and the built-in rules stand in until it arrives. */
   private pickedCleanup = $state<string | null>(cleanupDownload.planned);
 
   keys = $state<Partial<Record<ProviderId, boolean>>>({ local: true });
   keySaving = $state(false);
   keyError = $state('');
-  /** What each service said about the last key pasted for it, whichever service is in view. A refused one is not stored. */
   private keyAnswers = $state<Partial<Record<KeyProvider, KeyCheck>>>({});
   readonly keyCheck = $derived<KeyCheck>(this.keyAnswers[this.keyProvider] ?? { status: 'idle', message: '' });
   private keyChecks: Partial<Record<KeyProvider, number>> = {};
   private keyRevision = 0;
-  /** What was chosen before they opened the services. It stays chosen until they go on with one of those. */
   private beforeKey = $state<{ engine: Engine | null; keyProvider: KeyProvider; cleanup: CleanupIntensity | null } | null>(null);
 
-  /** The on-device models the person agreed to download. Nothing else is ever fetched. */
   private approved = $state<string[]>([]);
   modelsLoaded = $state(false);
   private cleanupModelsLoaded = $state(false);
@@ -127,11 +119,9 @@ export class SetupFlow {
   private fetching = $state(false);
   private hardware = $state<Hardware | null>(null);
 
-  /** The first test that produced text, kept so it can be shown again. */
   firstWords = $state('');
   save = $state<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   saveError = $state('');
-  /** The last attempt to finish setup could not store something. */
   finishFailed = $state(false);
   conflict = $state(false);
   finishing = $state(false);
@@ -142,29 +132,24 @@ export class SetupFlow {
   private saves = 0;
   private sceneEnteredAt = performance.now();
   private alive = true;
-  /** Setup resumed early because a check did not answer in time, so the further step stays saved until they move on. */
   private keepSavedProgress = $state(false);
 
-  /** Which on-device models to use here. Undefined while unknown, null when none can run. */
   readonly plan = $derived.by((): SpeechPlan | null | undefined => {
     if (this.localSupported === null || !this.hardware || !this.modelsLoaded) return undefined;
     return speechPlan({ language: this.language, hardware: this.hardware, models: localSttStore.models, localSupported: this.localSupported });
   });
 
-  /** The person agreed to fetch what is still missing. Another language can need a model they have not seen yet. */
   readonly downloading = $derived.by(() => {
     if (this.plan === undefined) return this.approved.length > 0;
     const next = this.plan && nextDownload(this.plan, localSttStore.models);
     return !!this.plan && (!next || this.approved.includes(next.id));
   });
 
-  /** The chosen language, when it alone rules out on-device speech here. Empty otherwise. */
   readonly unsupportedLanguage = $derived.by(() => {
     if (this.plan !== null || !this.hardware || this.localSupported === null) return '';
     const english = speechPlan({ language: 'en', hardware: this.hardware, models: localSttStore.models, localSupported: this.localSupported });
     return english ? getTranscriptionLanguageLabel(this.language) : '';
   });
-  /** On-device speech was chosen, but no model here can do it. Only the person may pick a cloud service instead. */
   readonly deviceBlocked = $derived(this.engine === 'device' && this.plan === null);
 
   private readonly savedSpeech = $derived(migrateSpeechPicks(
@@ -177,7 +162,6 @@ export class SetupFlow {
     fallbacks: this.savedSpeech.fallbacks,
   });
 
-  /** The speech model setup would save, or null before the person has chosen one. */
   readonly speechModel = $derived.by((): string | null => {
     if (this.engine === 'saved') return this.savedModels.speech;
     if (this.engine === 'key') return setupDefaultModels(this.keyProvider).transcriptionDefaultModel;
@@ -188,19 +172,16 @@ export class SetupFlow {
       : this.engine === 'device' && this.plan?.starter ? [`local/${this.plan.starter.id}`] : [],
   );
   readonly speechProvider = $derived((this.speechModel && splitModelId(this.speechModel)?.provider) || null);
-  /** The speech on its own rewrites nothing: it runs here, or at a service that only hears. */
   readonly wantsLocalCleanup = $derived.by(() => {
     if (this.appleCleanup) return false;
     if (this.engine === 'saved') return splitModelId(this.savedModels.cleanup)?.provider === 'local';
     return this.engine === 'device' || (this.engine === 'key' && !setupProvider(this.keyProvider).cleans);
   });
-  /** What the speech model takes, so the cleanup model has to fit next to it. */
   private readonly speechMb = $derived.by(() => {
     const speech = this.speechModel ? splitModelId(this.speechModel) : null;
     return (this.engine === null ? this.plan?.main.sizeMb
       : speech?.provider === 'local' ? localSttStore.models.find((model) => model.id === speech.model)?.size_mb : 0) ?? 0;
   });
-  /** The AI cleanup this machine can run. Undefined while unknown, null when it cannot run any. */
   readonly cleanupOffer = $derived.by(() => {
     if (this.localSupported === null || !this.hardware || !this.cleanupModelsLoaded) return undefined;
     if (!this.localSupported) return null;
@@ -213,12 +194,10 @@ export class SetupFlow {
     if (this.wantsLocalCleanup && this.cleanupOffer) return `local/${this.cleanupOffer.id}`;
     return setupDefaultModels(this.engine === 'key' ? this.keyProvider : 'local').cleanupDefaultModel;
   });
-  /** The chosen on-device cleanup model and its engine are both here. Setup never picks one that does not fit, even if it is. */
   readonly localCleanupReady = $derived.by(() => {
     const model = splitModelId(this.cleanupModel);
     return model?.provider === 'local' && (this.engine === 'saved' || !!this.cleanupOffer) && cleanupDownload.ready(model.model);
   });
-  /** Without AI cleanup, it starts with the built-in rules. */
   readonly cleanupLevel = $derived<CleanupIntensity>(
     this.cleanup ?? (this.wantsLocalCleanup && !this.pickedCleanup && !this.localCleanupReady ? 'rules' : 'medium'),
   );
@@ -240,16 +219,12 @@ export class SetupFlow {
       customProviders: customProviderStore.providers,
     });
   });
-  /** Dictation can produce text once the choices below are saved. */
   readonly engineReady = $derived(this.readiness.kind === 'ready');
-  /** The chosen language needs a model they have not agreed to download. */
   readonly needsDownloadApproval = $derived(this.engine === 'device' && !!this.plan && !this.engineReady && !this.downloading);
-  /** A recording made right now becomes text. */
   readonly canDictate = $derived(this.engineReady && this.save === 'saved');
 
   constructor() {
     $effect(() => {
-      // Keep fetching: the starter first, then the main model behind it.
       if (!this.loaded || !this.downloading || this.engine !== 'device' || !this.plan) return;
       if (this.fetching || localSttStore.state.is_downloading) return;
       const next = nextDownload(this.plan, localSttStore.models);
@@ -258,13 +233,11 @@ export class SetupFlow {
     });
 
     $effect(() => {
-      // A download that failed while offline picks itself up again.
       if (!appStore.isOnline || !this.downloading) return;
       untrack(() => { if (this.failedDownload) this.retryDownload(); });
     });
 
     $effect(() => {
-      // They agreed to the cleanup model, here or before a restart. What failed waits for them or the connection.
       if (!this.loaded || !this.wantsLocalCleanup || !appStore.isOnline || !this.cleanupModelsLoaded) return;
       const id = cleanupDownload.planned;
       if (!id || cleanupDownload.running || cleanupDownload.error || cleanupDownload.ready(id)) return;
@@ -277,25 +250,21 @@ export class SetupFlow {
     });
 
     $effect(() => {
-      // Stopped or removed in Settings, which can open on top of setup. The same as cancelling it here.
       if (!this.loaded || !this.pickedCleanup || !this.cleanupModelsLoaded || cleanupDownload.planned || cleanupDownload.ready(this.pickedCleanup)) return;
       untrack(() => this.cancelCleanup());
     });
 
     $effect(() => {
-      // They went on with a service that does the writing too. While they are still looking at services, the download goes on.
       if (!this.loaded || !this.pickedCleanup || this.engine !== 'key' || this.wantsLocalCleanup || !this.hasKey) return;
       if (this.scene !== 'engine' && this.scene !== 'key') untrack(() => this.cancelCleanup());
     });
 
     $effect(() => {
-      // Another language can bring a larger speech model. Then the row offers what fits next to that one.
       if (!this.loaded || !this.pickedCleanup || !this.wantsLocalCleanup || this.cleanupOffer === undefined || !this.hardware) return;
       if (!cleanupModelFits(this.pickedCleanup, { hardware: this.hardware, models: localLlmStore.models, speechMb: this.speechMb })) untrack(() => this.cancelCleanup());
     });
 
     $effect(() => {
-      // The services reset the level, and nobody has chosen one of those yet.
       if (this.loaded && this.pickedCleanup && this.scene !== 'key') cleanupDownload.rememberLevel(this.cleanupLevel);
     });
 
@@ -304,15 +273,12 @@ export class SetupFlow {
     });
 
     $effect(() => {
-      // Recording reads saved settings, so any change to them needs a save before the next test.
-      // Looking at a service does not choose it yet.
       if (!this.loaded || !this.baseline || this.scene === 'welcome' || this.scene === 'key') return;
       void [this.speechModel, this.speechFallbacks, this.language, this.cleanupLevel, this.tone, this.usesHeadphones, this.cleanupModel];
       if (this.engineReady) untrack(() => this.saveChoices());
     });
 
     $effect(() => {
-      // Once their words have appeared, coming back should not ask for the same test again.
       const tested = this.scene === 'try' && this.firstWords !== '';
       const reached: Scene = tested ? 'choices' : this.scene;
       const progress: SetupProgress = { version: SETUP_PROGRESS_VERSION, step: SCENES.indexOf(reached) };
@@ -324,7 +290,6 @@ export class SetupFlow {
 
     $effect(() => {
       const refresh = (event: Event) => {
-        // Settings saved or removed a key.
         const { provider } = (event as CustomEvent<{ provider?: KeyProvider } | null>).detail ?? {};
         if (provider) this.forgetAnswer(provider);
         if (provider === this.keyProvider) this.keyError = '';
@@ -374,7 +339,7 @@ export class SetupFlow {
       this.scene = resumeScene(saved?.step ?? 0, { asksPermission: this.asksPermission, engineReady: this.engineReady, downloading: this.downloading });
       if (this.scene === 'key') {
         this.beforeKey = this.choice();
-        this.engine ??= 'key'; // the one in view is what a key pasted now is for
+        this.engine ??= 'key';
       }
       this.keepSavedProgress = (!keysKnown || localKnown === null) && SCENES.indexOf(this.scene) < (saved?.step ?? 0);
     } catch (err) {
@@ -386,7 +351,6 @@ export class SetupFlow {
     }
   }
 
-  /** macOS and Android ask for permissions that have to be granted before a test can work. */
   readonly asksPermission = isMac || isAndroid;
 
   private applySnapshot(snapshot: Record<string, unknown>) {
@@ -417,14 +381,13 @@ export class SetupFlow {
     }
   }
 
-  /** Resolves to false when the keys could not be read, which is not the same as having none. */
   async refreshKeys(): Promise<boolean> {
     const revision = ++this.keyRevision;
     let status: Partial<Record<ProviderId, boolean>> = {};
     let known = true;
     try {
       status = await invoke<Record<ProviderId, boolean> | null>('get_api_key_status') ?? {};
-    } catch { known = false; /* The credential store may be locked. Treated as no key, which asks for one. */ }
+    } catch { known = false; }
     if (isAndroid && '__TAURI_INTERNALS__' in window) {
       const durable = await credentialStatusWithin(invoke<Partial<Record<ProviderId, boolean>>>('plugin:verenu-security|getCredentialStatus'), 2000);
       for (const [id, present] of Object.entries(durable ?? {})) if (present) status[id as ProviderId] = true;
@@ -439,7 +402,6 @@ export class SetupFlow {
     this.approveDownload();
   }
 
-  /** Agrees to the models the chosen language needs, and to no others. */
   approveDownload() {
     if (!this.plan) return;
     const { main, starter } = this.plan;
@@ -447,7 +409,6 @@ export class SetupFlow {
     if (this.failedDownload) this.retryDownload();
   }
 
-  /** Agrees to the cleanup model, or tries it again. It asks for AI, so a level without it makes way. */
   downloadCleanup() {
     const id = this.pickedCleanup ?? this.cleanupOffer?.id;
     if (!id) return;
@@ -472,7 +433,6 @@ export class SetupFlow {
 
   private choice() { return { engine: this.engine, keyProvider: this.keyProvider, cleanup: this.cleanup }; }
 
-  /** They left the services without going on with one. */
   private unchooseKey(before: NonNullable<typeof this.beforeKey>) {
     this.engine = before.engine;
     this.cleanup = before.cleanup;
@@ -499,7 +459,6 @@ export class SetupFlow {
     if (failed) void this.fetchModel(failed.id);
   }
 
-  /** One request at a time: starting a download changes state that would otherwise start it again. */
   private async fetchModel(id: string) {
     if (this.fetching) return;
     this.fetching = true;
@@ -510,13 +469,11 @@ export class SetupFlow {
     }
   }
 
-  /** The key changes, so an answer about the last one, or one still on its way, no longer counts. */
   private forgetAnswer(provider: KeyProvider): number {
     delete this.keyAnswers[provider];
     return this.keyChecks[provider] = (this.keyChecks[provider] ?? 0) + 1;
   }
 
-  /** Checked first, like in Settings: a refused key is never stored, and never replaces one that works. */
   async saveKey(raw: string): Promise<boolean> {
     const key = raw.trim();
     const provider = this.keyProvider;
@@ -580,10 +537,8 @@ export class SetupFlow {
     };
     for (const key of ['noise_reduction', 'contextual_formatting_enabled', 'contextual_caps_enabled',
       'auto_spacing_enabled', 'caps_lock_uppercase_enabled', 'auto_learn_enabled']) values[key] = baseline[key] ?? true;
-    // Without a speech model of their own choice, whatever was saved stays. Setup never picks a service for them.
     if (this.engine === 'saved' || !speech) for (const key of MODEL_KEYS) values[key] = baseline[key];
     if (this.engine === 'saved' && this.wantsLocalCleanup && this.pickedCleanup) {
-      // The one thing about the saved models they changed here.
       Object.assign(values, {
         cleanup_provider: 'local', cleanup_model: cleanup, cleanup_default_model: cleanup,
         cleanup_models_by_provider: withModels((baseline.cleanup_models_by_provider as ProviderModelMap | null) ?? CLEANUP_MODELS, [cleanup]),
@@ -604,7 +559,6 @@ export class SetupFlow {
     await invoke('save_model_settings_if_unchanged', { expected: baseline, values });
     this.baseline = values;
     saved();
-    // Kept from here on: after a restart these models count as already chosen, and nothing else would fetch the main one.
     if (this.engine === 'device' && this.plan && this.approved.includes(this.plan.main.id)) planSpeechUpgrade(this.plan.main.id);
     window.dispatchEvent(new Event('verenu:setting-saved'));
     void refreshTranscriptionModel().catch((error) => console.error('Failed to refresh transcription model:', error));
@@ -613,7 +567,6 @@ export class SetupFlow {
     if (version === appStore.cleanupChangeVersion) appStore.cleanupEnabled = enabled ?? true;
   }
 
-  /** Rewriting needs a language model. One that is still downloading can be planned for already. */
   readonly canRewrite = $derived.by(() => {
     if (this.appleCleanup) return true;
     if (this.wantsLocalCleanup) return !!this.pickedCleanup || this.localCleanupReady;
@@ -621,14 +574,12 @@ export class SetupFlow {
     return !!provider && (this.keys[provider as ProviderId] === true || provider === 'apple-intelligence' || provider.startsWith('custom'));
   });
 
-  /** Changes the look right away, in line with the other saves so neither mistakes the other for an outside change. */
   setLook(mode: AppearanceMode) {
     this.pendingSave = this.pendingSave.then(async () => {
       if (await setAppearanceMode(mode) && this.baseline) this.baseline.appearance_mode = mode;
     });
   }
 
-  /** Takes over what changed outside: in Settings, which can open on top of setup, or on a paired device. In line with the saves, so none of them works from what was there before. */
   adoptSettings() { return this.pendingSave = this.pendingSave.then(() => this.adopt()); }
 
   private async adopt() {
@@ -641,14 +592,12 @@ export class SetupFlow {
       const changed = (key: string) => JSON.stringify(snapshot[key] ?? null) !== JSON.stringify(before[key] ?? null);
       if (!SETUP_KEYS.some(changed)) return;
       const engine = this.engine;
-      // Another cleanup model was chosen there, so this one has no use any more.
       if (this.pickedCleanup && changed('cleanup_default_model') && snapshot.cleanup_default_model !== `local/${this.pickedCleanup}`) {
         this.pickedCleanup = null;
         void cleanupDownload.cancel();
       }
       this.applySnapshot(snapshot);
       this.engine = MODEL_KEYS.some(changed) ? 'saved' : engine;
-      // What they chose there also counts when they then leave the services.
       if (this.beforeKey && this.engine === 'saved') this.beforeKey = this.choice();
       else if (this.beforeKey && ['cleanup_intensity', 'cleanup_enabled'].some(changed)) this.beforeKey.cleanup = this.cleanup;
     } catch (err) {
@@ -665,7 +614,6 @@ export class SetupFlow {
   }
 
   saveChoices() {
-    // Nothing can be saved until setup reloads, so keep the message that says so.
     if (this.conflict) return;
     const save = ++this.saves;
     this.save = 'saving';
@@ -684,12 +632,9 @@ export class SetupFlow {
     });
   }
 
-  /** The terms wait for an answer. They come right after the first screen, or first thing after a restart. */
   readonly needsTerms = $derived(consentStore.loaded && needsConsentPrompt(consentStore.state));
-  /** Applies only when accepting. Skipping keeps analytics off whatever this says. */
   shareAnalytics = $state(true);
   termsError = $state('');
-  /** Set from the first press, before the consent store itself is busy. */
   answering = $state(false);
 
   async answerTerms(accept: boolean): Promise<boolean> {
@@ -706,7 +651,6 @@ export class SetupFlow {
     this.termsError = '';
     if (accept) {
       try {
-        // Saved first, so nothing can be sent between accepting and opting out.
         const saved = await invoke<boolean | null>('get_setting', { key: 'analytics_enabled' });
         if ((saved ?? true) !== shareAnalytics) await saveSetting('analytics_enabled', shareAnalytics);
       } catch (err) {
@@ -715,7 +659,6 @@ export class SetupFlow {
       }
     }
     if (!await (accept ? acceptConsent() : skipConsent())) return false;
-    // Events are dropped until the terms are accepted, so the screens before this one report now.
     for (const step of ['intro', 'analytics']) {
       sendSetupEvent('setup_step_viewed', step);
       sendSetupEvent('setup_step_completed', step, undefined, step === 'intro' || accept ? 'completed' : 'skipped');
@@ -724,7 +667,6 @@ export class SetupFlow {
     return true;
   }
 
-  /** The step names analytics already knows. Typing is the second half of `permissions`, so it sends none of its own. Neither does `devices`, which has no name there. */
   readonly analyticsName: Record<Scene, string | null> = {
     welcome: 'intro', engine: 'provider', key: 'api_key', microphone: 'permissions', try: 'try_it', choices: 'writing_style', typing: null, devices: null, done: 'done',
   };
@@ -742,7 +684,6 @@ export class SetupFlow {
       const before = this.beforeKey;
       this.beforeKey = null;
       const back = SCENES.indexOf(target) < SCENES.indexOf('key');
-      // Someone who finishes later and had nothing before keeps the service they were on, so the last screen can ask for its key.
       if (before && this.engine === 'key' && (back || (before.engine && result !== 'completed'))) this.unchooseKey(before);
     } else if (target === 'key') this.beforeKey ??= this.choice();
     if (this.needsTerms) {
@@ -750,7 +691,6 @@ export class SetupFlow {
       return;
     }
     const from = this.analyticsName[this.scene];
-    // They went on without a key, so its absence now counts.
     if (this.scene === 'key' && result === 'skipped' && this.readiness.kind === 'needs-key') sendSetupBlocked('api_key', 'no_key');
     if (from) sendSetupEvent('setup_step_duration', from, Math.max(0, Math.round(performance.now() - this.sceneEnteredAt)));
     if (SCENES.indexOf(target) > SCENES.indexOf(this.scene)) {

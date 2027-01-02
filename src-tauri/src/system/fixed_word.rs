@@ -1,5 +1,3 @@
-//! Reads a word that was a fixed one in the source of the copy of Verenu that wrote it.
-//! There are few of them, and each is kept once and for good.
 use serde::{Deserialize, Deserializer};
 use std::collections::HashSet;
 use std::sync::Mutex;

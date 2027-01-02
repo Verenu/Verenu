@@ -34,7 +34,6 @@ pub struct BackupActivity {
     deleted_words: Vec<DeletedWords>,
 }
 
-/// A dictation that a person deleted, see `word_counts`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct DeletedWords { uuid: String, words: i64, turn: i64 }
 
@@ -100,8 +99,6 @@ impl CallReceipt {
     }
 }
 
-/// Callers must run `validate_totals` before they commit. It reads every
-/// retained row, so it runs once per batch instead of once per receipt.
 pub(crate) fn import_sync_receipt(conn: &Connection, table: &str, value: serde_json::Value) -> Result<usize> {
     let mut activity = BackupActivity::default();
     match table {
@@ -328,8 +325,6 @@ fn subtract_retained(total: &mut Daily, retained: &Daily) {
 }
 
 pub(super) fn existing_days(conn: &Connection) -> Result<HashSet<String>> {
-    // Capture bucket membership before restoring history or receipts. Prefixes
-    // keep hour and provider identities distinct from ISO calendar days.
     let mut days: HashSet<String> = db::query_all(conn, "SELECT day FROM transcription_daily_stats WHERE total_transcriptions > 0 UNION SELECT day FROM transcription_hourly_stats UNION SELECT day FROM provider_daily_stats UNION SELECT COALESCE(activity_day, date(created_at, 'localtime')) FROM api_calls WHERE COALESCE(activity_day, date(created_at, 'localtime')) IS NOT NULL", [], |r| r.get(0))?.into_iter().collect();
     for (day, hour, context) in db::query_all(conn, "SELECT day, hour, context_id FROM transcription_hourly_stats UNION SELECT activity_day, activity_hour, COALESCE(context_id,0) FROM transcriptions WHERE activity_day IS NOT NULL AND activity_hour IS NOT NULL", [], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))? {
         days.insert(hour_bucket(&day, hour, context)?);
@@ -379,8 +374,6 @@ pub(super) fn import_context_aliases(conn: &Connection, activity: &BackupActivit
     Ok(conflicts)
 }
 
-// Identified events merge by UUID. Legacy aggregate snapshots require a
-// conservative merge because their individual events cannot be identified.
 pub(super) fn import_activity(
     conn: &Connection,
     activity: &BackupActivity,
@@ -582,8 +575,6 @@ pub(crate) fn validate_totals(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// A backup from before counters had an epoch cannot say whether its number is still right, so it
-/// only counts for a device that this one knows nothing better about.
 fn import_counter(conn: &Connection, own: Option<&str>, device_id: &str, epoch: i64, total_words: i64, dictionary_fixes: i64) -> Result<()> {
     if epoch > 0 {
         return word_counts::merge_counter(conn, own, &word_counts::WordCounter { device_id: device_id.into(), epoch, total_words, dictionary_fixes });
@@ -749,9 +740,6 @@ fn merge_daily(conn: &Connection, source_id: Option<&str>, day: &Daily, context:
     let Some(source_id) = source_id else { return Ok(1); };
     let prior: Option<(i64, i64, i64, i64)> = conn.query_row("SELECT total_words, total_transcriptions, speaking_ms, wpm_count FROM backup_daily_contributions WHERE source_id = ?1 AND day = ?2 AND context_uuid = ?3", params![source_id, day.day, context], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
     if let Some((words, count, speaking, wpm_count)) = prior {
-        // A later snapshot can include records that this destination already
-        // restored while they were retained on the source. Without event-level
-        // provenance, treating that growth as new activity would count them twice.
         return Ok(usize::from(day.total_transcriptions > count || (day.total_transcriptions == count && (day.total_words != words || day.speaking_ms != speaking || day.wpm_count != wpm_count))));
     }
     if existing_days.contains(&day.day) { return Ok(1); }

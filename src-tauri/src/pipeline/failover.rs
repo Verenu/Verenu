@@ -23,7 +23,6 @@ const SESSION_VERSION: u32 = 1;
 const TARGET_RATE: u32 = 16_000;
 const LIVE_DIR: &str = "live";
 const COMMITTED_DIR: &str = "committed";
-/// Dictations that a newer one overtook. The rest of the name puts them in order.
 const WAITING_PREFIX: &str = "waiting-";
 const SESSION_FILE: &str = "session.json";
 const AUDIO_FILE: &str = "audio.pcm";
@@ -106,13 +105,9 @@ fn slot_dir(root: &Path, live: bool) -> PathBuf {
     root.join(if live { LIVE_DIR } else { COMMITTED_DIR })
 }
 
-/// The recordings that are being closed. Their files are not in their final place yet.
 static CLOSING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-/// How long the files of the next recording wait for that.
 const CLOSING_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Held from the end of a recording until its copy is stored or thrown away. The next
-/// recording can start meanwhile, but writes its own files only afterwards.
 pub(crate) struct Closing(u64);
 
 impl Closing {
@@ -130,8 +125,6 @@ impl Drop for Closing {
     }
 }
 
-/// The ones a recording that starts now has to wait for. Its own closing comes later, and must
-/// not count, because that waits for its files.
 fn closing_now() -> Vec<u64> {
     CLOSING.lock().unwrap_or_else(|error| error.into_inner()).clone()
 }
@@ -142,7 +135,6 @@ fn any_still_closing(before: &[u64]) -> bool {
 
 static IN_USE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Held while a dictation is worked on, so that a newer one does not delete its copy.
 pub(super) struct InUse(String);
 
 impl InUse {
@@ -169,7 +161,6 @@ fn dir_id(dir: &Path) -> Option<String> {
     load_session(&dir.join(SESSION_FILE)).map(|meta| meta.id)
 }
 
-/// The overtaken dictations, oldest first.
 fn waiting_dirs(root: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<(u128, PathBuf)> = fs::read_dir(root)
         .into_iter()
@@ -185,8 +176,6 @@ fn waiting_dirs(root: &Path) -> Vec<PathBuf> {
     dirs.into_iter().map(|(_, dir)| dir).collect()
 }
 
-/// Frees the committed slot. A dictation that is still being worked on moves aside, unless it
-/// is the one the slot is freed for. Nothing else is needed any more.
 fn make_room(root: &Path, for_id: Option<&str>) {
     let keep = |id: &Option<String>| id.as_deref().is_some_and(|id| Some(id) != for_id && is_in_use(id));
     for dir in waiting_dirs(root) {
@@ -385,7 +374,6 @@ pub fn abandon_live() {
     delete_live(&failover_dir());
 }
 
-/// Deletes everything except what a running dictation still needs.
 pub fn discard_durable() {
     discard_unused(&failover_dir());
 }
@@ -398,7 +386,6 @@ fn discard_unused(root: &Path) {
     let _ = fs::remove_dir(root);
 }
 
-/// Deletes the unfinished files of one recording, and leaves those of another alone.
 pub fn abandon_live_of(id: &str) {
     abandon_live_in(&failover_dir(), id);
 }
@@ -410,7 +397,6 @@ fn abandon_live_in(root: &Path, id: &str) {
     }
 }
 
-/// Deletes what is on disk for one recording, and nothing that belongs to another.
 pub fn discard_recording_with(id: &str) {
     discard_with(&failover_dir(), id);
 }
@@ -515,8 +501,6 @@ fn is_current(meta: &SessionMeta, now_unix: i64) -> bool {
     meta.started_at_unix <= now_unix && meta.started_at_unix.saturating_add(TTL_SECS) > now_unix
 }
 
-/// What to offer after a crash. Dictations that were being worked on at the same time come
-/// back as one, in the order they were spoken.
 pub fn restore_choice(root: &Path, now_unix: i64) -> Option<LoadedTake> {
     let mut takes: Vec<LoadedTake> = waiting_dirs(root)
         .iter()
@@ -528,7 +512,6 @@ pub fn restore_choice(root: &Path, now_unix: i64) -> Option<LoadedTake> {
         waiting_dirs(root).iter().for_each(|dir| delete_dir(dir));
         return newest;
     }
-    // The user threw a cancelled one away. The others were never delivered.
     takes.extend(restore_newest(root, now_unix).filter(|take| take.meta.kind != FailoverKind::Cancelled));
     let mut room = MAX_RECOVERY_SAMPLES as usize;
     let kept = takes.iter().rev().take_while(|take| {
@@ -946,7 +929,6 @@ enum WriterMessage {
     Finish,
 }
 
-/// How long a dictation waits for a slow disk before it goes on without its recovery copy.
 const FINISH_TIMEOUT: Duration = Duration::from_millis(500);
 
 struct AsyncLiveWriter {
@@ -980,7 +962,6 @@ impl DurableSink for AsyncLiveWriter {
         }
         if let Some(handle) = self.handle.take() {
             let started = Instant::now();
-            // After a failure there is no copy left to wait for.
             while !handle.is_finished() && !self.failed.load(Ordering::Acquire) && started.elapsed() < FINISH_TIMEOUT {
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -989,12 +970,10 @@ impl DurableSink for AsyncLiveWriter {
             } else {
                 log::warn!("failover: the disk is too slow, so the dictation goes on without a recovery copy");
                 self.failed.store(true, Ordering::Release);
-                // The next recording keeps its files back until these are gone.
                 let closing = Closing::begin();
                 let (root, id) = (self.root.clone(), self.id.clone());
                 std::thread::spawn(move || {
                     let _ = handle.join();
-                    // The writer may have finished just before it was given up.
                     abandon_live_in(&root, &id);
                     drop(closing);
                 });
@@ -1010,15 +989,12 @@ impl Drop for AsyncLiveWriter {
     }
 }
 
-/// What a recording sent before its files could be opened.
 #[derive(Default)]
 struct Early {
     samples: Vec<Vec<f32>>,
     finished: bool,
 }
 
-/// Collects the new recording in memory until the files of the recordings that were closing
-/// when it started are in place. Returns nothing when that takes too long.
 fn wait_for_previous(
     rx: &std::sync::mpsc::Receiver<WriterMessage>,
     before: &[u64],
@@ -1272,7 +1248,6 @@ mod tests {
                 promote_live(&root, id, FailoverKind::Processing, now, Some(4)).unwrap();
             }
         }
-        // The third was still being recorded.
         let committed = load_slot(&root, false).unwrap();
         fs::rename(slot_dir(&root, false), root.join(format!("{WAITING_PREFIX}{}", u64::MAX))).unwrap();
         let mut expected: Vec<f32> = load_dir(&waiting_dirs(&root)[0]).unwrap().samples_16k;
@@ -1292,14 +1267,12 @@ mod tests {
         let previous = Closing::begin();
         let before = vec![previous.0];
         let waiting = std::thread::spawn(move || wait_for_previous(&rx, &before, Duration::from_secs(10)));
-        // More than the queue holds.
         for sample in [0.1, 0.2, 0.3] {
             tx.send(WriterMessage::Samples(vec![sample])).unwrap();
         }
         tx.send(WriterMessage::Finish).unwrap();
         drop(tx);
         assert!(!waiting.is_finished());
-        // This one is over already as well, and its own closing waits for its files.
         let own = Closing::begin();
         drop(previous);
         let started = Instant::now();
@@ -1384,7 +1357,6 @@ mod tests {
             let held: Vec<u64> = closing_now().into_iter().filter(|number| !before.contains(number)).collect();
             assert!(!held.is_empty(), "the next recording has to wait with its files");
             assert!(load_slot(&root, true).is_some());
-            // Once the disk answers, the copy that nobody needs goes away.
             drop(disk);
             let started = Instant::now();
             while slot_dir(&root, true).exists() && started.elapsed() < Duration::from_secs(5) {

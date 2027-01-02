@@ -21,15 +21,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub(super) struct Speech {
-    /// Says what the pill is and does.
     name: Option<HWND>,
-    /// Says what just happened.
     news: Option<HWND>,
     buttons: Vec<(Button, HWND)>,
     label: String,
     said: String,
     shown: Vec<Option<[i32; 4]>>,
-    /// Where they were in the picture before.
     before: Vec<Option<[i32; 4]>>,
     all: bool,
 }
@@ -54,7 +51,6 @@ fn child(parent: HWND, class: PCWSTR, text: &str, style: WINDOW_STYLE) -> Option
     }
 }
 
-/// The pill draws and presses its buttons itself. This is only for whoever cannot see them.
 unsafe extern "system" fn handle(window: HWND, message: u32, wide: WPARAM, long: LPARAM, _: usize, button: usize) -> LRESULT {
     match message {
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
@@ -127,7 +123,6 @@ impl Speech {
         Self { name: name_window, news, buttons, label: String::new(), said: String::new(), shown: none.clone(), before: none, all: false }
     }
 
-    /// Puts the names and buttons where the pill has them now.
     pub(super) fn follow(&mut self, pill: &Pill, scale: f64) {
         let label = describe(pill);
         if self.label != label {
@@ -137,8 +132,6 @@ impl Speech {
         let engine = pill.engine();
         for (((button, window), shown), before) in self.buttons.iter().zip(&mut self.shown).zip(&mut self.before) {
             let at = engine.enabled[*button as usize].then(|| button_box(engine, *button).map(|side| (side * scale).round() as i32));
-            // On the way to its place it is only moved once it is there. The voice bars go on
-            // moving, so frames alone say nothing about that.
             let on_its_way = std::mem::replace(before, at) != at && engine.wants_frame();
             if at.is_some() == shown.is_some() && (at == *shown || on_its_way) {
                 continue;
@@ -164,7 +157,6 @@ impl Speech {
         self.said = text.to_string();
         write(self.news, text);
         if let Some(news) = self.news.filter(|_| !text.is_empty()) {
-            // Read out right away.
             let read_out = || unsafe {
                 UiaRaiseNotificationEvent(
                     &IRawElementProviderSimple::from(News(news)),

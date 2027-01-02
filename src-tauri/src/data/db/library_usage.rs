@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 
 use super::{lock_conn, Db};
 
-// This ledger is deliberately local: it contains no text and is not synced or backed up.
 pub(super) fn record_library_usage_conn(conn: &Connection, kind: &str, id: i64, hits: i64) -> Result<()> {
     let table = match kind {
         "dictionary" => "dictionary",

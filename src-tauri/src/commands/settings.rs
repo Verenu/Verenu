@@ -494,7 +494,6 @@ fn is_model_picker(value: &serde_json::Value) -> bool {
 }
 
 const SETUP_PROGRESS_MAX_STEP: u64 = 12;
-/// Steps without a version were saved by the longer setup before it.
 const SETUP_PROGRESS_VERSIONS: std::ops::RangeInclusive<u64> = 2..=3;
 
 fn is_setup_progress(value: &serde_json::Value) -> bool {
@@ -510,7 +509,6 @@ fn is_setup_progress(value: &serde_json::Value) -> bool {
             .is_some_and(|step| step <= SETUP_PROGRESS_MAX_STEP),
         "provider" => value.as_str().is_some_and(|v| store::PROVIDERS.contains(&v)),
         "version" => value.as_u64().is_some_and(|version| SETUP_PROGRESS_VERSIONS.contains(&version)),
-        // The names of the speech models the user agreed to. Older setups saved only whether there was one.
         "downloading" => value.is_boolean() || value.as_array().is_some_and(|models| {
             models.len() <= 16 && models.iter().all(|model| model.as_str().is_some_and(|id| id.len() <= 64))
         }),
@@ -761,7 +759,6 @@ fn commit_model_settings(
         values.len() == count && expected.len() == count
             && keys.iter().chain(and).all(|key| values.contains_key(*key) && expected.contains_key(*key))
     };
-    // Only the desktop page knows the picker. The phone and a finished download save the models without it.
     let valid_keys = has_exactly(MODEL_KEYS, &[store::MODEL_PICKER])
         || [MODEL_KEYS, SETUP_KEYS, APPEARANCE_KEYS].iter().any(|keys| has_exactly(keys, &[]));
     if !valid_keys
@@ -826,7 +823,6 @@ mod model_settings_conflict_tests {
         commit_model_settings(&settings, current, values.clone()).unwrap();
         assert_eq!(settings.get(store::CLEANUP_DEFAULT_MODEL), Some(json!("groq/model")));
 
-        // The desktop page saves its picker with the models it chose, or not at all.
         let picker = json!({
             "priority": "balanced", "picked": [], "saved": {"transcription": ["groq/whisper"], "cleanup": ["groq/model"]},
             "on": {"transcription": [], "cleanup": []}, "off": {"transcription": [], "cleanup": []}
@@ -1101,7 +1097,6 @@ async fn save_setting_inner(
                 vec![store::CONTEXTUAL_FORMATTING, store::CONTEXTUAL_CAPS, store::AUTO_SPACING]
             }
             store::DUCK_TARGET if linux => vec![store::DUCK_TARGET, store::DUCK_AUDIO, store::MUTE_AUDIO],
-            // Changing the combined volume control replaces any legacy local mute.
             store::DUCK_AUDIO if linux => vec![store::DUCK_AUDIO, store::MUTE_AUDIO],
             key => vec![key],
         };
@@ -1277,17 +1272,14 @@ async fn save_setting_inner(
     Ok(())
 }
 
-/// A Settings > Privacy toggle. Missing or non-boolean values count as on, which is the default.
 pub(crate) fn privacy_toggle_enabled(value: Option<serde_json::Value>) -> bool {
     value.and_then(|value| value.as_bool()).unwrap_or(true)
 }
 
-/// Settings > Privacy toggle. Defaults on, and consent still applies.
 pub(crate) fn model_details_online(app: &AppHandle) -> bool {
     privacy_toggle_enabled(store::settings_handle(app).ok().and_then(|handle| handle.get(store::MODEL_DETAILS_ONLINE)))
 }
 
-/// Settings > Privacy toggle covering speech, cleanup, and runtime downloads. Defaults on.
 pub(crate) fn local_model_downloads_allowed(app: &AppHandle) -> bool {
     privacy_toggle_enabled(store::settings_handle(app).ok().and_then(|handle| handle.get(store::LOCAL_MODEL_DOWNLOADS_ENABLED)))
 }
@@ -1300,7 +1292,6 @@ pub(crate) fn ensure_local_model_downloads_enabled(app: &AppHandle) -> anyhow::R
     Ok(())
 }
 
-/// Turning these on starts analytics or requests to Verenu's service, which the terms cover.
 fn needs_accepted_terms(key: &str, value: &serde_json::Value) -> bool {
     matches!(key, store::ANALYTICS_ENABLED | store::VERENU_SERVICE_CHECKS_ENABLED) && value == true
 }
@@ -1583,7 +1574,6 @@ mod github_setting_tests {
         assert!(is_readable_setting_key(store::GITHUB_USERNAME));
         assert!(!is_exportable_setting_key(store::GITHUB_USERNAME));
         assert!(crate::sync::engine::SYNCABLE_SETTINGS.contains(&store::GITHUB_USERNAME));
-        // A login or a token is no setting, and nothing of GitHub but the username is one that syncs.
         assert_eq!(crate::sync::engine::SYNCABLE_SETTINGS.iter().filter(|key| key.contains("github")).count(), 1);
         assert!(!is_readable_setting_key(store::GITHUB_COMMIT_CACHE));
         assert!(!is_exportable_setting_key(store::GITHUB_COMMIT_CACHE));

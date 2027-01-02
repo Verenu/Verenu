@@ -7,7 +7,6 @@ const FLICK = 0.5;
 const attached = new WeakSet<HTMLElement>();
 const offsets = new WeakMap<HTMLElement, number>();
 
-/** Where a finger left the sheet, so its exit starts from there. */
 export const sheetOffset = (node: Element): number => offsets.get(node as HTMLElement) ?? 0;
 
 function scrolledInside(target: Element, sheet: HTMLElement): boolean {
@@ -17,10 +16,6 @@ function scrolledInside(target: Element, sheet: HTMLElement): boolean {
   return false;
 }
 
-/**
- * Lets a sheet be pulled down by its handle, its title, or its content once that is scrolled to the top.
- * Closing goes through Escape, so a sheet that is saving can still refuse, and then it springs back.
- */
 export function dragSheet(sheet: HTMLElement): void {
   if (attached.has(sheet)) return;
   attached.add(sheet);
@@ -54,7 +49,6 @@ export function dragSheet(sheet: HTMLElement): void {
     lastAt = event.timeStamp;
   }, { passive: true });
 
-  // Not passive: once the sheet moves, the page under the finger must not scroll as well.
   sheet.addEventListener('touchmove', (event) => {
     if (!watching) return;
     const touch = event.touches[0];
@@ -63,7 +57,6 @@ export function dragSheet(sheet: HTMLElement): void {
       const dx = Math.abs(touch.clientX - startX);
       if (dy < -SLOP || dx > SLOP + 3) { watching = false; return; }
       if (dy < SLOP) return;
-      // Text that is being selected or a field that scrolls keeps the finger.
       const target = event.target as Element;
       if (target.closest('textarea, input') && !target.closest('.ui-modal-head')) { watching = false; return; }
       dragging = true;
@@ -79,7 +72,6 @@ export function dragSheet(sheet: HTMLElement): void {
 
   const end = (event: TouchEvent) => {
     if (!dragging) {
-      // The finger caught a sheet that was still springing back, and then let go without pulling.
       if (y > 0 && !settle && !sheet.inert) release(0);
       return;
     }
@@ -90,7 +82,6 @@ export function dragSheet(sheet: HTMLElement): void {
     if (event.type !== 'touchcancel' && (speed > FLICK || (y > height * 0.38 && speed > -0.2))) {
       haptic('light');
       sheet.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      // A sheet that is still here two frames later chose to stay.
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (sheet.isConnected && !sheet.inert && y > 0) release(0);
       }));

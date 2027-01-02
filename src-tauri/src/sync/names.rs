@@ -1,26 +1,15 @@
-//! What a device is called when nobody has given it a name.
-//!
-//! The system's own name for it comes first, because that is what people see elsewhere. A
-//! hostname is often made up by an installer, so whatever says nothing is left out.
-
 use std::collections::HashMap;
 
 const LONGEST: usize = 60;
 
-/// The best name that this system can give the device.
 pub fn automatic() -> String {
     given_name().and_then(|name| useful(&name)).unwrap_or_else(|| kind_of_device().to_string())
 }
 
-/// What versions before this one used, unchecked.
 pub fn hostname() -> String {
     raw_hostname().unwrap_or_else(|| "This device".to_string()).trim().chars().take(LONGEST).collect()
 }
 
-/// The name to use, and whether it was made here and may be made anew next time.
-///
-/// `made` is the name that was last made automatically. It is empty if a person typed the
-/// name, and missing if an older version saved it.
 pub fn choose(stored: Option<&str>, made: Option<&str>, hostname: &str, automatic: &str) -> (String, bool) {
     let Some(stored) = stored.map(str::trim).filter(|name| !name.is_empty()) else { return (automatic.to_string(), true) };
     let ours = match made {
@@ -30,15 +19,12 @@ pub fn choose(stored: Option<&str>, made: Option<&str>, hostname: &str, automati
     if ours { (automatic.to_string(), true) } else { (stored.to_string(), false) }
 }
 
-/// A name from another device, fit to be shown.
 pub fn tidy(name: &str) -> String {
     // Marks that turn the direction of the text around could make a name look like another one.
     let shown = |c: &char| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
     name.chars().filter(shown).take(LONGEST).collect::<String>().trim().to_string()
 }
 
-/// How to show devices whose names are the same: with the start of their identifier, so that
-/// every device shows the same. `devices` are pairs of identifier and name.
 pub fn told_apart<'a>(devices: impl Iterator<Item = (&'a str, &'a str)>) -> HashMap<String, String> {
     let mut by_name: HashMap<String, HashMap<&str, &str>> = HashMap::new();
     for (uuid, name) in devices.filter(|(uuid, name)| !uuid.is_empty() && !name.is_empty()) { by_name.entry(name.to_lowercase()).or_default().insert(uuid, name); }
@@ -46,14 +32,12 @@ pub fn told_apart<'a>(devices: impl Iterator<Item = (&'a str, &'a str)>) -> Hash
         .map(|(uuid, name)| (uuid.to_string(), format!("{name} ({})", uuid.chars().take(4).collect::<String>().to_uppercase()))).collect()
 }
 
-/// The hostname without its domain.
 #[cfg(any(test, not(target_os = "android")))]
 fn bare_hostname() -> Option<String> { raw_hostname().map(|name| without_domain(&name).to_string()) }
 
 #[cfg(any(test, not(target_os = "android")))]
 fn without_domain(name: &str) -> &str { name.split('.').next().unwrap_or_default() }
 
-/// The name as it is shown, or nothing if it says nothing.
 fn useful(name: &str) -> Option<String> {
     let name = tidy(name);
     let plain = name.to_ascii_lowercase();
@@ -67,7 +51,6 @@ fn is_installers(name: &str) -> bool {
         .is_some_and(|rest| (7..=11).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
 }
 
-/// What nobody would type. Only for names from versions that did not note who made them.
 fn is_junk(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name == "localhost" || name == "this device"
@@ -85,8 +68,6 @@ fn is_model_code(model: &str) -> bool {
     !model.contains(' ') && model.chars().any(|c| c.is_ascii_digit()) && !model.chars().any(char::is_lowercase)
 }
 
-/// From what Android says: the name in its settings, the name the phone is sold under, and
-/// the model with its maker.
 #[cfg(any(test, target_os = "android"))]
 fn phone_name(set: Option<&str>, sold_as: &[String], maker: &str, model: &str, tablet: bool) -> String {
     let readable = |name: &str| useful(name).filter(|name| !is_model_code(name));
@@ -100,7 +81,6 @@ fn phone_name(set: Option<&str>, sold_as: &[String], maker: &str, model: &str, t
     }
 }
 
-/// The computer name from System Settings > General > Sharing.
 #[cfg(target_os = "macos")]
 fn given_name() -> Option<String> {
     let output = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output().ok()?;
@@ -117,7 +97,6 @@ fn given_name() -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..length as usize])).filter(|name| !name.is_empty()).or_else(bare_hostname)
 }
 
-/// The name from the desktop's settings, which may have spaces, and else the hostname.
 #[cfg(target_os = "linux")]
 fn given_name() -> Option<String> {
     std::fs::read_to_string("/etc/machine-info").ok().and_then(|info| pretty_hostname(&info)).or_else(bare_hostname)
@@ -207,7 +186,6 @@ mod tests {
 ("DESKTOP-garden", Some("DESKTOP-garden")),
             ("localhost", None), ("localhost.localdomain", None), ("DESKTOP-4F7K2Q1", None), ("LAPTOP-0ABC1D2E", None), ("WIN-ABCDEFGHIJK", None), (" ", None),
         ] { assert_eq!(useful(without_domain(raw)).as_deref(), name, "{raw}"); }
-        // Typed into the settings, where a dot is just a dot.
         for name in ["Sample's MacBook Pro 2.0", "Studio.2"] { assert_eq!(useful(name).as_deref(), Some(name)); }
         assert_eq!(pretty_hostname("DEPLOYMENT=x\nPRETTY_HOSTNAME=\"Garden \\\"big\\\" PC\"\n").as_deref(), Some("Garden \"big\" PC"));
         assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\n"), None);
@@ -220,7 +198,6 @@ mod tests {
         assert_eq!(name(Some("Sample's Fold"), "", "samsung", "SM-F956U"), "Sample's Fold");
         assert_eq!(name(None, "", "Google", "Pixel 9 Pro Fold"), "Pixel 9 Pro Fold");
         assert_eq!(name(None, "Xiaomi 14T", "Xiaomi", "2406APNFAG"), "Xiaomi 14T");
-        // Some makers put the code into the settings, too.
         assert_eq!(name(Some("SM-F956U"), "", "samsung", "SM-F956U"), "Samsung phone");
         assert_eq!(name(Some("localhost"), "", "unknown", ""), "Android phone");
         assert_eq!(phone_name(None, &[], "samsung", "SM-X910", true), "Samsung tablet");
@@ -232,17 +209,13 @@ mod tests {
         let (new, kept) = ("Sample's Mac".to_string(), |name: &str| (name.to_string(), false));
         assert_eq!(choose(None, None), (new.clone(), true));
         assert_eq!(choose(Some(""), None), (new.clone(), true));
-        // From an older version: this computer's hostname, or something nobody types.
         assert_eq!(choose(Some("sample-mac.local"), None), (new.clone(), true));
         assert_eq!(choose(Some("localhost"), None), (new.clone(), true));
         assert_eq!(choose(Some("sample-mac.lan"), None), (new.clone(), true));
-        // Somebody may have typed this.
         assert_eq!(choose(Some("Studio.local"), None), kept("Studio.local"));
         assert_eq!(choose(Some("Garden"), None), kept("Garden"));
         assert_eq!(choose(Some("old-name"), None), kept("old-name"));
-        // Made by this version, and the computer has another name by now.
         assert_eq!(choose(Some("Mac"), Some("Mac")), (new, true));
-        // Typed, whatever it is.
         assert_eq!(choose(Some("localhost"), Some("")), kept("localhost"));
         assert_eq!(choose(Some("sample-mac.local"), Some("")), kept("sample-mac.local"));
     }

@@ -79,7 +79,6 @@ async fn t3_dictionary_sync_merges_into_shared_dictionary_and_writes_only_change
             drop(stream);
             let (stream, _) = listener.accept().await.unwrap();
             let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            // Round 0: T3 holds a native entry plus a stale Verenu entry. Round 1: already merged.
             let existing = if round == 0 {
                 json!([{"term":"Kubernetes","aliases":[]},{"term":"Stale","aliases":[]}])
             } else {
@@ -244,8 +243,6 @@ fn incomplete_same_cwd_workspace_snapshot_does_not_hide_default_catalog() {
     assert_eq!(catalogs[0].skills[0].name, "default-only");
 }
 
-/// Captured from `server.getConfig` on T3 Code 0.1.18 with a disposable home,
-/// with paths replaced and the long description shortened to a repeat.
 #[test]
 fn t3_0_1_18_config_keeps_usable_skills_beside_ones_the_composer_cannot_name() {
     let config = json!({

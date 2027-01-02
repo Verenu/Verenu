@@ -1,14 +1,9 @@
-//! Why setup stops, and whether the first dictation after it worked.
 use super::*;
 
-/// Progress towards the one `first_dictation` event of an installation. Only
-/// installations whose first launch was reported are tracked, so updating an
-/// app that has been in use for months never looks like a first dictation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum FirstDictation {
     #[default]
     NotTracked,
-    /// Setup is open. Dictations are practice until it is done.
     SettingUp,
     Waiting,
     Reported,
@@ -33,7 +28,6 @@ impl FirstDictation {
     }
 }
 
-/// Why a recording could not start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum StartRefusal {
@@ -41,7 +35,6 @@ pub enum StartRefusal {
     MicrophonePermission,
     NoMicrophone,
     CaptureFailed,
-    /// Android refused the foreground service that recording needs.
     ServiceDenied,
 }
 
@@ -67,7 +60,6 @@ impl StartRefusal {
     }
 }
 
-/// Whether setup still has to be finished on this device.
 pub(crate) fn during_setup(app: &tauri::AppHandle) -> bool {
     !crate::data::store::settings_snapshot(app)
         .ok()
@@ -75,13 +67,11 @@ pub(crate) fn during_setup(app: &tauri::AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-/// Reports a recording that never started, which has no run of its own.
 pub(crate) fn recording_refused(app: &tauri::AppHandle, refusal: StartRefusal) {
     let in_setup = during_setup(app);
     with(app, |analytics| analytics.recording_refused(refusal, in_setup));
 }
 
-/// Reports that the window or app was closed while setup was unfinished.
 pub(crate) fn setup_closed(app: &tauri::AppHandle, kind: &'static str) {
     if during_setup(app) {
         with(app, |analytics| analytics.setup_closed(kind));
@@ -95,8 +85,6 @@ impl Analytics {
         }
     }
 
-    /// Starts tracking at the first launch, and waits for a dictation once
-    /// setup is done.
     pub(super) fn track_first_dictation(&self, first_launch: bool, setup_complete: bool) {
         let Ok(mut state) = self.first_dictation.lock() else { return };
         let next = match *state {
@@ -118,7 +106,6 @@ impl Analytics {
         self.first_dictation.lock().is_ok_and(|state| *state == FirstDictation::Waiting)
     }
 
-    /// Reports the first outcome after setup that the user did not cancel.
     pub(super) fn report_first_dictation(&self, outcome: &Value) {
         if !matches!(outcome["status"].as_str(), Some("success" | "rejected" | "failure")) {
             return;
@@ -147,7 +134,6 @@ impl Analytics {
         }));
     }
 
-    /// Each cause is sent once per step and launch, however often it is hit.
     pub fn setup_blocked(&self, step: &str, reason: &str) {
         let (step, reason) = (normalize_setup_step(step), normalize_block_reason(reason));
         self.capture_once(
@@ -157,7 +143,6 @@ impl Analytics {
         );
     }
 
-    /// Closing the window and then quitting on the same step is one exit.
     pub(super) fn setup_closed(&self, kind: &'static str) {
         let Some(step) = self.setup_step.lock().ok().and_then(|step| *step) else { return };
         self.capture_once(
@@ -191,7 +176,6 @@ mod tests {
         let (analytics, path) = new_install("first-dictation");
         finish(&analytics, "success_clean");
         assert!(events_named(&analytics, "first_dictation").is_empty(), "practice in setup is not real");
-        // Setup is finished while the last practice is still being transcribed.
         let practice = analytics.new_run_id();
         analytics.dictation_started(&practice, false, false);
         analytics.setup_event("setup_completed", None, None);
@@ -200,7 +184,6 @@ mod tests {
         finish(&analytics, "interrupted");
         assert!(events_named(&analytics, "first_dictation").is_empty());
 
-        // The wait survives a restart.
         let next = Analytics::new(true, path.clone());
         let run = next.new_run_id();
         next.dictation_started(&run, false, false);
@@ -261,7 +244,6 @@ mod tests {
         let path = test_dir("first-upgrade");
         let analytics = Analytics::new(true, path.clone());
         analytics.app_launched(&settings(&[(crate::data::store::SETUP_COMPLETE, json!(true))]), 0);
-        // Running setup again does not start the wait either.
         analytics.setup_event("setup_completed", None, None);
         finish(&analytics, "success_clean");
         assert!(events_named(&analytics, "first_dictation").is_empty());

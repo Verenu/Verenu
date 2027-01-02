@@ -23,14 +23,9 @@ pub struct Context {
     pub paste_in_chunks: bool,
     #[serde(default)]
     pub t3_skill_mentions_disabled: bool,
-    /// `None` inherits the global smart-formatting setting, `Some(false)`
-    /// explicitly enables it, and `Some(true)` explicitly disables it.
     pub contextual_formatting_override: Option<bool>,
-    /// Whether the send phrase works here. `None` follows Everywhere and the setting.
     #[serde(default)]
     pub send_phrase_override: Option<bool>,
-    /// `NULL` when unpinned. Pinned contexts sort newest-pin-first in the
-    /// sidebar; Everywhere is pinned implicitly by the UI and never sets this.
     pub pinned_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -162,7 +157,6 @@ pub fn query_contexts(db: &Db) -> Result<Vec<Context>> {
     )
 }
 
-/// Whether any group turns the send phrase on.
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub fn any_context_sends(db: &Db) -> Result<bool> {
     row_exists(&*lock_conn(db)?, "SELECT 1 FROM contexts WHERE send_phrase_override = 1", [])
@@ -188,7 +182,6 @@ pub fn query_context(db: &Db, context_id: i64) -> Result<Context> {
     query_context_conn(&conn, context_id)
 }
 
-/// Patch settings under the database lock, rejecting changes since the caller's read.
 pub fn patch_context_settings_extended(
     db: &Db,
     context_id: i64,
@@ -260,9 +253,6 @@ pub fn patch_context_settings_extended(
     Ok(result)
 }
 
-/// Returns instruction layers in application order: Everywhere first, then
-/// the selected group. Empty layers are omitted so callers can join this with
-/// snippet and protected instructions without introducing blank prompt gaps.
 pub fn query_effective_context_instructions(db: &Db, context_id: i64) -> Result<Option<String>> {
     let conn = lock_conn(db)?;
     let context = query_context_conn(&conn, context_id)?;
@@ -384,7 +374,6 @@ pub fn insert_context_with_override_and_delivery(
     query_context_conn(&conn, id)
 }
 
-/// Ids are never used twice, so a deleted group still counts.
 pub(super) fn had_groups_conn(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM contexts WHERE is_everywhere = 0)
@@ -411,8 +400,6 @@ pub struct SuggestedApp {
     pub name: String,
 }
 
-/// Adds all suggested groups or none, and returns their ids. `None` when a group exists or existed
-/// by now, such as one that just synced, so a suggestion never takes an app or website from it.
 pub fn insert_suggested_groups(db: &Db, groups: &[SuggestedGroup]) -> Result<Option<Vec<i64>>> {
     let mut conn = lock_conn(db)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -435,8 +422,6 @@ pub fn insert_suggested_groups(db: &Db, groups: &[SuggestedGroup]) -> Result<Opt
         for website in &group.websites {
             tx.execute("INSERT INTO context_website_targets (context_id, domain) VALUES (?1, ?2)", params![id, normalize_domain(website)?])?;
         }
-        // Of two groups with one name, sync keeps the newer. A group someone made on another device
-        // has to win over a suggestion, so this counts as old until the person changes it.
         tx.execute("UPDATE sync_log SET ts_ms = 1 WHERE table_name = 'contexts' AND row_uuid = (SELECT uuid FROM contexts WHERE id = ?1)", params![id])?;
         ids.push(id);
     }
@@ -579,7 +564,6 @@ pub(crate) fn update_context_settings_with_override_and_delivery_conn(
     require_row_changed(changed, "Context", context_id)
 }
 
-// An omitted field is unchanged; an explicit null clears a nullable override.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContextSettingsPatch {
@@ -1306,7 +1290,6 @@ mod tests {
     fn agent_patch_preserves_omitted_settings_and_clears_explicit_null() {
         let db = open(":memory:").unwrap();
         let context = insert_context_with_override_and_delivery(&db, "Agent patch", Some("AG"), Some("formal"), Some("light"), Some("Keep this"), Some(false), true).unwrap();
-        // Legacy/imported values must remain byte-for-byte intact when omitted.
         lock_conn(&db).unwrap().execute("UPDATE contexts SET icon = ' AG ' WHERE id = ?1", params![context.id]).unwrap();
         let patch = serde_json::from_value(serde_json::json!({"tone": "casual"})).unwrap();
         let changed = patch_context_settings(&db, context.id, patch).unwrap();
@@ -1393,7 +1376,6 @@ mod tests {
             apps: apps.iter().map(|exe| SuggestedApp { executable: exe.to_string(), name: "App".into() }).collect(),
             websites: sites.iter().map(|site| site.to_string()).collect(),
         };
-        // The second group wants an app the first one has. Nothing stays, and the offer can be tried again.
         assert!(insert_suggested_groups(&db, &[group("Email", &["mail.exe"], &[]), group("Code", &["mail.exe"], &[])]).is_err());
         assert_eq!(query_contexts(&db).unwrap().len(), 1);
 
@@ -1403,7 +1385,6 @@ mod tests {
         assert_eq!(resolve_context_for_target(&db, "chrome", Some("mail.example.test")).unwrap().id, ids[0]);
         assert_eq!(resolve_context_for_target(&db, "code.exe", None).unwrap().id, ids[1]);
 
-        // A group that is there, or was, keeps what it has.
         assert!(insert_suggested_groups(&db, &[group("Chat", &["code.exe"], &[])]).unwrap().is_none());
         for id in ids { delete_context(&db, id).unwrap(); }
         assert!(insert_suggested_groups(&db, &[group("Chat", &[], &[])]).unwrap().is_none());
@@ -1491,8 +1472,6 @@ mod tests {
             insert_snippet(&db, "sig", "signature", "").expect("snippet row");
 
             let conn = lock_conn(&db).expect("lock current db");
-            // Recreate the v32 state: the nullable column did not exist, and
-            // the legacy boolean carried only an explicit disable.
             conn.execute_batch(
                 "DROP TRIGGER sync_context_metadata_update;
                  ALTER TABLE contexts DROP COLUMN contextual_formatting_override;

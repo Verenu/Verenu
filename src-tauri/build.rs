@@ -5,10 +5,8 @@ mod posthog;
 #[path = "build_support/speech.rs"]
 mod speech;
 
-/// Systems with a window for the native pill in `src/pipeline/native_pill/host`.
 const NATIVE_PILL: &[&str] = &["linux", "macos", "windows"];
 
-/// Systems where Verenu turns into a fresh copy of itself in the tray, see `src/lean_tray.rs`.
 const LEAN_TRAY: &[&str] = &["linux", "macos"];
 
 fn main() {
@@ -298,14 +296,11 @@ fn build_windows_titlebar() {
     println!("cargo:rerun-if-changed=native/windows/Verenu.WindowsChrome.vcxproj");
 }
 
-/// Linker options that cost nothing while Verenu runs. docs/MEMORY.md has the numbers.
 fn keep_memory_low() {
     // Packs the list of addresses to correct at every start from 1.7 MB to a few kilobytes.
     // Needs glibc 2.36, and a build on Ubuntu 24.04 needs 2.39 anyway.
     println!("cargo:rustc-link-arg-bins=-Wl,-z,pack-relative-relocs");
 
-    // Puts the functions that Verenu needs in the tray and for a dictation next to each
-    // other. A name that no longer exists does no harm.
     let list = "linux/first-code.txt";
     println!("cargo:rerun-if-changed={list}");
     let names = std::fs::read_to_string(list).expect("linux/first-code.txt is part of the repository");

@@ -1,9 +1,3 @@
-//! Decides how dictated text joins the text around the caret: the space before and after it, and the case of its
-//! first word. Nothing else of the text is ever changed.
-//!
-//! What the app shows comes from `context_probe`. When it shows nothing, the engine falls back on what Verenu itself
-//! inserted last in that window, as far as `input_activity` can vouch that the caret is still there. That memory
-//! holds a few hundred bytes, only in RAM, and is never logged. `README.md` explains the rules and how to test them.
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
@@ -23,18 +17,15 @@ mod words;
 pub use types::Surface;
 use types::{Ctx, InputSight, Seen, View};
 
-/// What the settings and the pipeline allow for this text.
 #[derive(Clone, Copy, Debug)]
 pub struct Options<'a> {
     pub contextual_caps: bool,
     pub auto_spacing: bool,
     pub very_casual: bool,
     pub language: &'a str,
-    /// The first word is a dictionary term or a command, so its case is right as it is.
     pub protected_initial_case: bool,
 }
 
-/// Where the text goes.
 #[derive(Clone, Debug)]
 pub struct Place {
     window: String,
@@ -42,7 +33,6 @@ pub struct Place {
 }
 
 impl Place {
-    /// `window` names the window for as long as it exists. `app` is its process name or window class.
     pub fn new(window: impl ToString, app: &str, target_id: usize) -> Self {
         Self {
             window: window.to_string(),
@@ -50,18 +40,15 @@ impl Place {
         }
     }
 
-    /// Does the text go into a search box?
     pub fn is_search(&self, probe: &InjectionContextProbe) -> bool {
         probe.search.is_search(self.surface)
     }
 }
 
-/// `Plan::case_decision` for a text that was written as a search.
 pub const SEARCH_BOX: &str = "search_box";
 
 pub struct Plan {
     pub text: String,
-    /// "start", "inside" and so on would say something about the field's content, so these name only what was done.
     pub context_state: &'static str,
     pub case_decision: &'static str,
 }
@@ -78,7 +65,6 @@ static MEMORY: LazyLock<Mutex<Memory>> = LazyLock::new(|| {
     })
 });
 
-/// The language that `text` is in. `setting` is the dictation language and breaks ties.
 pub fn language_of(text: &str, setting: &str) -> &'static str {
     lang::detect(setting, [start_of(text), ""], words::is_english).code
 }
@@ -89,15 +75,12 @@ fn start_of(text: &str) -> &str {
         .map_or(text, |(at, _)| &text[..at])
 }
 
-/// Writes `text` without the capital that only marks the start of a sentence. Names and acronyms keep theirs, and so
-/// does a word that could be one.
 pub fn without_sentence_capital(text: &str, language: &str) -> String {
     let Some(head) = words::head(text) else {
         return text.to_string();
     };
     let lang = lang::detect(language, [start_of(text), ""], words::is_english);
     let word = words::lower_simple(head.word);
-    // On its own, "Apple" or "Lisbonne" has no neighbours that could say what it is.
     if head.rest.trim().is_empty() && !words::only_a_word(head.word) && !lang::has(lang.closed, &word) {
         return text.to_string();
     }
@@ -116,7 +99,6 @@ pub fn without_sentence_capital(text: &str, language: &str) -> String {
     }
 }
 
-/// How `text` is to be pasted at the caret that `probe` describes.
 pub fn plan(text: &str, options: &Options, place: &Place, probe: &InjectionContextProbe) -> Plan {
     if !options.contextual_caps && !options.auto_spacing {
         return Plan {
@@ -152,8 +134,6 @@ pub fn plan(text: &str, options: &Options, place: &Place, probe: &InjectionConte
     allowed(text, written, options, saw)
 }
 
-/// Like `plan`, for a search box. `query` comes from `search_text`. Only the space in front of it is decided here,
-/// and the one behind it when more text follows.
 #[cfg_attr(not(any(desktop, test)), allow(dead_code))]
 pub fn plan_search(query: &str, options: &Options, place: &Place, probe: &InjectionContextProbe) -> Plan {
     let plan = plan(query, &without_case(options), place, probe);
@@ -179,13 +159,11 @@ fn end_of_query(text: String, probe: &InjectionContextProbe) -> String {
     }
 }
 
-/// `plan_search` for a platform without memory.
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 pub fn plan_search_once(query: &str, options: &Options, place: &Place, probe: &InjectionContextProbe) -> String {
     end_of_query(plan_once(query, &without_case(options), place, probe), probe)
 }
 
-/// Like `plan`, for a platform that reads the field at the moment of the paste and keeps no memory.
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 pub fn plan_once(
     text: &str,
@@ -202,7 +180,6 @@ pub fn plan_once(
     allowed(text, written, options, view.left.is_some()).text
 }
 
-/// Call right after `text` arrived in the field, before anything else is awaited.
 pub fn pasted(text: &str, options: &Options, place: &Place, probe: &InjectionContextProbe) {
     let mut memory = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
     if options.contextual_caps || options.auto_spacing {
@@ -217,7 +194,6 @@ pub fn pasted(text: &str, options: &Options, place: &Place, probe: &InjectionCon
     input_activity::paste_finished();
 }
 
-/// Call when a paste broke off and nobody knows how much of it arrived.
 pub fn paste_uncertain(place: &Place) {
     MEMORY
         .lock()
@@ -260,7 +236,6 @@ fn view_of(probe: &InjectionContextProbe) -> View<'_> {
     }
 }
 
-/// Keeps from `written` only what the settings allow, and names it for the log.
 fn allowed(text: &str, written: String, options: &Options, left_seen: bool) -> Plan {
     let (core, body) = (text.trim(), written.trim());
     let lead = &written[..written.len() - written.trim_start().len()];
@@ -347,7 +322,6 @@ mod search_tests {
         assert_eq!(write("in Paris", "weather", ""), " in Paris");
         assert_eq!(write("in Paris", "weather ", ""), "in Paris");
         assert_eq!(write("cheap", "", "hotels"), "cheap ");
-        // With the setting off, the text goes in as it is.
         let off = Options { contextual_caps: false, auto_spacing: false, ..ON };
         assert_eq!(plan_search_once("in Paris", &off, &place, &field("weather", "")), "in Paris");
         let plan = plan_search("weather in Paris", &ON, &place, &field("", ""));

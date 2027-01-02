@@ -44,7 +44,6 @@
   let modelDetailsError = $state(false);
   let localModelDownloadsError = $state(false);
   const consentOff = $derived(consentBlocked());
-  /** Terms that still need an answer lead the page. Once accepted they are reference material at the end. */
   const termsFirst = $derived(['skipped', 'unanswered', 'update_required', 'deletion_pending'].includes(consentStore.state?.status ?? ''));
   let cleanupCacheEntries = $state(0);
   let cleanupCacheStatus = $state<CleanupCacheStatus>(null);

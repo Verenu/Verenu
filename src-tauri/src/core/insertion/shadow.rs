@@ -1,9 +1,3 @@
-//! The shadow document: per window, one best reconstruction of what stands before the caret.
-//!
-//! It holds only text that Verenu itself inserted (at most CAP bytes), in memory, never what the app showed. Of the
-//! app's text it keeps one 64-bit fingerprint per recent paste, to recognise a view that lags behind it.
-//! Any input lowers its trust. `resolve` is the only place where the app's view, the memory and the platform's
-//! senses meet.
 use super::lang::{has, words, EN};
 use super::place::{Caret, Trust};
 use super::types::*;
@@ -11,23 +5,17 @@ use super::words::{continues, head, is_english, left_dangles, opens_clause, toke
 
 const CAP: usize = 200;
 const WINDOWS: usize = 8;
-/// Memory is dropped after this long without use, and counts as "maybe moved" earlier where input is invisible.
 const FORGET: u64 = 2 * 3600;
 const DOUBT: u64 = 1800;
-/// After unread input in a place where Enter sends, a pause this long means a new message, not a next word.
 const NEW_MESSAGE: u64 = 20;
-/// A view with other text than our last paste is only believed to be late, or about another control, for so long.
-/// After that the text in it counts. An empty view has no text to count, see `resolve`.
 const LAG: u64 = 10;
 
 struct Window {
     id: u64,
     left: String,
-    /// Unknown text may stand before `left`.
     open: bool,
     trust: Trust,
     idle: u64,
-    /// Our latest pastes with no input since: (fingerprint of the field before it, bytes pasted).
     pastes: Vec<(u64, usize)>,
     before: Option<u64>,
 }
@@ -37,7 +25,6 @@ fn hash(t: &str) -> u64 {
         (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
     })
 }
-/// Only the text near the caret: editors differ in how much of the field they hand over from one read to the next.
 fn fingerprint(left: &str) -> u64 {
     hash(cut_front(left, 80)) ^ u64::from(left.is_empty())
 }
@@ -58,14 +45,12 @@ pub struct Shadow {
     windows: Vec<Window>,
 }
 
-/// What `place` needs, owned, because it may combine the app's text with ours.
 pub struct Resolved {
     left: String,
     right: Option<String>,
     selected: String,
     open: bool,
     trust: Trust,
-    /// The app did not show its text, or what it showed was not believed.
     pub hidden: bool,
 }
 impl Resolved {
@@ -81,7 +66,6 @@ impl Resolved {
 }
 
 impl Shadow {
-    /// The window's memory, most recently used last.
     fn window(&mut self, name: &str) -> &mut Window {
         let id = hash(name);
         let at = self.windows.iter().position(|w| w.id == id);
@@ -89,7 +73,6 @@ impl Shadow {
             .map(|i| self.windows.remove(i))
             .unwrap_or_else(|| Window::new(id));
         if self.windows.len() >= WINDOWS {
-            // Windows that were only looked at go first.
             let idle = self.windows.iter().position(|w| w.left.is_empty());
             self.windows.remove(idle.unwrap_or(0));
         }
@@ -134,11 +117,7 @@ impl Shadow {
             shown_left = Some("");
             shown_right = Some("");
         }
-        // The app's word beats memory, except when it is provably old or about another control.
         let untouched = w.trust == Trust::Held && !w.pastes.is_empty() && w.idle <= LAG;
-        // Text does not leave a field by itself. If we pasted some and nobody touched anything since, an empty field
-        // is another field, or an app that does not tell. Time does not change that: `Held` ends with the first input,
-        // so a message that was sent or deleted never gets here.
         let doubtful = !untouched
             && w.trust == Trust::Held
             && ctx.sight == InputSight::Activity
@@ -180,7 +159,6 @@ impl Shadow {
         let (text, mut trust) =
             left.unwrap_or_else(|| (w.left.clone(), w.recalled(ctx, payload)));
         if doubtful {
-            // The paste may have failed. A space too many is easy to overlook, a wrong letter is not.
             trust = trust.min(Trust::Moved);
         }
         w.before = (!hidden).then(|| fingerprint(&text));
@@ -236,13 +214,10 @@ impl Window {
         }
     }
 
-    /// How far the memory can be trusted right now, when the app shows nothing.
     fn recalled(&self, ctx: &Ctx, payload: &str) -> Trust {
         if self.trust == Trust::Unknown || self.left.is_empty() && self.open {
             return Trust::Unknown;
         }
-        // Browsers show ordinary fields. A hidden one with only a few words in it may be a password, a code or a
-        // user name, where one extra space breaks the login. Prose shows itself by a comma or by its small words.
         let tokens = |t: &str| t.split_whitespace().count();
         let small = words(&self.left)
             .chain(words(payload))
@@ -251,13 +226,10 @@ impl Window {
         let total = tokens(&self.left) + tokens(payload);
         let prose = (total >= 6 && (small || self.left.contains(','))
             || total >= 5 && sentences(&self.left) && sentences(payload))
-            // The same words twice: a field that asks to confirm the first one.
             && self.left.trim() != payload.trim();
         if ctx.surface == Surface::Browser && !prose {
             return Trust::Unknown;
         }
-        // Something may have happened since, such as Tab. Only a sentence is safe to join then: words on their own
-        // may be a login.
         let bare =
             !sentences(payload) || !words(payload).any(|w| has(EN.closed, &w.to_lowercase()));
         let unsure = self.trust == Trust::Moved || ctx.sight == InputSight::Nothing;
@@ -271,7 +243,6 @@ impl Window {
         {
             return Trust::Unknown;
         }
-        // "sudo ..." and Enter: the next thing a terminal asks for is a password.
         let asks = words(&self.left)
             .any(|w| has("sudo ssh su mysql psql passwd login gpg scp sftp doas", w));
         if ctx.surface == Surface::Terminal && unsure && asks && bare {
@@ -282,7 +253,6 @@ impl Window {
             (Trust::Seen, _) => Trust::Held,
             (t, _) => t,
         };
-        // An address or a link on its own usually fills a field of its own.
         if ctx.surface == Surface::Browser
             && trust < Trust::Held
             && !payload.contains(' ')
@@ -295,7 +265,6 @@ impl Window {
                 ctx.surface,
                 Surface::Chat | Surface::Terminal | Surface::Browser
             )
-            // Sooner than that a space is the better mistake: chat apps cut it off, and a missing one stays.
             && self.idle >= NEW_MESSAGE
             && !left_dangles(&self.left, &EN)
         {
@@ -307,7 +276,6 @@ impl Window {
         trust
     }
 }
-/// Does the view contain the end of what we pasted? Compared by letters, because editors restyle quotes and dashes.
 fn shows(view: &str, ours: &str) -> bool {
     let Some(w) = words(ours).last() else {
         return true;
@@ -315,8 +283,6 @@ fn shows(view: &str, ours: &str) -> bool {
     let near = cut_front(view, 60 + w.len());
     near.contains(w)
 }
-/// Is the whole field just its own placeholder ("Type a message…", "Message #general")? Hints are imperative and
-/// short; without an ellipsis only complete, well-known ones count, because a user may have typed the rest.
 fn hint(left: Option<&str>, right: Option<&str>, surface: Surface) -> bool {
     if matches!(
         surface,
@@ -328,10 +294,8 @@ fn hint(left: Option<&str>, right: Option<&str>, surface: Surface) -> bool {
         .trim()
         .to_string();
     if whole == "Aa" {
-        // Messenger.
         return true;
     }
-    // Hints begin with a capital; what somebody typed in a hurry often does not.
     if !whole.starts_with(char::is_uppercase) {
         return false;
     }
@@ -383,7 +347,6 @@ fn hint(left: Option<&str>, right: Option<&str>, surface: Surface) -> bool {
         "typ een bericht",
         "describe a task or ask a question",
     ];
-    // Whoever typed one of these stands behind it. In front of it stands the caret of an empty field.
     if !left.unwrap_or("").is_empty() {
         return false;
     }

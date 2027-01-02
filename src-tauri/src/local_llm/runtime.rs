@@ -309,10 +309,6 @@ fn cleanup_request_body(
     }
 }
 
-/// Has the engine read `prompt` before there is a transcript, so its prompt
-/// cache covers the shared beginning of the first real cleanup. The reply and
-/// any failure are ignored, and the request is dropped once `still_wanted` says
-/// the dictation is over.
 pub async fn read_prompt_ahead(
     endpoint: &str,
     model_id: &str,
@@ -484,8 +480,6 @@ mod tests {
         }
     }
 
-    /// The test re-runs its own executable as a parent without a console, like
-    /// release Verenu, and that parent starts it again as the console child.
     #[cfg(windows)]
     #[test]
     fn server_command_opens_no_console_window() {
@@ -538,7 +532,7 @@ mod tests {
                 assert_eq!(unsafe { GetConsoleCP() }, 0, "parent must have no console");
 
                 let mut control = super::server_command(&exe);
-                control.creation_flags(0); // replaces the flags, nothing else
+                control.creation_flags(0);
                 run_as(&mut control, "child");
                 assert_eq!(
                     control.status().unwrap().code(),

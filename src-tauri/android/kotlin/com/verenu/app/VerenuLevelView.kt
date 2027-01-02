@@ -6,7 +6,6 @@ import android.graphics.Paint
 import android.util.AttributeSet
 import android.view.View
 
-/** The last few microphone levels as bars, newest on the right. */
 class VerenuLevelView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private val levels = FloatArray(28)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.verenu_dictate_ink) }

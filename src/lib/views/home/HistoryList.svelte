@@ -39,7 +39,6 @@
     apps?: string[];
     installedApps?: InstalledApp[];
     appFilter?: string | null;
-    /** Names the search and app that `recents` answers. Empty for the whole history. It lags behind `search` until the answer is in. */
     resultsFor?: string;
     onSearchChange?: (value: string) => void;
     onAppFilterChange?: (app: string | null) => void;
@@ -85,7 +84,6 @@
   let hadSelection = false;
   const hasSelection = () => !(window.getSelection()?.isCollapsed ?? true);
 
-  /** Clicking a row copies it, unless the click selected text or only cleared a selection. */
   function copyFromRow(entry: Entry, event: MouseEvent) {
     if (hadSelection || hasSelection() || !window.matchMedia('(hover: hover)').matches) return;
     if (event.target instanceof Element && event.target.closest('button, a')) return;
@@ -95,9 +93,6 @@
   const filtersActive = $derived(search.trim().length > 0 || appFilter !== null);
   const items = $derived(historyItems(recents));
 
-  // ---- Rows ----
-
-  /** Text longer than this may need more than the lines a row shows, so it is worth measuring. */
   const MAYBE_LONG = 120;
   const longRows = new SvelteSet<number>();
   const openRows = new SvelteSet<number>();
@@ -136,24 +131,17 @@
     const closing = openRows.delete(id);
     if (!closing) openRows.add(id);
     await tick();
-    // Closing a long entry from its end would leave the reader far below it.
     if (closing) button.closest('.day-row')?.scrollIntoView({ block: 'nearest' });
     if (!text) return;
-    // Pressed again halfway: turn around from the height it has now.
     for (const running of text.getAnimations()) running.cancel();
     text.classList.remove('closing');
     const to = text.offsetHeight;
     if (from === to || reducedMotionEnabled()) return;
-    // The text keeps its lines until the box has closed over them.
     text.classList.toggle('closing', closing);
     const animation = text.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: MOTION_MS.panel, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
     animation.onfinish = () => text.classList.remove('closing');
   }
 
-  /**
-   * Rows come and go while scrolling, which must not animate. Only two things do: a dictation that just
-   * arrived makes room for itself, and one that was deleted closes its gap.
-   */
   const arrived = new SvelteSet<number>();
   const deleted = new Set<number>();
   let newest: number | null = null;
@@ -162,7 +150,6 @@
     untrack(() => {
       if (newest !== null && top !== null && top > newest && !filtersActive) {
         const fresh = recents.filter((entry) => entry.id > newest!);
-        // More than a few at once is another device catching up, not someone talking.
         if (fresh.length <= 3) for (const { id } of fresh) { arrived.add(id); setTimeout(() => arrived.delete(id), 1600); }
       }
       if (top !== null) newest = Math.max(newest ?? 0, top);
@@ -170,7 +157,6 @@
   });
   const still = { duration: 0 };
   const arrive = (node: HTMLElement, id: number) => (arrived.has(id) ? () => {
-    // "Show all" counts towards the height it opens to. Added afterwards, it would push the list down in one jump.
     const text = node.querySelector<HTMLElement>('.day-text');
     if (text && text.scrollHeight > text.clientHeight + 2) flushSync(() => longRows.add(id));
     return unfold(node);
@@ -183,21 +169,16 @@
     menu = menu?.entry.id === entry.id ? null : { entry, trigger: event.currentTarget, keyboard: event.detail === 0 };
   }
 
-  // Built on click: the app version loads after this list first renders.
   function reportFailure() {
     const url = feedbackUrl(appStore.appVersion);
     if (url) void openExternal(url);
   }
 
-  // ---- Virtual list ----
-
   const HEADER_HEIGHT = 53;
   const LINE_HEIGHT = 21;
   const ROW_PADDING = 25;
   const MAX_LINES = 3;
-  /** Matches the media query below: rows stop using columns at this window width. */
   const STACK_BELOW = 900;
-  /** Start loading the next page this far before the end. */
   const LOAD_AHEAD_PX = 1500;
 
   let scroller: HTMLElement | null = null;
@@ -212,16 +193,11 @@
   let rowExtra = ROW_PADDING;
   let charsPerLine = 90;
   let userScrolled = false;
-  /** The width the known heights belong to. */
   let settledWidth = 0;
-  /** The first entry that starts below the sticky head, and how far below. A new width puts it back there. */
   let reading: { key: string; offset: number } | null = null;
-  /** When someone started the scroll that is still moving. A new width in that moment must not take them back. */
   let scrolledAt = -Infinity;
-  /** For input that moved nothing, so no end of it is reported either. */
   const SCROLLING_MS = 300;
   const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
-  /** End was pressed. The rows it reaches are only measured on the way, so it can stop short of the last one. */
   let toEnd = false;
 
   function heightOf(item: RenderItem): number {
@@ -235,14 +211,12 @@
     tops = offsets(items.length, (index) => heightOf(items[index]));
   }
 
-  /** Where the viewport starts inside the list. Read from layout, so anything above may change size freely. */
   function scrolledPast(): number {
     return scroller && listEl ? scroller.getBoundingClientRect().top - listEl.getBoundingClientRect().top : 0;
   }
 
   function refreshView() {
     if (!scroller || !listEl) return;
-    // Between a new width and new heights, positions say nothing. settleWidth follows in the next frame.
     if (settledWidth && listEl.clientWidth !== settledWidth) return;
     const scrolled = scrolledPast();
     const next = viewFor(tops, scrolled, scroller.clientHeight);
@@ -254,7 +228,6 @@
     reading = edge > 0 && top ? firstOnScreen() ?? { key: top.key, offset: tops[index] - edge } : null;
   }
 
-  /** Asks the page and not `tops`, which can be a few pixels behind it. That is enough to pick the wrong row at the edge. */
   function firstOnScreen(): typeof reading {
     if (!scroller || !listEl) return null;
     const { top, bottom } = scroller.getBoundingClientRect();
@@ -262,7 +235,6 @@
     for (const row of listEl.children) {
       const known = keyOf.get(row);
       const offset = known ? row.getBoundingClientRect().top - edge : -Infinity;
-      // Past the end of the window means one long entry fills it, or the rows here are still to be drawn.
       if (known && offset >= -1) return edge + offset < bottom ? { key: known.key, offset } : null;
     }
     return null;
@@ -279,15 +251,12 @@
   }
 
   $effect.pre(() => {
-    // Rows were added, removed or filtered. Drop what belonged to the ones that are gone.
     const keys = new Set(items.map((item) => item.key));
     for (const key of heights.keys()) if (!keys.has(key)) heights.delete(key);
     relayout();
     day = items[Math.min(untrack(() => view.start), items.length - 1)]?.label ?? '';
   });
 
-  // Not when the view itself changes: that moves the rows, which can ask for the old view back, over and over
-  // before the browser measures anything. Scrolling and measuring already refresh it, once a frame.
   $effect(() => {
     items;
     listEl;
@@ -346,7 +315,6 @@
     return { destroy: () => rowObserver.unobserve(node) };
   }
 
-  /** Widths decide how text wraps, so remembered heights are only good for one width. */
   function watchWidth(node: HTMLElement) {
     let width = 0;
     const observer = new ResizeObserver(() => {
@@ -376,28 +344,22 @@
     refreshView();
   }
 
-  /** Keeps the entry being read where it was, although every entry above it now has another height. */
   function holdReading() {
     const index = reading ? items.findIndex((item) => item.key === reading?.key) : -1;
     if (!scroller || !listEl || !reading || index < 0 || performance.now() - scrolledAt < SCROLLING_MS) return;
     const head = headEl?.offsetHeight ?? 0;
     const { key, offset } = reading;
-    // Draw the rows around it first, so the place it moves to is measured and not guessed.
     const next = viewFor(tops, tops[index] - offset - head, scroller.clientHeight);
     flushSync(() => { view = next; });
     const row = [...listEl.querySelectorAll('[data-item]')].find((node) => keyOf.get(node)?.key === key);
     if (row) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - head - offset;
   }
 
-  // ---- Another search or app ----
-
   let bodyEl = $state<HTMLElement | null>(null);
   let shownFor = untrack(() => resultsFor);
   let playing: ReturnType<typeof playMoves> | null = null;
-  /** Where the rows on their way out belong, in case the next filter wants them back. */
   let leaving = new Map<string, Order>();
 
-  /** A heading's key names the first entry under it. Here it is the same heading as long as the day is. */
   const sameKey = (key: string) => key.replace(/^(day-.+)-\d+$/, '$1');
 
   function rowsDrawn(): { boxes: Box[]; nodes: Map<string, HTMLElement> } {
@@ -421,7 +383,6 @@
       if (!scroller || !bodyEl || !headEl) return;
       const [ceiling, floor] = [headEl.getBoundingClientRect().bottom, scroller.getBoundingClientRect().bottom];
       const { boxes, nodes } = rowsDrawn();
-      // Rows that are still folding away from the last change are on screen too.
       for (const node of bodyEl.querySelectorAll<HTMLElement>('.leaving-rows > *')) {
         const key = node.dataset.key ?? '';
         const order = leaving.get(key);
@@ -437,14 +398,12 @@
         if (look) looks.set(key, look);
       }
       menu = null;
-      // Results start at the top of the list, wherever someone was in the old one.
       const scrollTop = scroller.scrollTop - Math.max(0, ceiling - bodyEl.getBoundingClientRect().top);
       playing?.end();
       void tick().then(() => rearrange(before, nodes, looks, scrollTop));
     });
   });
 
-  /** The rows that match move up to the top of the list while the others fold away, and the other way around. */
   function rearrange(before: Box[], old: Map<string, HTMLElement>, looks: Map<string, Look>, scrollTop: number) {
     if (!scroller || !bodyEl) return;
     const body = bodyEl;
@@ -452,13 +411,11 @@
     const floor = scroller.getBoundingClientRect().bottom;
     const padding = parseFloat(getComputedStyle(body.parentElement ?? body).paddingBottom) || 0;
     const fill = (less: number) => { style.minHeight = `${Math.max(0, floor - body.getBoundingClientRect().top - less)}px`; };
-    // A short list must not pull the page down, away from where the search field is.
     style.minHeight = scrollTop > 0 ? `${floor + scrollTop}px` : '';
     if (scroller.scrollTop !== scrollTop) scroller.scrollTop = scrollTop;
     refreshView();
     flushSync();
     const { boxes, nodes } = rowsDrawn();
-    // "Show all" counts towards where the rows end up. The size observer would only add it in the next frame.
     let longer = false;
     for (const node of nodes.values()) {
       const id = keyOf.get(node)?.id ?? null;
@@ -474,7 +431,6 @@
     const listed = new Set(items.map((item) => sameKey(item.key)));
     const after = longer ? rowsDrawn().boxes : boxes;
     leaving = new Map(before.map((box) => [box.key, box.order]));
-    // Rows on their way in or out reach past the end of the list. The page must not grow a scroll bar for them.
     fill(0);
     style.marginBottom = `${-padding}px`;
     style.overflowY = 'clip';
@@ -497,7 +453,6 @@
       toEnd = key === 'End' && !(event.target instanceof Element && event.target.closest('input, textarea, select'));
     };
     const onScrollEnd = () => {
-      // Unless a new width is still being worked out: that has not taken in where this scroll went.
       if (listEl?.clientWidth === settledWidth) scrolledAt = -Infinity;
       if (!toEnd) return;
       if (target.scrollHeight - target.scrollTop - target.clientHeight > 1) target.scrollTop = target.scrollHeight;
@@ -587,7 +542,6 @@
         {:else}
           {@const entry = item.entry}
           {@const open = openRows.has(entry.id)}
-          <!-- A shortcut for the mouse. The keyboard has the Copy button in the same row. -->
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div
             class="day-row"
@@ -666,7 +620,6 @@
 <style>
   .recovery { position: relative; z-index: 7; display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
 
-  /* Stays in view while scrolling. The top padding keeps it clear of the window buttons, and lies under what comes before it. */
   .history-head {
     position: sticky;
     z-index: 6;
@@ -708,10 +661,8 @@
     padding: 12px 0;
     border-bottom: 1px solid var(--line-soft);
   }
-  /* Clear of the sticky heading when scrolled to or focused. */
   .day-row,
   .day-row button { scroll-margin-top: 96px; }
-  /* The highlight reaches past the text, so rows line up with the page title. */
   .day-row::before {
     content: '';
     position: absolute;
@@ -748,7 +699,6 @@
   .day-more:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
   .day-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 2px; }
 
-  /* The time gives its place to the actions, so a row never changes size. */
   .day-end { position: relative; height: 21px; text-align: right; }
   .day-time { color: var(--ink-mute); font-size: var(--fs-small); line-height: 21px; white-space: nowrap; }
   .day-actions { position: absolute; top: -4px; right: -6px; display: flex; gap: 2px; opacity: 0; transition: opacity var(--ui-duration-fast) var(--ui-ease-out); }
@@ -759,15 +709,12 @@
   .day-row:hover .day-time,
   .day-row:has(:focus-visible) .day-time,
   .menu-open .day-time { opacity: 0; }
-  /* For a moment "Copied" takes the place of both. */
   .day-row .day-end.copied .day-time { display: flex; justify-content: flex-end; opacity: 1; }
   .day-row .day-end.copied .day-actions { opacity: 0; }
-  /* Moving on to the next button brings them back, so focus is never on something hidden. */
   .day-row .day-end.copied:has(.icon-btn:not(.copied):focus-visible) .day-actions { opacity: 1; }
   .day-row .day-end.copied:has(.icon-btn:not(.copied):focus-visible) .day-time { opacity: 0; }
   .day-actions .copied { color: var(--voice-ink); }
 
-  /* A copied row is read once: the voice color runs along the words and is gone. */
   .copy-wash { position: absolute; z-index: -1; inset: 0 -10px; overflow: hidden; border-radius: var(--r-sm); pointer-events: none; }
   .copy-wash::before {
     content: '';
@@ -790,7 +737,6 @@
     .day-row { cursor: pointer; }
     .day-row:active:not(:has(button:active))::before { background: var(--control-active); }
   }
-  /* The buttons come out of the edge the time leaves toward. */
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     .day-actions .icon-btn { translate: 6px 0; transition: translate var(--ui-duration-base) var(--ui-ease-out), background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-press) var(--ui-ease-out); }
     .day-row:hover .day-actions .icon-btn,
@@ -806,21 +752,17 @@
   .empty-sub { margin: 4px 0 0; max-width: 44ch; color: var(--ink-mute); font-size: 13px; line-height: 1.5; text-wrap: balance; }
   .empty-state button { margin-top: 16px; }
 
-  /* History usually loads within a few frames. Only a slow load shows the placeholder. */
   .loading-state { animation: loading-in var(--ui-duration-base) var(--ui-ease-out) 400ms both; }
   @keyframes loading-in { from { opacity: 0; } }
 
-  /* No room for columns: who and when on one line, the words below. */
   @media (max-width: 900px) {
     .day-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 3px; }
     .day-main { grid-column: 1 / -1; grid-row: 2; }
   }
 
-  /* Touch has no hover, so the actions sit next to the time. */
   @media (hover: none) {
     .day-end { display: flex; align-items: center; gap: 4px; }
     .day-actions { position: static; margin: -10px -8px -10px 0; gap: 0; opacity: 1; }
-    /* A tap leaves its hover fill behind, which would sit on the text below. */
     .day-actions .icon-btn { width: 40px; height: 40px; }
     .day-actions .icon-btn:not(:active) { background: none; }
     .day-row::before { content: none; }

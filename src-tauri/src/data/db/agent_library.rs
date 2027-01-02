@@ -79,7 +79,6 @@ fn read_entries(conn: &Connection, items: &[LibraryItem]) -> Result<Vec<Entry>> 
 }
 
 fn basis(entries: &[Entry]) -> Result<String> {
-    // Counters are intentionally included: any changed state invalidates a preview.
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(entries)?)))
 }
 

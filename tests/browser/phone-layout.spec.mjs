@@ -5,7 +5,6 @@ test.use({ userAgent: ANDROID, viewport: { width: 390, height: 844 }, hasTouch: 
 
 const pane = page => page.locator('.pane.active');
 const tab = (page, name) => page.locator('.mobile-nav').getByRole('button', { name, exact: true });
-/** The same call Android's back gesture makes. */
 const back = page => page.evaluate(() => window.__verenuBack('back', 0));
 const sheet = page => page.locator('[aria-modal="true"]:not([inert])');
 
@@ -26,7 +25,6 @@ test('each tab keeps its place, and pages out of sight cannot be reached', async
     window.__scroller.scrollTop = 300;
     window.__filler = filler;
   });
-  // What is on screen, not the scroll offset: a status line can arrive above, and the browser scrolls to make up for it.
   const place = () => page.evaluate(() => Math.round(window.__filler.getBoundingClientRect().top));
   const before = await place();
   await tab(page, 'Home').click();
@@ -89,7 +87,6 @@ test('the dock rolls between tabs, and a page only adds Back beside its control'
   await back(page);
   await expect(faces.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
   await expect.poll(async () => Math.round((await search.boundingBox()).width)).toBe(Math.round(wide));
-  // Fast taps leave one set of controls behind, and it belongs to the last tab.
   for (const name of ['Home', 'Insights', 'Groups', 'Insights', 'Settings', 'Groups']) await tab(page, name).click();
   await expect(faces).toHaveCount(1);
   await expect(faces.getByRole('button', { name: 'New group', exact: true })).toBeVisible();
@@ -148,7 +145,6 @@ test('sync shows devices and one way to add one, and each sheet hands over to th
   await expect(add.getByText('Looking for devices')).toBeVisible();
   await set(status({ discovered: [near] }));
   await expect(add.getByRole('button', { name: 'Pair with Kitchen laptop' })).toBeEnabled();
-  // Back leaves the inner sheet first, and the outer one is still there.
   await add.getByRole('button', { name: /Connect through Tailscale/ }).click();
   await expect(page.getByRole('dialog', { name: 'Connect through Tailscale' })).toBeVisible();
   await back(page);
@@ -179,7 +175,6 @@ test('sync shows devices and one way to add one, and each sheet hands over to th
   await back(page);
   await expect(sheet(page)).toHaveCount(0);
 
-  // A device that was paired by address needs nothing more from anyone.
   const remote = peer('synthetic-far', 'Garden mini', { last_sync_at: null, state: 'connecting', online: false, connection_address: '100.64.0.9:48211' });
   await set(status({ peers: [broken, remote] }));
   await expect(sync.getByText('Paired with Garden mini.')).toBeVisible();
@@ -223,7 +218,6 @@ test('a word opens its actions in a sheet, and back leaves the list of groups fi
     await actions.getByRole('button', { name: 'Move to another group', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Move to', exact: true })).toBeVisible();
     await expect(page.locator('.row-actions .ph-option').first()).toBeFocused();
-    // The keyboard sliding away changes the window's height, and the sheet stays.
     await page.setViewportSize({ width: 390, height: 700 });
     await page.setViewportSize({ width: 390, height: 844 });
     await back(page);
@@ -302,7 +296,6 @@ test('the GitHub form keeps Cancel beside the box and Connect across the row bel
   const cancel = form.getByRole('button', { name: 'Cancel' });
   const connect = form.getByRole('button', { name: 'Connect GitHub' });
   await input.fill('not--valid');
-  // The Fold's cover screen, a common phone, and the Fold unfolded.
   for (const width of [360, 412, 800]) {
     await page.setViewportSize({ width, height: 860 });
     await expect(async () => {

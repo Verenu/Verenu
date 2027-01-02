@@ -1,19 +1,9 @@
-//! Closed-class words per language, and which language a stretch of text is in.
-//!
-//! Lists are the right tool here: articles, pronouns, prepositions and conjunctions are finite sets that never
-//! gain members, and they are exactly the words that (a) identify a language in a handful of tokens, (b) are never
-//! names, and (c) cannot end a sentence. Open classes (nouns, verbs, names) are never listed by hand.
-
 pub struct Lang {
     pub code: &'static str,
-    /// Function words, never names. Also used to recognise the language.
     pub closed: &'static str,
-    /// Prepositions after which a capitalised word is normally a place or a person.
     pub prep: &'static str,
-    /// Days, months and similar words that this language writes in lowercase.
     pub calendar: &'static str,
 }
-/// Words never contain spaces, so a padded substring test is an exact word test without tables or start-up work.
 pub fn has(list: &str, w: &str) -> bool {
     if w.is_empty() || w.len() > 24 {
         return false;
@@ -74,7 +64,6 @@ pub static OTHERS: &[Lang] = &[
     Lang { code: "el", closed: "θέλω θέλεις μπορώ πάω ο η το οι τα του της των τον την τη στο στη στην στον στα στους σε με για από ως προς χωρίς και κι ή αλλά όμως ότι πως που αν όταν γιατί επειδή να θα δεν μην εγώ εσύ αυτός αυτή αυτό εμείς εσείς μου σου μας σας τους είναι ήταν έχω έχεις έχει έχουμε τι ποιος πού πώς πότε πολύ πιο ήδη ακόμα πάντα ποτέ σήμερα αύριο χθες εδώ εκεί τώρα μετά",
         prep: "σε στο στη στην στον από για με στα", calendar: "" },
 ];
-/// A language we do not know: no closed words, no exceptions.
 pub static UNKNOWN: Lang = Lang {
     code: "",
     closed: "",
@@ -82,7 +71,6 @@ pub static UNKNOWN: Lang = Lang {
     calendar: "",
 };
 
-/// The words that end a phrase that is still waiting for its other half ("the", "and", "we", "because").
 pub fn dangles(l: &Lang, w: &str) -> bool {
     has(l.closed, w) && !has("this that these those there here so too very also not no yes more most all any some out up off him them us it me both neither either each before after since", w)
 }
@@ -92,7 +80,6 @@ pub fn words(t: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-/// Word -> one bit per language that lists it (bit 0 = English, bit n = OTHERS[n-1]). About 2500 entries, filled once.
 static INDEX: std::sync::LazyLock<std::collections::HashMap<&'static str, u32>> =
     std::sync::LazyLock::new(|| {
         let mut m = std::collections::HashMap::with_capacity(4096);
@@ -104,7 +91,6 @@ static INDEX: std::sync::LazyLock<std::collections::HashMap<&'static str, u32>> 
         m
     });
 
-/// The "d" of "I'd" and the "s" of "let's" are no words, although "d'" and "s'" are French ones.
 fn contracted(text: &str, w: &str) -> bool {
     let before = &text[..w.as_ptr() as usize - text.as_ptr() as usize];
     w.len() <= 2
@@ -114,8 +100,6 @@ fn contracted(text: &str, w: &str) -> bool {
             .is_some_and(|b| b.ends_with(char::is_alphanumeric))
 }
 
-/// The language of the text around the caret. `texts` are short: a tail of the field and a head of the payload.
-/// The dictation setting only breaks ties, because people dictate in more than one language.
 pub fn detect(setting: &str, texts: [&str; 2], english: impl Fn(&str) -> bool) -> &'static Lang {
     let setting = if setting == "no" || setting == "nb" {
         "da"
@@ -131,8 +115,6 @@ pub fn detect(setting: &str, texts: [&str; 2], english: impl Fn(&str) -> bool) -
         .map(|w| super::words::lower_simple(w))
         .collect();
     let mut hits = [0usize; 32];
-    // The first word of either text is a capital because it comes first, which says nothing about its language. That
-    // only counts when some other word is not English.
     let second = words(texts[0]).filter(|w| !contracted(texts[0], w)).count();
     let strange = low
         .iter()
@@ -140,14 +122,12 @@ pub fn detect(setting: &str, texts: [&str; 2], english: impl Fn(&str) -> bool) -
         .any(|(w, c)| w.len() > 3 && c.starts_with(char::is_lowercase) && !english(w));
     for (at, (w, cased)) in low.iter().zip(&cased).enumerate() {
         let bits = INDEX.get(w.as_str()).copied().unwrap_or(0);
-        // "Ask Ben and Dan", "Blood type O", "I said": a capital makes a foreign small word half as likely.
         let doubtful = !(strange && (at == 0 || at == second))
             && cased.starts_with(char::is_uppercase)
             && (w.chars().count() == 1 || english(w));
         for (n, h) in hits.iter_mut().enumerate() {
             let weight = match n {
                 0 => 2,
-                // Only English has a word that is always a capital "I".
                 _ if *cased == "I" => 0,
                 _ if doubtful => 1,
                 _ => 2,
@@ -155,13 +135,11 @@ pub fn detect(setting: &str, texts: [&str; 2], english: impl Fn(&str) -> bool) -
             *h += weight * (bits >> n & 1) as usize;
         }
     }
-    // "Urgent" + "!" could be either, so the setting decides.
     if hits[0] == 0 && low.len() <= 2 && setting != "en" {
         if let Some(l) = OTHERS.iter().find(|l| l.code == setting) {
             return l;
         }
     }
-    // English wins ties, the configured language wins them first.
     let mut best = (&EN, 2 * hits[0] + 1);
     for (n, l) in OTHERS.iter().enumerate() {
         let s = 2 * hits[n + 1] + 2 * (l.code == setting && hits[n + 1] > 0) as usize;
@@ -169,10 +147,8 @@ pub fn detect(setting: &str, texts: [&str; 2], english: impl Fn(&str) -> bool) -
             best = (l, s);
         }
     }
-    // Letters are used as labels in every language: "Vitamin" + "C helps."
     let low: Vec<&String> = low.iter().filter(|w| w.len() > 1).collect();
     let known = low.iter().filter(|w| w.is_ascii() && english(w)).count();
-    // "Mom, I said hi" is not Catalan, although "i" and "hi" are Catalan words.
     let foreign = OTHERS
         .iter()
         .position(|l| l.code == best.0.code)
@@ -184,7 +160,6 @@ pub fn detect(setting: &str, texts: [&str; 2], english: impl Fn(&str) -> bool) -
     if all_english {
         return &EN;
     }
-    // "Urgent" + "!" could be either, so the setting decides.
     if hits[0] == 0 && setting != "en" {
         if let Some(l) = OTHERS.iter().find(|l| l.code == setting) {
             return l;

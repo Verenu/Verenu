@@ -34,18 +34,13 @@ export const localLlmStore = $state({
     approx_download_mb: 0,
   } as LocalLlmRuntimeInfo,
   runtimeDownloadProgress: undefined as LocalLlmRuntimeDownloadProgressPayload | undefined,
-  /** Why the last download of a model stopped. Cleared by a retry, a cancel, or success. */
   downloadError: {} as Record<string, string | undefined>,
-  /** The same for the engine. */
   runtimeError: undefined as string | undefined,
 });
 
-// The backend reports a cancelled download through the same failure event.
 const cancelledDownloads = new Set<string>();
 let runtimeCancelled = false;
-/** Told when someone stops a download or removes a model, so nothing fetches it again behind their back. Null is the engine. */
 export const droppedByUser = new Set<(modelId: string | null) => void>();
-/** A cancelled download of this model, or of the engine, has not reported its end yet. */
 export const cancelPending = (modelId: string | null) => runtimeCancelled || (modelId !== null && cancelledDownloads.has(modelId));
 const STOPPED = 'The download stopped before it finished.';
 
@@ -131,7 +126,6 @@ export async function deleteLocalLlmRuntime() {
   }
 }
 
-/** Fetches the engine too when it is missing. `quiet` is for downloads the app starts and shows itself, as setup does. */
 export async function downloadLocalLlmModel(modelIdValue: string, { quiet = false } = {}): Promise<boolean> {
   cancelledDownloads.delete(modelIdValue);
   runtimeCancelled = false;

@@ -1,4 +1,3 @@
-// Answers one line of JSON per question from platform.mjs.
 import ApplicationServices
 import Darwin
 import Foundation
@@ -7,7 +6,6 @@ typealias Responsible = @convention(c) (pid_t) -> pid_t
 let responsible: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
     .map { unsafeBitCast($0, to: Responsible.self) }
 
-// Without it, the helpers of any other app would count as ours.
 if responsible == nil {
     FileHandle.standardError.write(Data("This macOS does not say which app a WebKit helper belongs to\n".utf8))
     exit(1)

@@ -13,13 +13,11 @@ export interface ArchiveImport {
   already_archived: number;
 }
 
-/** Decimal units, matching what file managers show for the exported folder. */
 export function diskSize(bytes: number): string {
   if (bytes < 1000) return `${bytes} bytes`;
   const units = ['KB', 'MB', 'GB', 'TB'];
   let value = bytes;
   let unit = -1;
-  // Moves up a unit when rounding would print 1000.
   do { value /= 1000; unit += 1; } while (value >= 999.5 && unit < units.length - 1);
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }

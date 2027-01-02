@@ -192,7 +192,6 @@ impl LocalLlmManager {
             let started_at = Instant::now();
             let result = download_model(&app_handle, &manifest, &root, Arc::clone(&cancel)).await;
             report.end(&app_handle, &result, cancel.load(Ordering::Relaxed));
-            // Free again only after the leftovers are gone, or a new download could lose its first files to that.
             let release = || if let Ok(mut guard) = manager.download_task.lock() { *guard = None; };
 
             match &result {
@@ -284,7 +283,6 @@ impl LocalLlmManager {
             let started_at = Instant::now();
             let result = ensure_llama_server_binary(&app_handle, &cancel).await;
             report.end(&app_handle, &result, cancel.load(Ordering::Relaxed));
-            // Free again only after the leftovers are gone, or a new download could lose its first files to that.
             let release = || if let Ok(mut guard) = manager.runtime_download.lock() { *guard = None; };
 
             match &result {
@@ -428,7 +426,6 @@ impl LocalLlmManager {
             .await
     }
 
-    /// `on_ready` runs once the model is in memory, before it starts on the text.
     #[allow(clippy::too_many_arguments)]
     pub async fn cleanup_with_prompt_and_alternate(
         &self,
@@ -472,9 +469,6 @@ impl LocalLlmManager {
         output
     }
 
-    /// Loads the model while the user is still speaking. When this call did the
-    /// loading and `prompt` is set, the engine also reads that prompt so the
-    /// first cleanup only has to read what differs.
     pub(crate) async fn preload_if_idle(
         &self,
         app: &AppHandle,
@@ -515,10 +509,8 @@ impl LocalLlmManager {
             .map_err(|_| anyhow::anyhow!("local cleanup request gate poisoned"))?;
         self.active_requests.fetch_add(1, Ordering::SeqCst);
         drop(start_gate);
-        // Held to the end, so idle unload cannot stop the engine mid-read.
         let _busy = ActiveRequestGuard(&self.active_requests);
         let freshly_loaded = load().await?;
-        // A real cleanup waits on this gate, so it must not cover the read.
         drop(gate);
         if freshly_loaded {
             after_fresh_load().await;
@@ -616,7 +608,6 @@ impl LocalLlmManager {
         }))
     }
 
-    /// Returns whether this call loaded the model.
     async fn ensure_loaded(&self, app: &AppHandle, model_id: &str) -> anyhow::Result<bool> {
         if self.is_model_loaded(model_id)? {
             return Ok(false);

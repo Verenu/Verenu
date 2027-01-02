@@ -1,6 +1,5 @@
 'use strict';
 
-// The terms come first, and what someone chose in setup is still there after a reload.
 const assert = require('node:assert/strict');
 const { chromium, expect } = require('playwright/test');
 const { TARGET_URL, seedDevState } = require('./_dev-helpers.cjs');
@@ -12,7 +11,6 @@ const { TARGET_URL, seedDevState } = require('./_dev-helpers.cjs');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => new URL(route.request().url()).origin === new URL(TARGET_URL).origin ? route.continue() : route.abort());
-    // Seed once. A reload has to find what setup itself saved. Requests cut off by a reload never finish, so load fully first.
     await page.goto(TARGET_URL, { waitUntil: 'networkidle' });
     await seedDevState({ addInitScript: (script, value) => page.evaluate(script, value) }, {
       settings: { setup_complete: false, force_setup_on_launch: true, verenu_service_checks_enabled: false },
@@ -26,7 +24,7 @@ const { TARGET_URL, seedDevState } = require('./_dev-helpers.cjs');
     await expect(page.getByTestId('legal-consent-screen')).toBeVisible();
     const analytics = setup.getByRole('switch', { name: 'Share product analytics if I accept' });
     await expect(analytics).toHaveAttribute('aria-checked', 'true');
-    await page.waitForTimeout(500); // setup ignores a click right after a screen change
+    await page.waitForTimeout(500);
     await analytics.click();
     await expect(analytics).toHaveAttribute('aria-checked', 'false');
     await expect(setup.getByRole('link', { name: 'Terms of Service' })).toBeVisible();

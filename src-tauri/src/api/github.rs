@@ -129,12 +129,9 @@ async fn request(path: &str) -> Result<reqwest::Response, String> {
     Ok(response)
 }
 
-/// Why there is no contribution calendar.
 #[derive(Debug)]
 enum Problem {
-    /// GitHub did not send it. The API would not help, and has far fewer requests to give.
     Refused(String),
-    /// GitHub sent something else than expected. The public commit search may still work.
     Unreadable(String),
 }
 

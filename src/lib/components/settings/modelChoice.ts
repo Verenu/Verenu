@@ -4,17 +4,14 @@ import type { ActiveConfig, Preset, PresetTarget } from './modelPresets';
 import { mergeProviderModelMap, migrateCleanupModelId, migrateDeprecatedCleanupModel, migrateSpeechPicks, splitModelId } from './models';
 
 export type ModelSelectionMode = 'manual' | 'fastest' | 'balanced' | 'quality';
-/** Everything that decides which models a dictation uses. */
 export type ModelChoice = ActiveConfig & { mode: ModelSelectionMode };
 export type ModelMaps = { transcription: ProviderModelMap; cleanup: ProviderModelMap };
 
-/** Anything that is not on-device calls a provider over the network. */
 export function isCloudModel(id: string): boolean {
   const provider = splitModelId(id)?.provider;
   return !!provider && provider !== 'local' && provider !== 'apple-intelligence';
 }
 
-/** What is chosen now, plus the on-device pair at the end, so dictation keeps working without internet. */
 function withOfflineBackup(target: PresetTarget, current: ModelChoice): ModelChoice {
   const others = (ids: string[]) => ids.filter(id => !id.startsWith('local/'));
   return {
@@ -24,10 +21,6 @@ function withOfflineBackup(target: PresetTarget, current: ModelChoice): ModelCho
   };
 }
 
-/**
- * The choice a preset makes of what is chosen now. A download can sit between choosing a preset and using it, so
- * `cleanupWas` says whether cleanup was on back then: turning it on or off in the meantime wins.
- */
 export function presetChoice(preset: Preset, current: ModelChoice, { pickFastest = false, cleanupWas = current.cleanupEnabled } = {}): ModelChoice {
   const target = preset.target!;
   if (preset.id.startsWith('fallback-')) return withOfflineBackup(target, current);
@@ -35,8 +28,6 @@ export function presetChoice(preset: Preset, current: ModelChoice, { pickFastest
     && backups.some(id => isCloudModel(id) && splitModelId(id)?.provider !== splitModelId(main)?.provider);
   const others = ranked(target.transcriptionDefaultModel, target.transcriptionFallbacks) || ranked(target.cleanupDefaultModel, target.cleanupFallbacks);
   return {
-    // The automatic modes run whichever cloud service answered fastest, so naming one service has to save its order as is.
-    // A model chosen on this computer changes nothing about that, or its online backups would go first.
     mode: preset.id === 'local-chosen' ? current.mode : others && !pickFastest
       ? 'manual'
       : preset.id.endsWith('-accurate') ? 'quality' : preset.id.endsWith('-balanced') ? 'balanced' : 'fastest',
@@ -59,12 +50,10 @@ const modelKeys = [
 ] as const;
 export const MODEL_KEYS: readonly string[] = modelKeys;
 
-/** The saved model settings, to compare with when saving. The backend refuses a save that is based on older ones. */
 export function modelSnapshot(all: SettingsSnapshot): Record<string, unknown> {
   return Object.fromEntries(modelKeys.map(key => [key, all[key] ?? null]));
 }
 
-/** A choice in the form the backend saves it, including the older names it still reads. */
 export function choiceValues(choice: ModelChoice, maps: ModelMaps) {
   return {
     transcription_models_by_provider: maps.transcription,
@@ -83,7 +72,6 @@ export function choiceValues(choice: ModelChoice, maps: ModelMaps) {
   } satisfies Record<(typeof modelKeys)[number], unknown>;
 }
 
-/** The saved models with old names replaced. `changed` says whether anything should be saved again because of that. */
 export function readChoice(all: SettingsSnapshot): { choice: ModelChoice; maps: ModelMaps; changed: boolean } {
   const mode = all.model_selection_mode;
   const valid = (ids: string[] | null | undefined) => (ids ?? []).filter(id => !!splitModelId(id));
@@ -127,7 +115,6 @@ export function withModels(map: ProviderModelMap, ids: string[]): ProviderModelM
   return next;
 }
 
-/** What to save when a preset is used while Models & providers is closed, worked out from the settings alone. */
 export function presetValues(preset: Preset, all: SettingsSnapshot, cleanupWas: boolean) {
   const list = (value: unknown) => Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
   const mode = all.model_selection_mode;

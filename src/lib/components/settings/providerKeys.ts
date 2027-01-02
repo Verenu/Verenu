@@ -7,7 +7,6 @@ import type { BuiltinProviderId } from './builtinProviders';
 
 export type KeyStatus = Record<ProviderId, boolean>;
 
-/** Which services have a saved key. Only yes or no ever leaves the key storage. */
 export async function loadKeyStatus(): Promise<KeyStatus> {
   let status = await invoke<Record<string, boolean>>('get_api_key_status');
   if (isAndroid) {
@@ -21,7 +20,6 @@ export async function loadKeyStatus(): Promise<KeyStatus> {
   return { ...status, local: true } as KeyStatus;
 }
 
-/** Checks a pasted key with its service, then saves it. A key that could not be checked is still saved. */
 export async function saveProviderKey(provider: BuiltinProviderId, raw: string): Promise<{ error?: string; notice?: string }> {
   const key = raw.trim();
   if (!key) return { error: 'Paste your key first.' };
@@ -57,7 +55,6 @@ export async function saveProviderKey(provider: BuiltinProviderId, raw: string):
   }
 }
 
-/** Throws when the key could not be removed. */
 export async function removeProviderKey(provider: BuiltinProviderId): Promise<void> {
   if (isAndroid) {
     try {

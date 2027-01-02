@@ -31,7 +31,6 @@
   let slider = $state<HTMLInputElement | null>(null);
   $effect(() => { if (speedOpen) slider?.focus(); });
 
-  // Another period counts from the old figure to the new one.
   const targets = $derived([data.totals.words_in_range, savedAgainstTyping(data, typing.wpm), data.totals.avg_wpm]);
   const counted = new Tween(untrack(() => targets), { easing: quartOut });
   $effect(() => { void counted.set(targets, { duration: reducedMotionEnabled() || speedOpen ? 0 : 480 }); });
@@ -47,7 +46,6 @@
   const figures = $derived(figuresOf(targets));
   const moving = $derived(figuresOf(counted.current));
   const quiet = $derived(data.totals.total_transcriptions === 0);
-  /** One plain sentence about the chosen figure, for the line under the chart. */
   const remark = $derived.by(() => {
     const { words_in_range: words, words_prev_range: before, best_wpm: best } = data.totals;
     if (metric === 'pace') return best > 0 ? `Your fastest dictation was ${fmtNumber(best)} words a minute.` : '';
@@ -66,7 +64,6 @@
     {#each figures as figure, index (figure.metric)}
       <button type="button" class="figure" aria-pressed={metric === figure.metric} aria-label={[figure.label, figure.value, figure.unit].filter(Boolean).join(' ')} onclick={() => onmetric(figure.metric)}>
         <span class="figure-label">{figure.label}</span>
-        <!-- The final figure holds the space, so counting never moves its neighbors. -->
         <span class="figure-value ui-num">{#each [figure, moving[index]] as text, layer (layer)}<span>{text.value}{#if text.unit}<small>{text.unit}</small>{/if}</span>{/each}</span>
         {#if metric === figure.metric}<i class="mark" use:travel={'insights-figure'}></i>{/if}
       </button>
@@ -78,7 +75,6 @@
   <ActivityChart daily={data.daily} {metric} kept={keptShare(data)} {github} {rangeText} />
 {/if}
 
-<!-- The line keeps its height, so switching figures moves nothing below it. -->
 {#if !quiet}<div class="against">
   {#if metric === 'saved'}
     Compared with typing
@@ -113,7 +109,6 @@
 <style>
   .quiet { margin: 0 0 var(--s-8); color: var(--ink-mute); font-size: var(--fs-lead); }
 
-  /* The numbers are the chart's switch, so there is no second set of labels to read. */
   .figures { display: flex; flex-wrap: wrap; gap: var(--s-2) 20px; margin: 0 calc(-1 * var(--s-3)) var(--s-6); }
   .figure { position: relative; display: grid; gap: 2px; margin: 0; padding: var(--s-2) var(--s-3) 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-press) var(--ui-ease-out); }
   .figure:active { transform: scale(0.98); }

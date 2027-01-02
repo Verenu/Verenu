@@ -36,7 +36,6 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings, closeSettings } = requi
     await newSnippetButton.click();
     const snippetModal = page.locator('.snippet-modal-card');
     await snippetModal.waitFor({ state: 'visible', timeout: TIMEOUT });
-    // A slow runner needs longer than the animation's own duration.
     await snippetModal.evaluate((el) => Promise.allSettled(el.getAnimations().map((animation) => animation.finished)));
     const modalRect = await snippetModal.boundingBox();
     const viewport = page.viewportSize();

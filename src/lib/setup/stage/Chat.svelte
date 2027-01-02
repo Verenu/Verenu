@@ -2,7 +2,6 @@
   import type { LivingMark } from './mark';
   import Writer from './Writer.svelte';
 
-  /** A question from a friend, and an empty reply that the person's own words land in. */
   let { mark, text, onwritten }: { mark: LivingMark; text: string; onwritten: () => void } = $props();
   let reply: HTMLElement;
 

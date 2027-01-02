@@ -52,7 +52,6 @@ impl SettingsSnapshot {
 }
 
 pub fn analytics_feature_breadth(settings: &SettingsSnapshot, context_group_count: i64) -> i64 {
-    // Each flag is paired with the value the app uses when it was never saved.
     let flags = [
         (CLEANUP_ENABLED, true),
         (VOICE_COMMANDS_ENABLED, false),
@@ -108,9 +107,6 @@ impl SettingsHandle {
         Self::read()
     }
 
-    /// The process-wide handle. The daily update check can open settings before
-    /// the app starts in the same process, and a second handle would later write
-    /// the first one's outdated values back.
     #[cfg(target_os = "android")]
     pub(crate) fn shared() -> Result<Self, String> {
         static SHARED: Mutex<Option<SettingsHandle>> = Mutex::new(None);
@@ -485,7 +481,6 @@ pub const CLEANUP_DEFAULT_MODEL: &str = "cleanup_default_model";
 pub const TRANSCRIPTION_FALLBACK_MODELS: &str = "transcription_fallback_models";
 pub const DUAL_TRANSCRIPTION_ENABLED: &str = "dual_transcription_enabled";
 pub const MODEL_SELECTION_MODE: &str = "model_selection_mode";
-/// How the automatic picker on the desktop Models & providers page is set. It writes its result into the keys above.
 pub const MODEL_PICKER: &str = "model_picker";
 pub const CLEANUP_FALLBACK_MODELS: &str = "cleanup_fallback_models";
 pub const CLEANUP_ENABLED: &str = "cleanup_enabled";
@@ -525,11 +520,8 @@ pub const SEND_PHRASE: &str = "send_phrase";
 pub const SEND_PHRASE_ENABLED: &str = "send_phrase_enabled";
 pub const LEGACY_FEATURES_ENABLED: &str = "legacy_features_enabled";
 pub const SYNC_ENABLED: &str = "sync_enabled";
-/// Asks the other devices to be silent during a dictation here.
 pub const SYNC_MUTING_ENABLED: &str = "sync_muting_enabled";
-/// Lets the other devices silence this one.
 pub const SYNC_MUTE_ALLOWED: &str = "sync_mute_allowed";
-/// Pauses what plays while another device silences this one, instead of only muting it.
 pub const SYNC_PAUSE_MEDIA: &str = "sync_pause_media";
 pub const SYNC_PEER_ADDRESSES: &str = "sync_peer_addresses";
 pub const SYNC_DISCOVERED_ROUTES: &str = "sync_discovered_routes";
@@ -543,10 +535,8 @@ pub const ACCENT_COLOR: &str = "accent_color";
 pub const CUSTOM_THEME: &str = "custom_theme";
 pub const CUSTOM_THEMES: &str = "custom_themes";
 pub const INTERFACE_FONT: &str = "interface_font";
-/// The picture behind the logo in nightly builds. On unless it was turned off.
 pub const NIGHTLY_ART_ENABLED: &str = "nightly_art_enabled";
 pub const PILL_EDGE: &str = "pill_edge";
-/// The page instead of the native pill, where there is one.
 pub const WEB_PILL: &str = "web_pill";
 pub const ANDROID_PILL_POSITION: &str = "android_pill_position";
 pub const ANDROID_PILL_DOCK_POSITION: &str = "android_pill_dock_position";
@@ -555,13 +545,9 @@ pub const ANDROID_PILL_HIDE_OFFLINE: &str = "android_pill_hide_offline";
 pub const FORCE_SETUP_ON_LAUNCH: &str = "force_setup_on_launch";
 pub const RUIN_ACCESSIBILITY: &str = "ruin_accessibility";
 pub const DEV_MODE_ON_STARTUP: &str = "dev_mode_on_startup";
-/// Keeps a full local record of every dictation. Off by default. Never synced or backed up.
 pub const DICTATION_ARCHIVE_ENABLED: &str = "dictation_archive_enabled";
-/// Also keeps the recording. Off by default, and does nothing without the archive.
 pub const DICTATION_ARCHIVE_AUDIO_ENABLED: &str = "dictation_archive_audio_enabled";
-/// Home offered context groups and got an answer, or the offer ended. Synced, so one answer counts everywhere.
 pub const GROUP_SUGGESTION_DONE: &str = "group_suggestion_done";
-/// When this device first showed the offer, as an ISO time. It ends a week later.
 pub const GROUP_SUGGESTION_SHOWN_AT: &str = "group_suggestion_shown_at";
 pub const ADVANCED_MODEL_UI: &str = "advanced_model_ui";
 pub const CLEANUP_PROMPT_OVERRIDE: &str = "cleanup_prompt_override";
@@ -570,16 +556,12 @@ pub const CLEANUP_PROMPT_OVERRIDES: &str = "cleanup_prompt_overrides";
 pub const PROVIDER_MODEL_CACHE: &str = "provider_model_cache";
 pub const CREDENTIALS_MIGRATED: &str = "credentials_migrated_v1";
 pub const UPDATE_DISMISSED_VERSION: &str = "update_dismissed_version";
-/// The version whose changes the user has already been shown.
 pub const LAST_SEEN_VERSION: &str = "last_seen_version";
 pub const UPDATE_NOTIFIED_VERSION: &str = "update_notified_version";
-/// The newest version of each channel and when that was looked up.
 pub(crate) const UPDATE_ANSWERS: &str = "update_answers";
 pub const BETA_UPDATES_ENABLED: &str = "beta_updates_enabled";
 pub const VERENU_SERVICE_CHECKS_ENABLED: &str = "verenu_service_checks_enabled";
-/// Fetches model capability labels from models.dev. Defaults on.
 pub const MODEL_DETAILS_ONLINE: &str = "model_details_online";
-/// Allows downloads of local speech and cleanup models and their runtimes. Defaults on.
 pub const LOCAL_MODEL_DOWNLOADS_ENABLED: &str = "local_model_downloads_enabled";
 pub const HISTORY_RETENTION: &str = "history_retention";
 pub const GITHUB_USERNAME: &str = "github_username";
@@ -590,7 +572,6 @@ pub(crate) const T3_INTEGRATION: &str = "t3_integration";
 pub(crate) const KEY_T3_INTEGRATION: &str = "key_t3_integration";
 pub(crate) const T3_INTEGRATION_ALTERNATE: &str = "t3_integration_alternate";
 pub(crate) const KEY_T3_INTEGRATION_ALTERNATE: &str = "key_t3_integration_alternate";
-/// Changed only by `browser_apps_set`, never through `save_setting` or by an agent.
 pub(crate) const BROWSER_APPS: &str = "browser_apps";
 pub(crate) const GITHUB_COMMIT_CACHE: &str = "github_commit_cache";
 pub const AUTOSTART_ENABLED: &str = "autostart_enabled";
@@ -628,7 +609,6 @@ pub fn is_supported_local_model_memory_policy(value: &str) -> bool {
     LOCAL_MODEL_MEMORY_POLICY_OPTIONS.contains(&value)
 }
 
-/// Screen edges the desktop dictation pill can sit on. The first is the default.
 pub const PILL_EDGE_OPTIONS: &[&str] = &["bottom", "top", "left", "right"];
 
 pub fn is_supported_pill_edge(value: &str) -> bool {
@@ -656,8 +636,6 @@ mod tests;
 
 pub use config::*;
 
-/// One setting used to stand for both directions. This writes the second one even when it is off,
-/// or a later start would copy what someone turns on in the meantime.
 pub fn split_sync_muting(settings: &SettingsHandle) -> Result<(), String> {
     if settings.get(SYNC_MUTE_ALLOWED).is_some() {
         return Ok(());

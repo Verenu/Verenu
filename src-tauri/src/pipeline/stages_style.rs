@@ -14,8 +14,6 @@ pub(super) fn resolve_app_mapping(
     })
 }
 
-/// Shows the cleanup this dictation will get. Runs off the start path because it
-/// reads settings and the context from disk.
 pub(super) fn announce_cleanup_in_background(app: &AppHandle, target: WindowTarget, context_id: i64) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {

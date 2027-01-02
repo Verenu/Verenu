@@ -74,9 +74,6 @@ impl Wire {
         }
         anyhow::bail!("Custom provider request failed status={status}");
     }
-    /// Which of the names Verenu sent a custom service's error mentions, and which
-    /// words of a fixed list. The error itself can repeat private content, so
-    /// nothing else of it is kept.
     pub async fn names_in_error(&self, mut response: reqwest::Response, sent: &[&str]) -> String {
         const MAX_ERROR_BYTES: usize = 16 * 1024;
         const REASONS: &[&str] = &[
@@ -249,7 +246,6 @@ impl ProviderId {
         }
     }
 
-    /// The server that transcription requests for `model` go to.
     pub fn speech_origin(self, model: &str, language: &str) -> Option<&'static str> {
         if transcription::uses_sync(self.as_str(), model) && transcription::sync_knows(language) {
             return Some(transcription::ASSEMBLYAI_SYNC_ORIGIN);
@@ -257,7 +253,6 @@ impl ProviderId {
         self.origin()
     }
 
-    /// The server that cleanup requests go to, and nearly every transcription request.
     pub fn origin(self) -> Option<&'static str> {
         match self {
             Self::Groq => Some("https://api.groq.com/"),
@@ -379,9 +374,6 @@ pub fn sanitize_error_body_preview(body: &str) -> String {
     }
 }
 
-/// The start of a provider's error answer. It can repeat the transcript or prompt, so
-/// it never appears when an error is formatted. Only the opt-in dictation archive and
-/// the retry check read it.
 struct ProviderBody(String);
 
 impl std::fmt::Debug for ProviderBody {
@@ -469,7 +461,6 @@ async fn ensure_provider_success(
 ) -> Result<reqwest::Response, ProviderHttpError> {
     let status = resp.status();
     let request_id = response_request_id(&resp);
-    // No body, headers, or keys.
     log::info!(
         target: "verenu::api",
         "provider response provider={provider} model={model} status={} request_id={request_id}",
@@ -607,7 +598,6 @@ pub(crate) fn auth_status_error(
     )
 }
 
-/// The service does not know this key. A key without access to one model is something else.
 pub(crate) fn is_wrong_key_error(error: &anyhow::Error) -> bool {
     let message = error.to_string();
     message.starts_with(AUTH_401_PREFIX) && message.contains("|status=401:")

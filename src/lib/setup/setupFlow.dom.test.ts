@@ -31,7 +31,6 @@ import { SETUP_PROGRESS_VERSION } from './setupProgress';
 
 const model = (id: string, size_mb: number) => ({ id, name: id, size_mb, is_downloaded: false, is_downloading: false, install_kind: 'managed' });
 
-/** Backend double. Downloads wait until the test finishes them. */
 function backend(options: { settings?: Record<string, unknown>; keys?: Record<string, boolean>; validation?: string; local?: boolean; ramMb?: number; cleanupHere?: string; engineHere?: boolean } = {}) {
   const settings: Record<string, unknown> = { ...options.settings };
   const keys: Record<string, boolean> = { ...options.keys };
@@ -42,7 +41,6 @@ function backend(options: { settings?: Record<string, unknown>; keys?: Record<st
     .map(([id, size]) => ({ ...model(id as string, size as number), is_downloaded: id === options.cleanupHere }));
   const engine = { installed: options.engineHere ?? false, is_downloading: false, backend: 'vulkan', approx_download_mb: 30 };
   let cleanupDownloading: string | null = null;
-  /** The engine and the model arrive, or fail, on their own. */
   const ai = {
     async end(part: 'model' | 'engine', error?: string) {
       const id = cleanupDownloading;
@@ -110,7 +108,6 @@ const calls = (command: string) => invoke.mock.calls.filter(([name]) => name ===
 const say = (name: string, payload: unknown) => listeners.get(name)?.forEach((handler) => handler({ payload }));
 
 beforeEach(() => {
-  // happy-dom's Web Animations reject when Svelte cancels a transition; finish them at once instead.
   Element.prototype.animate = function () {
     return { cancel() {}, effect: null as unknown, set onfinish(fn: () => void) { queueMicrotask(fn); } } as unknown as Animation;
   };
@@ -128,7 +125,6 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-/** Holding on longer than a tap. */
 const sentence = () => new Promise((done) => setTimeout(done, 740));
 
 describe('on-device speech', () => {
@@ -189,7 +185,6 @@ describe('on-device speech', () => {
 });
 
 describe('changing the language after choosing on-device speech', () => {
-  /** Too little memory for Whisper, the only model here that knows Swahili. */
   const small = { ramMb: 3300 };
   const settled = () => new Promise((done) => setTimeout(done, 20));
   async function speaking(options: Parameters<typeof backend>[0] = {}) {
@@ -197,7 +192,6 @@ describe('changing the language after choosing on-device speech', () => {
     const { flow, recorder } = await start();
     flow.chooseDevice();
     flow.go('try');
-    // Every model the plan names arrives, one after the other.
     for (let done = 0; done < (flow.plan?.starter ? 2 : 1); done++) {
       await waitFor(() => expect(made.downloads).toHaveLength(done + 1));
       made.downloads[done].finish();
@@ -306,7 +300,6 @@ describe('changing the language after choosing on-device speech', () => {
 
 describe('saved progress', () => {
   const progress = (step: number, provider: string) => ({ settings: { setup_progress: { version: SETUP_PROGRESS_VERSION, step, provider, ...(provider === 'local' ? { downloading: ['moonshine-small', 'parakeet-v3'] } : {}) } } });
-  /** Holds back the first answer about saved keys. */
   function slowKeys() {
     const answer = invoke.getMockImplementation()!;
     let release!: () => void;
@@ -383,7 +376,6 @@ describe('on-device AI clean-up', () => {
     await tick();
     const { flow } = await start();
     flow.chooseDevice();
-    // Dictation works from here on, which is what lets the choices be saved.
     await waitFor(() => expect(made.downloads.length).toBeGreaterThan(0));
     made.downloads[0].finish();
     await waitFor(() => expect(flow.engineReady).toBe(true));
@@ -642,7 +634,7 @@ describe('on-device AI clean-up', () => {
     cleanupDownload.settle();
     expect(asked()).toHaveLength(1);
     expect(cleanupDownload.error).toBeTruthy();
-    appStore.isOnline = false; // gone again, so a try now would be wasted
+    appStore.isOnline = false;
     await ai.end('model');
     cleanupDownload.settle();
     await sentence();
@@ -807,7 +799,7 @@ describe('services', () => {
     flow.go('key');
     flow.chooseKey('xai');
     await sentence();
-    expect(cleanupDownload.planned).not.toBeNull(); // only looking
+    expect(cleanupDownload.planned).not.toBeNull();
     expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
     expect(await flow.saveKey('xai-placeholder')).toBe(true);
     flow.go('try');
@@ -1081,7 +1073,6 @@ describe('saved settings', () => {
     settings.default_tone = 'formal';
     expect(await flow.finish()).toBe(false);
     expect(flow.conflict).toBe(true);
-    // A later choice must not wipe the message that explains why nothing saves.
     flow.saveChoices();
     expect(flow.saveError).toContain('Settings changed outside setup');
     expect(settings.setup_complete).toBeUndefined();
@@ -1251,7 +1242,6 @@ describe('test dictation', () => {
   });
 
   it('ends a native recording whose microphone was still opening when they left', async () => {
-    // The shortcut was pressed, and the pill has not said so yet.
     const { recorder } = await ready();
     expect(recorder.phase).toBe('idle');
     recorder.visit(false);

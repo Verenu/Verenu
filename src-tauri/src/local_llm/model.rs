@@ -39,7 +39,6 @@ pub struct LocalLlmModelManifest {
     pub name: &'static str,
     pub description: &'static str,
     pub repo_id: &'static str,
-    /// Hugging Face commit the artifact hashes below were taken from.
     pub revision: &'static str,
     pub size_mb: u64,
     pub quantization: &'static str,
@@ -372,8 +371,6 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// Reads only response headers, so it downloads no model data. Run with:
-    /// `cargo test pinned_artifacts_match -- --ignored --nocapture`
     #[tokio::test]
     #[ignore = "requires network access to Hugging Face"]
     async fn pinned_artifacts_match_hugging_face_metadata() {

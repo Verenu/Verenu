@@ -34,12 +34,8 @@ pub fn get() -> &'static reqwest::Client {
 
 const IDLE_LIMIT: Duration = Duration::from_secs(50);
 
-/// About how long the network takes to answer, in milliseconds. 0 until measured.
 static ROUND_TRIP_MS: AtomicU64 = AtomicU64::new(0);
 
-/// Opens the connection that a request to `origin` is about to need, and keeps it open while
-/// `needed` says so. On a weak signal the greeting alone takes seconds, which now pass while
-/// the user is still talking. The request is empty and carries no key.
 pub(crate) async fn keep_open(origin: &'static str, needed: impl Fn() -> bool) {
     const AGAIN: Duration = Duration::from_secs(40);
     const AFTER_FAILURE: Duration = Duration::from_secs(2);
@@ -47,14 +43,12 @@ pub(crate) async fn keep_open(origin: &'static str, needed: impl Fn() -> bool) {
     while needed() {
         let Ok(permit) = crate::legal_consent::network_permit().await else { return };
         let started = Instant::now();
-        // Name, connection, encryption and answer. An open connection only needs the last.
         let round_trip = || started.elapsed().as_millis() as u64 / 4;
         let request = get().head(origin).timeout(Duration::from_secs(30)).send();
         tokio::pin!(request);
         let answered = loop {
             match tokio::time::timeout(Duration::from_millis(500), &mut request).await {
                 Ok(answer) => break answer.is_ok(),
-                // Still no answer, so the link is at least this slow.
                 Err(_) if !measured => { ROUND_TRIP_MS.fetch_max(round_trip(), Ordering::Relaxed); }
                 Err(_) => {}
             }
@@ -69,7 +63,6 @@ pub(crate) async fn keep_open(origin: &'static str, needed: impl Fn() -> bool) {
     }
 }
 
-/// Seconds to add to a limit that was chosen for a good connection.
 pub(crate) fn extra_seconds_for_slow_link() -> u64 { extra_seconds(ROUND_TRIP_MS.load(Ordering::Relaxed)) }
 
 fn extra_seconds(round_trip_ms: u64) -> u64 {
@@ -91,7 +84,6 @@ pub fn hardened() -> &'static reqwest::Client {
 
 static DOWNLOAD: OnceLock<reqwest::Client> = OnceLock::new();
 
-/// For files and lists of any size. There is no limit for the whole request, only for silence.
 pub fn download() -> &'static reqwest::Client {
     DOWNLOAD.get_or_init(|| {
         builder()
@@ -144,7 +136,6 @@ pub(crate) mod test_server {
         encoder.finish().unwrap()
     }
 
-    /// Serves one response and returns its URL and the lowercased request head.
     pub async fn serve_once(
         encoding: Option<&str>,
         body: Vec<u8>,
@@ -179,8 +170,6 @@ mod tests {
 
     #[tokio::test]
     async fn other_clients_do_not_negotiate_gzip_and_keep_content_length() {
-        // `Client::new()` stands in for the clients built elsewhere in the app.
-        // It fails here if a dependency change enables reqwest's gzip feature.
         for client in [get(), hardened(), download(), &reqwest::Client::new()] {
             let body = gzip(b"model bytes");
             let (url, request) = serve_once(Some("gzip"), body.clone()).await;

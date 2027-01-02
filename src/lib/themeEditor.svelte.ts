@@ -138,7 +138,6 @@ export function updateThemeDraft(patch: Partial<Draft>) {
   if (appearanceChanged) previewDraft();
 }
 
-/** Back to the colors and name the editor opened with. */
 export function startThemeOver() {
   if (themeEditor.original) updateThemeDraft(copyDraft(themeEditor.original));
 }

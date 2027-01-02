@@ -96,7 +96,6 @@ it('forgets a failed retry when something newer starts', async () => {
   send({ state: 'handsfree' });
   vi.advanceTimersByTime(1000);
   expect(pill.view.state).toBe('handsfree');
-  // Without a retry, a failure shows right away.
   send({ state: 'processing' });
   send({ state: 'error', message: 'No connection' });
   expect(pill.view.state).toBe('error');
@@ -151,7 +150,6 @@ it('keeps the reason a retry failed', async () => {
     throw new Error('Nothing transcribed');
   });
   await pill.act();
-  // The attempt stays readable for a moment, so the button never seems to do nothing.
   expect(pill.view.state).toBe('transcribing');
   vi.advanceTimersByTime(400);
   expect(pill.view).toMatchObject({ state: 'error', message: 'Nothing transcribed' });
@@ -339,7 +337,6 @@ it('goes on counting where a cancelled recording is continued, from wherever tha
   vi.advanceTimersByTime(3000);
   send({ state: 'handsfree', carried_ms: 7000 });
   expect(performance.now() - pill.view.listeningSince).toBe(7000);
-  // A new dictation starts from zero, also right after a cancelled one.
   send({ state: 'cancelled' });
   send({ state: 'handsfree', carried_ms: 0 });
   expect(performance.now() - pill.view.listeningSince).toBe(0);
@@ -347,7 +344,6 @@ it('goes on counting where a cancelled recording is continued, from wherever tha
 
 it('moves a window that is already out when the edge changes before the pill is drawn', () => {
   const { pill, invoke, send } = setup();
-  // The reveal itself brings its edge, and the window is there already.
   send({ state: 'recording', edge: 'top' });
   expect(invoke).not.toHaveBeenCalledWith('move_pill', expect.anything());
   vi.advanceTimersByTime(TAP_DELAY_MS / 2);
@@ -355,7 +351,6 @@ it('moves a window that is already out when the edge changes before the pill is 
   expect(invoke).toHaveBeenCalledWith('move_pill', { animate: false });
   vi.advanceTimersByTime(TAP_DELAY_MS);
   expect(pill.view).toMatchObject({ state: 'recording', edge: 'right' });
-  // From here on the pill itself makes the trip.
   invoke.mockClear();
   send({ edge: 'bottom' });
   expect(invoke).not.toHaveBeenCalledWith('move_pill', expect.anything());

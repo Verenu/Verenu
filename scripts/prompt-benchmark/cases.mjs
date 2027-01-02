@@ -1,5 +1,3 @@
-// Loads benchmark cases: made-up ones from the repository, or your own from the
-// dictation archive. The archive is only ever opened read-only.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,10 +7,8 @@ export const SPLITS = ['dev', 'holdout'];
 
 const normal = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
 
-/** Preferred spellings from the vocabulary evidence, which the prompt asks the model to use. */
 const vocabulary = (evidence) => [...evidence.matchAll(/preferred: "([^"\n]+)"/g)].map((match) => match[1]);
 
-/** The version of the cleanup prompt built into this checkout. */
 export function checkoutPromptVersion(root) {
   const source = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'pipeline', 'stages_cleanup.rs'), 'utf8');
   const version = /CLEANUP_PROMPT_VERSION: &str = "([^"]+)"/.exec(source)?.[1];
@@ -20,7 +16,6 @@ export function checkoutPromptVersion(root) {
   return version;
 }
 
-/** Whether the prompt a dictation really used can be rebuilt here. */
 export const canReplayRecorded = (entry, version) => !entry.partial && (Boolean(entry.recorded_template) || entry.recorded_prompt_version === version);
 
 export function defaultArchive() {
@@ -35,7 +30,6 @@ export function fixtureCases(file) {
   return parsed.cases.map((entry) => ({ profile: 'casual', intensity: 'light', instructions: '', evidence: '', alternate: null, ...entry, terms: [...(entry.terms ?? []), ...vocabulary(entry.evidence ?? '')] }));
 }
 
-/** Labelled archive records. A record that cannot be replayed is returned in `skipped` with the reason. */
 export function archiveCases(file) {
   if (!fs.existsSync(file)) throw new Error(`There is no dictation archive at ${file}`);
   const db = new DatabaseSync(file, { readOnly: true });
@@ -54,8 +48,6 @@ export function archiveCases(file) {
         : !profile || !intensity ? 'history did not record the tone or cleanup level'
         : !['light', 'medium', 'high'].includes(intensity) ? 'its cleanup level does not use a model' : null;
       if (reason) { skipped.push({ id: row.record_id, reason }); continue; }
-      // Vocabulary, snippets and other app steps run after the model. When the user approved
-      // the result, the reply it was made from is just as right as the result.
       const reply = record.cleanup_result === 'completed' ? record.cleanup_calls?.findLast((call) => call.output && !call.error)?.output : null;
       const styles = record.settings?.style_prompt_instructions ?? {};
       cases.push({
@@ -77,7 +69,6 @@ export function archiveCases(file) {
         partial: !inputs,
       });
     }
-    // The split follows the raw transcript, but a second speech model's text is sent too.
     const inputsOf = (entry) => [entry.spoken, entry.alternate ?? ''].map(normal).filter(Boolean);
     const heldBack = new Set(cases.filter((entry) => entry.split === 'holdout').flatMap(inputsOf));
     const usable = cases.filter((entry) => {
@@ -89,11 +80,9 @@ export function archiveCases(file) {
   } finally { db.close(); }
 }
 
-/** Refuses to write private results inside any Git checkout, where they could be committed. */
 export function assertOutsideRepository(directory) {
   let existing = path.resolve(directory);
   while (!fs.existsSync(existing)) existing = path.dirname(existing);
-  // The real path, so a link into a checkout is noticed.
   for (let current = fs.realpathSync(existing); ; current = path.dirname(current)) {
     if (fs.existsSync(path.join(current, '.git'))) {
       throw new Error(`Results from your own dictations cannot be written inside the Git checkout ${current}`);

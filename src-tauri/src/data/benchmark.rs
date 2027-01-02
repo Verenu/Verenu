@@ -1,5 +1,3 @@
-//! Labels archived dictations as cleanup benchmark cases and finds the hard ones.
-//! Labels live beside the records in the archive, so they share its privacy rules.
 use super::archive::{guard, exists, open};
 use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
@@ -18,7 +16,6 @@ pub struct Label {
     pub expected: Option<String>,
     pub note: Option<String>,
     pub categories: Vec<String>,
-    /// Only needed when the record does not say which cleanup level and tone ran.
     pub intensity: Option<String>,
     pub profile: Option<String>,
     #[serde(default)]
@@ -45,7 +42,6 @@ pub struct Page {
     pub holdout: i64,
 }
 
-/// Guesses which hard cases a transcript belongs to. Suggestions only: the user decides.
 pub fn categorize(raw: &str) -> Vec<&'static str> {
     let text = format!(" {} ", raw.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "));
     let has = |phrases: &[&str]| phrases.iter().any(|phrase| text.contains(&format!(" {phrase} ")));
@@ -56,7 +52,6 @@ pub fn categorize(raw: &str) -> Vec<&'static str> {
     if has(&["scratch that", "no wait", "wait no", "no sorry", "sorry i mean", "i mean", "or rather", "correction", "let me rephrase", "strike that", "actually no", "no actually"]) {
         found.push("self_correction");
     }
-    // A capital after the first word of a sentence, or a token with mixed parts.
     let mut sentence_start = true;
     let mut names = 0;
     for word in raw.split_whitespace() {
@@ -81,8 +76,6 @@ pub fn categorize(raw: &str) -> Vec<&'static str> {
     found
 }
 
-/// About a third of cases are held back. The same words always land on the same side, so
-/// a repeated dictation cannot be in both.
 fn split_for(raw: &str) -> &'static str {
     let normal = raw.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
     if Sha256::digest(normal.as_bytes())[0] % 3 == 0 { "holdout" } else { "dev" }
@@ -108,7 +101,6 @@ fn candidate(id: String, payload: &Value, label: Option<Label>) -> Candidate {
         id,
         created_at: text(&payload["created_at"]),
         output: text(&payload["output"]),
-        // Off and Basic never call a model, so the user has to say which level to test.
         intensity: payload["prompt_inputs"]["intensity"].as_str().filter(|level| LEVELS.contains(level)).map(str::to_owned),
         profile: payload["prompt_inputs"]["profile"].as_str().map(str::to_owned),
         suggested: categorize(&raw),
@@ -120,8 +112,6 @@ fn candidate(id: String, payload: &Value, label: Option<Label>) -> Candidate {
 const SELECT: &str = "SELECT r.id, r.payload, l.verdict, l.expected, l.note, l.categories, l.intensity, l.profile, l.split
                         FROM records r LEFT JOIN labels l ON l.record_id = r.id";
 
-/// `filter` is a category, `labelled`, or empty for everything. Newest first, except
-/// that a category puts its longest transcripts first.
 pub fn list(root: &Path, filter: &str, offset: i64) -> Result<Page> {
     anyhow::ensure!(filter.is_empty() || filter == "labelled" || CATEGORIES.contains(&filter), "Unknown filter");
     let _state = guard();
@@ -135,7 +125,6 @@ pub fn list(root: &Path, filter: &str, offset: i64) -> Result<Page> {
     while let Some(row) = rows.next()? {
         let payload: Value = serde_json::from_str(&row.get::<_, String>(1)?)?;
         let label = label_from(row, 2)?;
-        // Nothing to judge without both sides.
         if payload["raw_transcript"].as_str().is_none_or(str::is_empty) || payload["output"].as_str().is_none_or(str::is_empty) { continue; }
         let item = candidate(row.get(0)?, &payload, label);
         let keep = match filter {
@@ -153,7 +142,6 @@ pub fn list(root: &Path, filter: &str, offset: i64) -> Result<Page> {
     Ok(page)
 }
 
-/// The archived copy of one history entry, if there is one.
 pub fn for_history(root: &Path, history_uuid: &str) -> Result<Option<Candidate>> {
     let _state = guard();
     if !exists(root) { return Ok(None); }
@@ -253,7 +241,6 @@ mod tests {
         assert!(save(&fixture.0, "a", &Label { categories: vec!["other".into()], ..bad("x") }).is_err());
         let first = save(&fixture.0, "a", &bad(" Buy milk. ")).unwrap();
         assert_eq!(first.expected.as_deref(), Some("Buy milk."));
-        // The caller cannot choose the side, and repeats of the same words share one.
         let again = save(&fixture.0, "a", &Label { split: "holdout".into(), ..bad("Buy the milk.") }).unwrap();
         assert_eq!(again.split, first.split);
         assert_eq!(split_for("Um, buy milk!"), split_for("um buy milk"));

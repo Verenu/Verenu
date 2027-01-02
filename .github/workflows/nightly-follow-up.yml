@@ -1,6 +1,5 @@
 name: Follow up on the nightly
 
-# Fires after every attempt of the nightly, including the ones this workflow reruns.
 on:
   workflow_run:
     workflows: [Morning Nightly Release]

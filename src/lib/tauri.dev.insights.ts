@@ -15,10 +15,6 @@ export function devInsightsPricing(): unknown {
   return { fetched_at: 0, rates: [] };
 }
 
-/**
- * Browser-preview insights. `scenario` (from localStorage `verenu:dev-insights-scenario`)
- * reshapes the payload so edge cases can be inspected without a real database.
- */
 export function devInsights(
   days: number,
   contextId: number | null,
@@ -96,7 +92,6 @@ function freshScenario(p: DevPayload): DevPayload {
     totals: { ...p.totals, words_prev_range: 0, best_wpm: 0, avg_wpm: 0 },
     cleanup: { ...p.cleanup, raw_words: 0, clean_words: 0, edits_applied: 0, activity_incomplete: true, activity_tracked_dictations: 0, text_dictations: 0 },
     words: { top: [], unique_words: 0, longest_word: null, avg_word_length: 0 },
-    // Daily totals outlive the text, the apps, and the logs.
     ...NO_DETAIL,
     records: p.records,
     vocabulary: { ...p.vocabulary, used: [], suggestions: [] },
@@ -165,7 +160,6 @@ function extremeScenario(p: DevPayload): DevPayload {
 
 function baseInsights(days: number, contextId: number | null, contextIds: number[]) {
   const YEAR = 365;
-  // Verenu was installed this many days ago, so part of the year has no history.
   const HISTORY = 240;
   const span = days > 0 ? days : HISTORY;
   const scale = contextId === null ? 1 : 1 / (1 + (contextId % 5));
@@ -185,11 +179,9 @@ function baseInsights(days: number, contextId: number | null, contextIds: number
       day: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
       words,
       transcriptions: words === 0 ? 0 : Math.max(1, Math.round(words / 95)),
-      // Nobody talks at one pace every day.
       speaking_ms: Math.round((words / (134 + noise(i + 900) * 28)) * 60_000),
     };
   });
-  // The same days as the year calendar, so every chart tells one story.
   const daily = streakDaily.slice(-span).map((entry) => ({ ...entry }));
 
   const wordsInRange = daily.reduce((sum, d) => sum + d.words, 0);
@@ -324,7 +316,6 @@ function devDetail(
   contextIds: number[],
 ): DevDetail {
   const part = (share: number) => Math.round(words * share);
-  // [name, kind, share of words, pace against the average, change since the previous period]
   const spots: Array<[string, InsightsPlace['kind'], number, number, number]> = [
     ['code', 'app', 0.31, 1.04, 1.22],
     ['slack', 'app', 0.19, 1.12, 0.94],

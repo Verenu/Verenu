@@ -1,5 +1,4 @@
 <script lang="ts">
-  /** A shortcut drawn as separate keys. The plus signs stay in the text, so it reads and copies as "Super + Ctrl". */
   let { keys }: { keys: string[] } = $props();
 </script>
 

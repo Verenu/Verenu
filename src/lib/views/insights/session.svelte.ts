@@ -5,20 +5,12 @@ import type { PricingSnapshot } from './pricing';
 import type { ChartMetric, InsightsTab } from './story';
 import type { InsightsPayload, InsightsRange } from './types';
 
-/**
- * What Insights remembers while the app runs. The page is unmounted when someone leaves it, so
- * the last results live here: coming back shows them at once and refreshes behind them.
- * Results hold words people dictated, so they stay in memory and are never written anywhere.
- */
 export const insightsSession = $state({
   range: 30 as InsightsRange,
   contextId: null as number | null,
-  /** The open detail screen, or null for the overview. */
   tab: null as InsightsTab | null,
   metric: 'words' as ChartMetric,
-  /** Someone came for the streak: the page opens at that row and lights it once. */
   showStreak: false,
-  /** A figure on Home led here. That button is gone, so the page takes the focus. */
   fromHome: false,
 });
 
@@ -28,7 +20,6 @@ let pricing: PricingSnapshot | null = null;
 
 const keyOf = (range: InsightsRange, contextId: number | null) => `${range}:${contextId ?? 'all'}`;
 
-/** The day the results are from, so one from yesterday is never shown as today. */
 let day = '';
 
 export function cachedInsights(range: InsightsRange, contextId: number | null): InsightsPayload | null {
@@ -50,16 +41,13 @@ export function rememberInsights(range: InsightsRange, contextId: number | null,
   if (results.size > MAX_ENTRIES) results.delete(results.keys().next().value as string);
 }
 
-/** Goes up when history changed under the remembered results, so an open page knows to read again. */
 export const historyChanges = $state({ count: 0, deletions: 0 });
 
-/** Dictations arrived from another device. What is on screen is only out of date. */
 export function refreshInsights(): void {
   results.clear();
   historyChanges.count += 1;
 }
 
-/** Deleted dictations must not stay in memory or on screen. */
 export function forgetInsights(): void {
   refreshInsights();
   historyChanges.deletions += 1;
@@ -67,7 +55,6 @@ export function forgetInsights(): void {
 
 let watched = false;
 
-/** History can be deleted or synced in while Insights is closed, so these stay on once it was opened. */
 export function watchHistoryChanges(): void {
   if (watched) return;
   watched = true;
@@ -98,7 +85,6 @@ function readTyping(): number {
   }
 }
 
-/** The typing speed that "time saved" compares against. Kept per device: it is about the keyboard. */
 export const typing = $state({ wpm: readTyping() });
 
 export function setTypingWpm(wpm: number): void {
@@ -106,6 +92,5 @@ export function setTypingWpm(wpm: number): void {
   try {
     localStorage.setItem(TYPING_KEY, String(typing.wpm));
   } catch {
-    // Private storage can be off. The choice still holds until the app closes.
   }
 }

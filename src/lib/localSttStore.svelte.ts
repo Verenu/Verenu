@@ -23,11 +23,9 @@ export const localSttStore = $state({
   } as LocalTranscriptionState,
   downloadProgress: {} as Record<string, LocalSttDownloadProgressPayload | undefined>,
   downloadStage: {} as Record<string, 'downloading' | 'verifying' | 'extracting' | undefined>,
-  /** Why the last download of a model stopped. Cleared by a retry, a cancel, or success. */
   downloadError: {} as Record<string, string | undefined>,
 });
 
-// The backend reports a cancelled download through the same failure event.
 const cancelledDownloads = new Set<string>();
 
 function setDownloadError(modelId: string, error: string | undefined) {
@@ -66,7 +64,6 @@ export async function refreshLocalState() {
   }
 }
 
-/** `quiet` is for downloads the app starts and shows itself, as setup does: no notification prompt, no error toast. */
 export async function downloadLocalModel(modelIdValue: string, { quiet = false } = {}): Promise<boolean> {
   try {
     cancelledDownloads.delete(modelIdValue);

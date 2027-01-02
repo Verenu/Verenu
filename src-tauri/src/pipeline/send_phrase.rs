@@ -1,22 +1,12 @@
-//! Finds the send phrase at the very end of a transcript and takes it out.
-//!
-//! This runs on the raw transcript, before cleanup, so no model can reword the phrase, keep it
-//! or drop it. The phrase is the user's own text in any language, so nothing here knows a
-//! language, except that "OK" and "okay" are the same word.
-
-/// The text in front of the phrase, or `None` when the dictation does not end with it.
 pub(super) fn strip(text: &str, phrase: &str) -> Option<String> {
     let phrase = Phrase::new(phrase)?;
     let mut rest = text;
-    // People repeat it when they are not sure they were heard.
     while let Some(start) = phrase.start_in(rest) {
         rest = &rest[..start];
     }
     (rest.len() < text.len()).then(|| tidy_end(rest).to_owned())
 }
 
-/// The transcripts of one dictation without the phrase. The first one decides, because it is
-/// the text that gets inserted. A second one that misheard the phrase would bring its words back.
 pub(super) fn strip_transcripts(
     raw: String,
     alternate: Option<super::TranscriptCandidate>,
@@ -43,7 +33,6 @@ struct Word {
 
 struct Phrase {
     words: Vec<String>,
-    /// Written without spaces between words, such as Japanese, Chinese or Thai.
     unspaced: bool,
 }
 
@@ -56,7 +45,6 @@ impl Phrase {
         })
     }
 
-    /// Where the phrase starts, when it is the last thing in `text`.
     fn start_in(&self, text: &str) -> Option<usize> {
         let found = words(text);
         let (start, end) = if self.unspaced {
@@ -68,7 +56,6 @@ impl Phrase {
                     left = shorter;
                     start = Some(word.start);
                 } else {
-                    // The phrase begins inside this run of characters.
                     word.key.ends_with(left).then_some(())?;
                     start = Some(start_of_suffix(&text[word.start..word.end], left)? + word.start);
                     left = "";
@@ -87,14 +74,12 @@ impl Phrase {
                 .all(|(word, wanted)| word.key == *wanted)
                 .then_some((tail[0].start, tail.last()?.end))?
         };
-        // "Type “okay, send it”" is about the phrase.
         let quoted = text[..start].chars().next_back().is_some_and(is_quote)
             && text[end..].chars().any(is_quote);
         (!quoted).then_some(start)
     }
 }
 
-/// The byte where the last characters of `run` that spell `key` begin.
 fn start_of_suffix(run: &str, key: &str) -> Option<usize> {
     run.char_indices()
         .map(|(at, _)| at)
@@ -105,7 +90,6 @@ fn words(text: &str) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
     let mut open = false;
     for (start, ch) in text.char_indices() {
-        // "Let's" and "lets" are the same word to a transcriber.
         if open && matches!(ch, '\'' | '’') {
             continue;
         }
@@ -125,7 +109,6 @@ fn words(text: &str) -> Vec<Word> {
     }
     let mut joined: Vec<Word> = Vec::with_capacity(words.len());
     for mut word in words {
-        // "O.K." arrives as two words.
         if word.key == "k" && joined.last().is_some_and(|last| last.key == "o") {
             if let Some(last) = joined.last_mut() {
                 last.key = "ok".into();
@@ -149,7 +132,6 @@ fn folded(text: &str) -> String {
 }
 
 fn is_word_char(ch: char) -> bool {
-    // Vowel signs and accents that stand on their own belong to the letter before them.
     ch.is_alphanumeric()
         || matches!(ch, '\u{300}'..='\u{36f}' | '\u{591}'..='\u{5c7}' | '\u{64b}'..='\u{65f}'
             | '\u{900}'..='\u{963}' | '\u{966}'..='\u{dff}' | '\u{e31}'..='\u{e4e}' | '\u{eb1}'..='\u{ecd}'
@@ -166,8 +148,6 @@ fn is_quote(ch: char) -> bool {
     matches!(ch, '"' | '“' | '”' | '„' | '«' | '»' | '‹' | '›' | '`' | '\'' | '‘' | '’' | '‚' | '「' | '」' | '『' | '』')
 }
 
-/// Takes off what led into the phrase: a comma, a dash, the dots of a pause or an opening quote.
-/// The end of a sentence and a closing quote stay.
 fn tidy_end(text: &str) -> &str {
     let mut rest = text.trim_end();
     loop {
@@ -181,7 +161,6 @@ fn tidy_end(text: &str) -> &str {
                 ])
             })
             .or_else(|| {
-                // A straight quote opens when nothing or a space stands before it.
                 rest.strip_suffix(['"', '\''])
                     .filter(|before| before.is_empty() || before.ends_with(char::is_whitespace))
             });
@@ -252,7 +231,6 @@ mod tests {
         ends("Θα έρθω. Στείλε τώρα στους φίλους", "ΣΤΕΊΛΕ ΤΏΡΑ ΣΤΟΥΣ ΦΊΛΟΥΣ", "Θα έρθω.");
         ends("कल मिलते हैं। अब भेज दो।", "अब भेज दो", "कल मिलते हैं।");
         ends("أراك غدا، أرسلها", "أرسلها", "أراك غدا");
-        // Without spaces the phrase can follow the text directly.
         ends("明日行きます。送信して。", "送信して", "明日行きます。");
         ends("明日行きます送信して", "送信して", "明日行きます");
         ends("明日行きます、送信、して", "送信して", "明日行きます");

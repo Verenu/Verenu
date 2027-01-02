@@ -14,7 +14,6 @@ pub(super) struct PipelineCompletionContext<'a> {
     pub(super) target_hwnd: usize,
     pub(super) target: crate::core::window_geometry::WindowTarget,
     pub(super) cfg: &'a store::PipelineConfig,
-    /// The dictation ended with the send phrase.
     pub(super) press_enter: bool,
     pub(super) profile: &'a str,
     pub(super) process_name: String,
@@ -24,11 +23,9 @@ pub(super) struct PipelineCompletionContext<'a> {
     pub(super) event_only: bool,
     pub(super) caps_lock_on: bool,
     pub(super) context: ResolvedContextIdentity,
-    /// What this recording is called on disk, for a dictation that has one.
     pub(super) recovery_id: Option<&'a str>,
 }
 
-/// Where the finished text goes.
 #[derive(Debug, PartialEq)]
 enum Delivery {
     App,
@@ -73,7 +70,6 @@ fn dictionary_protects_initial_case(text: &str, entries: &[db::DictionaryEntry])
                 .into_iter()
                 .any(|candidate| {
                     candidate.strip_prefix(&entry.term).is_some_and(|rest| {
-                        // "Verenu's" is still the term, "O'Neil" is not "O".
                         let rest = rest.strip_prefix(['\'', '’']).map_or(rest, |after| after.strip_prefix('s').unwrap_or(rest));
                         rest.chars()
                             .next()
@@ -83,8 +79,6 @@ fn dictionary_protects_initial_case(text: &str, entries: &[db::DictionaryEntry])
     })
 }
 
-/// Usage counts for one saved dictation. They are best effort, and each one is its own
-/// disk commit, so they are written after delivery instead of holding up the paste.
 struct UsageCounts {
     vocabulary_used: Vec<i64>,
     applied_term_ids: Vec<i64>,
@@ -92,9 +86,6 @@ struct UsageCounts {
 }
 
 impl UsageCounts {
-    /// Takes the delivery outcome so the counts cannot be written before delivery ends.
-    /// Every outcome counts, including a failed paste. All writes share one database
-    /// lock, so this must not start early in the background either.
     async fn record_after_delivery(self, db: &DbHandle, _delivered: &injection::InjectionOutcome) {
         let db = db.clone();
         if let Err(e) = tokio::task::spawn_blocking(move || self.record(&db)).await {
@@ -117,8 +108,6 @@ impl UsageCounts {
     }
 }
 
-/// What comes out exactly as it was written, also in a search box: vocabulary, the snippets that were spoken, and the
-/// clipboard.
 fn verbatim_texts(
     raw: &str,
     dict_entries: &[db::DictionaryEntry],
@@ -133,7 +122,6 @@ fn verbatim_texts(
     snippets.chain(terms).chain(clipboard.map(str::to_string)).collect()
 }
 
-/// The text for a search box.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn text_for_search(
     text: &str,
@@ -268,11 +256,9 @@ pub(super) async fn finalize_pipeline_completion(
     .await
     {
         Ok(Ok(entry)) => {
-            // An app dictation has no durable copy. What is on disk belongs to the user.
             if let Some(id) = ctx.recovery_id.filter(|_| app_session.is_none()) {
                 super::failover::discard_recording_with(id);
             }
-            // Under the lock, so that no other dictation can start and store something meanwhile.
             if let Some(mut st) = lock_state(state).ok().filter(|st| st.is_alone(super::queue::current_run())) {
                 if app_session.is_none() {
                     super::failover::discard_durable();
@@ -298,7 +284,6 @@ pub(super) async fn finalize_pipeline_completion(
     if let Some(telemetry) = ctx.telemetry {
         telemetry.record(|record| record.history_id = Some(entry.id));
         telemetry.archive(|draft| {
-            // The clipboard text stays out, as it does in history.
             draft.set("output", serde_json::json!(private_text));
             draft.set("history_uuid", serde_json::json!(db::transcription_uuid(db_handle.inner(), entry.id).ok().flatten()));
         });
@@ -405,11 +390,9 @@ pub(super) async fn finalize_pipeline_completion(
             Ok(outcome) => outcome,
             Err(e) => {
                 log::error!("inject: {e}");
-                // Start is always a search, so the user gets to paste one.
                 let in_start = ctx.target.process_name().is_some_and(|process| injection::start_menu::is_start(&process));
                 let offered = if in_start { search_text() } else { delivered_text.clone() };
                 if let Ok(mut st) = lock_state(state) {
-                    // The pill can offer one text, so it offers both in the order they were spoken.
                     let earlier = st.paste_failure.take().filter(|_| st.holds_paste_failure());
                     st.paste_failure = Some(PasteFailure {
                         text: match earlier {
@@ -435,8 +418,6 @@ pub(super) async fn finalize_pipeline_completion(
         }
     };
     let injection_elapsed = inject_stage.elapsed();
-    // One line per dictation, with the outcome and timings but no text, so triage can
-    // see how each dictation ended without opening the database.
     log::info!(
         "pipeline: dictation outcome id={} result={} enter={} event_only={} words={} duration_ms={} inject_ms={}",
         entry.id,
@@ -448,7 +429,6 @@ pub(super) async fn finalize_pipeline_completion(
         injection_elapsed.as_millis()
     );
     if let Some(telemetry) = ctx.telemetry {
-        // Contextual formatting can change the first letter and spacing on the way in.
         telemetry.archive(|draft| {
             let inserted = injected.case_decision != "inject_failed" && ctx.clipboard_plan.is_none();
             draft.set("inserted_text", serde_json::json!(inserted.then_some(&injected.text)));
@@ -475,7 +455,6 @@ pub(super) async fn finalize_pipeline_completion(
     } else {
         None
     };
-    // Before "verenu:transcribed", which makes Home and Insights reload their counts.
     usage_counts.record_after_delivery(db_handle.inner(), &injected).await;
     if let Some(task) = api_calls_task {
         match task.await {
@@ -502,7 +481,6 @@ pub(super) async fn finalize_pipeline_completion(
         injected_text.chars().count(),
         injection_elapsed.as_millis()
     );
-    // Verenu's own pages only learn that history changed. The text is the app's.
     app.emit("verenu:transcribed", if app_session.is_some() { "" } else { &injected_text }).ok();
 
     if event_only {
@@ -526,7 +504,6 @@ pub(super) async fn finalize_pipeline_completion(
         super::show_done_pill(app);
     }
 
-    // Enter empties the field, which would look like the user had deleted the text. So does a search.
     if ctx.clipboard_plan.is_none()
         && injected.case_decision != crate::core::insertion::SEARCH_BOX
         && injected.enter != injection::Enter::Pressed
@@ -612,7 +589,6 @@ mod tests {
             text_for_search(text, raw, &db, 1, terms, None, "en", capitals)
         };
         assert_eq!(search(&format!("Map of {address}"), "map of my address", &[], false), format!("map of {address}"));
-        // The same words without the trigger are an ordinary dictation.
         assert_eq!(search(&format!("Map of {address}"), "map of main street", &[], false), "map of Jane Doe Main St. 5 Springfield");
         assert_eq!(search("Yahoo! finance.", "yahoo finance", &[entry("Yahoo!")], false), "Yahoo! finance");
         assert_eq!(search("A MAP.", "a map", &[], true), "A MAP");
@@ -652,7 +628,6 @@ mod tests {
             let (db, counts) = usage_fixture();
             let delivered = not_inserted("synthetic", "unknown", case_decision);
             counts.record_after_delivery(&db, &delivered).await;
-            // Awaited, so a reload triggered straight afterwards sees all three.
             assert_eq!(count(&db, FIXES), 2, "{case_decision}");
             assert_eq!(count(&db, TERM_HITS), 1, "{case_decision}");
             assert_eq!(count(&db, VOCABULARY), 1, "{case_decision}");

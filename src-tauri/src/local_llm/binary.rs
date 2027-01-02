@@ -133,8 +133,6 @@ pub fn runtime_root() -> PathBuf {
     super::LocalLlmManager::shared_models_root().join("bin")
 }
 
-/// An engine can run here: the downloaded one, one named by `VERENU_LLAMA_SERVER_PATH`, or one shipped with the app.
-/// `runtime::resolve_llama_server_binary` picks between the same three.
 pub fn is_runtime_available() -> bool {
     if is_runtime_installed(&runtime_root()) {
         return true;
@@ -148,7 +146,6 @@ pub fn is_runtime_available() -> bool {
     }
 }
 
-/// Where an engine shipped with the app would be. Set once at startup, because only the running app knows its folder.
 #[cfg(not(target_os = "android"))]
 pub static BUNDLED_RUNTIME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
@@ -161,7 +158,6 @@ pub fn is_runtime_installed(root: &Path) -> bool {
     }
 }
 
-/// There while an install runs. The program can arrive before the libraries it needs, as with CUDA.
 pub(super) fn unfinished_marker(root: &Path) -> PathBuf {
     root.join(".download-tmp").join("unfinished")
 }

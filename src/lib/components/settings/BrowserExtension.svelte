@@ -5,7 +5,6 @@
   import Icon from '../Icon.svelte';
   import IntegrationRow, { type IntegrationState } from './IntegrationRow.svelte';
 
-  /** Both are loaded by the rows below, so this one changes with them. */
   let { browserApps, grants }: { browserApps: BrowserApps | null; grants: AccessGrant[] | null } = $props();
 
   let now = $state(Date.now());
@@ -14,7 +13,6 @@
     return () => clearInterval(timer);
   });
 
-  /** The extension connects only while it dictates, and can disconnect while Verenu is closed. So this says what Verenu allows. */
   const status = $derived.by((): IntegrationState | null => {
     if (!browserApps || !grants) return null;
     const { added, allowed, lastUsedAt } = extensionAccess(browserApps, grants);

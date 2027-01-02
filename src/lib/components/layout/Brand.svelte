@@ -7,7 +7,6 @@
   import { activeNightlyArt } from '../../nightlyArt/availability';
   import LogoMark from './LogoMark.svelte';
 
-  /** On macOS this is the title bar, so the logo and the name drag the window too. */
   const drag = isMac ? 'deep' : '';
 </script>
 

@@ -4,15 +4,11 @@
   import { currentTab, phone, type PhoneTab } from './phone.svelte';
   import { spring, type Spring } from './spring';
 
-  /** One tab: its first page, and at most one page pushed over it. */
   let { tab, page = null, split = false, onclose = () => {}, onend, root, detail, rootTools, pageTools }: {
     tab: PhoneTab;
-    /** The open page, or null for the first one. */
     page?: K | null;
-    /** Show both side by side. The caller then always names a page. */
     split?: boolean;
     onclose?: () => void;
-    /** The first page was scrolled close to its end. */
     onend?: () => void;
     root: Snippet;
     detail?: Snippet<[K]>;
@@ -27,7 +23,6 @@
   let rootEl = $state<HTMLElement | null>(null);
   let pageEl = $state<HTMLElement | null>(null);
   let dimEl = $state<HTMLElement | null>(null);
-  /** The page stays up while it slides away, after its owner has already let go of it. */
   let held = $state.raw<K | null>(untrack(() => page));
   let moving = $state(false);
   let at = untrack(() => (page === null ? 0 : 1));
@@ -57,7 +52,6 @@
     const next = page;
     const side = split;
     untrack(() => {
-      // Folding or unfolding the phone changes the layout at once. Nothing should slide then.
       const jump = side || side !== wasSplit;
       wasSplit = side;
       if (jump) {
@@ -122,7 +116,6 @@
     return () => { delete phone.slots[id]; };
   });
 
-  // Reading down folds the dock to its icons. Any move back up, or either end, brings its buttons back.
   let lastY = 0;
   function onscroll(event: Event) {
     const node = event.currentTarget as HTMLElement;

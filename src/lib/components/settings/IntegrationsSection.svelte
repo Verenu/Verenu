@@ -24,7 +24,6 @@
   <GithubIntegration />
 </Group>
 
-<!-- Never put this behind the terms: removing access must always work. -->
 <Group title="Apps that can use dictation" target="app-access">
   <AppAccess bind:known={grants} />
   {#if !isAndroid}<BrowserApps bind:current={browserApps} />{/if}

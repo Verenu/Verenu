@@ -5,7 +5,6 @@
   let { verdict, runs }: { verdict: Verdict; runs: readonly Run[] } = $props();
 
   const icon = { waiting: 'clock', ok: 'check', warn: 'warning', bad: 'error' } as const;
-  /** Oldest to newest. The height is the time it took, on a square root scale so short ones stay visible. */
   const bars = $derived(runs.filter((run) => run.result !== 'running').slice(0, 20).reverse());
   const longest = $derived(Math.max(1, ...bars.map((run) => run.totalMs ?? 0)));
 </script>

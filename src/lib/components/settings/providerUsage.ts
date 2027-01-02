@@ -1,6 +1,5 @@
 import { splitModelId } from './models';
 
-/** How one task uses a provider: its main model, a backup in the fallback chain, or not at all. */
 export type TaskUse = 'main' | 'backup' | null;
 export type ProviderUse = { transcription: TaskUse; cleanup: TaskUse };
 
@@ -12,39 +11,26 @@ export type UsageSettings = {
   cleanup_enabled?: boolean | null;
   dual_transcription_enabled?: boolean | null;
   model_selection_mode?: string | null;
-  /** Older settings name the model and provider separately; the backend still reads them when the newer field is unset. */
   transcription_model?: string | null;
   transcription_provider?: string | null;
   cleanup_model?: string | null;
   cleanup_provider?: string | null;
 };
 
-/** The backend lowercases and trims the provider half of an id before it accepts it. */
 function provider(id: string | null | undefined): string | null {
   const slash = id?.indexOf('/') ?? -1;
   if (!id || slash <= 0) return null;
   return splitModelId(`${id.slice(0, slash).trim().toLowerCase()}${id.slice(slash)}`)?.provider ?? null;
 }
 
-/**
- * The provider of a task's main model, in the order `load_pipeline_config` resolves it: the newer field, then the
- * older model field, which defaults to a Groq model when unset, then the saved provider when that older value has
- * no provider of its own.
- */
 function mainProvider(current: string | null | undefined, legacyModel: string | null | undefined, legacyProvider: string | null | undefined): string {
   return provider(current) ?? (legacyModel ? provider(legacyModel) ?? (legacyProvider || 'groq') : 'groq');
 }
 
 const onDevice = (id: string) => id === 'local' || id === 'apple-intelligence';
 
-/**
- * How many leading cloud providers of a chain can run first. A manual selection runs the main model, plus the first
- * fallback when two speech models are compared, and so does the Quality setup for speech. Every other automatic
- * mode reorders cloud models by measured speed, so any of them can run first.
- */
 function running(task: 'transcription' | 'cleanup', settings: UsageSettings, savedOrder: boolean, cloud: number): number {
   const compared = task === 'transcription' && settings.dual_transcription_enabled === true ? 2 : 1;
-  // Quality keeps its first two speech models in their saved order; the second runs only when two are compared.
   if (savedOrder || (task === 'transcription' && settings.model_selection_mode === 'quality')) return compared;
   return cloud;
 }
@@ -55,17 +41,13 @@ function taskUse(target: string, task: 'transcription' | 'cleanup', settings: Us
     : mainProvider(settings.cleanup_default_model, settings.cleanup_model, settings.cleanup_provider);
   const fallbacks = (task === 'transcription' ? settings.transcription_fallback_models : settings.cleanup_fallback_models) ?? [];
   const chain = [main, ...fallbacks.map(provider).filter((id): id is string => id !== null)];
-  // A selected Apple Intelligence cleanup model stays first in every mode, so nothing after it is reordered ahead.
-  // With nothing in the cloud there is nothing to reorder either.
   const savedOrder = (settings.model_selection_mode ?? 'manual') === 'manual' || (task === 'cleanup' && main === 'apple-intelligence') || chain.every(onDevice);
-  // Automatic modes try cloud models before on-device ones; otherwise the chain runs in the saved order.
   const ordered = savedOrder ? chain : chain.filter((id) => !onDevice(id));
   const position = ordered.indexOf(target);
   if (position === -1) return chain.includes(target) ? 'backup' : null;
   return position < running(task, settings, savedOrder, ordered.length) ? 'main' : 'backup';
 }
 
-/** Cleanup that is turned off uses no provider, whatever model is still selected for it. */
 export function providerUse(target: string, settings: UsageSettings): ProviderUse {
   return {
     transcription: taskUse(target, 'transcription', settings),

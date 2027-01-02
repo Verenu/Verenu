@@ -1,4 +1,3 @@
-// The few GitHub API calls the nightly scripts need, with retries for a passing hiccup.
 import { appendFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -36,7 +35,6 @@ export function githubClient({ repository = process.env.GITHUB_REPOSITORY, token
     json,
     list,
     text: async path => (await request(path)).text(),
-    // Never repeated here: a request that failed on the way back may have worked.
     send: async (method, path, body) => { await request(path, { method, body, tries: 1 }); },
   };
 }

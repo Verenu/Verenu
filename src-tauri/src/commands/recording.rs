@@ -28,18 +28,14 @@ pub async fn get_microphones() -> Vec<String> {
     }
 }
 
-/// The microphones to choose from, with names people can read.
 #[tauri::command]
 pub async fn get_microphone_choices() -> Result<crate::media::input_devices::MicrophoneChoices, String> {
     run_blocking("list microphones", || Ok(crate::media::input_devices::list())).await
 }
 
-/// How long a microphone test listens before it stops by itself.
 const MICROPHONE_TEST: std::time::Duration = std::time::Duration::from_secs(15);
 static MICROPHONE_TEST_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Listens to the chosen microphone and reports only how loud it is. The audio is thrown away.
-/// It ends when it is stopped, when a newer test or a dictation starts, or after `MICROPHONE_TEST`.
 #[tauri::command]
 pub async fn start_microphone_test(app: AppHandle, state: tauri::State<'_, SharedState>) -> Result<(), String> {
     use std::sync::atomic::Ordering;
@@ -71,7 +67,6 @@ pub async fn start_microphone_test(app: AppHandle, state: tauri::State<'_, Share
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             drop(session.stop());
-            // Whoever stopped or replaced this test already knows it is over.
             if MICROPHONE_TEST_RUN.compare_exchange(run, run + 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
                 let _ = app.emit("verenu:microphone-test-ended", failed);
             }
@@ -86,7 +81,6 @@ pub fn stop_microphone_test() {
     MICROPHONE_TEST_RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Why echo cancellation is not working, for the Audio settings page.
 #[tauri::command]
 pub fn get_echo_cancellation_problem() -> Option<&'static str> {
     #[cfg(target_os = "linux")]
@@ -118,7 +112,6 @@ pub async fn start_setup_try_recording(
 ) -> Result<u64, String> {
     let options = |app: &AppHandle| pipeline::RecordingStartOptions {
         show_recording_pill: true,
-        // Setup draws the voice itself, also when there is no pill window to relay it.
         emit_globally: true,
         start_cue_delay_ms: pipeline::start_stop_sounds_enabled(app).then_some(0),
         durable: false,
@@ -184,11 +177,9 @@ pub async fn stop_setup_try_recording(
             pipeline::hide_pill(&app);
         } else if let Some(capture) = pipeline::reserved_capture(state.inner(), recording) {
             crate::core::hotkey::set_handless_active(false);
-            // Matched again when the recording is taken, so a newer one is never stopped instead.
             tauri::async_runtime::spawn(pipeline::run_pipeline_for_ended_capture(app, state.inner().clone(), true, capture));
             return Ok(());
         }
-        // Nothing is left to transcribe, for example because the recording was cancelled elsewhere.
         pipeline::announce_setup_try_ended(&app, state.inner());
         return Ok(());
     }
@@ -204,9 +195,6 @@ pub async fn stop_setup_try_recording(
     Ok(())
 }
 
-/// Throws away the setup recording that `start_setup_try_recording` named. A late call never
-/// touches a recording that started after it. Without a number, it is one the native shortcut
-/// started, which another app's recording never is.
 #[tauri::command]
 pub async fn discard_setup_try_recording(
     app: AppHandle,
@@ -222,12 +210,10 @@ pub async fn discard_setup_try_recording(
         Some(pipeline::OwnTake::Recording(session, exclusive_mic_session_id)) => {
             crate::core::hotkey::set_handless_active(false);
             pipeline::discard_recording(&app, state.inner(), session, exclusive_mic_session_id).await;
-            // The native shortcut also keeps a copy for recovery after a crash.
             if recording.is_none() && lock_state(&state)?.lifecycle.is_idle() {
                 pipeline::failover::abandon_live();
             }
         }
-        // The microphone is still opening. It closes as soon as it finds its start cancelled.
         Some(pipeline::OwnTake::Starting) => {
             crate::core::hotkey::set_handless_active(false);
             pipeline::hide_pill(&app);
@@ -354,7 +340,6 @@ pub async fn resume_cancelled_capture(
                 st.failover_started_at_unix = 0;
             }
             pipeline::failover::abandon_live_of(&capture.id);
-            // The recording is kept. Without this, Undo on the pill would only make it vanish.
             if err != pipeline::START_CANCELLED {
                 pipeline::show_clipboard_warning_pill(
                     &app,
@@ -444,7 +429,6 @@ pub fn native_test_pill(
 
 #[tauri::command]
 pub fn hide_dictation_pill(app: AppHandle, expected_state: Option<String>) -> Result<(), String> {
-    // A finished message can time out while an app records. That pill has to stay.
     if app.state::<SharedState>().lock().is_ok_and(|state| state.current_app().is_some()) {
         return Ok(());
     }
@@ -452,14 +436,12 @@ pub fn hide_dictation_pill(app: AppHandle, expected_state: Option<String>) -> Re
     Ok(())
 }
 
-/// Ends the mute that other devices asked for, for the rest of their dictations.
 #[tauri::command]
 pub fn overrule_mutes(app: AppHandle) -> Result<(), String> {
     app.try_state::<crate::sync::SyncManager>().ok_or("Sync has not started")?.overrule_mutes(std::time::Instant::now());
     Ok(())
 }
 
-/// Whether this desktop lets Verenu choose the pill's screen edge.
 #[tauri::command]
 pub fn pill_placement_support() -> bool {
     #[cfg(target_os = "linux")]
@@ -472,7 +454,6 @@ pub fn pill_placement_support() -> bool {
     }
 }
 
-/// The pill's page has seen its new edge and is on its way there.
 #[tauri::command]
 pub async fn move_pill(app: AppHandle, animate: bool) -> Result<(), String> {
     crate::pipeline::move_pill(&app, animate);

@@ -89,7 +89,6 @@ test('refreshing Context items preserves an open item menu', async ({ page, sess
     await page.locator('.item-row').filter({ hasText: 'MenuRefreshWord' }).getByRole('button', { name: /^More actions for / }).click();
     const edit = page.getByRole('menuitem', { name: 'Edit', exact: true });
     await expect(edit).toBeVisible();
-    // By keyboard, because the dev session panel covers the bottom corner of a phone-sized window.
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).press('Enter');
     await expect(page.getByRole('menuitem', { name: 'Confirm delete', exact: true })).toBeVisible();
     const words = await holdCommand(page, 'get_context_dictionary', null, { answered: true });
@@ -120,7 +119,6 @@ test('refreshing Context items preserves an open item menu', async ({ page, sess
 test('refreshing a changed search result closes its item menu', async ({ page, session }) => {
   const context = await session.invoke('create_context', { name: `Menu search ${Date.now()}` });
   const word = await session.invoke('create_dictionary_entry', { term: 'SearchMenuWord', contextId: context.id });
-  // Search only appears once the list is long enough to need it.
   const others = [];
   for (let index = 0; index < 8; index += 1) others.push(await session.invoke('create_dictionary_entry', { term: `Synthetic filler ${index}`, contextId: context.id }));
   try {

@@ -3,8 +3,6 @@ use crate::pipeline::stages_cleanup::run_cleanup_and_snippets_for_db;
 use crate::pipeline::TranscriptCandidate;
 use std::io::{Read, Write};
 
-/// An OpenAI-style provider that merges by returning `merged`, and cuts the
-/// reply at the request's `max_tokens` as real providers do.
 fn token_limited_provider(merged: String, tokens: usize) -> (String, Arc<Mutex<Vec<usize>>>) {
     crate::legal_consent::enable_test_consent();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -49,7 +47,6 @@ fn token_limited_provider(merged: String, tokens: usize) -> (String, Arc<Mutex<V
     (url, calls)
 }
 
-/// Merges two transcripts that differ in one word through three cleanup models.
 async fn merge(spoken: &str, heard: (&str, &str), tokens: usize) -> (String, String, Vec<usize>) {
     let primary = spoken.replacen(heard.0, heard.1, 1);
     assert_ne!(primary, spoken);
@@ -61,7 +58,6 @@ async fn merge(spoken: &str, heard: (&str, &str), tokens: usize) -> (String, Str
     run("none", &primary, Some(&alternate), spoken, tokens).await
 }
 
-/// Sends `primary` through three cleanup models that would each reply `spoken`.
 async fn run(
     intensity: &str,
     primary: &str,
@@ -117,8 +113,6 @@ async fn long_dual_transcripts_merge_in_one_cleanup_call() {
     let chinese = "我们应该把计划会议改到星期四因为设计团队还需要时间完成文件".repeat(20);
     let japanese =
         "計画会議は木曜日に変更しましょう設計チームはまだ資料を仕上げています".repeat(20);
-    // English averages about 1.3 tokens per word. One token per character is
-    // the high end for Chinese and Japanese in current tokenizers.
     let cases = [
         ("English 100", english(100), ("review", "preview"), 130),
         ("English 400", english(400), ("review", "preview"), 520),

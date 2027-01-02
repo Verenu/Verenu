@@ -172,7 +172,6 @@ const sources = Object.values(
 ).join('\n');
 
 describe('settings search targets', () => {
-  // These two rows build their target from the task name.
   const entries = SETTINGS_SEARCH_ENTRIES.filter((entry) => !['models-transcription', 'models-cleanup'].includes(entry.target));
 
   it('points every entry at a known section', () => {
@@ -184,7 +183,6 @@ describe('settings search targets', () => {
   it('points every entry at a data-setting-target rendered by a component', () => {
     const missing = entries.filter((entry) => {
       if (entry.target.startsWith('api-key-')) return !sources.includes('api-key-${');
-      // A row component can receive the target as a prop instead of rendering the attribute itself.
       return !sources.includes(`data-setting-target="${entry.target}"`) && !sources.includes(`target="${entry.target}"`) && !sources.includes(`target: '${entry.target}'`);
     });
     expect(missing.map((entry) => `${entry.id} -> ${entry.target}`)).toEqual([]);

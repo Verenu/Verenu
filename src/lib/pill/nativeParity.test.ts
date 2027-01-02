@@ -1,11 +1,3 @@
-/**
- * The desktop pill is drawn natively from a Rust port of this folder. This plays
- * scripted dictations through the page's pill and keeps what it did, and
- * `src-tauri/src/pipeline/native_pill/golden.rs` holds the port to it.
- *
- * After an intended change: `UPDATE_PILL_GOLDEN=1 npx vitest run src/lib/pill/nativeParity.test.ts`,
- * then make the same change in Rust.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createPillController, isListening, type PillCommand, type PillView } from './controller';
@@ -14,7 +6,6 @@ import { BUTTONS } from './layout';
 import { noticeOf } from './notices';
 
 const FILE = 'src-tauri/src/pipeline/native_pill/golden.json';
-/** Set to look at every frame, for finding where two pills begin to differ. */
 const DENSE = process.env.PILL_GOLDEN_DENSE;
 const EVERY = DENSE ? 1 : 24;
 const FRAME_MS = 16;
@@ -28,7 +19,6 @@ type Event =
   | ['reduced', boolean];
 type Scenario = { name: string; ratio: number; runs: number; fails?: PillCommand[]; events: [at: number, ...Event][]; end: number };
 
-/** Builds the updates that `pill.rs` would publish. */
 function story(name: string, options: Partial<Pick<Scenario, 'ratio' | 'runs' | 'fails'>> & { edge?: string; scale?: number } = {}) {
   const now = { state: 'idle', context: null as string | null, context_is_app: false, cleanup: null as string | null, monitor_scale: options.scale ?? null, edge: options.edge ?? 'bottom', message: null as string | null, stage: null as string | null, carried_ms: 0, steps: [] as Record<string, unknown>[] };
   const seen = { revision: 0, state_revision: 0, context_revision: 0, message_revision: 0, stage_revision: 0 };
@@ -47,7 +37,6 @@ function story(name: string, options: Partial<Pick<Scenario, 'ratio' | 'runs' | 
     state: (at: number, state: string, more: Partial<typeof now> = {}) => { publish(at, { message: null, stage: null, ...more, state }); return made; },
     more: (at: number, change: Partial<typeof now>) => { publish(at, change); return made; },
     then: (at: number, ...event: Event) => { events.push([at, ...event]); return made; },
-    /** A voice that comes and goes, 40 ms at a time. */
     talk(from: number, to: number, loud = 0.08, voice: boolean | null = true) {
       for (let at = from; at < to; at += 40) {
         const levels = Array.from({ length: 4 }, (_, i) => {
@@ -70,7 +59,6 @@ const step = (id: number, kind: string, state: string, age: number, more: Record
   ({ id, kind, service: null, local: false, state, reason: null, age, took: state === 'running' ? null : 300, ...more });
 const RECORDED = step(1, 'record', 'done', 3000, { took: 2900 });
 
-/* Everything from outside happens at odd times and frames at even ones, so nothing ever ties. */
 const SCENARIOS: Scenario[] = [
   story('a dictation with a new context', { runs: 3 })
     .state(1, 'recording').more(11, { context: 'Work', cleanup: 'medium' }).talk(21, 2401).then(301, 'speech')
@@ -152,7 +140,6 @@ const MESSAGES = [
 ];
 
 const color = { body: 'rgb(255, 255, 255)', line: 'rgba(17, 17, 16, 0.24)', ink: 'rgb(17, 17, 16)', voice: 'rgb(79, 127, 216)', danger: 'rgb(185, 28, 28)', warning: 'rgb(168, 90, 8)' };
-/** Widths that need no font. The port measures the same way in its test. */
 const measureText = (text: string) => ({ width: [...text].reduce((sum, letter) => sum + ('il.,’ '.includes(letter) ? 3.25 : letter === letter.toLowerCase() ? 6.5 : 8.25), 0) });
 
 const node = () => ({
@@ -174,7 +161,6 @@ function play(scenario: Scenario) {
   });
   const tones = Object.fromEntries(Object.keys(color).map((name) => [name, { name }])) as unknown as PillElements['tones'];
   vi.stubGlobal('getComputedStyle', (element: { name?: keyof typeof color }) => (element.name ? { color: color[element.name] } : { fontFamily: 'Test', fontSize: '12.5px' }));
-  // Every 16 ms, whoever asks.
   vi.stubGlobal('requestAnimationFrame', (tick: (now: number) => void) =>
     setTimeout(() => tick(Math.round(performance.now())), FRAME_MS - (Math.round(performance.now()) % FRAME_MS)));
   vi.stubGlobal('cancelAnimationFrame', clearTimeout);
@@ -220,7 +206,6 @@ function play(scenario: Scenario) {
       ...[...engine.springs.position].map(near),
       ...el.words.map((word) => word.textContent!), ...el.rows.flatMap(({ row, text, time }) => [text.textContent!, time.textContent!, row.dataset.tone ?? 'ink']),
     ];
-    // Only what changed, or the file would be mostly the same numbers.
     const changed = now.flatMap((value, i) => (value === last[i] ? [] : [[i, value]]));
     last = now;
     frames.push([at(), changed]);

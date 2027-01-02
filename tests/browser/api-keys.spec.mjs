@@ -4,7 +4,6 @@ const BUILTIN = { groq: 'Groq', openai: 'OpenAI', google: 'Gemini', assemblyai: 
 
 test('Add provider lists every provider with what it costs, and hides a key until asked', async ({ page, session, cachedCatalogs }, testInfo) => {
   const status = await session.invoke('get_api_key_status');
-  // The links to the providers are pressed here. They must not open a browser.
   const opened = [];
   await page.route('**/__verenu_dev/invoke', async route => {
     const { command, args } = route.request().postDataJSON();

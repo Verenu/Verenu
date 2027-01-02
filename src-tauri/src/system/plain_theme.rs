@@ -22,7 +22,6 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// half written, so a thread that looks for a variable meanwhile finds the old name or the new
 /// one, and no string moves or ends.
 const THEME: &[u8] = b"GTK_THEME=";
-/// What the start script of the AppImage or the Arch package, or the user, had set.
 const SET_ASIDE: &[u8] = b"gTK_THEME=";
 const USED: &[u8] = b"_TK_THEME=";
 
@@ -34,7 +33,6 @@ fn name(variable: &[u8]) -> &OsStr {
     OsStr::from_bytes(&variable[..variable.len() - 1])
 }
 
-/// The next copy of this process starts with the empty theme.
 pub(crate) fn ask_for(command: &mut Command) {
     command.env_remove(name(USED)).env_remove(name(SET_ASIDE));
     if let Some(wanted) = std::env::var_os(name(THEME)) {
@@ -56,7 +54,6 @@ unsafe fn rename(mut variables: *const *mut c_char, from: &[u8], to: u8) {
     }
 }
 
-/// Starts GTK with the empty theme, if the copy before asked for it.
 pub(crate) fn begin() {
     if std::env::var_os(name(THEME)).is_none_or(|theme| theme != NAME) {
         return;
@@ -74,7 +71,6 @@ pub(crate) fn begin() {
     ACTIVE.store(started, Ordering::Release);
 }
 
-/// Loads the desktop's theme. Runs on the main thread.
 pub(crate) fn end() {
     if ACTIVE.swap(false, Ordering::AcqRel) {
         if let Some(settings) = gtk::Settings::default() {

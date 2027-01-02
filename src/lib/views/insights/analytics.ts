@@ -1,13 +1,8 @@
 import { parseLocalDay } from './helpers';
 import type { InsightsContextUsage, InsightsDay } from './types';
 
-/** Average adult typing speed used for the "time saved" estimate. */
 export const TYPING_WPM = 40;
 
-/**
- * Time saved by speaking instead of typing the same words at `typingWpm`.
- * Never negative: a slow speaker saves nothing rather than "losing" time.
- */
 export function timeSavedMs(words: number, speakingMs: number, typingWpm = TYPING_WPM): number {
   if (!Number.isFinite(words) || words <= 0 || typingWpm <= 0) return 0;
   const typingMs = (words / typingWpm) * 60_000;
@@ -20,12 +15,9 @@ export function activeDayCount(daily: InsightsDay[]): number {
 }
 
 export interface WeekdayStat {
-  /** 0 = Sunday, matching `Date.getDay()`. */
   weekday: number;
   total: number;
-  /** Calendar days of this weekday inside the range, active or not. */
   days: number;
-  /** Mean words on this weekday across the range, counting idle days as zero. */
   average: number;
 }
 
@@ -42,7 +34,6 @@ export function weekdayStats(daily: InsightsDay[]): WeekdayStat[] {
   return stats;
 }
 
-/** Monday-first order reads more naturally as a work week. */
 export const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 export const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 export const WEEKDAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
@@ -57,18 +48,12 @@ export function peakWeekday(stats: WeekdayStat[]): WeekdayStat | null {
 }
 
 export interface ContextShare {
-  /** `null` is the remainder that no listed context accounts for. */
   contextId: number | null;
   words: number;
   transcriptions: number;
   share: number;
 }
 
-/**
- * Turn per-context usage into display shares. Words that no context accounts for
- * (unassigned history, deleted contexts) become a trailing `contextId: null` row so the
- * shares always add up to the range total.
- */
 export function contextShares(usage: InsightsContextUsage[] | undefined, totalWords: number, limit = 5): ContextShare[] {
   const rows = (usage ?? []).filter((row) => row.words > 0).sort((a, b) => b.words - a.words || a.context_id - b.context_id);
   const listed = rows.reduce((sum, row) => sum + row.words, 0);

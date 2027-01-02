@@ -1,7 +1,6 @@
 <script lang="ts">
   import Dialog from '../Dialog.svelte';
 
-  /** A yes or no question before a setting changes something that is hard to undo. */
   let {
     title,
     body,

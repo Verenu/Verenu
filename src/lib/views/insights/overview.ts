@@ -4,7 +4,6 @@ import { estimateCost, type PricingSnapshot } from './pricing';
 import { fmtWait, peakHour, type InsightsTab } from './story';
 import type { InsightsModelSpeed, InsightsPayload, InsightsPlace, InsightsProviderUsage } from './types';
 
-/** One line on the overview: a name and its single most useful answer. */
 export interface InsightsRow { tab: InsightsTab; label: string; value: string }
 
 export const TAB_TITLES: Record<InsightsTab, string> = {
@@ -16,10 +15,8 @@ export const TAB_TITLES: Record<InsightsTab, string> = {
 
 export const isLocalModel = (row: { provider: string }) => row.provider === 'local' || row.provider === 'apple-intelligence';
 
-/** A model on this device costs nothing, which is a known price. */
 export const hasUnknownPrice = (rows: { provider: string; cost: number | null }[]) => rows.some((row) => row.cost === null && !isLocalModel(row));
 
-/** Dollars from a dollar up, cents with two useful digits below that. */
 export function money(n: number): string {
   if (n <= 0 || n >= 1) return fmtUsd(n);
   const cents = Number((n * 100).toPrecision(2));
@@ -29,7 +26,6 @@ export function money(n: number): string {
 type PricedUsage = InsightsProviderUsage & { cost: number | null };
 export interface ModelRow { key: string; provider: string; model: string; task: string; median_ms: number | null; usage: PricedUsage | null }
 
-/** One line per model and job, with its time and its cost. A model can have only one of the two. */
 export function modelRows(speeds: InsightsModelSpeed[], costs: PricedUsage[]): ModelRow[] {
   const rows = new Map<string, ModelRow>();
   const row = ({ provider, model, task }: { provider: string; model: string; task: string }) => {
@@ -51,7 +47,6 @@ export function overviewRows(
   const rows: InsightsRow[] = [];
   const add = (tab: InsightsTab, value: string) => rows.push({ tab, label: TAB_TITLES[tab], value });
 
-  // Under three days there is no habit to name yet.
   const active = activeDayCount(data.daily);
   const hour = active >= 3 ? peakHour(data.hourly) : null;
   const weekday = active >= 3 ? peakWeekday(weekdayStats(data.daily)) : null;
@@ -67,7 +62,6 @@ export function overviewRows(
     : data.fillers.removed > 0 ? `${fmtNumber(data.fillers.removed)} fillers removed` : '');
 
   const summary = estimateCost(data.providers, pricing);
-  // "Free" is only true when every model has a known price of nothing.
   const free = summary.rows.length > 0 && !hasUnknownPrice(summary.rows);
   add('speed', [
     hasWaits(data) && fmtWait(data.speed.median_ms),
@@ -76,10 +70,8 @@ export function overviewRows(
   return rows;
 }
 
-/** Older logs count as dictations but do not say how long they took. */
 export const hasWaits = (data: InsightsPayload) => data.speed.waits.some((count) => count > 0);
 
-/** The figures about speed and cost worth a place on the overview. Only the ones that are known. */
 export function overviewFacts(data: InsightsPayload, pricing: PricingSnapshot | null): { label: string; value: string }[] {
   const { measured, median_ms, fallbacks, insert_failures } = data.speed;
   const { total, rows } = estimateCost(data.providers, pricing);

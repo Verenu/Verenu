@@ -12,10 +12,8 @@ pub struct Snippet {
     pub instructions: String,
     pub use_count: i64,
     pub created_at: String,
-    /// True when this row is also available through Everywhere inheritance.
     #[serde(default)]
     pub inherited_from_everywhere: bool,
-    /// True when the active group has its own assignment for this row.
     #[serde(default)]
     pub assigned_to_context: bool,
 }
@@ -264,10 +262,6 @@ fn query_snippets_for_context_conn(
     )
 }
 
-/// The effective snippet library is additive: Everywhere snippets are
-/// available in every targeted group, followed by that group's own rows.
-/// Triggers are globally unique, so a context cannot redefine an inherited
-/// trigger with a different expansion.
 pub fn query_effective_snippets_for_context(db: &Db, context_id: i64) -> Result<Vec<Snippet>> {
     let conn = lock_conn(db)?;
     let context = query_context_conn(&conn, context_id)?;
@@ -287,9 +281,6 @@ pub fn query_effective_snippets_for_context(db: &Db, context_id: i64) -> Result<
     Ok(effective)
 }
 
-/// Removes a snippet from Everywhere and assigns the existing row to a
-/// specific context. The expansion, instructions, and use count remain on
-/// the same global row.
 pub fn move_snippet_entry_to_context(
     db: &Db,
     trigger: &str,

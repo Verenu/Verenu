@@ -144,7 +144,6 @@
   }
 
   let lastSave: Promise<unknown> = Promise.resolve();
-  /** One save at a time. Each one says which value it replaces, and only a finished save knows that. */
   function saveTextSetting<K extends WritableSettingKey>(key: K, value: SettingsValueMap[K]): Promise<void> {
     const save = lastSave.then(() => replaceTextSetting(key, value));
     lastSave = save.catch(() => {});
@@ -162,7 +161,6 @@
   let autoLearn = $state(false);
   let sendOn = $state(false);
   let sendPhrase = $state(DEFAULT_SEND_PHRASE);
-  /** Null while nobody is editing, so a phrase synced from another device shows here. */
   let sendDraft = $state<string | null>(null);
   let sendError = $state(false);
   let sendMessage = $state('');

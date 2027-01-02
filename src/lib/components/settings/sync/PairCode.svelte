@@ -21,7 +21,6 @@
     invalid?: boolean;
     describedby?: string;
     input?: HTMLInputElement | null;
-    /** Makes the cells editable. Without it they only show the code. */
     oncode?: (code: string) => void;
     onsubmit?: () => void;
   } = $props();
@@ -30,7 +29,6 @@
   const cells = $derived(Array.from({ length: LENGTH }, (_, index) => code[index] ?? ''));
 </script>
 
-<!-- Both devices show the same six cells, so it is clear which number goes where. -->
 {#if oncode}
   <div class="code editable" class:invalid class:disabled>
     {#each cells as digit, index (index)}

@@ -57,8 +57,6 @@
   const lastChange = $derived(changes[changes.length - 1] ?? null);
   const busy = $derived(themeEditor.saving || resetting);
 
-  // ---------- What is in use ----------
-
   const customMode = $derived(appStore.appearanceMode === 'custom');
   const activeSaved = $derived(customMode ? findActiveSavedTheme(appStore.savedThemes, appStore.customTheme, appStore.activeThemeId) : null);
   const activePreset = $derived(
@@ -78,10 +76,7 @@
     return dark ? '#FFFFFF' : '#000000';
   });
 
-  /** A saved theme's own accent stays with that theme. One chosen on this page is kept across themes. */
   const carriedAccent = $derived(activeSaved?.accent && activeSaved.accent === appStore.accentColor ? null : appStore.accentColor);
-
-  // ---------- What there is to choose ----------
 
   const themes: Theme[] = $derived([
     ...appStore.savedThemes.map((theme) => ({ key: theme.id, name: theme.name, palette: theme.palette, accent: theme.accent, saved: theme })),
@@ -96,7 +91,6 @@
     { label: 'Light', themes: builtIn.filter((theme) => !isDarkColor(theme.palette.background)) },
   ].filter((shelf) => shelf.themes.length));
 
-  /** "No theme" takes the first place in the row, so there is always one click back to the normal look. */
   const FIRST_ROW = 4;
   let allThemes = $state(false);
   const everyTheme = $derived([...themes, ...builtIn]);
@@ -105,7 +99,6 @@
     const current = everyTheme.find(themeSelected);
     return (current && !row.includes(current) ? [...row.slice(0, -1), current] : row).map((theme) => theme.key);
   }
-  /** Chosen while the list is closed, with the theme in use always in it. An open list keeps its order while someone tries themes. */
   let rowKeys = $state.raw<string[]>([]);
   $effect.pre(() => {
     const next = firstKeys();
@@ -116,18 +109,17 @@
     .map((shelf) => ({ ...shelf, themes: shelf.themes.filter((theme) => !rowKeys.includes(theme.key)) }))
     .filter((shelf) => shelf.themes.length));
 
-  /** What the window goes back to when a theme is turned off: the mode in use before it. */
   const PLAIN_MODE_KEY = 'verenu:mode-before-theme';
   function plainMode(): AppearanceMode {
     try {
       const stored = localStorage.getItem(PLAIN_MODE_KEY);
       if (stored === 'light' || stored === 'dark' || (stored === 'omarchy' && appStore.omarchyTheme)) return stored;
-    } catch { /* Private storage can be off. System is a fine place to land. */ }
+    } catch { }
     return 'system';
   }
   function rememberPlainMode() {
     if (customMode) return;
-    try { localStorage.setItem(PLAIN_MODE_KEY, appStore.appearanceMode); } catch { /* See plainMode. */ }
+    try { localStorage.setItem(PLAIN_MODE_KEY, appStore.appearanceMode); } catch { }
   }
   const themeName = $derived(activeSaved?.name ?? activePreset?.label ?? 'your colors');
 
@@ -146,9 +138,6 @@
     return theme.saved ? activeSaved?.id === theme.saved.id : theme.key === 'unsaved' || activePreset?.label === theme.name;
   }
 
-  // ---------- Changing it ----------
-
-  /** Long enough to read and reach Undo. Ctrl+Z keeps working after the notice has left. */
   const NOTICE_MS = 8000;
   let noticeOpen = $state(false);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -196,7 +185,6 @@
   function chooseAccent(picked: string | null) {
     const color = currentPalette ? accentPickedInTheme(picked) : picked;
     if (busy || color === appStore.accentColor) return;
-    // Dragging through the color picker is one change, not fifty.
     const sameDrag = lastChange?.label === ACCENT_CHANGE && Date.now() - accentChangedAt < 1200;
     accentChangedAt = Date.now();
     if (sameDrag) {
@@ -250,7 +238,6 @@
       await saveSetting('interface_font', font);
     } catch (err) {
       console.error('save interface_font failed:', err);
-      // An agent refresh that landed meanwhile holds the newer stored value; keep it.
       if (choiceVersion === appStore.interfaceFontChangeVersion) {
         appStore.interfaceFont = previous;
         applyInterfaceFont(document.documentElement, previous);
@@ -262,8 +249,6 @@
       return false;
     }
     try {
-      // Reads that started before the commit may hold the old value, and an agent may have written since,
-      // so settle on what is stored now.
       const version = ++appStore.interfaceFontChangeVersion;
       const stored = normalizeInterfaceFont(await invoke('get_setting', { key: 'interface_font' }));
       if (version === appStore.interfaceFontChangeVersion) appStore.interfaceFont = stored;
@@ -275,7 +260,6 @@
     return true;
   }
 
-  /** The saved choice stays while a look rules the picture out, so it comes back with a look that has it. */
   const artBlock = $derived(nightlyArtBlock());
   const ART_BLOCKED = {
     theme: 'Not available with a theme. Turn off the theme to use it.',
@@ -489,7 +473,6 @@
 
   .look { min-width: 0; position: relative; }
   .look-picture { border-radius: 10px; outline: 1px solid var(--line-strong); outline-offset: -1px; overflow: hidden; position: relative; }
-  /* Drawn over the picture: an outline there would sit under it. */
   .look-picture::after { border-radius: inherit; content: ''; inset: 0; outline: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); outline-offset: -1px; position: absolute; }
   .look:hover .look-picture::after { outline-color: color-mix(in srgb, var(--ink) 34%, transparent); }
   .look.selected .look-picture::after { z-index: 1; outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -511,7 +494,6 @@
     z-index: 1;
   }
   .selected .look-check { opacity: 1; transform: none; }
-  /* The label is the button and covers the picture, so the whole card is one target. */
   .look-pick {
     background: transparent;
     border: 0;

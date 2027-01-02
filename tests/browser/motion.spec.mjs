@@ -74,7 +74,6 @@ test('Insights details come in from the right and the overview from the left, on
   }
 });
 
-// Records, once per frame, the things that used to jump: window scroll, the rail lists, and the Home header.
 async function watchFrames(page) {
   await page.evaluate(() => {
     const frames = [];

@@ -2,7 +2,6 @@
   import ApprovalDialog from './ApprovalDialog.svelte';
   import { askerText, durationText, type AccessClient } from '../appAccess';
 
-  /** For an app that only asks to use dictation, so there is one thing to decide. */
   let { client, allowReady, busy, code, persistent = false, error = '', ondeny, onapprove }: {
     client: AccessClient;
     allowReady: boolean;

@@ -89,7 +89,6 @@ test('agents can see why dictation failed but never what was dictated', { timeou
       const log = (await fs.readFile(path.join(session.directory, 'data', 'logs', file), 'utf8')).toLowerCase();
       for (const secret of secrets.slice(0, 3)) assert.ok(!log.includes(secret), `"${secret}" reached a log file`);
     }
-    // The text exists, and only the command for it returns it.
     const page = await agent('history.page', { start: '2000-01-01', end: '2100-01-01', include_text: true });
     assert.ok(page.rows.some(({ raw_text }) => raw_text.includes('otter')));
   } finally {

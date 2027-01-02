@@ -458,7 +458,6 @@ async fn pipeline_uses_basic_rules_while_the_local_cleanup_model_is_missing() {
         ("light", "en", "openai/gpt-4o-mini", "send send it tomorrow"),
         ("none", "en", "local/not-downloaded", "um send send it tomorrow"),
         ("medium", "fr", "local/not-downloaded", "send send it tomorrow"),
-        // The model is here, but its engine is not.
         ("medium", "en", "local/gemma-4-e2b", "Send it tomorrow"),
     ] {
         fresh();
@@ -473,7 +472,6 @@ async fn pipeline_uses_basic_rules_while_the_local_cleanup_model_is_missing() {
         let result = run_pipeline_fixture(base_request(config)).await.unwrap();
         assert_eq!(result.final_text_before_dictionary, expected, "{intensity} {language} {model}");
     }
-    // A snippet says exactly what was saved, its "um" included.
     fresh();
     let mut config = base_config();
     config.cleanup_intensity = "medium".into();
@@ -530,14 +528,12 @@ async fn a_dictation_names_the_assemblyai_model_that_did_the_work() {
     const SYNC: &str = "universal-3-6-pro";
     const RECORDED: &str = "assemblyai-stt-3-7";
     const GROQ: &str = "whisper-large-v3-turbo";
-    // What Sync answers, the language, and then what is used and how often each model was asked.
     for (synced, language, used, asked) in [
         (Ok("hello world"), "en", Some("assemblyai/universal-3-6-pro"), [1, 0, 0]),
         (Err("status_503"), "en", Some("assemblyai/assemblyai-stt-3-7"), [1, 1, 0]),
         (Err("timeout"), "en", Some("assemblyai/assemblyai-stt-3-7"), [1, 1, 0]),
         (Ok("unused"), "pl", Some("assemblyai/assemblyai-stt-3-7"), [0, 1, 0]),
         (Err("auth_invalid"), "en", Some("groq/whisper-large-v3-turbo"), [1, 0, 1]),
-        // Without a backup from another service, the user hears about the key.
         (Err("auth_invalid"), "en", None, [1, 0, 0]),
     ] {
         fresh();
@@ -864,7 +860,6 @@ fn install_local_models(downloaded_model_ids: &[&str]) -> LocalModelsTestGuard {
 fn install_local_cleanup_models(downloaded_model_ids: &[&str]) -> LocalModelsTestGuard {
     let guard = model_root("cleanup");
 
-    // A model only counts together with the engine that runs it. Android brings its own.
     #[cfg(not(target_os = "android"))]
     {
         let engine = crate::local_llm::binary::runtime_root();
@@ -1291,7 +1286,6 @@ async fn pipeline_fixture_reports_missing_selected_local_model() {
 
     let config = local_speech_config();
 
-    // Analytics separates a missing download from a missing key.
     let problem = super::chains::validate_transcription_chain(&config, None).unwrap_err();
     assert_eq!(problem.category, crate::analytics::FailureCategory::ModelNotDownloaded);
     let mut keyless = config.clone();

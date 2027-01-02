@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { formatLocal, fromWallClock, localDay, setLocalOffsets, type OffsetStep } from './localTime.svelte';
 import { fmtTime, historyItems, itemOrder, localDayKey, type Entry } from './views/home/helpers';
 
-/** Vancouver by the current rules: one last change in March 2026, then UTC-7 all year. */
 const VANCOUVER: OffsetStep[] = [
   [Date.UTC(2025, 2, 9, 10), -7 * 3600],
   [Date.UTC(2025, 10, 2, 9), -8 * 3600],
@@ -25,7 +24,6 @@ describe('local time by the system rules', () => {
 
   it('puts dictations near midnight on the right day', () => {
     setLocalOffsets(VANCOUVER);
-    // 00:20 on the 29th by the current rules, 23:20 on the 28th by the old ones.
     expect(localDayKey('2026-12-29 07:20:00')).toBe('2026-12-29');
     expect(localDayKey('2026-12-29 06:59:59')).toBe('2026-12-28');
     const items = historyItems([entry(3, '2026-12-29 07:20:00'), entry(2, '2026-12-29 06:50:00'), entry(1, '2026-12-28 20:00:00')]);
@@ -51,7 +49,6 @@ describe('local time by the system rules', () => {
     setLocalOffsets([[Date.UTC(2025, 8, 7, 4), -3 * 3600], [repeated, -4 * 3600], [skipped, -3 * 3600]]);
     expect(fromWallClock(Date.parse('2026-09-06'))).toBe(skipped);
     expect(fromWallClock(Date.parse('2026-04-05'))).toBe(repeated + 3600_000);
-    // An hour that comes twice counts from its first time.
     expect(fromWallClock(Date.UTC(2026, 3, 4, 23))).toBe(repeated - 3600_000);
   });
 

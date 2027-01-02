@@ -24,7 +24,6 @@
   let list = $state<HTMLElement>();
 
   const chosen = $derived(setupProvider(flow.keyProvider));
-  /** Nobody has to look for the one that is picked. */
   const showsMore = $derived(unfolded || MORE_PROVIDERS.includes(flow.keyProvider));
   const checking = $derived(flow.keySaving || flow.keyCheck.status === 'checking');
   const saved = $derived(flow.hasKey && !draft.trim());
@@ -32,19 +31,18 @@
   const download = $derived(flow.plan ? nextDownload(flow.plan, localSttStore.models) : null);
 
   function typed() {
-    // The first letters of a key say whose it is. A bare "sk-" does not: several services use it.
     const match = providerOfKey(draft);
     if (match && match !== flow.keyProvider) choose(match);
   }
 
   function choose(id: KeyProvider) {
-    if (MORE_PROVIDERS.includes(id)) unfolded = true; // and it stays open, so the list does not jump
+    if (MORE_PROVIDERS.includes(id)) unfolded = true;
     flow.chooseKey(id);
   }
 
   async function unfold() {
     unfolded = true;
-    await tick(); // the button is gone, so its focus goes to what it opened
+    await tick();
     list?.querySelector<HTMLInputElement>(`input[value="${MORE_PROVIDERS[0]}"]`)?.focus();
   }
 
@@ -52,7 +50,6 @@
   onDestroy(() => { gone = true; });
 
   onMount(() => {
-    // Saved in Settings, so what is still in the field must not replace it.
     const heard = (event: Event) => { if ((event as CustomEvent<{ provider?: string } | null>).detail?.provider === flow.keyProvider) draft = ''; };
     window.addEventListener('verenu:api-key-saved', heard);
     return () => window.removeEventListener('verenu:api-key-saved', heard);
@@ -63,11 +60,10 @@
     if (checking) return;
     if (saved) { flow.chooseKey(flow.keyProvider); onnext(); return; }
     if (!draft.trim()) return;
-    // Never hand a key to a service it cannot be from. Only OpenAI and OpenRouter use "sk-", and only AssemblyAI has nothing but 32 digits.
     const text = draft.trim();
     const fits = /^sk-/.test(text) ? ['openai', 'openrouter'] : /^[0-9a-f]{32}$/i.test(text) ? ['assemblyai'] : [flow.keyProvider];
     if (isAnthropicKey(draft)) {
-      unfolded = true; // that is where the way to Settings is
+      unfolded = true;
       flow.keyError = 'That key is from Anthropic. Connect it in Settings, below.';
       return;
     }
@@ -78,7 +74,6 @@
       return;
     }
     const accepted = await flow.saveKey(draft);
-    // Checking can take a while, and they may have gone somewhere else by then.
     if (gone || flow.scene !== 'key') return;
     if (accepted) onnext();
     else field?.focus();

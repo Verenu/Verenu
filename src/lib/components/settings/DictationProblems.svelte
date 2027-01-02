@@ -10,10 +10,8 @@
   import ServiceConnect from './ServiceConnect.svelte';
   import { openService } from './serviceNavigation.svelte';
 
-  /** What stops or weakens dictation right now, each with the one thing that fixes it. Renders nothing when all is well. */
   let { onconnected, onchoose }: {
     onconnected?: (provider: string) => void;
-    /** Used where the choices are already on this page. Elsewhere the button opens Models & providers. */
     onchoose?: () => void;
   } = $props();
 
@@ -22,7 +20,6 @@
 
   const builtin = (provider: string | null) => BUILTIN_PROVIDERS.find(entry => entry.id === provider);
 
-  /** The chosen on-device models that are missing, so the fix downloads exactly those. */
   const missing = $derived.by(() => {
     const input = dictationHealth.input;
     if (!input) return [];
@@ -30,7 +27,6 @@
       const parsed = splitModelId(id);
       if (parsed?.provider !== 'local' || (task === 'cleanup' && !input.cleanupEnabled)) return [];
       const model = store.models.find(entry => entry.id === parsed.model);
-      // Getting a cleanup model also gets the engine that runs it, so a missing engine has the same fix.
       const engineMissing = task === 'cleanup' && !input.cleanupEngineInstalled;
       return model && (!model.is_downloaded || engineMissing) ? [{ task, id: parsed.model, model, progress: store.downloadProgress[parsed.model]?.progress ?? null }] : [];
     });

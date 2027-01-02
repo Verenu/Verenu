@@ -110,7 +110,6 @@
     if (!cleanupPromptEditor.open || loading) return;
     const textarea = modalEl?.querySelector<HTMLTextAreaElement>('textarea');
     if (!textarea) return;
-    // The keyboard would hide half of a prompt this long, so a phone waits for a tap on it.
     if (phone.on) return;
     const active = document.activeElement;
     if (active === modalEl || active === document.body || active === textarea) {
@@ -220,7 +219,6 @@
     runLint(defaultText);
   }
 
-  /** Asks only when words someone typed would be lost. The saved text and the default can both be had again. */
   function handleClose() {
     const typed = ![savedText.trim(), defaultText.trim()].includes(draft.trim());
     if (!phone.on && !loading && testState.status !== 'passed' && typed) leaving = true;
@@ -643,7 +641,6 @@
   .prompt-textarea:focus { outline: none; border-color: var(--line-strong); }
   .prompt-textarea:disabled { opacity: 0.6; cursor: not-allowed; }
 
-  /* Beside the buttons there is no room for the note on one line, so it goes under the title. */
   @media (max-width: 860px) {
     .prompt-head { align-items: flex-start; }
     .prompt-head-info { flex-direction: column; align-items: flex-start; gap: 2px; }

@@ -7,7 +7,6 @@ const offerUpdate = page => page.evaluate(async () => {
 });
 const installed = page => expect.poll(() => page.evaluate(async () => (await import('/src/lib/stores.svelte.ts')).appStore.updateInstalled)).toBe(true);
 const twoFrames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-/** Answers commands in the page itself. A command whose function gives nothing back goes on to the backend. */
 const answer = (page, answers) => page.route('**/__verenu_dev/invoke', async route => {
   const { command, args } = route.request().postDataJSON() ?? {};
   const json = answers[command]?.(args);
@@ -16,7 +15,6 @@ const answer = (page, answers) => page.route('**/__verenu_dev/invoke', async rou
 const NOTHING = { status: 200, json: null };
 
 test('About source opens the organization repository', async ({ page }) => {
-  // Opens a stand-in, because no test may ask the real GitHub.
   await page.context().route('https://github.com/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Stand-in</title>' }));
   await openSettings(page, 'about');
   const source = page.locator('[data-setting-target="about-source"]').getByRole('button', { name: 'github.com/Verenu/Verenu', exact: true });
@@ -36,7 +34,6 @@ test('About update check uses real backend and reports failures honestly', async
     await Promise.all(element.getAnimations({ subtree: true }).filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
   });
   await page.screenshot({ path: path.join(directory, `updater-after-${test.info().project.name}.png`) });
-  // A test session answers at once that GitHub is unavailable, so the request has to wait here.
   const check = await holdCommand(page, 'check_for_update');
   await row.getByRole('button', { name: 'Check for updates', exact: true }).click();
   const checking = row.getByRole('button', { name: 'Checking…', exact: true });

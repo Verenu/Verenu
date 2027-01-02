@@ -1,6 +1,3 @@
-//! Pages of old history that are kept for a moment and saved together. The two sessions here
-//! are moved by hand, so that a cut lands exactly between arriving and being saved.
-
 use super::super::link_tests::{Device, A, B};
 use super::*;
 
@@ -13,7 +10,6 @@ pub(super) fn session<'a>(device: &'a Device, peer: &'static str) -> Session<'a>
     Session::new(&device.db, device.host.as_ref(), peer, None, line, Box::new(|| None), setup).unwrap()
 }
 
-/// Hands over everything one side has to say. Returns the pages that are kept afterwards.
 fn pass(from: &mut Session, to: &mut Session, pages: usize) -> usize {
     while to.held.pages.len() < pages {
         let Some(message) = from.next_frame().unwrap() else { break };
@@ -54,7 +50,6 @@ fn a_cut_between_arriving_and_saving_loses_and_repeats_nothing() {
     loop {
         let (mut left, mut right) = (session(&a, B), session(&b, A));
         pass(&mut right, &mut left, 1);
-        // The first message greets, and the pages after it stay unsaved.
         let kept = pass(&mut left, &mut right, 1 + cuts % 3);
         let (rows, saved) = (right.held.rows, b.count("SELECT COUNT(*) FROM sync_log"));
         drop((left, right));
@@ -62,7 +57,6 @@ fn a_cut_between_arriving_and_saving_loses_and_repeats_nothing() {
         most = most.max(rows);
         cuts += 1;
         if cuts == 5 { a.dictate("a late one", "A late one."); }
-        // Moves on by a little, so that the next cut hits another place.
         let (mut left, mut right) = (session(&a, B), session(&b, A));
         pass(&mut right, &mut left, 1);
         pass(&mut left, &mut right, 1);
@@ -83,10 +77,8 @@ fn a_cut_between_arriving_and_saving_loses_and_repeats_nothing() {
 
 #[test]
 fn unsaved_pages_have_a_limit_in_bytes() {
-    // About 6 KB of text each, so that the bytes run out long before the rows do.
     let (a, b) = devices(300, 1000);
     let (mut left, mut right) = (session(&a, B), session(&b, A));
-    // They pack so well that a page could have the most rows.
     left.line = Some(Line { trouble: false, window: 4 << 20, round_trip: None });
     finish(&mut left, &mut right);
     drop((left, right));
@@ -146,7 +138,6 @@ async fn a_link_that_is_closed_saves_nothing_more() {
     assert_eq!(b.count("SELECT COUNT(*) FROM sync_log"), saved);
 }
 
-/// A pair moves from its first connection to a line as soon as nothing is left to do.
 #[test]
 fn a_connection_is_done_only_when_the_other_device_has_saved_everything() {
     let (a, b) = devices(300, 0);
@@ -176,7 +167,6 @@ fn a_connection_is_done_only_when_the_other_device_has_saved_everything() {
     assert_eq!(a.contents(), b.contents());
 }
 
-/// It asks for a receipt every time and never confirms one. Afterwards it does, and nothing is missing.
 #[tokio::test(start_paused = true)]
 async fn receipts_that_nobody_confirms_do_not_pile_up() {
     let (a, b) = devices(0, 0);
@@ -203,7 +193,6 @@ async fn receipts_that_nobody_confirms_do_not_pile_up() {
     }
     assert!(left.unanswered.len() < 10 && right.unanswered.len() < 10, "{} {}", left.unanswered.len(), right.unanswered.len());
     assert_eq!(b.count("SELECT COUNT(*) FROM dictionary WHERE term = 'Gdynia'"), 1);
-    // With a device that never does, the link starts over.
     while left.next_frame().unwrap().is_some() || !left.is_full() { left.answer_now = true; }
     tokio::time::advance(STUCK).await;
     assert!(left.next_frame().is_err());

@@ -26,17 +26,13 @@
   import SubAppIcon from '../../components/SubAppIcon.svelte';
 
   let { picked, onpick, onunpick, withSubApps = true, suggestedSites = [], suggestedLabel = '', folded = false, onenter, input = $bindable(null) }: {
-    /** Keys already in this group. */
     picked: Set<string>;
     onpick: (pick: TargetPick) => void;
-    /** Lets a second tap take something out again. Without it, what is picked stays picked. */
     onunpick?: (pick: TargetPick) => void;
     withSubApps?: boolean;
     suggestedSites?: string[];
     suggestedLabel?: string;
-    /** Show only the search field until someone goes to it. */
     folded?: boolean;
-    /** Enter with nothing highlighted, which finishes the form this sits in. */
     onenter?: () => void;
     input?: HTMLInputElement | null;
   } = $props();
@@ -44,10 +40,8 @@
   const LIMIT = 60;
   const id = $props.id();
   let query = $state('');
-  /** Nothing is highlighted until someone types or uses the arrows, so Enter never adds an app by surprise. */
   let active = $state(-1);
   let list = $state<HTMLDivElement | null>(null);
-  // It stays open after that, so leaving the field never moves what someone is about to click.
   let visited = $state(false);
   const open = $derived(!folded || visited || Boolean(query));
 
@@ -79,7 +73,6 @@
     }
 
     if (withSubApps && !isAndroid) {
-      // Before a search, only the ones still waiting for a group, so the apps stay in view.
       const subApps = contextsStore.subApps.filter((subApp) => !q ? !subApp.context_id && !picked.has(subAppKey(subApp)) : subApp.label.toLowerCase().includes(q) || appLabel(subApp.executable, subApp.app_name).toLowerCase().includes(q));
       if (subApps.length) out.push({ title: 'Sub-apps', options: subApps.map((subApp) => option({ kind: 'sub-app', key: subAppKey(subApp), label: subApp.label, subApp }, subApp.context_id, `in ${appLabel(subApp.executable, subApp.app_name)}`)) });
     }
@@ -87,7 +80,6 @@
     const owners = new Map(contextsStore.targets.map((target) => [normalizeExe(target.executable), target.context_id]));
     const apps = rankAppMatches(contextsStore.installedApps, query)
       .map((app) => option({ kind: 'app', key: appKey(app.exe), label: app.name, app }, owners.get(normalizeExe(app.exe))));
-    // Before a search, lead with the apps nothing else uses yet. On a phone the list keeps its order, so a row never moves away under a finger.
     if (!q && !phone.on) apps.sort((a, b) => Number(Boolean(a.owner)) - Number(Boolean(b.owner)));
     if (apps.length) out.push({ title: out.length ? 'Apps' : '', options: apps.slice(0, LIMIT) });
     return out;
@@ -105,7 +97,6 @@
     }
     onpick(item.pick);
     if (query) query = '';
-    // Tapping a row on a phone must not bring up the keyboard and hide half the list.
     if (!phone.on || document.activeElement === input) input?.focus({ preventScroll: true });
   }
 
@@ -156,7 +147,6 @@
         {#if section.title}<div class="picker-title" aria-hidden="true">{section.title}</div>{/if}
         {#each section.options as item, i (item.pick.key)}
           {@const index = start + i}
-          <!-- The search field keeps focus and handles the keyboard for the whole list. -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div id="{id}-{index}" class="picker-option" class:is-active={index === active} class:is-picked={item.picked} role="option" tabindex="-1" aria-selected={item.picked} aria-disabled={item.picked && !(phone.on && onunpick)}
             onpointerdown={(event) => event.preventDefault()} onclick={() => choose(item)}>
@@ -220,6 +210,5 @@
   .picker-check { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--s2); color: var(--ink); transition: background-color 160ms, color 160ms; }
   .picker-check.on { background: var(--ink); color: var(--paper); }
   :global(:root[data-phone='true']) :is(.picker-empty, .picker-more) { padding: 16px 0; font-size: 16px; text-align: left; }
-  /* In the add sheet the list fills the space and the field stays under a thumb, right above the keyboard. */
   :global(:root[data-phone='true'] .add-targets-dialog) .picker-list { flex: 1 1 0; max-height: none; }
 </style>

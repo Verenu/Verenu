@@ -9,7 +9,6 @@ export function widthClassForDp(widthDp: number): WidthClass {
 	return 'expanded';
 }
 
-/** Android WebViews report CSS px ≈ dp. */
 export type ViewportSnapshot = {
 	widthDp: number;
 	heightDp: number;

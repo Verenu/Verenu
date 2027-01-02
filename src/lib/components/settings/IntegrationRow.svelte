@@ -1,6 +1,5 @@
 <script lang="ts" module>
   export type IntegrationState = { tone: 'ok' | 'warn' | 'bad' | 'busy' | 'off'; text: string; meta?: string[] };
-  /** What is wrong, in a sentence, and the one thing to do about it. */
   export type IntegrationProblem = { text: string; action?: { label: string; disabled?: boolean; onclick: () => void } };
 </script>
 
@@ -10,7 +9,6 @@
   import Disclosure from '../Disclosure.svelte';
   import Swap from '../Swap.svelte';
 
-  /** One thing Verenu works with: what it is for, whether it works, and the next step. Put it straight into a Group. */
   let {
     name,
     label,
@@ -34,14 +32,10 @@
     status?: IntegrationState | null;
     problem?: IntegrationProblem | null;
     icon: Snippet;
-    /** The main action: one button, or a Toggle. */
     action?: Snippet;
     menu?: Snippet;
-    /** Facts most people never need. */
     details?: Snippet;
-    /** Names what the lower part shows, such as "form". When it changes, the part swaps in place. */
     view?: string;
-    /** A form or a list that belongs to this integration. */
     children?: Snippet;
   } = $props();
 
@@ -105,7 +99,6 @@
   .integration :global(.int-form label) { color: var(--ink-strong); display: block; font-size: 13px; font-weight: 500; margin: 0 0 6px; }
   .integration :global(.int-row) { align-items: stretch; display: flex; flex-wrap: wrap; gap: 8px; }
   .integration :global(.int-row .ui-input) { flex: 1 1 200px; min-width: 0; }
-  /* A phone form has a Cancel: it sits beside the field, and the main button takes the row below. */
   :global(:root[data-phone]) .integration :global(.int-row:has(> .btn-ghost) .ui-input) { flex-basis: 0; }
   :global(:root[data-phone]) .integration :global(.int-row > .btn-ghost ~ .btn-primary) { flex-basis: 100%; }
   .integration :global(.int-help) { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; margin: 8px 0 0; max-width: 62ch; text-wrap: pretty; }

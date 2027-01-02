@@ -20,7 +20,6 @@
   const everywhere = $derived(contextsStore.contexts.find((context) => context.is_everywhere) ?? null);
   const current = $derived(everywhereStyle(everywhere, contextsStore.defaults));
   const reads = $derived(readsInstructions(current.cleanup));
-  // A group with its own AI cleanup still takes its tone from here, even while Everywhere has none.
   const toneInactive = $derived(!reads && !contextsStore.contexts.some((context) => readsInstructions(context.cleanup_intensity ?? '')));
 
   const cleanupChoices = $derived(CLEANUP_LEVELS.map((level) => ({ ...level, sample: writtenExample(level.id, current.tone) })));
@@ -32,7 +31,7 @@
   });
 
   async function choose(change: Parameters<typeof saveEverywhereStyle>[0]) {
-    try { await saveEverywhereStyle(change); } catch { /* The shared save message has already said so. */ }
+    try { await saveEverywhereStyle(change); } catch { }
   }
 
   async function editPrompt(id: string, event: MouseEvent, kind: 'cleanup' | 'tone') {

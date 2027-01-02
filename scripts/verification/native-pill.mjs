@@ -24,7 +24,6 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
       capsule: pill ? pill.getBoundingClientRect().toJSON() : null,
       controls: [...document.querySelectorAll('.pill button:enabled')].map(b => b.getAttribute('aria-label')) };
   `);
-  // The window is one fixed size; only the capsule inside it changes.
   const assertFit = box => {
     assert.ok(box.capsule, 'Visible native pill is missing');
     assert.ok(box.shown > 0.95, `Native pill is not visible: state=${box.state}, opacity=${box.shown}`);
@@ -42,7 +41,6 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
       const box = (await layout()).capsule;
       assert.ok(box, 'Interactive native pill is missing');
       assert.ok(policy.rect, 'Interactive capsule has no input rectangle');
-      // The rectangle covers whole pixels, so each side may lie up to one outside the capsule.
       const [x, y, width, height] = policy.rect;
       for (const outside of [box.x - x, box.y - y, x + width - box.x - box.width, y + height - box.y - box.height]) {
         assert.ok(outside > -0.5 && outside < 1.5,
@@ -62,7 +60,6 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
     await show('recording', null, 'Everywhere'); assertFit(await layout());
     await invoke('set_pill_interactive', { interactive: true });
     await assertInput('recording', false);
-    // While it works, the pill has a button only once it is opened.
     for (const state of ['processing', 'loading_local_model']) {
       await show(state, null, 'Everywhere'); assertFit(await layout()); await assertInput(state, false);
       await invoke('set_pill_interactive', { interactive: true, expectedState: state }); await assertInput(state, true);

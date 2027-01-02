@@ -177,7 +177,6 @@ export function migrateDeprecatedCleanupModel(provider: ProviderId, model: strin
   return model;
 }
 
-/** What a speech model that is being shut off is replaced with, or the model itself. */
 export function currentSpeechModel(provider: ProviderId, model: string): string {
   const id = model.trim();
   // OpenAI shuts these off on February 26, 2027. Dated versions end in -YYYY-MM-DD.
@@ -196,7 +195,6 @@ export function migrateSpeechModelId(id: string): string {
   return parsed ? modelId(parsed.provider, currentSpeechModel(parsed.provider, parsed.model)) : id;
 }
 
-/** Comparing needs two different models, so it turns off when every saved backup became the main model. */
 export function migrateSpeechPicks(savedMain: string, savedFallbacks: string[], dual: boolean) {
   const main = migrateSpeechModelId(savedMain);
   const fallbacks = [...new Set(savedFallbacks.map(migrateSpeechModelId))].filter(id => id !== main);

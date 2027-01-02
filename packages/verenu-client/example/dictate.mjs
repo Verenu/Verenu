@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Dictate in a terminal: node dictate.mjs
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -16,7 +15,6 @@ try {
     onCode: (code) => console.error(`Open Verenu and allow "Terminal example" if the code is ${code}.`),
   });
   const dictation = await verenu.start();
-  // Also ends when the user stops from Verenu itself.
   await Promise.race([terminal.question('Recording. Press Enter to stop. '), dictation.text]);
   console.log(await dictation.stop().catch(() => dictation.text));
 } catch (error) {

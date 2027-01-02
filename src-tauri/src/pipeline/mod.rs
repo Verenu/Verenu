@@ -40,13 +40,11 @@ mod pill {
 
     pub(crate) fn update_pill_state(_app: &AppHandle, _state: &str) {}
 
-    /// The accessibility service asks the bridge who silences this device.
     pub(crate) fn show_muted_pill(_app: &AppHandle, _who: impl FnOnce() -> Option<String>) {}
     pub(crate) fn show_unmuted_pill(_app: &AppHandle) {}
 
     pub(crate) fn hide_pill(_app: &AppHandle) {}
 
-    /// The sheet in `VerenuDictateActivity` names the app on Android.
     pub(crate) fn keep_app_pill(_app: &AppHandle) {}
 
     pub(crate) fn set_pill_interactive(
@@ -122,7 +120,6 @@ mod stages_transcription;
 mod state;
 #[cfg(not(target_os = "android"))]
 mod steps;
-/// Android shows its own dictation sheet.
 #[cfg(target_os = "android")]
 mod steps {
     use crate::analytics::{FailureCategory, Stage};
@@ -201,7 +198,6 @@ pub use state::*;
 #[cfg(test)]
 pub(crate) fn state_fixture() -> SharedState { state::tests::fresh_state() }
 
-/// A dictation in progress that opened no microphone.
 #[cfg(test)]
 pub(crate) fn recording_fixture() -> DictationLifecycle {
     recording_of(crate::media::audio::RecordingSession::lifecycle_fixture())
@@ -299,16 +295,12 @@ pub async fn run_pipeline_event_only(app: AppHandle, state: SharedState) {
     announce_setup_try_ended(&app, &state);
 }
 
-/// Tells setup that its test is over. Some endings send no text and no error, for example when
-/// only a filler word or a breath was heard, and setup would wait for them forever.
-/// Says nothing while a recording is still being worked on, whose own end follows.
 pub(crate) fn announce_setup_try_ended(app: &AppHandle, state: &SharedState) {
     if lock_state(state).is_ok_and(|st| st.lifecycle.is_idle()) {
         app.emit("verenu:setup-try-ended", ()).ok();
     }
 }
 
-/// Finishes the recording that owns `ended_early`, if it is still the current one.
 pub(crate) async fn run_pipeline_for_ended_capture(
     app: AppHandle,
     state: SharedState,
@@ -416,7 +408,6 @@ async fn run_pipeline_with_delivery(
     ended_early: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) {
     let started_at = std::time::Instant::now();
-    // From before the next dictation can start.
     let closing = failover::Closing::begin();
     let handoff = if let Some(input) = &provided {
         Some((
@@ -494,7 +485,6 @@ struct StoppedRecording {
     closing: failover::Closing,
 }
 
-/// Everything after the microphone closes. The user may start another dictation meanwhile.
 async fn work_on_recording(recording: StoppedRecording) {
     let StoppedRecording {
         app,
@@ -540,7 +530,6 @@ async fn work_on_recording(recording: StoppedRecording) {
     let process_name = provided
         .as_ref()
         .map(|input| input.process_name.clone())
-        // Setup's test is spoken into Verenu itself, not into another app.
         .or_else(|| if event_only { Some("verenu".into()) } else { target.process_name() })
         .unwrap_or_else(|| "unknown".into())
         .to_lowercase();
@@ -713,7 +702,6 @@ async fn work_on_recording(recording: StoppedRecording) {
         telemetry.cancelled();
         return;
     }
-    // The app can cancel while the microphone closes, when there is nothing to take yet.
     if telemetry.app().is_some_and(|app| app.is_finished()) {
         telemetry.cancelled();
         if state::leave_processing_if_owned(&state, generation) {
@@ -807,13 +795,10 @@ async fn work_on_recording(recording: StoppedRecording) {
         };
     cfg.t3_skill_catalog = resolved_context_identity.t3_skills.clone();
     if for_app {
-        // The phrase would hand the clipboard to the app.
         cfg.clipboard_phrase_enabled = false;
-        // Its text goes to the app, which presses its own keys.
         cfg.send_phrase_enabled = false;
         cfg.auto_learn_enabled = false;
     }
-    // Noise removal may have replaced the samples, and this is what gets transcribed.
     archive_audio(&telemetry, &captured_audio);
     record_config(&telemetry, &cfg, &profile, &process_name, &resolved_context_identity);
     emit_pill_context(&app, &resolved_context_identity.label);
@@ -843,7 +828,6 @@ async fn work_on_recording(recording: StoppedRecording) {
     }
 
     let retry_captured_at = std::time::Instant::now();
-    // Retry would insert the app's text into a window.
     let retry = (!for_app).then(|| RetryCapture {
         speech_vocabulary: cfg.speech_vocabulary.clone(),
         audio: captured_audio.clone(),
@@ -1195,7 +1179,6 @@ async fn work_on_recording(recording: StoppedRecording) {
     trace_guard.success();
 }
 
-/// The dictation was only the send phrase. Nothing landed, so nothing is sent.
 const NOTHING_TO_SEND: &str = "There was no text to send";
 
 fn archive_audio(telemetry: &PipelineTelemetry, audio: &CapturedAudio) {
@@ -1223,7 +1206,6 @@ fn archive_transcript(
     });
 }
 
-/// Records where a dictation went and every setting that can change its cleanup prompt.
 fn record_config(
     telemetry: &PipelineTelemetry,
     cfg: &store::PipelineConfig,
@@ -1369,12 +1351,9 @@ fn is_for_app(app: &AppHandle) -> bool {
         .is_some_and(|state| lock_state(&state).is_ok_and(|st| st.current_app().is_some()))
 }
 
-/// Tells Verenu's windows about a failed dictation of the user. Another app's failure goes to
-/// that app and the pill, so setup does not take it for the user's own try.
 fn emit_error(app: &AppHandle, message: &str) {
     if !is_for_app(app) {
         if let Some(state) = app.try_state::<SharedState>() {
-            // Asked first, because it takes the same lock.
             let is_overtaken = pill::is_overtaken(app);
             if let Some(mut st) = lock_state(&state).ok().filter(|_| !is_overtaken) {
                 st.last_error = Some(message.to_string());
@@ -1384,7 +1363,6 @@ fn emit_error(app: &AppHandle, message: &str) {
     }
 }
 
-/// An app recording has no recovery file. The one on disk is an earlier recording of the user's.
 fn abandon_live_recovery(telemetry: &PipelineTelemetry) {
     if telemetry.app().is_none() {
         failover::abandon_live();
@@ -1408,8 +1386,6 @@ pub async fn retry_transcription_impl(
     run_retry(app, state, reservation, newest_only).await
 }
 
-/// Starts a retry for the Android pill, which cannot wait for the result. The pill then
-/// follows the dictation state, like after a recording, and gets a failure from there.
 pub(crate) fn start_retry(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<SharedState>().inner().clone();
     let reservation = state::RetryReservation::new(&state)?;
@@ -1422,13 +1398,11 @@ pub(crate) fn start_retry(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows why a retry failed, and returns the same reason to whoever asked for it.
 async fn retry_failure(app: &AppHandle, message: &str) -> anyhow::Error {
     show_error_pill(app, message).await;
     anyhow::Error::msg(message.to_string())
 }
 
-/// Every failure here has told the user why by the time it returns.
 async fn run_retry(
     app: &AppHandle,
     state: &SharedState,
@@ -1444,7 +1418,6 @@ async fn run_retry(
     result
 }
 
-/// Several dictations can have failed. Each goes into its own window, in the order they were spoken.
 async fn retry_all(
     app: &AppHandle,
     state: &SharedState,
@@ -1475,7 +1448,6 @@ async fn retry_all(
     }
     match (failure, last) {
         (None, Some(entry)) => Ok(entry),
-        // The text after it replaced the message.
         (Some(error), Some(_)) => Err(retry_failure(app, &error.to_string()).await),
         (error, None) => Err(error.unwrap_or_else(|| anyhow::anyhow!("There is no recording to retry"))),
     }
@@ -1487,7 +1459,6 @@ async fn retry_one(
     mut capture: RetryCapture,
     generation: Option<u64>,
 ) -> anyhow::Result<db::RecentEntry> {
-    // The shared state describes the next dictation as soon as that starts.
     let is_current = |st: &AppState| generation.is_none_or(|generation| st.is_current(generation));
     let analytics = app
         .try_state::<crate::analytics::Analytics>()
@@ -1509,7 +1480,6 @@ async fn retry_one(
         st.pill_placement_stale = true;
     }
     show_pill(app, "processing");
-    // After the error has left, or its words would change on the way out.
     let telemetry = telemetry.with_steps(app);
     telemetry.recording_finished(capture.audio.duration_ms);
     archive_audio(&telemetry, &capture.audio);

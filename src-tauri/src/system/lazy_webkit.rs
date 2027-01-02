@@ -124,12 +124,10 @@ static FOUND: [AtomicPtr<c_void>; FUNCTIONS.len()] = [const { AtomicPtr::new(std
 extern "C" fn find(index: usize) -> *mut c_void {
     let name = FUNCTIONS[index];
     load();
-    // Itself uses WebKit, so this comes after the loading and not as a part of it.
     static SET_UP: AtomicBool = AtomicBool::new(false);
     if !SET_UP.swap(true, Ordering::AcqRel) {
         super::linux_webview::install_memory_release_policy();
     }
-    // Not from one library, so a test can put its own function before WebKit's.
     let function = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
     if function.is_null() {
         give_up(&format!("{} is missing", name.to_string_lossy()));
@@ -156,7 +154,6 @@ fn error() -> String {
     if text.is_null() { "unknown error".into() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() }
 }
 
-/// Without WebKit the program could not even start when it was linked the usual way.
 fn give_up(reason: &str) -> ! {
     log::error!("WebKit cannot be used: {reason}");
     log::logger().flush();

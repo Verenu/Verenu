@@ -3,7 +3,6 @@
   import Disclosure from '../Disclosure.svelte';
   import { settingsSearchNavigation } from '../../settingsSearch.svelte';
 
-  /** Rows most people never touch. Closed by default, and opened when settings search points at one of them. */
   let { id, targets, open = $bindable(false), children }: {
     id: string;
     targets: string[];

@@ -106,7 +106,6 @@ pub(super) fn temporary_controls(name: &str, key: &str, id: Option<&str>, descri
 mod tests {
     use super::*;
 
-    /// Fake `hyprctl` that logs each call and reports `ERRORS` from configerrors.
     fn run_with_fake_hyprctl(errors: &str, bindings: &str) -> (Result<(), String>, String) {
         use std::os::unix::fs::PermissionsExt;
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -149,7 +148,6 @@ mod tests {
             r#"["/x/hypr/bindings.lua:3: bad bind"]"#,
             "-- user config\n",
         );
-        // The block is appended after the user's one line, so line 3 is inside it.
         assert!(result.is_err());
     }
 

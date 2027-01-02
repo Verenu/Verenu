@@ -11,7 +11,6 @@ describe('the provider of a pasted key', () => {
     ['sk-or-v1-example', 'openrouter'],
     ['xai-example', 'xai'],
     ['  gsk_example\n', 'groq'],
-    // Many providers give out keys like these, so nothing may be sent anywhere before someone says whose it is.
     ['sk-example', null],
     ['sk-0123456789abcdef0123456789abcdef', null],
     ['sk-ant-api03-example', null],

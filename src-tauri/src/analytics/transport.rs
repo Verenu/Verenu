@@ -1,10 +1,3 @@
-//! Ordered delivery for analytics events, with a disk copy for events that could
-//! not be sent. Events keep their own timestamp and UUID, so a late or repeated
-//! delivery lands at the right time and PostHog can drop the duplicate.
-//!
-//! Events of about a minute travel together in one compressed request. A dictation has around
-//! ten, and on a weak signal ten requests would hold up the dictation itself.
-
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
@@ -16,13 +9,11 @@ const MAX_QUEUED_EVENTS: usize = 1_000;
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const LONGEST_RETRY: Duration = Duration::from_secs(300);
 
-/// How long an event waits for others. The disk copy covers an app that is killed meanwhile.
 const GATHER: Duration = if cfg!(test) { Duration::from_millis(150) } else { Duration::from_secs(60) };
 const MAX_BATCH: usize = 200;
 
 static DELIVERY_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
-/// One event as PostHog wants it. The project token is not part of it, so it is never written to disk.
 pub(super) fn event_body(event: &str, distinct_id: &str, properties: Value) -> Value {
     json!({
         "event": event,
@@ -47,7 +38,6 @@ impl Queued {
 
     fn from_line(line: &str) -> Option<Self> {
         let mut body = serde_json::from_str::<Value>(line).ok()?["body"].take();
-        // Versions up to 0.21 kept the ID of an error report among its properties.
         if body["distinct_id"].is_null() { body["distinct_id"] = body.get_mut("properties")?.as_object_mut()?.remove("distinct_id")?; }
         let queued = Self(body);
         (!queued.uuid().is_empty()).then_some(queued)
@@ -55,9 +45,7 @@ impl Queued {
 }
 
 enum Sent {
-    /// Finished with these events, stored or not.
     Done(Vec<String>),
-    /// PostHog did not accept the request as it is.
     Refused,
     Retry,
 }
@@ -106,7 +94,6 @@ impl Transport {
         }
         {
             let mut queue = self.0.queue();
-            // Checked under the lock so an event cannot slip in behind an opt-out.
             if !self.0.enabled.load(Ordering::Acquire) {
                 return;
             }
@@ -119,7 +106,6 @@ impl Transport {
         self.0.added.notify_one();
     }
 
-    /// Loads events an earlier session could not send and starts delivery.
     pub(super) fn resume(&self) {
         if !self.configured() {
             return;
@@ -148,12 +134,10 @@ impl Transport {
         self.0.retry_now.notify_one();
     }
 
-    /// Cancels a request that is still under way. Its event stays queued.
     pub(super) fn stop(&self) {
         self.0.stopped.notify_waiters();
     }
 
-    /// Drops every unsent event, in memory and on disk.
     pub(super) fn clear(&self) {
         let mut queue = self.0.queue();
         queue.clear();
@@ -165,8 +149,6 @@ impl Transport {
         self.0.save();
     }
 
-    /// Gives queued events one last chance before the process ends. Whatever is
-    /// left stays on disk for the next start.
     pub(super) fn flush(&self, limit: Duration) {
         if !self.configured() || self.0.queue().is_empty() {
             return;
@@ -200,8 +182,6 @@ impl Inner {
     }
 
     fn save(&self) {
-        // The lock is held while writing so a concurrent opt-out cannot delete the
-        // file and then have it written back.
         let queue = self.queue();
         if queue.is_empty() {
             if self.on_disk.swap(false, Ordering::AcqRel) {
@@ -223,11 +203,9 @@ impl Inner {
     }
 
     async fn send(&self, batch: &[Queued]) -> Sent {
-        // Registered before the checks, so turning analytics off at any later point cancels it.
         let stopped = self.stopped.notified();
         tokio::pin!(stopped);
         stopped.as_mut().enable();
-        // An opt-out may have cleared these events since the worker copied them.
         let batch: Vec<&Value> = {
             let queue = self.queue();
             batch.iter().filter(|item| queue.iter().any(|queued| queued.uuid() == item.uuid())).map(|item| &item.0).collect()
@@ -258,7 +236,6 @@ impl Inner {
         if done.is_empty() { Sent::Retry } else { Sent::Done(done) }
     }
 
-    /// Waits while the disk copy stays complete. Returns true when something wants a try now.
     async fn wait(&self, time: Duration) -> bool {
         self.save();
         let over = tokio::time::sleep(time);
@@ -286,7 +263,6 @@ async fn run(inner: Arc<Inner>) {
                     inner.queue().retain(|item| !done.iter().any(|uuid| uuid == item.uuid()));
                     delay = FIRST_RETRY;
                 }
-                // One bad event must not cost the others, so they go one by one.
                 Sent::Refused if batch.len() > 1 => size = 1,
                 Sent::Refused => inner.queue().retain(|item| item.uuid() != batch[0].uuid()),
                 Sent::Retry => {
@@ -348,10 +324,8 @@ mod tests {
     use super::*;
     use std::io::{BufRead, Read, Write};
 
-    /// The head of each request and the events in it.
     type Requests = Arc<Mutex<Vec<(String, Vec<Value>)>>>;
 
-    /// Answers each request with the next status, then 200, and records the events.
     fn server(statuses: Vec<u16>) -> (String, Requests) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
@@ -370,7 +344,6 @@ mod tests {
                 let mut body: Value = serde_json::from_reader(flate2::read::GzDecoder::new(&body[..])).unwrap();
                 assert!(chrono::DateTime::parse_from_rfc3339(body["created_at"].as_str().unwrap()).is_ok());
                 let Value::Array(events) = body["batch"].take() else { panic!("no batch") };
-                // PostHog could not store the events with this name for the moment.
                 let result = |event: &Value| if event["event"] == "later" && seen.lock().unwrap().is_empty() { "retry" } else { "ok" };
                 let results: serde_json::Map<_, _> = events.iter().map(|event| (event["uuid"].as_str().unwrap().to_owned(), json!({ "result": result(event) }))).collect();
                 let answer = json!({ "results": results }).to_string();
@@ -403,7 +376,6 @@ mod tests {
         }
     }
 
-    /// The names in each request.
     fn names(requests: &Requests) -> Vec<String> {
         let name = |event: &Value| event["event"].as_str().unwrap().to_owned();
         requests.lock().unwrap().iter().map(|(_, events)| events.iter().map(name).collect::<Vec<_>>().join(" ")).collect()
@@ -463,7 +435,6 @@ mod tests {
 
     #[test]
     fn turning_analytics_off_cancels_a_request_that_is_under_way() {
-        // Accepts the connection and never answers.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
         let (transport, path, enabled) = transport(&host);
@@ -472,7 +443,6 @@ mod tests {
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         enabled.store(false, Ordering::Release);
         transport.stop();
-        // The client hangs up well before its own 10 second timeout.
         std::io::copy(&mut stream, &mut std::io::sink()).unwrap();
         wait_for("the event to stay queued", || path.exists());
     }

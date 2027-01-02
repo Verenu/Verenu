@@ -1,5 +1,3 @@
-//! The pill's window on Windows: a layered window that takes its picture straight from
-//! memory. It has a thread of its own, so nothing else in Verenu can make the pill stutter.
 use super::{frame, pointer, read_inbox, send, timer_fired, Message, Pointer, HEIGHT, SCALE, WIDTH};
 use crate::pipeline::native_pill::pill::Pill;
 use crate::pipeline::native_pill::raster::{Area, Canvas};
@@ -36,21 +34,15 @@ mod speech;
 use speech::Speech;
 
 const CLASS: PCWSTR = w!("VerenuPill");
-/// For a system that does not say when the screen refreshes.
 const USUAL_FRAME: Duration = Duration::from_millis(16);
-/// No screen is faster than this.
 const SHORTEST_FRAME: Duration = Duration::from_millis(2);
 
 thread_local! {
     static TICKING: Cell<bool> = const { Cell::new(false) };
     static DUE: Cell<Option<Instant>> = const { Cell::new(None) };
-    /// The pointer is over the window, and Windows will say when it leaves.
     static OVER: Cell<bool> = const { Cell::new(false) };
 }
 
-/* ---------- the thread ---------- */
-
-/// Has `read_inbox` called on the pill's thread, which starts with the first call.
 pub(super) fn wake() {
     static BELL: OnceLock<Option<usize>> = OnceLock::new();
     let bell = BELL.get_or_init(|| {
@@ -60,7 +52,6 @@ pub(super) fn wake() {
     });
     match bell {
         Some(bell) => unsafe { SetEvent(HANDLE(*bell as *mut _)) }.unwrap_or_else(|error| log::warn!("could not wake the pill: {error}")),
-        // Without its thread nobody else would ever look.
         None => super::refuse("the pill has no thread"),
     }
 }
@@ -110,8 +101,6 @@ fn wait_for_refresh(last: Instant) {
     }
 }
 
-/* ---------- what the system prefers ---------- */
-
 /// "Animation effects", which browsers pass on as `prefers-reduced-motion`.
 pub(super) fn is_reduced() -> bool {
     let mut animates = windows::core::BOOL(1);
@@ -148,14 +137,11 @@ fn settings_changed() {
     send(Message::Motion);
 }
 
-/* ---------- the window ---------- */
-
 #[derive(Clone, Copy)]
 pub(super) struct Shell(HWND);
 
 impl Shell {
     pub(super) fn show(&self) {
-        // Another window can have come on top since the last time.
         unsafe {
             let _ = ShowWindow(self.0, SW_SHOWNOACTIVATE);
             let _ = SetWindowPos(self.0, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -182,7 +168,6 @@ impl Shell {
 pub(super) struct Surface {
     window: HWND,
     speaks: Speech,
-    /// Only while the pill is on screen.
     picture: Option<Picture>,
 }
 
@@ -231,22 +216,18 @@ impl Surface {
         Shell(self.window)
     }
 
-    /// How many pixels one unit of the canvas has. Its place says so, before Windows does.
     pub(super) fn scale(&self) -> f64 {
         f64::from_bits(SCALE.load(Ordering::Relaxed)).max(1.0)
     }
 
-    /// Calls `timer_fired` after this long, instead of whenever it was asked to before.
     pub(super) fn set_timer(&mut self, wait: Option<Duration>) {
         DUE.set(wait.map(|wait| Instant::now() + wait));
     }
 
-    /// Calls `frame` once for every screen refresh for as long as it says so.
     pub(super) fn start_ticking(&mut self) {
         TICKING.set(true);
     }
 
-    /// Shows this part of the canvas, given in pixels.
     pub(super) fn present(&mut self, canvas: &Canvas, changed: Area) {
         let size = SIZE { cx: canvas.width as i32, cy: canvas.height as i32 };
         let known = self.picture.as_ref().is_some_and(|picture| picture.size == size);
@@ -279,7 +260,6 @@ impl Surface {
         if let Err(error) = unsafe { UpdateLayeredWindowIndirect(self.window, &update) }.ok() {
             // Windows still has an older picture, so it needs all of the next one.
             self.picture = None;
-            // Every frame would say so.
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
                 log::warn!("Windows did not take the picture of the pill: {error}");
@@ -287,7 +267,6 @@ impl Surface {
         }
     }
 
-    /// The window is hidden. Its last picture was an empty one.
     pub(super) fn forget_picture(&mut self) {
         self.picture = None;
     }
@@ -301,7 +280,6 @@ impl Surface {
     }
 }
 
-/// Memory that both the pill and Windows can see.
 struct Picture {
     size: SIZE,
     context: HDC,
@@ -353,7 +331,6 @@ impl Drop for Picture {
     }
 }
 
-/// Where the pointer is, in units of the canvas.
 fn spot(at: LPARAM) -> [f64; 2] {
     let scale = f64::from_bits(SCALE.load(Ordering::Relaxed)).max(1.0);
     [at.0 as i16, (at.0 >> 16) as i16].map(|at| f64::from(at) / scale)
@@ -361,13 +338,10 @@ fn spot(at: LPARAM) -> [f64; 2] {
 
 unsafe extern "system" fn handle(window: HWND, message: u32, wide: WPARAM, long: LPARAM) -> LRESULT {
     match message {
-        // A click must not take the keyboard from the app that is typed in.
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-        // Closing it from outside would leave Verenu without a pill, and its place says how large it is.
         WM_CLOSE => return LRESULT(0),
         WM_DPICHANGED => {
-            // Verenu brought it to this monitor and knows, unless the monitor itself changed.
             let scale = f64::from(wide.0 as u16) / f64::from(USER_DEFAULT_SCREEN_DPI);
             if scale.to_bits() != SCALE.load(Ordering::Relaxed) {
                 send(Message::Screens);
@@ -375,7 +349,6 @@ unsafe extern "system" fn handle(window: HWND, message: u32, wide: WPARAM, long:
             return LRESULT(0);
         }
         WM_DISPLAYCHANGE => send(Message::Screens),
-        // The taskbar moved or changed its size.
         WM_SETTINGCHANGE if wide.0 as u32 == SPI_SETWORKAREA.0 => send(Message::Screens),
         WM_MOUSEMOVE => {
             if OVER.replace(true) {

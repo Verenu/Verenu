@@ -1,12 +1,9 @@
-//! An app on a private accessibility bus, for tests of the reader. It answers the same D-Bus calls as Chromium does,
-//! over a socket pair, so nothing on the desktop is needed or touched.
 use super::blocking::Connection;
 use super::*;
 use std::collections::HashMap;
 use zbus::message::Type;
 use zbus::Variant;
 
-/// The limits for real apps would make the tests depend on how busy the machine is.
 pub const PATIENCE: Duration = Duration::from_secs(20);
 const PID: u32 = 4242;
 const NULL_PATH: &str = "/org/a11y/atspi/null";
@@ -22,7 +19,6 @@ pub struct Node {
     name: &'static str,
     attributes: Vec<(&'static str, &'static str)>,
     children: Vec<Node>,
-    /// The children stand in the text as embedded objects.
     embeds: bool,
 }
 
@@ -109,7 +105,6 @@ fn place(tree: &mut Tree, node: &Node, path: String, parent: &str) {
     tree.insert(path, Placed { node, parent, children });
 }
 
-/// Every object lives on one bus name here. The reader only passes the name back.
 fn reference(path: &str) -> Reference {
     (":1.7".into(), OwnedObjectPath::try_from(path).unwrap())
 }
@@ -131,7 +126,6 @@ pub struct App {
 }
 
 impl App {
-    /// `apps` are what one process registers on the bus, in this order.
     pub fn start(apps: &[Node]) -> Self {
         let mut tree = Tree::new();
         let registry = apps.iter().cloned().fold(node("desktop frame"), Node::child);

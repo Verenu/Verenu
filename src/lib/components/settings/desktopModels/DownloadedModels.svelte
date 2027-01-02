@@ -8,7 +8,6 @@
   import { STEP_NAME, type ModelSettings } from './modelSettings.svelte';
   import { STEPS } from './picker';
 
-  /** Every file the models on this computer take up, with a way to delete each one. */
   let { page, onclose }: { page: ModelSettings; onclose: () => void } = $props();
 
   type File = { key: string; label: string; kind: string; sizeMb: number; inUse: boolean; remove: () => Promise<unknown> };
@@ -22,7 +21,6 @@
       inUse: page.isOn('cleanup') && !!page.localModel('cleanup')?.startsWith('local/'), remove: deleteLocalLlmRuntime,
     }] : []),
   ]);
-  /** An extra for the speech models of macOS, which learns the words in your vocabulary. */
   const booster = $derived(localSttStore.models.find(model => model.engine_type === 'ctc_booster'));
   const boosterPercent = $derived(Math.round((localSttStore.downloadProgress[booster?.id ?? '']?.progress ?? 0) * 100));
 

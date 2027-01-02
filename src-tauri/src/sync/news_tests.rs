@@ -1,5 +1,3 @@
-//! What one device learned from GitHub, told over real links.
-
 use super::link_tests::{join, Device, A, B, C};
 use crate::api::update_answers::{asked, read, Answer};
 use crate::api::updater::UpdateChannel::Beta;
@@ -11,7 +9,6 @@ fn now() -> i64 { chrono::Utc::now().timestamp() }
 
 impl Device {
     fn answer(&self) -> Option<Answer> { read(&self.host.answers.lock().unwrap(), Beta) }
-    /// Asks a GitHub that says `version`.
     fn ask(&self, version: &str, at: i64) {
         let mut answers = self.host.answers.lock().unwrap();
         *answers = asked(answers.clone(), Beta, version.into(), at);
@@ -37,10 +34,8 @@ async fn one_device_asks_for_all() {
     assert!([&a, &b, &c].iter().all(|device| device.needs_to_ask(OLD)));
     a.ask(OLD, now());
     sync(&a, &b).await;
-    // The third one never meets the first.
     sync(&b, &c).await;
     assert!(![&a, &b, &c].iter().any(|device| device.needs_to_ask(OLD)));
-    // Something newer: each still has to ask GitHub itself before it offers anything.
     a.ask(NEW, now() + 1);
     sync(&a, &b).await;
     assert_eq!(b.answer().unwrap().version, NEW);
@@ -96,13 +91,11 @@ fn contributions(name: &str, count: u64) -> serde_json::Value {
 async fn a_username_and_its_contributions_reach_every_device() {
     let (a, b) = (Device::new(A), Device::new(B));
     a.pair(&b);
-    // From before usernames were synced.
     a.host.set_github_username("octocat", (1, A));
     *a.host.contributions.lock().unwrap() = Some(contributions("octocat", 3));
     sync(&a, &b).await;
     assert_eq!(b.host.github_username(), "octocat");
     assert_eq!(*b.host.contributions.lock().unwrap(), *a.host.contributions.lock().unwrap(), "in the same step");
-    // A later choice wins, and so does disconnecting.
     b.host.set_github_username("", (now() * 1000, B));
     sync(&a, &b).await;
     assert_eq!(a.host.github_username(), "");
@@ -145,7 +138,6 @@ async fn pairing_does_not_keep_out_the_answer_to_the_group_offer() {
     a.pair(&b);
     a.host.settings.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), true.into());
     a.host.stamps.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), (1, A.into()));
-    // What pairing does on a device that is set up and never got an answer.
     for key in super::engine::settings_chosen_by_pairing() { b.host.stamps.lock().unwrap().insert(key, (50, B.into())); }
     super::store::seed_setting_stamps(&b.db.lock().unwrap(), B, &super::engine::settings_chosen_by_pairing()).unwrap();
     sync(&a, &b).await;

@@ -1,4 +1,3 @@
-/** Arrow keys move through a radio group and select, like native radio buttons. */
 export function radioKeydown<T>(event: KeyboardEvent, items: readonly T[], index: number, select: (item: T) => void): void {
   const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
     : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;

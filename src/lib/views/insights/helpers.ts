@@ -46,7 +46,6 @@ export function pctDelta(current: number, previous: number): number | null {
   return ((current - previous) / previous) * 100;
 }
 
-/** The next round axis top. Every step halves to a round middle tick. */
 export function niceCeiling(max: number): number {
   if (!Number.isFinite(max) || max <= 0) return 1;
   const magnitude = 10 ** Math.floor(Math.log10(max));

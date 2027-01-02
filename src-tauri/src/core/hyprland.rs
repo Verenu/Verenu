@@ -50,7 +50,6 @@ pub(crate) struct LogicalMonitor {
     pub work_width: f64,
     pub work_height: f64,
     pub scale: f64,
-    /// Frames per second.
     pub refresh: f64,
 }
 
@@ -289,8 +288,6 @@ pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Re
     Ok(())
 }
 
-/// Presses Enter in one window. The key names the window, so it cannot reach another one that
-/// takes the focus at the last moment.
 pub(crate) fn dispatch_enter(address: &str) -> Result<(), String> {
     for state in ["down", "up"] {
         let expression = format!(
@@ -365,7 +362,6 @@ pub(crate) fn set_pointer_input(address: &str, interactive: bool, look_again: bo
     .map_err(|_| "Hyprland could not switch pointer input for the dictation pill".into())
 }
 
-/// Lua that does something and leaves the keyboard with the window that has it.
 fn keeping_focus(lua: &str) -> String {
     format!(
         "local typing = hl.get_active_window(); {lua}; \
@@ -404,7 +400,6 @@ pub(crate) fn ignore_pointer_focus(address: &str) -> Result<(), String> {
     )
 }
 
-/// Gives a window the keyboard back without moving the pointer.
 pub(crate) fn return_focus(address: &str) -> Result<(), String> {
     eval(&focus_in_place(&format!("'{address}'")))
         .map_err(|_| "Hyprland could not give the keyboard back after a click on the dictation pill".into())
@@ -452,8 +447,6 @@ fn run_lua(code: &str) {
     }
 }
 
-/// Opens the main window on the workspace and at the place it had, and gives it
-/// focus only if it had that too and the user is still there.
 pub(crate) fn show_where_it_was(window: &tauri::WebviewWindow, state: &crate::update_restart::WindowState) {
     let events = event_socket_path().and_then(|path| std::os::unix::net::UnixStream::connect(path).ok());
     let (window, state) = (window.clone(), state.clone());
@@ -507,7 +500,6 @@ fn wait_for_config_reload(mut events: std::os::unix::net::UnixStream, expected: 
     let mut line = Vec::new();
     let mut chunk = [0; 4096];
     loop {
-        // A desktop that keeps reloading must not keep the window away.
         let left = until.min(started + expected * 2).saturating_duration_since(std::time::Instant::now());
         if left.is_zero() || events.set_read_timeout(Some(left)).is_err() {
             return;
@@ -622,11 +614,7 @@ pub(crate) fn ensure_window_rules() -> Result<(), String> {
     Ok(())
 }
 
-/// True when a `hyprctl configerrors` entry is caused by Verenu's own
-/// generated config. Errors from other files, such as a broken Omarchy
 /// script, must not count as Verenu failures or Verenu retries and reloads
-/// forever. An entry counts when it names Verenu or a `_verenu_` binding, or
-/// points at a line of `bindings.lua` inside a Verenu managed block.
 fn verenu_config_error(error: &str, bindings_lua: &str) -> bool {
     let lower = error.to_lowercase();
     if lower.contains("verenu") {
@@ -682,7 +670,6 @@ pub(crate) fn pill_window_after_show() -> Option<ActiveWindow> {
     }
 }
 
-/// The pointer in the compositor's global logical coordinates.
 pub(crate) fn cursor_position() -> Option<(f64, f64)> {
     let position: serde_json::Value = hyprctl_json(&["-j", "cursorpos"])?;
     Some((position.get("x")?.as_f64()?, position.get("y")?.as_f64()?))

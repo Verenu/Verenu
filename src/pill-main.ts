@@ -40,7 +40,6 @@ function applyAccent() {
   const root = document.documentElement;
   const accent = effectiveAccent(accentSetting, activePalette());
   applyAccentTheme(root, accent, { animate: false });
-  // `--voice` stays blue while there is no accent, but the pill is always in the accent.
   if (accent) root.style.setProperty('--pill-voice', voiceTone(accent, getComputedStyle(root).getPropertyValue('--pill-bg')));
   else root.style.removeProperty('--pill-voice');
 }
@@ -93,7 +92,6 @@ async function readAppearance() {
         customTheme = normalizeCustomTheme(event.payload);
         applyTheme(currentMode);
       }),
-      // The main page passes a change by an agent or the CLI on, but it may be closed.
       listen<string[] | null>('verenu:agent-settings-changed', ({ payload }) => {
         if (!payload || payload.some((key) => ['appearance_mode', 'accent_color', 'custom_theme'].includes(key))) void readAppearance().catch(() => {});
       }),

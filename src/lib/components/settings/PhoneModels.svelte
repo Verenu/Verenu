@@ -121,7 +121,6 @@
   let testingLocal = $state(false);
   let localTest = $state<{ id: string; text: string } | null>(null);
 
-  /** Adds an on-device pair to the end of both chains, so dictation keeps working without internet. */
   function useOfflineFallback(preset: Preset) {
     applyPreset({ ...preset, id: `fallback-${preset.id}`, offline: false });
   }
@@ -220,7 +219,6 @@
     return trackedIds(selected, CATALOG);
   }
 
-  /** Counts choices in the order they were asked for, so a slow one never replaces a newer one. */
   let asked = 0;
   let applied = 0;
 
@@ -239,7 +237,6 @@
   }
 
   function activatePreset(preset: Preset, cleanupWas = cleanupEnabled) {
-    // A download can take a while, so the message and its Undo appear when the switch really happens.
     if (preset.id.startsWith('local-')) rememberSelection(`Dictation now runs on ${THIS_DEVICE}.`);
     setChoice(presetChoice(preset, choiceNow(), { pickFastest, cleanupWas }));
     persistAll().catch((err) => console.error('persist preset failed', err));
@@ -247,7 +244,6 @@
 
   function applyPreset(preset: Preset) {
     if (modelConflict || !preset.target) return;
-    // The offline backup goes with any cloud service, so it keeps downloading. A size for this device replaces it.
     if (!offlinePending || preset.offline) presetDownload.clear();
     const missing = preset.target.requiredLocalModels.filter(model => !isInstalled(model));
     if (!missing.length) return activatePreset(preset);
@@ -410,7 +406,6 @@
       transcriptionFallbackModels, cleanupFallbackModels, dualTranscriptionEnabled, modelSelectionMode, cleanupEnabled,
     }));
   }
-  /** The choice that is really saved, to go back to when saving a new one fails. */
   let savedState: ReturnType<typeof modelState> | null = null;
   let persistVersion = 0;
 
@@ -436,7 +431,6 @@
     ensureDefaultAndFallbacks();
     applied = ++asked;
     presetDownload.rebase(chosenNow());
-    // Undo goes back to before one switch. After another change it would throw that change away.
     if (undoIsNew) undoIsNew = false;
     else undo = null;
     const snapshot = structuredClone($state.snapshot(choiceValues(choiceNow(), { transcription: transcriptionModelsByProvider, cleanup: cleanupModelsByProvider })));
@@ -457,7 +451,6 @@
         window.dispatchEvent(new Event('verenu:setting-saved'));
       } catch (error) {
         if (String(error).includes('changed while you were editing')) modelConflict = true;
-        // A newer choice is still on its way and includes this one.
         else if (saveVersion === persistVersion) restoreSavedState();
         throw error;
       }
@@ -480,7 +473,6 @@
     ]);
     const { advanced_model_ui: advancedRaw, cleanup_enabled: cleanupRaw, transcription_language: language } = all;
     modelBaseline = modelSnapshot(all);
-    // What Undo would go back to is older than the change made elsewhere.
     if (modelConflict) undo = null;
 
     apiKeyStatus = { ...apiKeyStatus, ...keyStatus, local: true };
@@ -493,7 +485,6 @@
     transcriptionModelsByProvider = maps.transcription;
     cleanupModelsByProvider = maps.cleanup;
     if (typeof cleanupRaw === 'boolean' && version === agentChangeVersion && cleanupVersion === appStore.cleanupChangeVersion) appStore.cleanupEnabled = cleanupRaw;
-    // A load that started before the person opened or closed More options must not undo that.
     if (typeof advancedRaw === 'boolean' && advancedVersion === advancedModelUiVersion) {
       advancedModelUi = advancedRaw;
     }
@@ -530,7 +521,6 @@
     const parsed = splitModelId(id);
     if (!parsed) return;
     modelSelectionMode = 'manual';
-    // An exact choice is newer than a size that is still downloading. The files stay, but Verenu does not switch to them.
     if (!offlinePending) presetDownload.clear();
     ensureModelsContainSelection(type, parsed.provider, parsed.model);
     setTaskFallbacks(type, taskFallbacks(type).filter((entry) => entry !== id));
@@ -668,14 +658,11 @@
     );
   });
 
-  // Until saved settings arrive the tiles hold built-in defaults, which showed a wrong selection and a
-  // missing-key warning that then vanished. Keep the section invisible until it shows real state.
   let hydrated = $state(false);
   migrateAndLoad()
     .catch((err) => console.error('load models failed', err))
     .finally(() => { hydrated = true; });
 
-  /** The services list and what each row says and does. */
   type Service = {
     id: ProviderId;
     name: string;
@@ -698,7 +685,6 @@
     })),
   ]);
 
-  /** Services nobody has touched stay behind "More services", so the first look is short. */
   const FIRST_LOOK: ProviderId[] = ['groq', 'google', 'openai'];
   let showAll = $state(false);
   const shownServices = $derived(services.filter(service =>
@@ -733,7 +719,6 @@
 
   let openRow = $state<string | null>(null);
   let listEl = $state<HTMLElement | null>(null);
-  /** The row whose key field takes the keyboard, because someone pressed Connect or Replace key. */
   let typingKeyFor = $state<string | null>(null);
   const toggleRow = (id: string) => { openRow = openRow === id ? null : id; replacingKey = false; typingKeyFor = null; };
   const connectRow = (id: string) => { toggleRow(id); typingKeyFor = id; };
@@ -743,7 +728,6 @@
     listEl?.querySelector<HTMLElement>('.hit')?.focus({ preventScroll: true });
   }
 
-  /** The order lives with the models, under More options. */
   function changeOrder() {
     if (!advancedModelUi) void handleAdvancedModelUi(true);
   }
@@ -757,7 +741,6 @@
     showChoices();
   });
 
-  /** Leaves cleanup off for someone who turned it off, and skips downloading a model it would not use. */
   function respectCleanup(preset: Preset): Preset {
     if (cleanupEnabled || !preset.target?.cleanupEnabled) return preset;
     return { ...preset, target: {
@@ -777,7 +760,6 @@
     accurate: 'Compares two speech models to catch mistakes. Slower, and uses about twice as much of your plan.',
   };
 
-  /** Quality with a single speech model has nothing to compare. */
   const ONE_MODEL_QUALITY_NOTE = 'The strongest models for speech and cleanup.';
 
   function cloudPresets(prefer?: ProviderId): Preset[] {
@@ -789,9 +771,7 @@
     .filter(preset => preset.offline).map(respectCleanup));
   const activeLocalId = $derived(matchActivePreset(localPresets, activeConfig));
 
-  /** A backup on this device only counts once its files are here. */
   const usable = (type: TaskType) => (id: string) => !id.startsWith('local/') || installedLocal[type].includes(id.slice('local/'.length));
-  /** Dictation skips a model that is not downloaded or not connected and goes on to the next, so only these count. */
   function runnable(type: TaskType, chain: string[]): string[] {
     return chain.filter((id) => {
       const provider = splitModelId(id)?.provider;
@@ -811,14 +791,10 @@
   const connectedSpeech = $derived(services.filter(service => service.connected && (service.builtin?.transcription ?? service.custom?.supports_transcription)));
   let pickFastest = $state(false);
   const severalServices = (chain: string[]) => new Set(chain.filter(isCloudModel).map(id => splitModelId(id)?.provider)).size > 1;
-  /** There is only an order to pick when more than one service in the cloud is chosen for the same step. */
   const canPickFastest = $derived(severalServices(speechChain) || severalServices(cleanupChain));
-  /** Quality keeps speech in order, because it compares the first two, so the switch would break it and is not shown. */
   const automatic = $derived((modelSelectionMode === 'fastest' || modelSelectionMode === 'balanced') && canPickFastest);
-  /** Automatic modes put the cloud before this device, so turning one on must not send speech away that stays here now. */
   const offerFastest = $derived(automatic || (modelSelectionMode === 'manual' && canPickFastest && (isCloudModel(firstSpeech) || !speechChain.some(isCloudModel))));
 
-  /** Only levels that differ, so a choice never shows up as another one with the same models. */
   function levelsFor(provider: ProviderId) {
     const offered = distinctPresets(cloudPresets(provider)).map(preset => preset.id);
     return levelOptions.filter(option => offered.includes(`cloud-${option.value}`));
@@ -842,7 +818,6 @@
     persistAll().catch((err) => console.error('undo model choice failed', err));
   }
 
-  /** Makes one service do everything it can. Other connected services stay as backups. */
   function useService(service: Service, level: Level = 'balanced') {
     if (modelConflict) return;
     const custom = service.custom;
@@ -861,7 +836,6 @@
   }
 
   function chooseLevel(service: Service, level: Level) {
-    // With one speech service, its level must not hand speech to another one.
     if (!automatic || !severalServices(speechChain) || level === 'accurate') return useService(service, level);
     const preset = cloudPresets().find(entry => entry.id === `cloud-${level}`);
     if (!preset) return;
@@ -869,7 +843,6 @@
     applyPreset(preset);
   }
 
-  /** Changes only who goes first. The exact models and backups stay as they are. */
   function setPickFastest(on: boolean) {
     const service = services.find(entry => entry.id === speechProvider);
     rememberSelection(on ? 'Verenu now picks the fastest service.' : `Verenu now starts with ${service?.name ?? 'the first service'}.`);
@@ -891,7 +864,6 @@
     persistAll().catch((err) => console.error('persist backup removal failed', err));
   }
 
-  /** Services that can take over from the one this step uses. Another model of the same service goes down with it. */
   const backupsFor = (type: TaskType, main: string) => [...new Set(runnable(type, taskFallbacks(type))
     .map(id => splitModelId(id)?.provider)
     .filter((id): id is ProviderId => !!id && id !== splitModelId(main)?.provider))]
@@ -899,7 +871,6 @@
   const speechBackups = $derived(backupsFor('transcription', transcriptionDefaultModel));
   const cleanupBackups = $derived(cleanupEnabled ? backupsFor('cleanup', cleanupDefaultModel) : []);
   const hasBackup = $derived(speechBackups.length + cleanupBackups.length > 0);
-  /** Speech and cleanup each have their own order, so two different orders are never written as one. */
   const backupText = $derived.by(() => {
     const [speech, cleanup] = [speechBackups.join(', then '), cleanupBackups.join(', then ')];
     if (!cleanup || speech === cleanup) return speech || 'None';
@@ -914,7 +885,6 @@
     return `Dictation uses ${service.name} now, so it moves to your backup${uses.cleanup === 'main' && !left(cleanupChain) ? ', and your text is not tidied up,' : ''} ${until}`;
   }
   const canReorder = $derived(transcriptionFallbackModels.length > 1 || cleanupFallbackModels.length > 1);
-  /** Connected and able to do speech, but not used for anything yet. */
   const spareService = $derived(connectedSpeech.find(service => usageLevel(useOf(service.id)) === 'idle'));
   const offlinePreset = $derived(localPresets.find(preset => preset.id === 'local-fastest') ?? localPresets[0]);
   const offlineReady = $derived(transcriptionFallbackModels.some(id => id.startsWith('local/') && installedLocal.transcription.includes(id.slice('local/'.length))));
@@ -930,16 +900,13 @@
     if (offlinePreset) useOfflineFallback(offlinePreset);
   }
 
-  /** The chains as they will really run, for working out who goes first. */
   const running = $derived({
     ...usage,
     transcription_default_model: firstSpeech, transcription_fallback_models: speechChain.slice(1),
     cleanup_default_model: firstCleanup ?? cleanupDefaultModel, cleanup_fallback_models: cleanupChain.slice(1),
   });
   const goesFirst = (task: 'transcription' | 'cleanup') => services.filter(service => service.connected && providerUse(service.id, running)[task] === 'main').map(service => service.id);
-  /** Two compared models, or every service an automatic mode may start with. */
   const sharedSpeech = $derived<SharedSpeech>({ providers: goesFirst('transcription'), how: dualTranscriptionEnabled ? 'compared' : 'fastest' });
-  /** An automatic mode may start cleanup with any service too, also with one that speech never uses. */
   const cleanupDown = $derived(cleanupEnabled && !cleanupChain.length);
   const cleaners = $derived.by<ProviderId[]>(() => {
     if (cleanupDown) return [];
@@ -947,7 +914,6 @@
     const first = firstCleanup ? splitModelId(firstCleanup)?.provider : null;
     return services.length || !first ? services : [first];
   });
-  /** One service for everything is already marked In use in the list. */
   const split = $derived.by(() => {
     const first = splitModelId(firstSpeech)?.provider;
     return !!first && (alsoHeardBy(first, sharedSpeech).length > 0 || cleaners.some(id => id !== first));
@@ -965,10 +931,6 @@
     apiKeyStatus = { ...apiKeyStatus, ...await loadKeyStatus() };
   }
 
-  /**
-   * Runs when a key is submitted and returns what to do once it is saved. Checking a key takes a while, so whether to
-   * switch is settled by what the button said, and a choice made in the meantime wins.
-   */
   function connectService(service: Service, use: boolean): (message: string) => void {
     const order = ++asked;
     return (message) => {
@@ -1073,7 +1035,6 @@
   <DictationProblems onchoose={showChoices} onconnected={() => (notice = 'Key saved. Try a dictation.')} />
   {#if !blocked}<p class="ph-say">{voiceSentence(dictationHealth.input, null, automatic ? 'fastest' : 'manual')}</p>{/if}
   {#if undo && !blocked}<button type="button" class="btn-ghost phone-undo" onclick={undoSelection}><Icon name="undo" size={18} />Undo the change</button>{/if}
-  <!-- The sentence above already names the new choice, so the switch is only announced. -->
   <p class="sr-only" role="status">{undo?.label ?? ''}</p>
   {#if notice || (undo && blocked)}
     <p class="after" role="status" transition:unfold>

@@ -31,7 +31,6 @@ class VerenuUpdatePolicyTest {
     assertEquals(Verdict.DIFFERENT_KEY, check(installed = handover, candidate = other))
     assertEquals(Verdict.DIFFERENT_KEY, check(installed = debug, candidate = release))
     assertEquals(Verdict.DIFFERENT_KEY, check(candidate = Signers(setOf("release-key", "extra-key"))))
-    // A shared old key is not enough: this handover went to another key.
     assertEquals(Verdict.DIFFERENT_KEY,
       check(installed = handover, candidate = Signers(setOf("other-key"), past = setOf("debug-key"))))
   }

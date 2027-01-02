@@ -26,7 +26,6 @@
   }
   function save() {
     if (!name.trim()) { error = 'Give this group a name.'; return; }
-    // Only what changed here, so an edit synced from another device in the meantime stays.
     const patch: ContextPatch = {};
     if (name.trim() !== opened.name) patch.name = name.trim();
     if (icon !== opened.icon) patch.icon = icon;

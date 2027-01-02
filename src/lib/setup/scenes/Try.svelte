@@ -16,7 +16,6 @@
     flow: SetupFlow;
     recorder: TryRecorder;
     pace: DownloadPace;
-    /** The better speech model is still on its way. */
     upgrading: boolean;
     noMicrophone: boolean;
     onkey: () => void;
@@ -26,7 +25,6 @@
 
   const labels = $derived(chordNames());
   const noShortcut = $derived(!isAndroid && desktopShortcut('dictation')?.active === null);
-  /** One of the two keys is down, so only the other one is missing. */
   const missingKey = $derived.by(() => {
     if (isAndroid || recorder.held.size === 0 || matchesHotkey(recorder.held)) return '';
     const down = [...recorder.held].map((code) => code.replace(/(Left|Right)$/, ''));
@@ -173,7 +171,6 @@
 
 <style>
   .speak { min-width: 140px; }
-  /* Two lines of room in every state, so the button stays under the thumb. */
   :global(.app[data-android='true']) .say { min-height: 3.2em; }
   .progress { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
   .progress span { margin-left: 8px; color: var(--ink-mute); font-weight: 400; }

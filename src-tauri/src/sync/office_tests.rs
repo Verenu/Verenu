@@ -1,6 +1,3 @@
-//! Devices that call each other over a pretend network. Time is pretend as well, so hours
-//! of silence pass at once.
-
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -19,27 +16,22 @@ use super::office::{News, Office, Order, Post, Target, EVERYONE};
 use super::store as sync_store;
 use crate::data::db;
 
-/// IPv4 and UDP headers.
 const HEADERS: u64 = 28;
 
 type Packet = (Vec<u8>, SocketAddr);
 
 struct Net {
     doors: Mutex<HashMap<SocketAddr, mpsc::UnboundedSender<Packet>>>,
-    /// Addresses where a firewall only lets answers in, and who was spoken to from where.
     walls: Mutex<HashSet<SocketAddr>>,
     spoken: Mutex<HashMap<(SocketAddr, SocketAddr), Instant>>,
     random: Mutex<StdRng>,
     loss: Mutex<f64>,
     delay: Duration,
     down: AtomicBool,
-    /// First bytes of addresses that do not work at the moment.
     dead: Mutex<HashSet<u8>>,
-    /// First bytes of packets that get lost, as if the other device did not know them.
     unknown: Mutex<HashSet<u8>>,
     bytes: AtomicU64,
     packets: AtomicU64,
-    /// Every packet that was ever sent, for replays.
     seen: Mutex<Vec<(Vec<u8>, SocketAddr, SocketAddr)>>,
 }
 
@@ -55,12 +47,10 @@ impl Net {
         self.seen.lock().unwrap().push((packet.clone(), from, to));
         self.spoken.lock().unwrap().insert((from, to), Instant::now());
         if to != EVERYONE { return self.carry(packet, from, to); }
-        // Only reaches the network that the sender is on.
         let doors: Vec<SocketAddr> = self.doors.lock().unwrap().keys().filter(|door| network(**door) == network(from) && door.ip() != from.ip()).copied().collect();
         for door in doors { self.carry(packet.clone(), SocketAddr::new(from.ip(), 0), door); }
     }
 
-    /// Packets that went to everyone.
     fn shouts(&self) -> Vec<(Vec<u8>, SocketAddr)> { self.seen.lock().unwrap().iter().filter(|(.., to)| *to == EVERYONE).map(|(packet, from, _)| (packet.clone(), *from)).collect() }
 
     fn carry(self: &Arc<Self>, packet: Vec<u8>, from: SocketAddr, to: SocketAddr) {
@@ -68,7 +58,6 @@ impl Net {
         if lost || self.down.load(Ordering::SeqCst) { return; }
         let network = network(to);
         if self.dead.lock().unwrap().contains(&network) || self.unknown.lock().unwrap().contains(&packet[0]) { return; }
-        // The way through Tailscale is longer.
         let delay = if network == 100 { delay * 3 } else { delay };
         if self.walls.lock().unwrap().contains(&to) && !self.spoken.lock().unwrap().get(&(to, from)).is_some_and(|at| at.elapsed() < Duration::from_secs(120)) { return; }
         let net = self.clone();
@@ -93,14 +82,12 @@ impl Post for Mailbox {
     async fn receive(&self) -> Packet { match self.arriving.lock().await.recv().await { Some(packet) => packet, None => std::future::pending().await } }
     async fn send(&self, packet: Vec<u8>, to: SocketAddr, unused_port: bool) {
         let mut from = *self.at.lock().unwrap();
-        // As the system does it: the sender's address is the one on the same network.
         if network(to) == 100 { if let IpAddr::V4(ip) = from.ip() { from.set_ip(Ipv4Addr::new(100, 64, 0, ip.octets()[3]).into()); } }
         if unused_port { from.set_port(60_000); }
         self.net.send(packet, from, to);
     }
 }
 
-/// One run of the app on a device.
 struct App {
     uuid: &'static str,
     db: crate::DbHandle,
@@ -118,7 +105,6 @@ impl App {
     fn start_with(net: &Arc<Net>, device: &Device, at: SocketAddr, limits: Limits) -> Self {
         let limits = Arc::new(limits);
         let own_limits = limits.clone();
-        // The clock in a call has to be later than that of the last run.
         std::thread::sleep(Duration::from_millis(3));
         let (orders, taken) = mpsc::unbounded_channel();
         let (door, arriving) = mpsc::unbounded_channel();
@@ -167,7 +153,6 @@ impl App {
 
     fn call(&self, peer: &Device, addresses: &[SocketAddr]) { call(&self.db, &self.orders, peer.uuid, addresses, false, false); }
 
-    /// Moves this device to another address without telling anyone.
     fn move_to(&self, net: &Net, to: SocketAddr) {
         let mut at = self.at.lock().unwrap();
         let mut doors = net.doors.lock().unwrap();
@@ -176,7 +161,6 @@ impl App {
         *at = to;
     }
 
-    /// Makes this device reachable through Tailscale as well.
     fn on_tailscale(&self, net: &Net, last: u8) {
         let mut doors = net.doors.lock().unwrap();
         let door = doors[&address(last)].clone();
@@ -203,7 +187,6 @@ fn call(db: &crate::DbHandle, orders: &mpsc::UnboundedSender<Order>, peer: &str,
     let _ = orders.send(Order::Call(Target { key, addresses: all, recall, brief }));
 }
 
-/// What a connection leaves behind.
 fn meet(a: &Device, b: &Device) {
     a.pair(b);
     introduce(a, b);
@@ -308,7 +291,6 @@ async fn a_restarted_device_calls_and_gets_what_it_missed() {
     eprintln!("eight hours of trying: {packets} packets, {bytes} bytes");
     assert!(bytes < 6500, "{bytes}");
 
-    // Back at another address.
     let before = net.total().1;
     let right = App::start(&net, &b, address(9));
     right.call(&a, &[]);
@@ -317,7 +299,6 @@ async fn a_restarted_device_calls_and_gets_what_it_missed() {
     assert_eq!(a.contents(), b.contents());
     eprintln!("coming back: {} bytes", net.total().1 - before);
 
-    // The other device is found at its new address, and calls that go on for hours stay small.
     left.quit(&net);
     right.quit(&net);
     let left = App::start(&net, &a, address(1));
@@ -357,7 +338,6 @@ async fn different_histories_only_cost_a_second_call() {
     link.flush().await;
     link.close().await;
     introduce(&a, &b);
-    // As if this device kept its history for a shorter time.
     b.db.lock().unwrap().execute("DELETE FROM transcriptions WHERE id IN (SELECT id FROM transcriptions ORDER BY id LIMIT 3)", []).unwrap();
     b.db.lock().unwrap().execute("UPDATE sync_peers SET last_sync_at='2999-01-01 00:00:00'", []).unwrap();
     a.db.lock().unwrap().execute("UPDATE sync_peers SET last_sync_at='2999-01-01 00:00:00'", []).unwrap();
@@ -384,7 +364,6 @@ async fn a_removed_device_gets_and_changes_nothing() {
     a.word("Before");
     settle(&[&left, &right]).await;
 
-    // What the manager does when somebody removes a device. The other one has not heard of it.
     assert!(sync_store::remove_peer(&a.db.lock().unwrap(), B).unwrap());
     let handle = left.lines.lock().unwrap()[B].1.clone();
     handle.close();
@@ -407,14 +386,12 @@ async fn sync_now_notices_that_the_signal_is_gone_while_only_listening() {
     let (a, b) = (Device::new(A), Device::new(B));
     meet(&a, &b);
     let net = Net::new(1, 0.0, Duration::from_millis(200));
-    // Random text hardly gets smaller, so this takes many round trips.
     for _ in 0..600 { a.dictate(&std::array::from_fn::<_, 6, _>(|_| uuid::Uuid::new_v4().to_string()).join(" "), CLEAN); }
     let (left, right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
     left.call(&b, &[address(2)]);
     while b.count("SELECT COUNT(*) FROM transcriptions") == 0 { tokio::time::sleep(Duration::from_millis(10)).await; }
     let handle = right.lines.lock().unwrap()[A].1.clone();
     let sync_now = tokio::spawn(async move { handle.flush().await });
-    // The question arrives and is confirmed, and then there is nothing left to say.
     tokio::time::sleep(Duration::from_secs(1)).await;
     net.down.store(true, Ordering::SeqCst);
     assert!(b.count("SELECT COUNT(*) FROM transcriptions") < 600, "everything had arrived already");
@@ -449,7 +426,6 @@ async fn packets_from_the_past_change_nothing() {
     tokio::time::sleep(Duration::from_secs(20)).await;
     let (contents, lines) = (b.contents(), (left.log(), right.log()));
 
-    // Someone on the way repeats everything, from another address.
     let old = net.seen.lock().unwrap().clone();
     let before = net.total();
     for (packet, _, to) in old { net.carry(packet, address(66), to); tokio::time::sleep(Duration::from_millis(5)).await; }
@@ -463,7 +439,6 @@ async fn packets_from_the_past_change_nothing() {
     assert_ne!(b.contents(), contents);
 }
 
-/// The network that the last packet with content in each direction took.
 fn used(net: &Net) -> [u8; 2] {
     let seen = net.seen.lock().unwrap();
     [address(1), address(2)].map(|from| seen.iter().rev().find(|(packet, sender, _)| packet[0] >> 6 < 2 && sender.ip().to_string().ends_with(&from.ip().to_string()[6..])).map_or(0, |(_, _, to)| network(*to)))
@@ -490,7 +465,6 @@ async fn devices_learn_the_other_routes_and_change_over_by_themselves() {
     right.on_tailscale(&net, 2);
     left.orders.send(places(1)).unwrap();
     right.orders.send(places(2)).unwrap();
-    // All that one of them knows is one address on Tailscale.
     left.call(&b, &[far(2)]);
     settle(&[&left, &right]).await;
     let before = net.total();
@@ -507,7 +481,6 @@ async fn devices_learn_the_other_routes_and_change_over_by_themselves() {
     tokio::time::sleep(Duration::from_secs(3600)).await;
     assert_eq!(net.total(), before, "an idle hour costs nothing");
 
-    // One of them leaves the house and nobody notices anything but a short wait.
     net.dead.lock().unwrap().insert(10);
     let took = arrives(&b, &a, "Hel").await;
     eprintln!("the network in use went away: {took:?}");
@@ -515,7 +488,6 @@ async fn devices_learn_the_other_routes_and_change_over_by_themselves() {
     assert!(arrives(&a, &b, "Reda").await < Duration::from_millis(100));
     assert_eq!(used(&net), [100, 100]);
 
-    // Back home. The device that moved looks around.
     net.dead.lock().unwrap().clear();
     left.orders.send(Order::Wake { moved: true }).unwrap();
     tokio::time::sleep(Duration::from_secs(30)).await;
@@ -524,7 +496,6 @@ async fn devices_learn_the_other_routes_and_change_over_by_themselves() {
     assert_eq!(used(&net), [10, 10]);
     assert!(!left.log().iter().chain(&right.log()).any(|entry| entry.contains("unreachable") || entry.contains("lost")), "{:?} {:?}", left.log(), right.log());
 
-    // Another address, while nothing else happens. The other device learns it without a change.
     let mut news = places(1);
     if let Order::Here(places) = &mut news { places.push("192.168.7.7:50000".parse().unwrap()); }
     left.orders.send(news).unwrap();
@@ -549,7 +520,6 @@ async fn a_network_where_a_device_cannot_be_called_is_left_for_another() {
         settle(&[&left, &right]).await;
         tokio::time::sleep(Duration::from_secs(120)).await;
         for app in [&left, &right] { assert!(!app.log().iter().any(|entry| entry.contains("unreachable")), "{:?}", app.log()); }
-        // Long after the firewall has forgotten who spoke to whom.
         for (from, to, word) in [(&b, &a, "Hel"), (&a, &b, "Reda")] {
             tokio::time::sleep(Duration::from_secs(600)).await;
             let took = arrives(from, to, word).await;
@@ -618,7 +588,6 @@ async fn devices_that_both_moved_find_each_other() {
             for secret in [A.as_bytes(), B.as_bytes(), &keys(A).public, &keys(B).public, &[10, 0, 0, 11], &[10, 0, 0, 12]] {
                 assert!(!packet.windows(secret.len()).any(|part| part == secret), "a stranger can read who this is");
             }
-            // A call that nobody answered yet is repeated as it is. A ping never is.
             if packet.len() < 20 { assert!(shouts[..index].iter().all(|(earlier, _)| earlier[1..] != packet[1..])); }
         }
         assert!(!net.seen.lock().unwrap().iter().any(|(_, from, _)| from.ip() == address(3).ip()), "a stranger has nothing to say");
@@ -668,7 +637,6 @@ async fn a_name_is_told_once_and_again_when_it_changes() {
     eprintln!("a new name: {} packets, {} bytes with headers", after.0 - before.0, after.1 - before.1);
     assert!(after.1 - before.1 < 200);
 
-    // A version that knew the packet gets it three times more before this one gives up for good.
     net.unknown.lock().unwrap().insert(0b1100_0111);
     let told = || net.seen.lock().unwrap().iter().filter(|(packet, ..)| packet[0] == 0b1100_0111).count();
     let before = told();
@@ -678,7 +646,6 @@ async fn a_name_is_told_once_and_again_when_it_changes() {
     assert!(arrives(&a, &b, "Gdynia").await < Duration::from_millis(100));
 }
 
-/// How much of a budget was used at most, in percent.
 fn used_of(app: &App, kind: Kind) -> f64 { app.limits.used.lock().unwrap().get(&kind).map_or(0.0, |used| (used * 100.0).round()) }
 
 #[tokio::test(start_paused = true)]
@@ -693,7 +660,6 @@ async fn everyday_use_stays_far_below_every_limit() {
     let started = Instant::now();
     settle(&[&left, &right]).await;
     eprintln!("1500 dictations after {:?}: history {}%, changes {}%", started.elapsed(), used_of(&right, Kind::History), used_of(&right, Kind::Changes));
-    // Dictations back to back, faster than anyone speaks, with words added in between.
     for index in 0..120 {
         a.dictate(&format!("quick {index} {RAW}"), &format!("Quick {index}. {CLEAN}"));
         a.poke();
@@ -724,7 +690,6 @@ async fn a_device_that_sends_too_much_waits_and_loses_nothing() {
         settle(&[&noisy, &quiet]).await;
         let started = Instant::now();
         for index in 0..80 { b.word(&format!("Noise{index}")); tokio::time::sleep(Duration::from_millis(30)).await; }
-        // Everyone else is as quick as ever.
         let took = arrives(&c, &a, "Gdynia").await;
         assert!(took < Duration::from_millis(50), "{took:?}");
         settle(&[&noisy, &left]).await;
@@ -735,7 +700,6 @@ async fn a_device_that_sends_too_much_waits_and_loses_nothing() {
         assert_eq!(a.contents(), b.contents());
         assert_eq!(used_of(&left, Kind::Changes) > 100.0, careless, "only the receiver can stop a careless sender");
         assert!(all < Duration::from_secs(if careless { 40 } else { 10 }));
-        // Back to normal by itself.
         tokio::time::sleep(Duration::from_secs(30)).await;
         assert!(arrives(&b, &a, "Sopot").await < Duration::from_millis(50));
         assert!(!left.log().iter().chain(&noisy.log()).any(|entry| entry.contains("failed") || entry.contains("lost")), "{:?} {:?}", left.log(), noisy.log());
@@ -775,7 +739,6 @@ async fn strangers_cannot_get_in_the_way() {
                 for _ in 0..50 {
                     let from = SocketAddr::from(([10, 1, random.gen(), random.gen()], 50_000));
                     let mut packet: Vec<u8> = (0..random.gen_range(9..200)).map(|_| random.gen()).collect();
-                    // Half of them look like calls.
                     if random.gen_bool(0.5) { packet.resize(120, 1); packet[0] = super::line::CALL; }
                     net.carry(packet, from, address(1));
                 }
@@ -785,7 +748,6 @@ async fn strangers_cannot_get_in_the_way() {
     };
     tokio::time::sleep(Duration::from_secs(5)).await;
     for word in ["Gdynia", "Sopot"] { assert!(arrives(&b, &a, word).await < Duration::from_millis(50)); }
-    // Even a device that has to start over gets through.
     right.quit(&net);
     right = App::start(&net, &b, address(2));
     b.word("Hel");
@@ -816,7 +778,6 @@ async fn a_device_that_slept_through_a_new_name_gets_it_later() {
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(right.log().iter().filter(|entry| *entry == "named Kitchen laptop").count(), 1, "{:?}", right.log());
 
-    // The answer to the first of two names says nothing about the second one.
     let now = Instant::now();
     left.orders.send(Order::Name("One".into())).unwrap();
     while !net.seen.lock().unwrap().iter().rev().take(1).any(|(packet, ..)| packet[0] == 0b1100_0111) { assert!(now.elapsed() < Duration::from_secs(10)); tokio::time::sleep(Duration::from_millis(1)).await; }
@@ -824,7 +785,6 @@ async fn a_device_that_slept_through_a_new_name_gets_it_later() {
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(right.log().last().unwrap(), "named Two");
 
-    // It took the new name, but its answers get lost, and then the old name comes back.
     net.unknown.lock().unwrap().insert(0b1100_0101);
     left.orders.send(Order::Name("Three".into())).unwrap();
     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -835,8 +795,6 @@ async fn a_device_that_slept_through_a_new_name_gets_it_later() {
     assert_eq!(right.log().last().unwrap(), "named Two");
 }
 
-/// Random work on three devices, with packets lost, apps restarted, and devices moving to
-/// other addresses at any moment.
 #[test]
 fn a_clock_that_was_set_back_brings_no_old_call_back() {
     let (a, b) = (Device::new(A), Device::new(B));
@@ -860,7 +818,6 @@ async fn random_life(seed: u64) {
     let net = Net::new(seed, loss, Duration::from_millis([5, 150, 800][(seed / 3) as usize % 3]));
     let mut places = [1u8, 2, 3];
     let mut next_place = 10u8;
-    // On odd seeds, the first and the last device only hear of each other through the middle one.
     let pairs: &[(usize, usize)] = if seed % 2 == 1 { &[(0, 1), (1, 2)] } else { &[(0, 1), (1, 2), (0, 2)] };
     let here = |place: u8| Order::Here(vec![SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, place), 50_000)]);
     let greet = |app: &App, index: usize, places: &[u8; 3]| {
@@ -894,13 +851,11 @@ async fn random_life(seed: u64) {
             16 => { net.down.store(true, Ordering::SeqCst); tokio::time::sleep(Duration::from_secs(random.gen_range(1..600))).await; net.down.store(false, Ordering::SeqCst); }
             _ => tokio::time::sleep(Duration::from_millis(random.gen_range(0..9000))).await,
         }
-        // On the same network, the others find it again after a while.
         if random.gen_bool(0.3) { for index in moved.drain(..) { for (other, app) in apps.iter().enumerate() { if other != index { let _ = app.orders.send(Order::Learn(devices[index].uuid.into(), vec![address(places[index])])); } } } }
         if random.gen_bool(0.4) { tokio::time::sleep(Duration::from_millis(random.gen_range(0..3000))).await; }
     }
     *net.loss.lock().unwrap() = loss / 2.0;
     for index in 0..3 { for (other, app) in apps.iter().enumerate() { if other != index { let _ = app.orders.send(Order::Learn(devices[index].uuid.into(), vec![address(places[index])])); } } }
-    // Long enough for the longest pause between two attempts.
     let started = Instant::now();
     loop {
         tokio::time::sleep(Duration::from_secs(20)).await;

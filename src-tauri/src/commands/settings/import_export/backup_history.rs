@@ -259,7 +259,6 @@ pub(super) fn import_history_with_retention(
             continue;
         }
         if pruned_overlap || row.held {
-            // The text is still useful, but the old summary may already count it.
             conn.execute("INSERT OR IGNORE INTO backup_held_history(uuid) VALUES (?1)", [&row.uuid])?;
             stats.conflicts += usize::from(pruned_overlap);
         }

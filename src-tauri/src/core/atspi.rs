@@ -14,7 +14,6 @@ use blocking::Connection;
 
 const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT_PATH: &str = "/org/a11y/atspi/accessible/root";
-/// Rare and cheap: apps check it only when a window becomes active.
 const KEEPALIVE_EVENT: &str = "window:activate";
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const TEXT: &str = "org.a11y.atspi.Text";
@@ -234,11 +233,8 @@ fn app_roots_for_pid(conn: &Connection, pid: u32) -> Vec<ObjRef> {
         .collect()
 }
 
-/// Where the keyboard goes in an app, as far as the app tells.
 enum Focus {
-    /// Not necessarily something that can be edited.
     On(ObjRef),
-    /// Several fields claim it, and nothing says which one is right. A guess could read the text of another window.
     Unclear,
     Nowhere,
 }
@@ -264,7 +260,6 @@ fn focused_via_collection(conn: &Connection, scope: &ObjRef) -> Option<ObjRef> {
         .find(|obj| states(conn, obj).is_some_and(|s| has(s, STATE_FOCUSED) && has(s, STATE_EDITABLE)))
 }
 
-/// Searches one window. `visited` counts towards a budget for all windows of the app.
 fn focused_via_walk(conn: &Connection, frame: &ObjRef, visited: &mut usize) -> Option<ObjRef> {
     let mut stack: Vec<(ObjRef, bool)> = vec![(frame.clone(), false)];
     // Chromium also marks the focused web document as FOCUSED; keep looking

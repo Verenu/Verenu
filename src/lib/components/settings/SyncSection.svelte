@@ -47,7 +47,6 @@
   const nearby = $derived((status?.discovered ?? []).filter((device) => !device.paired));
   const introductions = $derived(status?.introductions ?? []);
   const suggested = $derived(introductions.filter((device) => !device.quiet));
-  /** One that is nearby can be paired there already. */
   const linkable = $derived(introductions.filter((device) => device.quiet && !nearby.some((found) => found.uuid === device.uuid)));
   const active = $derived(status?.listener_active ?? false);
   const pairing = $derived(status?.pairing ?? null);
@@ -56,20 +55,18 @@
   const summary = $derived(syncStore.loaded ? summarize(status, now, online) : null);
   const base = () => motionMs(MOTION_MS.base);
 
-  // What syncs is explained once, the first time someone opens this page, and stays one click away.
   const EXPLAINED_KEY = 'verenu-sync-explained';
   let explaining = $state(false);
   let understood = $state<HTMLButtonElement | null>(null);
   let whatSyncs = $state<HTMLButtonElement | null>(null);
   function explained() {
     explaining = false;
-    try { localStorage.setItem(EXPLAINED_KEY, '1'); } catch { /* It explains itself again next time. */ }
+    try { localStorage.setItem(EXPLAINED_KEY, '1'); } catch { }
   }
   onMount(() => {
     let seen = false;
-    try { seen = localStorage.getItem(EXPLAINED_KEY) !== null; } catch { /* As above. */ }
+    try { seen = localStorage.getItem(EXPLAINED_KEY) !== null; } catch { }
     if (seen || phone.on) return;
-    // The page lands first, so it is clear what the dialog is about.
     const timer = setTimeout(() => { if (!document.querySelector('[role="dialog"]')) explaining = true; }, 350);
     return () => clearTimeout(timer);
   });
@@ -83,11 +80,9 @@
     return () => { clearInterval(clock); clearTimeout(messageTimer); };
   });
 
-  // On a phone, a page stays loaded behind the other tabs.
   const onScreen = $derived(!phone.on || currentTab() === 'settings');
   $effect(() => { if (onScreen) return announceSyncPage(); });
 
-  // Announce a device that appears after pairing finished on either side.
   $effect(() => {
     if (!status) return;
     const current = peers;
@@ -95,7 +90,6 @@
       if (knownPeers) {
         for (const device of current) {
           if (knownPeers.has(device.uuid)) continue;
-          // The dialog about a new pair says it already.
           if (syncStore.paired?.uuid !== device.uuid) say(device.introduced_by ? `Linked with ${device.name}.` : `Paired with ${device.name}.`);
         }
       }
@@ -106,11 +100,9 @@
   function say(text: string, failed = false) {
     clearTimeout(messageTimer);
     message = { text, failed };
-    // Failures stay until they are dismissed, so there is time to read them.
     if (!failed) messageTimer = setTimeout(() => (message = null), 5000);
   }
 
-  /** False when the name was not saved. */
   async function saveName(): Promise<boolean> {
     const name = deviceName.trim();
     if (!name) { deviceName = nameSaved; return true; }
@@ -141,7 +133,6 @@
     } finally { startingUuid = ''; }
   }
 
-  /** For a paired device after one of the two got a new key. Nothing is removed. */
   async function pairAgain(device: PairedDevice) {
     if (startingUuid) return;
     startingUuid = device.uuid;
@@ -155,7 +146,6 @@
   async function restart() {
     if (restarting) return;
     restarting = true;
-    // The card says what is wrong, so a failure needs no second message.
     await invoke('sync_restart').catch(() => {});
     await refreshSyncStatus();
     restarting = false;
@@ -182,17 +172,14 @@
     await refreshSyncStatus();
     now = Date.now();
     syncingUuid = '';
-    // The device's own row explains a lasting problem, so only speak up when it does not.
     const after = peers.find((peer) => peer.uuid === device.uuid);
     if (!failure) return;
     const view = after && describeDevice(after, now);
-    // While all devices sync, the next one must not replace what was said about the last.
     const earlier = syncingAll && message?.failed ? `${message.text.replace(/\.?$/, '.')} ` : '';
     if (view?.note) { if (!earlier) say(view.note); }
     else if (!view?.problem) say(earlier + formatSyncError(failure, `Could not sync with ${device.name}`), true);
   }
 
-  /** The ones worth asking right now. A device that is off catches up on its own. */
   const reachable = $derived(peers.filter((device) => device.online));
   let syncingAll = $state(false);
   async function syncAll() {
@@ -383,7 +370,6 @@
 
 <style>
   .title { align-items: baseline; display: flex; gap: var(--s-3); justify-content: space-between; }
-  /* Its words end where the cards do. */
   .what { margin-right: calc(-1 * var(--s-3)); }
   .top { display: flex; flex-direction: column; gap: var(--s-3); margin-bottom: var(--s-6); }
   .device-slot + .device-slot { border-top: 1px solid var(--line-soft); }

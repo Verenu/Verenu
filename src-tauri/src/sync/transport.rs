@@ -84,13 +84,9 @@ impl ClientCertVerifier for AcceptAny {
     check_signatures!();
 }
 
-/// The compact link, chosen during the TLS handshake. Builds that do not know it, or know
-/// another version of its format, use the JSON messages of `protocol`. A test in `link`
-/// fails when the format changes. Raise the number then.
 pub const LINK: &[u8] = b"s2";
 const MESSAGES: &[u8] = b"j";
 
-/// A link can stay silent for hours, so the system checks now and then that it still works.
 pub fn keep_open(tcp: &TcpStream) {
     let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(900)).with_interval(Duration::from_secs(30));
     if let Err(error) = tcp.set_nodelay(true).and_then(|()| socket2::SockRef::from(tcp).set_tcp_keepalive(&keepalive)) {

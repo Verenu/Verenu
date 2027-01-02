@@ -426,8 +426,6 @@ const ASSEMBLYAI_STT_LANGUAGES: &[&str] = &[
     "zh", "zu",
 ];
 
-/// How long to wait before asking again. Most dictations are ready within three seconds, and a
-/// finished one should not lie there unread. A long recording is asked about less often.
 fn assemblyai_poll_wait(since_submit: Duration) -> Duration {
     Duration::from_millis(if since_submit < Duration::from_secs(10) { 250 } else { 1000 })
 }
@@ -442,7 +440,6 @@ pub(crate) fn uses_sync(provider: &str, model: &str) -> bool {
 
 pub(crate) fn sync_knows(language: &str) -> bool { ASSEMBLYAI_STT_LANGUAGES.contains(&language) }
 
-/// Whether the Sync API takes this recording. The recorded flow does the others.
 pub(crate) fn sync_takes(language: &str, duration_ms: i64) -> bool {
     sync_knows(language) && duration_ms <= ASSEMBLYAI_SYNC_MAX_MS
 }
@@ -469,7 +466,6 @@ fn build_assemblyai_sync_form(audio: Audio, language: &str, vocabulary: &Vocabul
     let keyterms = sync_keyterms(vocabulary);
     if !keyterms.is_empty() { config["keyterms_prompt"] = keyterms.into(); }
     let config = multipart::Part::text(config.to_string()).mime_str("application/json")?;
-    // With the options first, the server can start while a long recording is still arriving.
     Ok(multipart::Form::new().part("config", config).part("audio", audio.part()?))
 }
 
@@ -478,11 +474,9 @@ fn build_assemblyai_sync_form(audio: Audio, language: &str, vocabulary: &Vocabul
 fn sync_retry_wait(status: u16, retry_after: Option<&str>) -> Option<Duration> {
     if !matches!(status, 429 | 500 | 502 | 503) { return None; }
     let asked = retry_after.map_or(Some(0.25), |seconds| seconds.trim().parse::<f32>().ok())?;
-    // Whoever is told to wait longer is faster with the recorded flow.
     (0.0..=2.0).contains(&asked).then(|| Duration::from_secs_f32(asked))
 }
 
-/// One request that answers with the transcript.
 async fn transcribe_assemblyai_sync(
     audio: Audio,
     api_key: &str,
@@ -877,7 +871,6 @@ fn gpt_transcribe_form_fields(language: &str, vocabulary: &Vocabulary) -> FormFi
         ("model", GPT_TRANSCRIBE_MODEL.to_owned()),
         ("response_format", "json".to_owned()),
     ];
-    // Without the field, the model detects the language itself.
     if !matches!(language, "" | "auto") {
         fields.push(("languages[]", language.to_owned()));
     }
@@ -1037,7 +1030,6 @@ mod tests {
         }
     }
 
-    /// Answers each request with the next of `answers` and returns the requests.
     async fn sync_request(answers: &'static [(&str, &str)], vocabulary: Vocabulary) -> (anyhow::Result<String>, Vec<String>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         crate::legal_consent::enable_test_consent();
@@ -1120,7 +1112,6 @@ mod tests {
         };
         let many: Vec<String> = (0..300).map(|i| format!("Term{i}")).collect();
         assert_eq!(sent(many.clone()), many[..100]);
-        // A hundred of the longest would be 10,000 characters.
         let long = sent((0..100).map(|i| format!("{i:é>100}")).collect());
         assert_eq!((long.len(), long.iter().map(|term| term.chars().count()).sum::<usize>()), (80, 8000));
     }
@@ -1177,13 +1168,11 @@ mod tests {
         let vocabulary = Vocabulary::from_terms(terms.iter().map(String::as_str));
         for (model, language, words) in [
             ("assemblyai-stt-3-7", "en", 1000),
-            // Universal-2 does Polish, also when the newer model is chosen.
             ("assemblyai-stt-3-7", "pl", 200),
             ("universal-2", "en", 200),
         ] {
             let request = assemblyai_request(model, language, &vocabulary);
             let sent: Vec<&str> = request["keyterms_prompt"].as_array().unwrap().iter().map(|term| term.as_str().unwrap()).collect();
-            // `Vocabulary` holds 1000 terms, and the first one here is too long to send.
             assert_eq!(sent.iter().flat_map(|term| term.split_whitespace()).count(), words, "{model} {language}");
             assert_eq!(sent[..2], ["New York", "Term0"]);
         }

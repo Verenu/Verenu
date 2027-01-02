@@ -2,7 +2,6 @@ export type MatchPart = { text: string; hit: boolean };
 
 const whole = (text: string): MatchPart[] => (text ? [{ text, hit: false }] : []);
 
-/** Every place the query appears, or, when it never appears as typed, every place one of its words does. */
 export function splitText(text: string, query: string): MatchPart[] {
   const typed = query.trim();
   if (!typed) return whole(text);
@@ -14,7 +13,6 @@ export function splitText(text: string, query: string): MatchPart[] {
   return words.length ? split(words.sort((a, b) => b.length - a.length).map(escape).join('|')) : whole(text);
 }
 
-/** The start of every word that begins with one of `starts`, longest first. */
 export function splitWords(text: string, starts: readonly string[]): MatchPart[] {
   const parts: MatchPart[] = [];
   let rest = 0;

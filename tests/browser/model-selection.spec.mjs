@@ -8,13 +8,11 @@ const syntheticProvider = {
   transcription_models: ['synthetic-primary', 'synthetic-secondary'], cleanup_models: ['synthetic-cleanup'],
 };
 
-/** Picks the first speech model of the synthetic provider under Advanced options. */
 async function pickSynthetic(page) {
   await page.getByRole('button', { name: /^Speech model:/ }).click();
   await page.getByRole('menuitemradio', { name: 'synthetic-primary', exact: true }).click();
 }
 
-/** A device with no working model shows its own alert on this page, so look for this one by its text. */
 const modelsChanged = page => page.getByRole('alert').filter({ hasText: 'Model settings changed outside this screen' });
 
 test('a delayed language choice preserves an agent change', async ({ page, session }) => {

@@ -24,16 +24,12 @@
   import ProviderTile from './ProviderTile.svelte';
   import ServiceConnect from './ServiceConnect.svelte';
 
-  /** Adds a provider that is not on the page yet, or edits one that was added here: pick it, then connect it. */
   let { builtins, keyStatus, allowCustom = true, listed, connectBuiltin, restoreFocus, onchange, onsaved }: {
-    /** Built-in services without a key. */
     builtins: BuiltinProvider[];
     keyStatus: Record<string, boolean>;
     allowCustom?: boolean;
-    /** Services the page always shows. They only turn up here in a search. */
     listed: string[];
     connectBuiltin: (id: BuiltinProviderId) => (notice: string) => void;
-    /** Where the keyboard goes afterwards, when this opens from another dialog. */
     restoreFocus?: () => HTMLElement | null;
     onchange: () => Promise<void>;
     onsaved: (id: string, notice: string) => void;
@@ -46,7 +42,6 @@
     constructor(field: Field, message: string) { super(message); this.field = field; }
   }
 
-  /** The phone's page calls them services. */
   const NOUN = phone.on ? 'service' : 'provider';
   const OWN = phone.on ? 'Use your own address' : 'My own server';
   const FORM = 'add-service-form';
@@ -57,10 +52,8 @@
   let search = $state('');
   let searchEl = $state<HTMLInputElement | null>(null);
   let builtin = $state<BuiltinProvider | null>(null);
-  /** The service picked from the list. Null for an address of your own, and while editing. */
   let preset = $state<CustomProviderPreset | null>(null);
   let draft = $state<CustomProvider | null>(null);
-  /** What is saved now. Null until a new service has been added. */
   let original = $state<CustomProvider | null>(null);
   let account = $state('');
   let key = $state('');
@@ -81,7 +74,6 @@
     step = 'pick';
   }
 
-  /** Skips the list, for a server of your own. */
   export function openOwn() {
     startForm(null);
   }
@@ -126,12 +118,9 @@
     step = 'form';
   }
 
-  // ---- Picking ----
-
   const offered = $derived(allowCustom ? CUSTOM_PROVIDER_PRESETS.filter(item => item.id !== 'blank') : []);
   const rank = (id: string) => { const at = POPULAR_PRESET_IDS.indexOf(id); return at < 0 ? POPULAR_PRESET_IDS.length : at; };
   const popularFirst = (items: CustomProviderPreset[]) => [...items].sort((a, b) => rank(a.id) - rank(b.id));
-  /** What a service can do is its heading, so no card has to repeat it. */
   const groups = $derived([
     { title: 'Speech', builtins: builtins.filter(item => !listed.includes(item.id)), presets: popularFirst(offered.filter(item => item.group !== 'local' && item.supports_transcription)) },
     { title: 'On your own computer', builtins: [], presets: popularFirst(offered.filter(item => item.group === 'local')) },
@@ -150,12 +139,9 @@
     else startForm(matches.presets[0]);
   }
 
-  // ---- The form ----
-
   const local = $derived(preset?.group === 'local');
   const ownAddress = $derived(!preset && !original);
   const needsAccount = $derived(!original && !!draft?.base_url.includes(ACCOUNT_PLACEHOLDER));
-  /** A service from the list already knows its address and models, so they wait under More options. */
   const known = $derived(!!preset && !local);
   const use = $derived<Use>(!draft?.supports_transcription ? 'cleanup' : !draft.supports_cleanup ? 'speech' : 'both');
   const suggestions = $derived(preset ?? (original ? presetForUrl(original.base_url, original.protocol) : undefined));
@@ -166,7 +152,6 @@
   const keySaved = $derived(!!original && !!keyStatus[original.id]);
   const canSubmit = $derived(!known || !draft?.requires_key || !!original || !!key.trim());
 
-  /** Private addresses go nowhere worth naming. */
   function isPrivate(url: string): boolean {
     try {
       const host = new URL(url).hostname;
@@ -210,7 +195,6 @@
     return value as Record<string, unknown>;
   }
 
-  /** What would be saved. Throws at the first field that needs attention, in the order they appear. */
   function read(current: CustomProvider): CustomProvider {
     const name = current.name.trim();
     if (!name) throw new FieldError('name', 'Give it a name.');
@@ -232,18 +216,15 @@
     const body = parseObject(options, 'options');
     return {
       ...current, name, base_url: base,
-      // Someone with an address of their own says whether it needs a key by pasting one.
       requires_key: ownAddress ? !!key.trim() : current.requires_key,
       auth_header: current.auth_header?.trim() || null,
       extra_headers: extra as Record<string, string>,
       body_overrides: Object.keys(body).length ? body : null,
-      // One kind of model is enough. The provider is then only used for that.
       supports_transcription: speech.length > 0, supports_cleanup: cleanup.length > 0,
       transcription_models: speech, cleanup_models: cleanup,
     };
   }
 
-  /** Checks a key with the service, then saves it. A key that could not be checked is still saved. */
   async function saveKey(provider: CustomProvider): Promise<string> {
     const pasted = key.trim();
     if (!pasted) return '';
@@ -271,7 +252,6 @@
         note = await saveKey(provider);
       } catch (error) {
         const reason = error instanceof FieldError ? error.message : formatIpcError(error, 'Could not save this key');
-        // A new service that cannot be used is not left behind half connected.
         const undone = isNew && await invoke('delete_custom_provider', { provider: provider.id }).then(() => true, () => false);
         if (!undone) original = provider;
         await onchange();
@@ -304,12 +284,9 @@
   }
 
   function takeFocus(node: HTMLInputElement) {
-    // The keyboard would hide half the sheet before anyone has read it.
     if (phone.on) return;
-    // A frame later, so someone may already be typing in another field.
     requestAnimationFrame(() => { if (!node.form?.contains(document.activeElement)) node.focus({ preventScroll: true }); });
   }
-  /** One field starts focused: the first one someone has to fill in. */
   const firstField = $derived<Field>(needsAccount ? 'account' : known || (original?.requires_key && !keySaved) ? 'key' : local ? 'address' : 'name');
   function focusFirst(node: HTMLInputElement, field: Field) { if (field === firstField) takeFocus(node); }
   function grow(node: HTMLTextAreaElement) {
@@ -550,8 +527,6 @@
   .body-text code { padding: 1px 5px; border-radius: 4px; background: var(--paper-2); font-family: var(--mono); font-size: 0.92em; }
   .note { margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; text-wrap: pretty; }
 
-  /* The list keeps its height while a search narrows it, so the dialog does not jump under the pointer. */
-  /* Fades out above the footer. The padding lets the last row scroll clear of the fade. */
   .list { box-sizing: border-box; height: min(440px, calc(100vh - 260px)); margin: 0 -8px; padding-bottom: 28px; overflow-y: auto; overscroll-behavior: contain; -webkit-mask: linear-gradient(to top, transparent, #000 28px); mask: linear-gradient(to top, transparent, #000 28px); }
   .group { margin: 0; padding: var(--s-4) 8px 6px; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; }
   .group:first-child { padding-top: 0; }

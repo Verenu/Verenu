@@ -6,24 +6,17 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-/**
- * The twelve strokes the pill draws everything with, ported from
- * `src/lib/pill/glyphs.ts` with finer lines. Units are those of a 32-unit thick capsule.
- */
 internal object VerenuPillGlyphs {
     const val STROKES = 12
 
-    /** Values per stroke: centre x, centre y, angle, half length, thickness, strength, bend in radians. */
     const val FIELDS = 7
     const val BAR = 1.9f
     const val PITCH = 4f
 
     enum class Glyph { MIC, ROW, COLUMN, SPOKES, RING, CHECK, BANG, RETRY, SILENT, SOUND }
 
-    /** A loudspeaker, open towards its right side. Comes before [glyphs], which draws with it. */
     private val SPEAKER = arrayOf(-7.0, -2.3, -4.4, -2.3, -1.0, -5.2, -1.0, 0.0, -1.0, 5.2, -4.4, 2.3, -7.0, 2.3, -7.0, -2.3)
 
-    /** The strokes beside it: a cross while it is silent, and the waves that the cross turns into. */
     private val CROSS = arrayOf(
         doubleArrayOf(2.0, -2.5, 4.5, 0.0), doubleArrayOf(4.5, 0.0, 7.0, 2.5),
         doubleArrayOf(7.0, -2.5, 4.5, 0.0), doubleArrayOf(4.5, 0.0, 2.0, 2.5), doubleArrayOf(4.5, 0.0, 4.5, 0.0),
@@ -43,13 +36,11 @@ internal object VerenuPillGlyphs {
     private fun line(x1: Double, y1: Double, x2: Double, y2: Double, thickness: Double) =
         stroke((x1 + x2) / 2, (y1 + y2) / 2, atan2(y2 - y1, x2 - x1), hypot(x2 - x1, y2 - y1) / 2, thickness)
 
-    /** The [i]th of [n] equal pieces of a line. */
     private fun piece(x1: Double, y1: Double, x2: Double, y2: Double, n: Int, i: Int, thickness: Double) = line(
         x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n,
         x1 + (x2 - x1) * (i + 1) / n, y1 + (y2 - y1) * (i + 1) / n, thickness,
     )
 
-    /** The [i]th of [n] equal pieces of an arc, from one angle to another. */
     private fun arc(radius: Double, from: Double, to: Double, n: Int, i: Int, thickness: Double, dy: Double = 0.0): DoubleArray {
         val a = from + (to - from) * i / n
         val b = from + (to - from) * (i + 1) / n
@@ -61,7 +52,6 @@ internal object VerenuPillGlyphs {
     private fun offset(i: Int) = (i - (STROKES - 1) / 2.0) * PITCH
 
     private fun speaker(i: Int, silent: Boolean): DoubleArray {
-        // Quieter than the marks of a dictation, because it is not about one.
         val strength = if (silent) 0.74 else 1.0
         return when {
             i < 7 -> line(SPEAKER[i * 2], SPEAKER[i * 2 + 1], SPEAKER[i * 2 + 2], SPEAKER[i * 2 + 3], 1.5)
@@ -82,7 +72,6 @@ internal object VerenuPillGlyphs {
         Glyph.MIC -> when {
             i < 6 -> arc(5.0, PI, 0.0, 6, i, 1.6, dy = -0.8)
             i == 6 -> line(0.0, 4.2, 0.0, 6.8, 1.6)
-            // The body, with the spare strokes folded away inside it.
             else -> stroke(0.0, -2.7, PI / 2, if (i == 7) 2.0 else 0.5, 4.4, if (i == 7) 1.0 else 0.0)
         }
         Glyph.ROW -> stroke(offset(i), 0.0, PI / 2, 0.0, BAR.toDouble())
@@ -97,7 +86,6 @@ internal object VerenuPillGlyphs {
             else stroke(0.0, 5.2, PI / 2, 0.05, 2.4)
         Glyph.SILENT -> speaker(i, silent = true)
         Glyph.SOUND -> speaker(i, silent = false)
-        // The arc leaves its circle for a corner outside it, so the arrowhead does not run into it.
         Glyph.RETRY -> {
             val end = -0.26 * PI
             val x = 6.66

@@ -10,12 +10,10 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
-/** Says what went wrong in a notification that leaves on its own, so the pill needs no words. */
 internal class VerenuPillNotices(private val context: Context) {
     companion object {
         const val ACTION_RETRY = "com.verenu.app.action.PILL_RETRY"
 
-        /** How long a problem stays, in the notification and on the pill. */
         const val SHOWN_MS = 6_000L
         private const val CHANNEL_ID = "verenu_dictation_problems"
         private const val NOTIFICATION_ID = 4202

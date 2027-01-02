@@ -66,7 +66,6 @@ assert(window_rules[1].float and window_rules[1].center and window_rules[1].min_
 assert(window_rules[2].float and window_rules[2].pin and window_rules[2].no_initial_focus, "pill can tile or steal initial focus")
 assert(not window_rules[2].no_focus, "pill buttons cannot receive clicks")
 
--- With Omarchy's titlebar plugin loaded, only the pill opts out of the bar.
 local rules_without_titlebars = #window_rules
 hl.plugin = { hyprbars = {} }
 install_window_rules()
@@ -95,8 +94,6 @@ assert(count("handsfree") == 1, "double-tap failed to enter hands-free")
 assert(count("app:cancel") == 0, "double-tap dispatched Escape cancellation")
 assert(count("app:cancel-chord") == 0, "double-tap rejected its own chord")
 
--- A second tap's release must not arm another double tap, even when the
--- next press arrives within the double-tap window.
 keyboard(133, nil, 1)
 bindings["CTRL + Super_L"]()
 assert(count("handsfree") == 1, "second release armed a spurious hands-free toggle")
@@ -182,7 +179,6 @@ assert(count("app:cancel-chord") == cancelled_before + 2, "later F13 shortcut wa
 keyboard(133, nil, 0)
 advance(8000)
 
--- Holding the chord must deliver one release when either modifier lifts.
 local starts_before = count("app:dictate")
 released_before = count("release")
 local toggles_before = count("handsfree")
@@ -328,8 +324,6 @@ assert(count("handsfree") == toggles_before, "an intervening key after release e
 keyboard(133, nil, 0)
 keyboard(37, nil, 0)
 
--- The compositor classifies physical holds; portal delivery latency must not
--- convert a short tap into a hold or reorder it behind the next chord.
 advance(18000)
 for _, duration in ipairs({325, 699}) do
   reload_bindings()
@@ -482,7 +476,6 @@ for _, chord in ipairs(chords) do
     assert(count("app:dictate") == starts + 1, "releasing a held chord started another dictation")
     assert(count("release") == ends + 1, "held chord did not release exactly once")
 
-    -- The next chord must still work.
     keyboard(chord.held, nil, 1)
     keyboard(chord.trigger, nil, 1)
     bindings[chord.bind]()
@@ -492,7 +485,6 @@ for _, chord in ipairs(chords) do
     keyboard(chord.held, nil, 0)
   end
 
-  -- Hold one key and double-tap the other, with both release follow-ups.
   advance(time + 1000)
   reload_bindings()
   local starts, ends = count("app:dictate"), count("release")
@@ -551,7 +543,6 @@ for _, release_first in ipairs({ false, true }) do
   advance(time + 100)
   assert(count("release") == ends + 1, "mouse hold with repeated F13 did not release exactly once")
 
-  -- Any other key during that hold still cancels.
   advance(time + 1000)
   rejected = count("app:cancel-chord")
   mouse_down()
@@ -560,7 +551,6 @@ for _, release_first in ipairs({ false, true }) do
   assert(count("app:cancel-chord") == rejected + 1, "a letter during a mouse hold was not rejected")
   mouse_up()
 
-  -- The next press starts without F13, so a later F13 is another shortcut.
   advance(time + 1000)
   rejected = count("app:cancel-chord")
   keyboard(37, nil, 1)
@@ -574,7 +564,6 @@ for _, release_first in ipairs({ false, true }) do
   keyboard(37, nil, 0)
   keyboard(133, nil, 0)
 
-  -- A quick tap still cancels once.
   advance(time + 1000)
   local starts, taps = count("app:dictate"), count("app:dictate-tap-cancel")
   rejected, ends = count("app:cancel-chord"), count("release")
@@ -587,7 +576,6 @@ for _, release_first in ipairs({ false, true }) do
   assert(count("release") == ends, "mouse quick tap became a hold")
   assert(count("app:cancel-chord") == rejected, "mouse quick tap was rejected")
 
-  -- A double tap enters hands-free, even if the second press is then held.
   advance(time + 1000)
   local toggles = count("handsfree")
   starts, taps = count("app:dictate"), count("app:dictate-tap-cancel")

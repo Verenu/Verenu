@@ -1,4 +1,3 @@
-//! Lets the system write what Inter has no letters for. See `text.rs`.
 use super::raster::Rgb;
 use super::text::Picture;
 
@@ -46,7 +45,6 @@ mod linux {
         let measured = layout(&probe, text, size);
         let (ink, logical) = measured.pixel_extents();
         let up = measured.baseline() / pango::SCALE;
-        // One pixel of room, because the extents are rounded.
         let (width, height) = (ink.width() + 2, ink.height() + 2);
         let mut surface = ImageSurface::create(Format::ARgb32, width, height).ok()?;
         {
@@ -143,7 +141,6 @@ mod macos {
         // Counted upwards from the line that the letters stand on.
         let ink = unsafe { CTLineGetImageBounds(line.0, raw(&probe)) };
         let (x, y) = (ink.origin.x * ratio, ink.origin.y * ratio);
-        // One pixel of room for soft edges.
         let (left, low) = (x.floor() - 1.0, y.floor() - 1.0);
         let (right, high) = ((x + ink.size.width * ratio).ceil() + 1.0, (y + ink.size.height * ratio).ceil() + 1.0);
         let (width, height) = ((right - left) as usize, (high - low) as usize);
@@ -181,7 +178,6 @@ mod windows_text {
     };
     use windows_numerics::Vector2;
 
-    /// More than the pill has, so the text never reaches the end of its box.
     const ROOM: f32 = 8192.0;
 
     pub(super) fn write(text: &str, size: f64, ratio: f64, color: Rgb) -> Option<Picture> {
@@ -207,7 +203,6 @@ mod windows_text {
             let mut lines = [DWRITE_LINE_METRICS::default(); 1];
             words.GetLineMetrics(Some(&mut lines), &mut 0)?;
             let over = words.GetOverhangMetrics()?;
-            // The ink, from the top left corner of the text's box, with a pixel of room for soft edges.
             let (left, top) = ((-over.left).floor() - 1.0, (-over.top).floor() - 1.0);
             let (right, bottom) = ((ROOM + over.right).ceil() + 1.0, (ROOM + over.bottom).ceil() + 1.0);
             let (width, height) = ((right - left).max(1.0) as i32, (bottom - top).max(1.0) as i32);

@@ -1,10 +1,5 @@
-//! Paints the few shapes the pill is made of into a small bitmap: rounded boxes,
-//! round strokes, letters and the odd emoji. The same on every system, so the pill
-//! looks the same on every system, and too little code to be worth a graphics library.
-
 pub(super) type Rgb = [f64; 3];
 
-/// Colors are straight, from 0 to 255. `alpha` is from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Paint {
     pub(super) color: Rgb,
@@ -21,7 +16,6 @@ impl Paint {
     }
 }
 
-/// A move, a turn and one size for both directions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Place {
     cos: f64,
@@ -37,7 +31,6 @@ impl Place {
         Self { x, y, ..Self::HERE }
     }
 
-    /// Turns and resizes around the point `x`, `y`.
     pub(super) fn around(x: f64, y: f64, angle: f64, size: f64) -> Self {
         let (sin, cos) = angle.sin_cos();
         let (cos, sin) = (cos * size, sin * size);
@@ -48,7 +41,6 @@ impl Place {
         Self { cos: size, ..Self::HERE }
     }
 
-    /// `inner` happens first.
     pub(super) fn then(self, inner: Self) -> Self {
         let [x, y] = self.map([inner.x, inner.y]);
         Self {
@@ -74,7 +66,6 @@ impl Place {
     }
 }
 
-/// A box with round corners.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Round {
     pub(super) x: f64,
@@ -93,7 +84,6 @@ impl Round {
         Self { x: self.x - by, y: self.y - by, w: self.w + by * 2.0, h: self.h + by * 2.0, r: (self.r + by).max(0.0) }
     }
 
-    /// How far a point is outside, or inside if it is negative.
     fn distance(&self, [x, y]: [f64; 2]) -> f64 {
         let (hw, hh) = (self.w / 2.0, self.h / 2.0);
         let r = self.r.min(hw).min(hh).max(0.0);
@@ -106,7 +96,6 @@ impl Round {
     }
 }
 
-/// A round box as the pixels see it.
 struct Placed {
     shape: Round,
     back: Place,
@@ -123,7 +112,6 @@ impl Placed {
     }
 }
 
-/// Left, top, right and bottom, in pixels. Right and bottom are not part of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Area {
     pub(super) left: i32,
@@ -169,9 +157,7 @@ pub(super) struct Canvas {
     pub(super) height: usize,
     pub(super) pixels: Vec<u8>,
     clip: Option<Placed>,
-    /// What has been painted since the last `clear`.
     painted: Area,
-    /// Reused for every line of text.
     cover: Vec<f32>,
 }
 
@@ -180,7 +166,6 @@ impl Canvas {
         Self { width, height, pixels: vec![0; width * height * 4], clip: None, painted: Area::NONE, cover: Vec::new() }
     }
 
-    /// Wipes what the last frame painted, and returns where that was.
     pub(super) fn clear(&mut self) -> Area {
         let area = std::mem::replace(&mut self.painted, Area::NONE);
         if !area.is_empty() {
@@ -215,7 +200,6 @@ impl Canvas {
         area
     }
 
-    /// `cover` says how much of the pixel around a point is inside the shape.
     fn shape(&mut self, area: Area, paint: Paint, cover: impl Fn(f64, f64) -> f64) {
         let area = self.within(area);
         if area.is_empty() {
@@ -244,14 +228,12 @@ impl Canvas {
         self.shape(corners(place, shape, 1.0), paint, |x, y| (0.5 - placed.distance(x, y)).clamp(0.0, 1.0));
     }
 
-    /// The outline of a round box, `width` wide and centred on its side.
     pub(super) fn outline(&mut self, place: Place, shape: Round, width: f64, paint: Paint) {
         let placed = Placed::new(place, shape);
         let half = width * place.size() / 2.0;
         self.shape(corners(place, shape, half + 1.0), paint, |x, y| band(placed.distance(x, y).abs(), half));
     }
 
-    /// Lines with round ends and corners. Together they are one shape, so nothing shows where they cross.
     pub(super) fn strokes(&mut self, place: Place, lines: &[[[f64; 2]; 2]], width: f64, paint: Paint) {
         let lines: Vec<_> = lines.iter().map(|line| line.map(|point| place.map(point))).collect();
         let half = width * place.size() / 2.0;
@@ -262,7 +244,6 @@ impl Canvas {
         });
     }
 
-    /// Closed outlines made of straight pieces, like letters. `weight` can strengthen their edges.
     pub(super) fn letters(&mut self, place: Place, lines: &[[[f32; 2]; 2]], paint: Paint, weight: impl Fn(f32) -> f32) {
         let map = |[x, y]: [f32; 2]| place.map([f64::from(x), f64::from(y)]);
         let whole = Area::around(lines.iter().flatten().map(|point| map(*point)), 1.0);
@@ -270,7 +251,6 @@ impl Canvas {
         if area.is_empty() {
             return;
         }
-        // Clipped on the left, a letter would lose the edges that fill what is right of them.
         let (left, width) = (whole.left, (whole.right - whole.left) as usize + 1);
         let height = (area.bottom - area.top) as usize;
         self.cover.clear();
@@ -304,7 +284,6 @@ impl Canvas {
         self.cover = cover;
     }
 
-    /// A picture in this canvas's own format, with its corner on a whole pixel.
     pub(super) fn picture(&mut self, [left, top]: [i32; 2], width: usize, pixels: &[u8], alpha: f64) {
         if width == 0 {
             return;
@@ -325,7 +304,6 @@ impl Canvas {
         }
     }
 
-    /// Fades everything that has been painted.
     pub(super) fn fade(&mut self, alpha: f64) {
         let area = self.painted;
         if alpha >= 1.0 || area.is_empty() {
@@ -344,7 +322,6 @@ fn corners(place: Place, Round { x, y, w, h, .. }: Round, reach: f64) -> Area {
     Area::around([[x, y], [x + w, y], [x, y + h], [x + w, y + h]].into_iter().map(|point| place.map(point)), reach)
 }
 
-/// How much a band covers of a pixel this far from its middle.
 fn band(away: f64, half: f64) -> f64 {
     (half - away + 0.5).clamp(0.0, 1.0) - (-half - away + 0.5).clamp(0.0, 1.0)
 }
@@ -366,8 +343,6 @@ fn blend(pixel: &mut [u8], Paint { color: [r, g, b], alpha }: Paint, covered: f6
     }
 }
 
-/// Adds one side of an outline to `cover`. Each cell then holds by how much the
-/// covered share changes from the pixel left of it.
 fn edge(cover: &mut [f32], width: usize, height: usize, from: [f32; 2], to: [f32; 2]) {
     if from[1] == to[1] {
         return;
@@ -460,7 +435,6 @@ mod tests {
             canvas.letters(Place::HERE, &square(x, y, 6.5), RED, |c| c);
             assert!((total(&canvas) - 42.25).abs() < 0.3, "{}", total(&canvas));
         }
-        // Half of it is left of the canvas and above it.
         let mut canvas = Canvas::new(30, 30);
         canvas.letters(Place::HERE, &square(-4.0, -4.0, 8.0), RED, |c| c);
         assert_eq!((total(&canvas), alpha(&canvas, 3, 3), alpha(&canvas, 4, 3)), (16.0, 255, 0));
@@ -484,7 +458,6 @@ mod tests {
         canvas.strokes(Place::HERE, &[[[-30.0, 15.0], [80.0, 15.0]]], 4.0, RED);
         assert_eq!(total(&canvas), 40.0);
         canvas.picture([-3, 12], 60, &[255; 60 * 4 * 5], 1.0);
-        // Four of its five rows are already painted.
         assert_eq!(total(&canvas), 50.0);
     }
 

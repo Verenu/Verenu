@@ -5,7 +5,6 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.pow
 
-/** Turns the recorder's peaks into a height from 0 to 1 for each of the pill's strokes. */
 internal class VerenuVoiceBars {
     private companion object {
         const val RING = 256
@@ -39,7 +38,6 @@ internal class VerenuVoiceBars {
         for (i in 0 until 6) add(level.coerceIn(0f, 1f), now - (5 - i) * SAMPLE_NS)
     }
 
-    /** The voice runs from the middle outward, so the outer strokes show older sound. They are shorter, so a steady loud voice is not a solid block. */
     fun height(stroke: Int, now: Long): Float {
         val middle = (VerenuPillGlyphs.STROKES - 1) / 2f
         val steps = abs(stroke - middle)

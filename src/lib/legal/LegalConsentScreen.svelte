@@ -5,7 +5,6 @@
   import { acceptConsent, consentStore, skipConsent } from './consentStore.svelte';
   import { currentVersions } from './consentStore.svelte';
 
-  /** `first` is the onboarding step. `update` is the re-prompt after a version change. */
   let { mode = 'first' }: { mode?: 'first' | 'update' } = $props();
 
   const update = $derived(mode === 'update');

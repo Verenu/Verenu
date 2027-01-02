@@ -1,6 +1,3 @@
-//! Keeps one [`link`] running for every paired device that can be reached, over a line of
-//! packets where possible and over a connection otherwise.
-
 use std::collections::VecDeque;
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -15,36 +12,23 @@ use crate::sync::engine::ApplySummary;
 use crate::sync::link::{self, Event};
 use crate::sync::path;
 
-/// The reason for a new connection while a stuck one still exists.
 pub(super) const REPLACE: &str = "replace";
-/// The reason for a connection where a line will not do.
 pub(super) const CONNECT: &str = "connect";
-/// How long two devices that dial each other at once still count as doing so.
 const SAME_MOMENT: Duration = Duration::from_secs(10);
-/// Lets the writes of one action, such as a dictation, go out together.
 const QUIET: Duration = Duration::from_millis(20);
 const ANNOUNCE_EVERY: Duration = Duration::from_millis(300);
 const GREETING_TIMEOUT: Duration = Duration::from_secs(45);
-/// How long the system may pause before it sends lost bytes again.
 pub(super) const RETRY: Duration = Duration::from_secs(2);
-/// A lost packet delays one attempt to connect by seconds, so another starts meanwhile.
 const NEXT_ROUND: Duration = Duration::from_millis(1500);
 const NEXT_ADDRESS: Duration = Duration::from_millis(250);
-/// How long to keep starting attempts: when someone is watching or nothing waits, and when
-/// changes wait for the signal to come back.
 pub(super) const BRIEFLY: Duration = Duration::from_secs(5);
-/// For a device that a call is already looking for.
 pub(super) const ONCE: Duration = Duration::from_millis(1);
 pub(super) const PATIENTLY: Duration = Duration::from_secs(60);
-/// How long **Sync now** waits without any sign of life on a connection.
 const SILENCE: Duration = Duration::from_secs(15);
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
-/// A second connection that also got through waits this long for the first one.
 const TURN: Duration = Duration::from_secs(5);
-/// Longest pause between two rounds of [`PATIENTLY`] dialing.
 pub(super) const URGENT_RETRY: Duration = Duration::from_secs(4);
 
-/// How often to check a claim that a paired device has a new key.
 const CLAIM_EVERY: Duration = Duration::from_secs(30);
 
 type Dialed = tokio_rustls::client::TlsStream<TcpStream>;
@@ -53,15 +37,12 @@ pub(super) struct Running { id: u64, since: Instant, settled: bool, handle: link
 
 pub(super) enum Carrier {
     Connection(Connection),
-    /// Since when nothing comes back, and when to try a connection next.
     Packets { silent: Option<Instant>, redial: Instant },
 }
 
 pub(super) struct Connection {
     dialed: bool,
-    /// The same connection, to ask the system about it.
     socket: Socket,
-    /// The last sign of life, or the last time nothing was waiting for one.
     heard: (u64, Instant),
     retry: Duration,
 }
@@ -69,13 +50,11 @@ pub(super) struct Connection {
 impl Running {
     pub fn new(id: u64, handle: link::Handle, carrier: Carrier) -> Self { Self { id, since: Instant::now(), settled: false, handle, carrier } }
 
-    /// Ends a link that another one replaces, without trying to deliver what is left.
     fn cut(&self) {
         if let Carrier::Connection(connection) = &self.carrier { let _ = connection.socket.set_linger(Some(Duration::ZERO)); }
         self.handle.close();
     }
 
-    /// Whether a new connection is likely to get through sooner than what this link is trying.
     fn is_stuck(&mut self, addresses: Option<&HashSet<IpAddr>>) -> bool {
         match &mut self.carrier {
             Carrier::Connection(connection) => connection.is_stuck(addresses),
@@ -89,8 +68,6 @@ impl Running {
 }
 
 impl Connection {
-    /// Whether sent bytes have gone unanswered for so long that a new connection is likely
-    /// to get through sooner.
     fn is_stuck(&mut self, addresses: Option<&HashSet<IpAddr>>) -> bool {
         let Some(path) = path::look(&self.socket) else { return false };
         if path.waiting == 0 || path.heard != self.heard.0 {
@@ -116,17 +93,13 @@ pub(crate) struct Links {
     running: Mutex<HashMap<String, Running>>,
     pub(super) next_id: Arc<AtomicU64>,
     pub(super) lines: Lines,
-    /// Moves when local data changed. Every link listens to it.
     changed: watch::Sender<u64>,
     committed: Arc<Notify>,
     /// Kept so that a reconnect can resume the last TLS session.
     client: Mutex<Option<Arc<rustls::ClientConfig>>>,
     news: Mutex<News>,
-    /// The address that worked last for each device.
     reached: Mutex<HashMap<String, SocketAddr>>,
-    /// This device's network addresses.
     addresses: Mutex<HashSet<IpAddr>>,
-    /// When a refused device last claimed to be a paired one.
     claims: Mutex<HashMap<String, Instant>>,
 }
 
@@ -139,7 +112,6 @@ impl Default for Links {
 impl Links {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Running>> { self.running.lock().expect("links lock") }
     pub fn is_empty(&self) -> bool { self.lock().is_empty() }
-    /// Anyone can claim to be a paired device, so looking for the real one costs at most one connection in a while.
     pub fn may_look_after(&self, peer: &str) -> bool {
         let mut claims = self.claims.lock().expect("claims lock");
         if claims.get(peer).is_some_and(|last| last.elapsed() < CLAIM_EVERY) { return false; }
@@ -153,7 +125,6 @@ impl Links {
         self.lines.hang_up(peer);
     }
     pub fn close_all(&self) { for link in self.lock().values() { link.handle.close(); } }
-    /// Devices whose connection has gone quiet with something still to deliver.
     fn stuck(&self) -> Vec<String> {
         let addresses = self.addresses.lock().expect("addresses lock").clone();
         let known = (!addresses.is_empty()).then_some(&addresses);
@@ -163,7 +134,6 @@ impl Links {
     pub fn listen(&self) -> watch::Receiver<u64> { self.changed.subscribe() }
     pub fn remember(&self, peer: &str, address: SocketAddr) { self.reached.lock().expect("reached lock").insert(peer.to_string(), address); }
 
-    /// Whether a paired device was reached at this address.
     pub fn knows(&self, address: IpAddr) -> bool { self.reached.lock().expect("reached lock").values().any(|reached| reached.ip() == address) }
 
     pub fn last_address(&self, peer: &str) -> Option<SocketAddr> { self.reached.lock().expect("reached lock").get(peer).copied() }
@@ -172,7 +142,6 @@ impl Links {
         if let Some(other) = self.lock().insert(peer.to_string(), link) { other.cut(); }
     }
 
-    /// Returns false if another link has taken over, or this one was never the current one.
     pub fn forget(&self, peer: &str, id: u64) -> bool {
         let mut running = self.lock();
         let current = running.get(peer).is_some_and(|link| link.id == id);
@@ -180,7 +149,6 @@ impl Links {
         current
     }
 
-    /// Returns false if this is not the current link.
     pub fn note_silence(&self, peer: &str, id: u64, silence: bool) -> bool {
         match self.lock().get_mut(peer) {
             Some(Running { id: current, carrier: Carrier::Packets { silent, redial }, .. }) if *current == id => {
@@ -191,7 +159,6 @@ impl Links {
         }
     }
 
-    /// Whether something was sent to this device and nothing at all has come back for a while.
     pub fn is_silent(&self, peer: &str) -> bool {
         match self.lock().get(peer).map(|link| &link.carrier) {
             Some(Carrier::Packets { silent, .. }) => silent.is_some(),
@@ -199,7 +166,6 @@ impl Links {
             None => false,
         }
     }
-    /// The address in use right now.
     pub fn route(&self, peer: &str) -> Option<SocketAddr> {
         match &self.lock().get(peer)?.carrier {
             Carrier::Connection(connection) => connection.socket.peer_addr().ok()?.as_socket(),
@@ -209,19 +175,15 @@ impl Links {
     }
     pub fn uses_packets(&self, peer: &str) -> bool { matches!(self.lock().get(peer), Some(Running { carrier: Carrier::Packets { .. }, .. })) }
 
-    /// Devices that this one has opened a connection to, with nothing left to send.
     pub fn settled_connections(&self) -> Vec<String> {
         self.lock().iter().filter(|(_, link)| link.settled && matches!(link.carrier, Carrier::Connection(Connection { dialed: true, .. }))).map(|(peer, _)| peer.clone()).collect()
     }
 
     pub fn look(&self) { self.changed.send_modify(|count| *count += 1); }
-    /// Something was saved that the database does not announce, such as a setting.
     pub fn check_soon(&self) { self.committed.notify_one(); }
 }
 
 impl SyncManager {
-    /// Watches for commits, so that a change leaves within milliseconds and an idle app
-    /// does nothing. The regular check stays as a safety net.
     pub(super) fn watch_commits(&self) -> Result<()> {
         let committed = self.inner.links.committed.clone();
         self.lock_db()?.commit_hook(Some(move || { committed.notify_one(); false }))?;
@@ -246,8 +208,6 @@ impl SyncManager {
         Ok(transport::tls_connector(saved.clone().expect("set above")))
     }
 
-    /// Notices lost and changed networks, so that a waiting change does not sit out the
-    /// growing pauses of a connection that is already dead.
     pub(super) fn watch_links(&self) {
         let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
         let addresses: HashSet<IpAddr> = interfaces.iter().map(|interface| interface.ip()).collect();
@@ -270,14 +230,11 @@ impl SyncManager {
         }
     }
 
-    /// Whether a device that cannot be reached has changes waiting for it. One that was only
-    /// introduced gets them from others for now, and there may be no direct way to it at all.
     pub(super) fn has_changes_for(&self, peer: &str) -> bool {
         self.lock_db().is_ok_and(|conn| introductions::introduced_by(&conn, peer).is_none() && sync_store::peer_send_position(&conn, peer)
             .and_then(|(sent, _)| crate::sync::ledger::waiting_for(&conn, peer, sent, 1)).is_ok_and(|waiting| waiting > 0))
     }
 
-    /// Returns once a stuck link has come back to life or ended.
     pub(super) async fn unstuck(&self, peer: &str) {
         while self.inner.links.uses_packets(peer) && self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(250)).await; }
         let heard = || self.inner.links.lock().get(peer).and_then(|link| match &link.carrier {
@@ -288,8 +245,6 @@ impl SyncManager {
         while before.is_some() && heard() == before { tokio::time::sleep(Duration::from_millis(250)).await; }
     }
 
-    /// Connects to whichever address answers first and checks who it is. Starts new attempts
-    /// for as long as `patience`.
     pub(super) async fn dial(&self, peer: &SyncPeer, addresses: &[SocketAddr], patience: Duration) -> Result<Dialed> {
         let connector = self.link_connector()?;
         let consent = crate::legal_consent::network_permit().await?;
@@ -331,7 +286,6 @@ impl SyncManager {
                     Some(result) = attempts.next(), if !attempts.is_empty() => match result {
                         Ok(connected) => return Ok(connected),
                         Err(error) => {
-                            // Nothing is left to wait for once every address has turned this device away.
                             if !should_try_next_address(&error) { return Err(error); }
                             if told.as_ref().is_none_or(|told| Reason::of(&error).weight() >= Reason::of(told).weight()) { told = Some(error); }
                             if attempts.is_empty() && (launched == order.len() || starts.is_empty()) { return Err(told.take().expect("set above")); }
@@ -353,9 +307,6 @@ impl SyncManager {
         Ok(tls)
     }
 
-    /// Runs a link over an authenticated connection. The receiver resolves once both
-    /// devices have greeted each other, or with the reason why they could not. `None`
-    /// means that another connection to the same device is kept instead.
     pub(super) fn start_link<S>(&self, peer: SyncPeer, stream: S, socket: Socket, dialed: bool) -> Option<oneshot::Receiver<Result<()>>>
     where S: AsyncRead + AsyncWrite + Unpin + Send + 'static {
         let links = &self.inner.links;
@@ -365,8 +316,6 @@ impl SyncManager {
         {
             let mut running = links.lock();
             if let Some(other) = running.get(&peer.device_uuid) {
-                // A new connection normally replaces one that may be dead. When both devices
-                // dialed at once, both keep the one the device with the smaller name opened.
                 let crossed = matches!(&other.carrier, Carrier::Connection(connection) if connection.dialed != dialed) && other.since.elapsed() < SAME_MOMENT;
                 if crossed && dialed != should_auto_initiate(&self.device_uuid(), &peer.device_uuid) { return None; }
                 if matches!(other.carrier, Carrier::Packets { silent: Some(_), .. }) { links.lines.take_detour(&peer.device_uuid); }
@@ -395,7 +344,6 @@ impl SyncManager {
         Some(told)
     }
 
-    /// Shows what a link reports.
     pub(super) fn follow(&self, peer: &str, event: Event, settled: &mut bool) {
         let mut note = |state: PeerState| {
             *settled = state == PeerState::Synced;
@@ -413,7 +361,6 @@ impl SyncManager {
                 if let Ok(conn) = self.lock_db() { let _ = sync_store::mark_peer_synced(&conn, peer, 0); }
                 note(PeerState::Synced);
             }
-            // What waits here cannot leave. The first answer changes this.
             Event::Busy if self.inner.links.is_silent(peer) => {}
             Event::Busy => note(PeerState::Syncing),
             Event::Applied(summary) => self.announce(summary),
@@ -425,7 +372,6 @@ impl SyncManager {
     fn end_link(&self, peer: &SyncPeer, id: u64, result: Result<()>, tell: Option<oneshot::Sender<Result<()>>>, settled: bool) {
         let uuid = peer.device_uuid.as_str();
         if !self.inner.links.forget(uuid, id) {
-            // Another link took over.
             if let Some(tell) = tell { let _ = tell.send(Ok(())); }
             return;
         }
@@ -443,11 +389,9 @@ impl SyncManager {
             self.set_status(peer, PeerState::Offline);
             self.inner.pending_changes.lock().expect("pending changes lock").insert(peer.to_string());
         }
-        // Try again right away. Backoff starts if that fails.
         if let Ok(mut backoff) = self.inner.backoff.lock() { backoff.insert(peer.to_string(), Backoff { failures: 0, next_attempt: Instant::now() }); }
     }
 
-    /// Waits for a new link to greet and, for **Sync now**, until both devices match.
     pub(super) async fn await_link(&self, peer: &str, told: Option<oneshot::Receiver<Result<()>>>, finish: bool) -> Result<()> {
         if let Some(told) = told {
             tokio::time::timeout(GREETING_TIMEOUT, told).await
@@ -455,7 +399,6 @@ impl SyncManager {
                 .map_err(|_| Failure::new(Reason::Interrupted, "the connection ended"))??;
         }
         if finish {
-            // The link may have ended right after the greeting.
             let handle = self.inner.links.handle(peer).ok_or_else(|| Failure::new(Reason::Interrupted, "the connection ended"))?;
             let silence = async { while !self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(100)).await; } };
             tokio::select! {
@@ -466,7 +409,6 @@ impl SyncManager {
         Ok(())
     }
 
-    /// Tells the pages which data changed, a few times a second at most.
     fn announce(&self, summary: &ApplySummary) {
         let mut news = self.inner.links.news.lock().expect("news lock");
         news.waiting.merge(summary.clone());
@@ -490,7 +432,6 @@ impl SyncManager {
     }
 }
 
-/// An incoming connection that chose the link protocol. The certificate says who it is.
 pub(super) async fn accept(inner: Arc<Inner>, mut tls: TlsStream<TcpStream>, fingerprint: String) {
     let peer = inner.db.lock().ok().and_then(|conn| sync_store::list_peers(&conn).ok())
         .and_then(|peers| peers.into_iter().find(|peer| peer.cert_fp == fingerprint));
@@ -503,8 +444,6 @@ pub(super) async fn accept(inner: Arc<Inner>, mut tls: TlsStream<TcpStream>, fin
     let _ = SyncManager { inner }.start_link(peer, tls, socket, false);
 }
 
-/// A device that is refused may be a paired one with a new key. Its certificate only claims
-/// a name, so this device connects to the real one and sees for itself who answers there.
 fn look_after(inner: &Arc<Inner>, certificate: Option<&rustls::pki_types::CertificateDer<'_>>) {
     let Some(certificate) = certificate else { return };
     for peer in conn_peers(&inner.db) {

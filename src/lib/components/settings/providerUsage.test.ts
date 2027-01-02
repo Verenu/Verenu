@@ -41,7 +41,6 @@ describe('providerUse', () => {
   it('falls back to the older model and provider fields the way the backend does', () => {
     expect(providerUse('groq', {})).toEqual({ transcription: 'main', cleanup: 'main' });
     const legacy = { transcription_model: 'openai/whisper-1', cleanup_model: 'gpt-5-mini', cleanup_provider: 'openai' };
-    // An unset older model is a Groq model in the backend, whatever provider is saved beside it.
     expect(providerUse('openai', { transcription_provider: 'openai' }).transcription).toBeNull();
     expect(providerUse('openai', { transcription_default_model: ' OpenAI/whisper-1' }).transcription).toBe('main');
     expect(providerUse('openai', legacy)).toEqual({ transcription: 'main', cleanup: 'main' });
@@ -60,7 +59,6 @@ describe('providerUse', () => {
     expect(providerUse('openai', auto).transcription).toBe('main');
     expect(providerUse('xai', auto).transcription).toBe('main');
     expect(providerUse('local', auto).transcription).toBe('backup');
-    // Quality keeps its first two speech models in order; the second runs only when two are compared.
     const quality = { ...auto, model_selection_mode: 'quality', dual_transcription_enabled: true };
     expect(providerUse('openai', quality).transcription).toBe('main');
     expect(providerUse('openai', { ...quality, dual_transcription_enabled: false }).transcription).toBe('backup');

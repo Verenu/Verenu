@@ -17,7 +17,6 @@ pub fn limit_allocator_arenas() -> bool {
     unsafe { libc::mallopt(libc::M_ARENA_MAX, ALLOCATOR_ARENAS) == 1 }
 }
 
-/// Reclaim native memory while dictation is idle.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub struct IdleMemoryReclaimer {
     db: crate::DbHandle,
@@ -44,7 +43,6 @@ impl IdleMemoryReclaimer {
             if release_cache {
                 reclaim_idle_database_cache(&db);
             }
-            // Return freed database, audio, provider, and model pages to the OS.
             unsafe { libc::malloc_trim(0) };
         })
         .await;
@@ -461,8 +459,6 @@ mod pressure_tests {
     }
 }
 
-/// Returns the total resident private memory used by this process and all
-/// WebView2 child processes (in MB), matching Task Manager's "Memory" column.
 pub fn measure() -> u64 {
     #[cfg(target_os = "linux")]
     {
@@ -480,7 +476,6 @@ pub fn measure() -> u64 {
     0
 }
 
-/// What `measure` adds up: this process first, then its descendants, in bytes.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn process_sizes() -> Vec<(u32, u64)> {
     #[cfg(target_os = "macos")]

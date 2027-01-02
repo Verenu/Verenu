@@ -33,8 +33,6 @@ const MAX_PROVIDER_FAILURES: usize = 16;
 static PANIC_ANALYTICS: OnceLock<Analytics> = OnceLock::new();
 static PANIC_HOOK_INSTALLED: OnceLock<()> = OnceLock::new();
 
-/// One session-log line for a panic: the thread and the source location.
-/// The payload is deliberately absent, because it can carry user text.
 pub(crate) fn panic_log_line(thread: Option<&str>, location: Option<&std::panic::Location<'_>>) -> String {
     let thread = thread.unwrap_or("unnamed");
     let place = location
@@ -43,16 +41,10 @@ pub(crate) fn panic_log_line(thread: Option<&str>, location: Option<&std::panic:
     format!("thread '{thread}' panicked at {place}")
 }
 
-/// Whether analytics may run, and what happens to the local identity if not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnalyticsState {
-    /// Current terms are accepted and analytics is on.
     Enabled,
-    /// Terms still need an answer. Nothing is sent, but an existing identity is
-    /// kept so accepting new terms does not turn a known install into a new one.
     Paused,
-    /// The user turned analytics off or skipped the terms. Local identity,
-    /// milestones, and unsent events are deleted.
     OptedOut,
 }
 
@@ -84,7 +76,6 @@ pub struct Analytics {
     milestone_state: Arc<Mutex<MilestoneState>>,
     first_dictation_path: Arc<std::path::PathBuf>,
     first_dictation: Arc<Mutex<onboarding::FirstDictation>>,
-    /// The setup step on screen. Kept in memory only.
     setup_step: Arc<Mutex<Option<&'static str>>>,
     sent_failures: Arc<Mutex<HashSet<String>>>,
     sent_once: Arc<Mutex<HashSet<String>>>,
@@ -143,7 +134,6 @@ impl EventSession {
     }
 }
 
-/// One provider that did not produce a result for a run.
 #[derive(Clone, Copy)]
 struct ProviderFailure {
     stage: &'static str,
@@ -156,7 +146,6 @@ struct ProviderFailure {
 type ModelLabel = (&'static str, &'static str);
 
 struct DictationRunState {
-    /// Setup was already done when it started, so it is not practice.
     after_setup: bool,
     for_app: bool,
     started_at: Instant,
@@ -203,12 +192,10 @@ impl DictationRunState {
         }
     }
 
-    /// The first provider that failed, which is the one a fallback replaced.
     fn first_failure(&self, stage: &str) -> Option<ProviderFailure> {
         self.provider_failures.iter().find(|failure| failure.stage == stage).copied()
     }
 
-    /// The failure that ended a stage: the last provider that was really tried.
     fn final_failure(&self, stage: &str) -> Option<ProviderFailure> {
         let mut failures = self.provider_failures.iter().rev().filter(|failure| failure.stage == stage);
         failures.clone().find(|failure| failure.attempted).or_else(|| failures.next()).copied()
@@ -268,11 +255,9 @@ impl Stage {
     }
 }
 
-/// How a pipeline stage ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StageResult {
     Completed,
-    /// The stage had nothing to do, such as cleanup when it is turned off.
     Skipped,
     Cached,
     Failed,
@@ -301,7 +286,6 @@ pub enum FailureCategory {
     RateLimited,
     RequestRejected,
     NotConfigured,
-    /// A local model is selected, but its files are not on this device.
     ModelNotDownloaded,
     EmptyResponse,
     AudioEmpty,
@@ -379,7 +363,6 @@ impl ErrorSeverity {
 pub struct ErrorReport {
     pub domain: ErrorDomain,
     pub code: &'static str,
-    /// A bounded cause, such as `timeout` or a JavaScript error class.
     pub category: Option<&'static str>,
     pub stage: Option<Stage>,
     pub severity: ErrorSeverity,
@@ -388,7 +371,6 @@ pub struct ErrorReport {
     pub recovery_method: Option<&'static str>,
     pub run_id: Option<String>,
     pub callsite: &'static str,
-    /// Only crashes have one. Handled failures are named by their callsite.
     pub location: Option<CrashLocation>,
 }
 
@@ -426,7 +408,6 @@ impl FailureCategory {
         }
     }
 
-    /// Classifies a provider error without keeping any of its text.
     pub(crate) fn from_provider_error(provider: &str, error: &anyhow::Error) -> Self {
         let message = error.to_string();
         if provider == crate::data::store::LOCAL && message.contains(crate::local_stt::MODEL_NOT_DOWNLOADED) {
@@ -483,7 +464,6 @@ impl FailureCategory {
         }
     }
 
-    /// Causes the app cannot fix, so they are reported below error level.
     fn is_environmental(self) -> bool {
         matches!(
             self,
@@ -500,13 +480,10 @@ impl FailureCategory {
     }
 }
 
-/// The release channel and the coarse operating system version.
 pub(crate) fn environment_facts() -> (&'static str, &'static str) {
     (environment::release_channel(), environment::os_version())
 }
 
-/// Reads consent and the analytics setting, applies them, and reports the launch
-/// if analytics just became allowed.
 pub(crate) fn refresh(app: &tauri::AppHandle) {
     use tauri::Manager;
     let Some(analytics) = app.try_state::<Analytics>() else { return };
@@ -517,7 +494,6 @@ pub(crate) fn refresh(app: &tauri::AppHandle) {
     }
 }
 
-/// Reports this launch and the settings in effect. Safe to call more than once.
 pub(crate) fn announce_launch(app: &tauri::AppHandle) {
     use tauri::Manager;
     #[cfg(lean_tray)]
@@ -537,8 +513,6 @@ pub(crate) fn announce_launch(app: &tauri::AppHandle) {
     }
 }
 
-/// Reports the settings again once setup is done, because the launch snapshot
-/// of a new install only holds defaults.
 pub(crate) fn report_setup_settings(app: &tauri::AppHandle) {
     use tauri::Manager;
     let Some(analytics) = app.try_state::<Analytics>() else { return };
@@ -546,8 +520,6 @@ pub(crate) fn report_setup_settings(app: &tauri::AppHandle) {
     analytics.settings_snapshot(&snapshot, user_context_count(app), "setup_completed");
 }
 
-/// Reports tracked settings that now differ from `before`. Choices made during
-/// setup are not changes; the setup snapshot covers them.
 pub(crate) fn settings_changed(app: &tauri::AppHandle, before: Option<crate::data::store::SettingsSnapshot>) {
     let Some(before) = before else { return };
     let set_up = before
@@ -559,7 +531,6 @@ pub(crate) fn settings_changed(app: &tauri::AppHandle, before: Option<crate::dat
     }
 }
 
-/// Runs `report` if analytics is registered. Every method checks consent itself.
 pub(crate) fn with(app: &tauri::AppHandle, report: impl FnOnce(&Analytics)) {
     use tauri::Manager;
     if let Some(analytics) = app.try_state::<Analytics>() {
@@ -567,8 +538,6 @@ pub(crate) fn with(app: &tauri::AppHandle, report: impl FnOnce(&Analytics)) {
     }
 }
 
-/// Turns positions in the built interface into a source file and line, using the
-/// map that ships with it.
 pub(crate) fn locate_in_interface(app: &tauri::AppHandle, frames: &[BundlePosition]) -> CrashLocation {
     if frames.is_empty() {
         return CrashLocation::Unknown;
@@ -579,7 +548,6 @@ pub(crate) fn locate_in_interface(app: &tauri::AppHandle, frames: &[BundlePositi
         .map_or(CrashLocation::Unknown, |map| map.locate(frames))
 }
 
-/// Reports a model that could not be downloaded or loaded.
 pub(crate) fn local_model_failed(app: &tauri::AppHandle, error: &anyhow::Error) {
     let category = FailureCategory::from_provider_error(crate::data::store::LOCAL, error);
     with(app, |analytics| {
@@ -666,7 +634,6 @@ impl Analytics {
         }
     }
 
-    /// Reports a handled failure outside a dictation run.
     pub fn capture_failure(
         &self,
         domain: ErrorDomain,
@@ -689,8 +656,6 @@ impl Analytics {
         });
     }
 
-    /// Reports why sync does not work, by a fixed code and nothing else. A device that is only
-    /// away is no failure.
     pub fn sync_problem(&self, reason: crate::sync::failure::Reason, callsite: &'static str) {
         use crate::sync::failure::Reason;
         if !reason.is_failure() { return; }
@@ -710,7 +675,6 @@ impl Analytics {
         });
     }
 
-    /// `class` is a JavaScript error class name; anything off the allowlist becomes `other`.
     pub fn capture_frontend_exception(&self, code: &'static str, handled: bool, class: &str, location: CrashLocation) {
         self.capture_sanitized_exception(ErrorReport {
             domain: ErrorDomain::Frontend,
@@ -735,7 +699,6 @@ impl Analytics {
         });
     }
 
-    /// Reports a Rust panic. The payload never reaches this function.
     fn capture_panic(&self, location: CrashLocation) {
         self.capture_sanitized_exception(ErrorReport {
             domain: ErrorDomain::Backend,
@@ -759,16 +722,12 @@ impl Analytics {
         }
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            // The session log keeps where the panic happened, so triage can find
-            // it without a terminal. The payload is left out: it can carry user text.
             crate::system::logger::record_panic_line(&panic_log_line(
                 std::thread::current().name(),
                 info.location(),
             ));
             if let Some(analytics) = PANIC_ANALYTICS.get() {
                 analytics.capture_panic(CrashLocation::from_panic(info.location()));
-                // Release builds abort on panic, so the report has to be on disk
-                // before the hook returns.
                 if analytics.enabled() {
                     analytics.transport.save();
                 }
@@ -781,7 +740,6 @@ impl Analytics {
         self.enabled.load(Ordering::Acquire)
     }
 
-    /// Applies a new state and returns whether it changed.
     pub fn set_state(&self, state: impl Into<AnalyticsState>) -> bool {
         let next = state.into();
         let Ok(mut current) = self.state.lock() else { return false };
@@ -836,7 +794,6 @@ impl Analytics {
         if let Ok(mut once) = self.sent_once.lock() {
             once.clear();
         }
-        // A run that began before this change is never reported in part.
         if let Ok(mut runs) = self.dictation_runs.lock() {
             runs.clear();
         }
@@ -847,7 +804,6 @@ impl Analytics {
         true
     }
 
-    /// Closes open runs and gives unsent events a short chance to leave.
     pub fn finish_on_exit(&self) {
         let open: Vec<String> = self
             .dictation_runs
@@ -940,7 +896,6 @@ impl Analytics {
         );
     }
 
-    /// `result` is a category from the key check, never the provider's message.
     pub fn api_key_checked(&self, provider: &str, result: &'static str, during_setup: bool) {
         self.capture(
             "api_key_checked",
@@ -973,7 +928,6 @@ impl Analytics {
         );
     }
 
-    /// Reports every tracked setting whose effective value differs.
     pub fn settings_changed(
         &self,
         before: &crate::data::store::SettingsSnapshot,
@@ -1011,7 +965,6 @@ impl Analytics {
         );
     }
 
-    /// Another app's dictation is neither the user's first one nor a milestone.
     pub fn started_by_app(&self, run_id: &str) {
         self.update_run(run_id, |run| {
             run.for_app = true;
@@ -1019,7 +972,6 @@ impl Analytics {
         });
     }
 
-    /// Records that a held recording was switched to hands-free.
     pub fn handsfree_started(&self, run_id: &str) {
         if self.update_run(run_id, |run| run.handsfree = true).is_some() {
             self.feature_used(run_id, "hands_free");
@@ -1037,7 +989,6 @@ impl Analytics {
         );
     }
 
-    /// Keeps the word count for runs that fail or are cancelled after transcription.
     pub fn words_recognized(&self, run_id: &str, words: i64) {
         self.update_run(run_id, |run| run.word_count = Some(words.clamp(0, 10_000)));
     }
@@ -1062,7 +1013,6 @@ impl Analytics {
         );
     }
 
-    /// `attempt` is the attempt that is starting, so the first retry is 2.
     pub fn retry_attempted(&self, run_id: &str, attempt: u8, reason: &'static str) {
         self.update_run(run_id, |run| {
             run.retry_count = run.retry_count.saturating_add(1);
@@ -1078,7 +1028,6 @@ impl Analytics {
         self.feature_used(run_id, "retry");
     }
 
-    /// Remembers why a provider gave no result, for the fallback or failure event.
     pub fn provider_failed(
         &self,
         run_id: &str,
@@ -1102,7 +1051,6 @@ impl Analytics {
         });
     }
 
-    /// The category that ended a stage, or `None` if no provider reported an error.
     pub fn stage_failure(&self, run_id: &str, stage: Stage) -> Option<FailureCategory> {
         self.update_run(run_id, |run| run.final_failure(stage.as_str()).map(|failure| failure.category))
             .flatten()
@@ -1136,7 +1084,6 @@ impl Analytics {
         }
     }
 
-    /// Cleanup was wanted but gave nothing usable, so the raw transcript is used.
     pub fn cleanup_unavailable(&self, run_id: &str) {
         let category = self
             .stage_failure(run_id, Stage::Cleanup)
@@ -1181,7 +1128,6 @@ impl Analytics {
         }
     }
 
-    /// Automatic syncs repeat all day, so each automatic result is sent once per launch.
     pub fn sync_event(&self, event: &'static str, status: &'static str, trigger: &'static str) {
         let properties = json!({
             "sync_status": normalize_sync_status(status),
@@ -1220,7 +1166,6 @@ impl Analytics {
         );
     }
 
-    /// Ends a stage. Duration is only sent for work that really ran.
     pub fn pipeline_stage_finished(
         &self,
         run_id: &str,
@@ -1265,8 +1210,6 @@ impl Analytics {
         }
     }
 
-    /// Ends a run that had nothing to insert, such as a short, quiet, or silent
-    /// recording. This is a normal result, so it is never a failure event.
     pub fn recording_discarded(&self, run_id: &str, category: FailureCategory) {
         if self.update_run(run_id, |run| run.last_failure = category.as_str()).is_none() {
             return;
@@ -1281,7 +1224,6 @@ impl Analytics {
         self.delivery_outcome(run_id, "rejected_expected");
     }
 
-    /// Reports why a run failed, as a product event and to error tracking.
     pub fn pipeline_failed(&self, run_id: &str, stage: Stage, category: FailureCategory) {
         let failure = self
             .update_run(run_id, |run| {
@@ -1337,7 +1279,6 @@ impl Analytics {
         self.capture("insertion_attempted", json!({ "run_id": run_id }));
     }
 
-    /// Sends the one final outcome of a known run. Later calls do nothing.
     pub fn delivery_outcome(&self, run_id: &str, outcome: &'static str) {
         let Some(run) = self
             .dictation_runs
@@ -1393,7 +1334,6 @@ impl Analytics {
         self.capture("dictation_outcome", properties);
     }
 
-    /// Whether a run has started and not yet been given its final outcome.
     pub(crate) fn run_is_open(&self, run_id: &str) -> bool {
         self.dictation_runs.lock().is_ok_and(|runs| runs.contains_key(run_id))
     }
@@ -1515,7 +1455,6 @@ impl Analytics {
     }
 }
 
-/// The settings that analytics tracks, with the values the app really uses.
 fn setting_facts(settings: &crate::data::store::SettingsSnapshot) -> serde_json::Map<String, Value> {
     use crate::data::store;
     let pipeline = store::load_pipeline_config(settings);
@@ -1608,7 +1547,6 @@ fn exception_properties(report: ErrorReport) -> Value {
     let code = normalize_error_code(report.code);
     let callsite = normalize_error_callsite(report.callsite);
     let category = report.category.map(normalize_error_category);
-    // Codes such as `cleanup_failed` already name their domain.
     let name = if code.starts_with(domain) { code.to_owned() } else { format!("{domain}_{code}") };
     let (mut fingerprint, mut summary) = match category {
         Some(category) => (
@@ -1618,7 +1556,6 @@ fn exception_properties(report: ErrorReport) -> Value {
         None => (format!("verenu:{domain}:{code}:{callsite}"), name.clone()),
     };
     let location = report.location.as_ref().map(CrashLocation::parts);
-    // Crashes in different places are different issues.
     if let Some((file, line)) = location {
         fingerprint = format!("{fingerprint}:{file}:{line}");
         summary = if line > 0 { format!("{summary} ({file}:{line})") } else { format!("{summary} ({file})") };
@@ -1777,7 +1714,6 @@ fn safe_properties(event: &str, properties: Value) -> Value {
     Value::Object(map)
 }
 
-/// Bounds one property. Text is always replaced by an allowlisted literal.
 fn safe_value(key: &str, value: &Value) -> Value {
     let text = value.as_str().unwrap_or_default();
     let label = match key {
@@ -1830,7 +1766,6 @@ fn safe_value(key: &str, value: &Value) -> Value {
         "delivery_method" => normalize_delivery_method(text),
         "milestone" => normalize_milestone(text),
         "duration_bucket" | "recording_duration_bucket" => normalize_duration_bucket(text),
-        // Every other allowed property is a flag.
         _ => return json!(value.as_bool().unwrap_or(false)),
     };
     json!(label)
@@ -1846,7 +1781,6 @@ fn read_or_create_install_id(path: &std::path::Path) -> Option<String> {
     if let Some(id) = read_install_id(path) {
         return Some(id);
     }
-    // A damaged file would block `create_new` below.
     let _ = std::fs::remove_file(path);
     let id = Uuid::new_v4().to_string();
     if let Some(parent) = path.parent() {
@@ -1930,7 +1864,6 @@ fn add_model_properties(
     }
 }
 
-/// Reads `provider/model[/task]` or `primary=provider/model;secondary=provider/model`.
 fn parse_safe_provider_model(value: &str) -> Option<ModelLabel> {
     let first = value.split(';').next()?.trim();
     parse_model_entry(first.strip_prefix("primary=").unwrap_or(first))
@@ -1946,8 +1879,6 @@ fn parse_model_entry(entry: &str) -> Option<ModelLabel> {
     (label.0 != "unknown").then_some(label)
 }
 
-/// Maps a provider and model to public family names. Custom endpoints and their
-/// model names are the user's own, so only `custom` is kept.
 fn model_label(provider: &str, model: &str) -> ModelLabel {
     let provider = normalize_provider(provider);
     let model = model.to_ascii_lowercase();
@@ -2234,7 +2165,6 @@ fn normalize_error_category(value: &str) -> &'static str {
     }
 }
 
-// Those of `sync::failure::Reason` that are failures.
 category_allowlist! { normalize_sync_reason, "unknown";
     "blocked" | "local_network" | "interrupted" | "not_recognized" | "key_changed" |
     "key_unreadable" | "key_missing" | "update_here" | "update_there" | "update_both" |
@@ -2318,7 +2248,6 @@ mod tests {
                 .count(),
             3
         );
-        // An opt-out boundary clears the policy along with identity state.
         analytics.set_state(true);
         analytics.set_state(false);
         analytics.feature_used(&analytics.new_run_id(), "noise_reduction");
@@ -2642,7 +2571,6 @@ mod tests {
         assert_eq!(names, ["app_launched", "settings_snapshot", "setup_started"]);
         assert_eq!(events_named(&analytics, "app_launched")[0]["first_launch"], true);
 
-        // The next launch, still in setup, is not a first launch.
         let again = Analytics::new(true, path.clone());
         again.app_launched(&settings(&[]), 0);
         assert_eq!(events_named(&again, "app_launched")[0]["first_launch"], false);

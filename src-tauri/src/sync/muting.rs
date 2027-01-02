@@ -2,20 +2,16 @@ use super::*;
 
 const HEARTBEAT: Duration = Duration::from_secs(1);
 const LEASE_TIMEOUT: Duration = Duration::from_secs(4);
-/// Heartbeats that may arrive within one second, for example after a stall. They come once a second.
 const MOST_HEARTBEATS: u32 = 30;
 const BUSY_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_TRANSPORT_RETRY_EXPONENT: u32 = 3;
 const STATE_CHECK: Duration = Duration::from_millis(100);
 static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 
-/// This device asks the others to be silent while it records.
 fn enabled(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTING_ENABLED) }
 
-/// The others may silence this device.
 fn allowed(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTE_ALLOWED) }
 
-/// Pauses what plays here instead of only muting it. On unless someone turned it off.
 fn pauses(app: &AppHandle) -> bool {
     store::settings_snapshot(app).is_ok_and(|settings| settings.get(store::SYNC_PAUSE_MEDIA).and_then(|v| v.as_bool()) != Some(false))
 }
@@ -38,8 +34,6 @@ fn recording_session(app: &AppHandle) -> Option<Arc<AtomicBool>> {
         })
 }
 
-/// What a recording is called in requests, so a device that connects again is not mistaken for
-/// one that dictates again. Says nothing about the recording itself.
 fn name_dictation(known: &mut Option<(Weak<AtomicBool>, String)>, active: &Arc<AtomicBool>) -> String {
     match known {
         Some((recording, id)) if Weak::ptr_eq(recording, &Arc::downgrade(active)) => id.clone(),
@@ -208,16 +202,12 @@ fn handoff_to_mute_lease(
 }
 
 impl SyncManager {
-    /// The user wants to hear something here, for the rest of the dictations that silenced this
-    /// device when they clicked. The others are not told: they would only show it as a refusal.
     pub(crate) fn overrule_mutes(&self, clicked: Instant) {
-        // At once: a connection that breaks off now has to find it when it comes back.
         let ended = self.inner.holders().overrule(clicked);
         if ended.is_empty() {
             return;
         }
         let app = self.inner.app.clone();
-        // Reaches the sound system and the window, which can take a moment.
         tauri::async_runtime::spawn_blocking(move || {
             crate::pipeline::show_unmuted_pill(&app);
             for id in ended {
@@ -226,7 +216,6 @@ impl SyncManager {
         });
     }
 
-    /// Who keeps this device silent. A phone's pill asks for it instead of being told.
     #[cfg_attr(all(desktop, not(test)), allow(dead_code))]
     pub(crate) fn muted_by(&self) -> Option<String> {
         self.inner.holders().who(Instant::now())
@@ -263,7 +252,6 @@ impl SyncManager {
         }
     }
 
-    /// Remembers whether a device let this one mute it, for its row on the Sync page.
     fn note_mute_answer(&self, uuid: &str, refuses: bool) {
         let noted = self.lock_db().and_then(|conn| sync_store::note_mute_answer(&conn, uuid, refuses));
         match noted {
@@ -273,7 +261,6 @@ impl SyncManager {
         }
     }
 
-    /// A new pair mutes each other from the start. Someone confirmed it with a code on both devices.
     pub(super) fn turn_on_muting(&self) -> bool {
         let on = serde_json::Value::Bool(true);
         let saved = store::settings_handle(&self.inner.app)
@@ -379,7 +366,6 @@ impl Inner {
     }
 }
 
-/// The paired device's name as the settings show it: two devices can have the same one.
 fn shown_name(inner: &Inner, uuid: &str) -> String {
     let here = inner.identity.read().ok().and_then(|identity| identity.clone());
     let peers = conn_peers(&inner.db);
@@ -390,8 +376,6 @@ fn shown_name(inner: &Inner, uuid: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Shows who silences this device now, or that nobody does. Called often, because a dictation
-/// on this device takes the pill for itself in between.
 fn show_holders(inner: &Arc<Inner>) {
     let inner = inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -403,7 +387,6 @@ fn show_holders(inner: &Arc<Inner>) {
     });
 }
 
-/// One device that silences this one, for as long as its connection lasts.
 struct Holding {
     inner: Arc<Inner>,
     id: u64,
@@ -463,7 +446,6 @@ pub(super) async fn receive(
         let _ = send_message(&mut tls, ack(false, false)).await;
         return;
     }
-    // The other device asks again after a second.
     let seat = if inner.limits.allow(Kind::Mute, &uuid) { inner.limits.start_mute(&uuid) } else { None };
     let Some((_seat, _lease_permit)) = seat.and_then(|seat| Some((seat, handoff_to_mute_lease(incoming_permit, &inner.mute_lease_slots)?)))
     else {
@@ -471,7 +453,6 @@ pub(super) async fn receive(
         let _ = send_message(&mut tls, ack(false, true)).await;
         return;
     };
-    // Dropped last, after the mute itself has ended.
     let Some(_promise) = crate::media::sound::promise_remote_mute() else {
         let _ = send_message(&mut tls, ack(false, true)).await;
         return;
@@ -489,8 +470,6 @@ pub(super) async fn receive(
     let dictation = dictation.filter(|id| id.len() <= MAX_MUTE_DICTATION_BYTES);
     let silences = inner.holders().arrive(id, &uuid, &name, dictation, Instant::now());
     let mut holding = Holding { inner: inner.clone(), id, ended: false };
-    // Without a mute if the user has overruled this dictation. The connection stays, so the
-    // other device sees nothing of it and does not ask again and again.
     let mut owner = None;
     if silences {
         let holders = inner.clone();
@@ -526,7 +505,6 @@ pub(super) async fn receive(
     drop(owner);
 }
 
-/// Returns whether the other device said that its dictation is over.
 async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
     stream: &mut R,
     consent: impl Fn() -> bool,
@@ -539,7 +517,6 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
     let mut heard = (Instant::now(), 0);
     loop {
         if last_heartbeat.elapsed() >= lease_timeout { return false; }
-        // Costs a look into the database, so not for each of many messages.
         if checked.is_none_or(|at| at.elapsed() >= state_check) {
             if !consent() { return false; }
             checked = Some(Instant::now());
@@ -554,7 +531,6 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
                             *last_heartbeat = Instant::now();
                             if heard.0.elapsed() >= Duration::from_secs(1) { heard = (Instant::now(), 0); }
                             heard.1 += 1;
-                            // Even reading one costs something, so whoever overdoes it is let go.
                             if heard.1 > MOST_HEARTBEATS { return false; }
                             still_wanted();
                         }
@@ -729,7 +705,6 @@ mod tests {
             wait_for_release(&mut near, || { asked.set(asked.get() + 1); true }, || (), &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
             assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
             assert!(asked.get() < 12, "the database was asked {} times", asked.get());
-            // Nothing is left of the short pile. Of the long one, most was never read.
             let left = tokio::time::timeout(Duration::from_millis(50), read_message(&mut near)).await;
             assert_eq!(left.is_err(), released);
         }

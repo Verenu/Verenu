@@ -837,8 +837,6 @@ jobs:
   publish:
     name: Publish nightly release
     needs: [prepare, build, android, verify, arch-package]
-    # Every job must pass except Android. It is skipped while it has no signing key,
-    # and a failed APK does not hold back the desktop builds.
     if: >-
       ${{ !cancelled() && needs.prepare.outputs.should_release == 'true'
       && needs.build.result == 'success' && needs.verify.result == 'success' && needs.arch-package.result == 'success' }}

@@ -13,7 +13,6 @@ const day = (d: string, words: number) => ({ day: d, words, transcriptions: word
 
 describe('timeSavedMs', () => {
   it('compares speaking time with typing at 40 wpm', () => {
-    // 400 words typed at 40 wpm = 10 minutes; spoken in 3 minutes saves 7.
     expect(timeSavedMs(400, 3 * 60_000)).toBe(7 * 60_000);
   });
   it('never goes negative and ignores bad input', () => {
@@ -25,7 +24,6 @@ describe('timeSavedMs', () => {
 });
 
 describe('weekday rhythm', () => {
-  // 2026-11-02 is a Monday.
   const daily = [
     day('2026-11-02', 100), day('2026-11-03', 0), day('2026-11-04', 300),
     day('2026-11-05', 0), day('2026-11-06', 0), day('2026-11-07', 50), day('2026-11-08', 50),

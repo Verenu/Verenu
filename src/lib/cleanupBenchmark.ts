@@ -51,7 +51,6 @@ export function categoryLabel(value: string): string {
   return CATEGORIES.find((category) => category.value === value)?.label ?? value;
 }
 
-/** Why a label cannot be saved yet, or an empty string. */
 export function labelProblem(label: BenchmarkLabel, candidate: BenchmarkCandidate): string {
   if (label.verdict === 'bad' && !label.expected?.trim()) return 'Write what it should have said.';
   if (label.verdict === 'bad' && label.expected?.trim() === candidate.output.trim()) return 'This matches what Verenu wrote. Change it, or mark the cleanup as good.';

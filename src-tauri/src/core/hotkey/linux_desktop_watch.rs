@@ -11,7 +11,6 @@ use tokio::net::UnixStream;
 use tokio::sync::Notify;
 
 const CHECK_PERIOD: Duration = Duration::from_secs(5);
-/// Used only while an overdue check is outstanding.
 const BUSY_PERIOD: Duration = Duration::from_millis(100);
 
 pub(super) struct DesktopWatch {
@@ -43,10 +42,8 @@ impl DesktopWatch {
             .map(|stream| BufReader::new(stream).split(b'\n'));
     }
 
-    /// Returns when a check is due or `wake` fires. Safe to cancel: all progress lives in `self`.
     pub(super) async fn wait(&mut self, wake: &Notify) {
         let mut until = self.next_check;
-        // An overdue check means a dictation is holding it back.
         if self.due() { until = Instant::now() + BUSY_PERIOD; }
         loop {
             tokio::select! {
@@ -59,7 +56,6 @@ impl DesktopWatch {
                         return;
                     }
                     Some(false) => {}
-                    // Events may be missed from here on. The next check reconnects.
                     None => self.events = None,
                 },
             }
@@ -70,8 +66,6 @@ impl DesktopWatch {
         Instant::now() >= self.next_check
     }
 
-    /// Schedules the next check and reports whether this one must be a full
-    /// check. Without a settled answer or a live event stream it always is.
     pub(super) async fn needs_full_check(&mut self, read: impl FnOnce() -> Option<Vec<u8>>) -> bool {
         self.next_check = Instant::now() + CHECK_PERIOD;
         let desktop = read();
@@ -84,16 +78,12 @@ impl DesktopWatch {
         true
     }
 
-    /// Ends a full check that found nothing to change. The answer only counts
-    /// as settled if the desktop reads the same before and after it, so a
-    /// binding that changes during the check is not missed.
     pub(super) fn settle(&mut self, desktop: Option<Vec<u8>>) {
         let checking = self.checking.take();
         if desktop == checking { self.settled = desktop; }
     }
 }
 
-/// `Some(true)` for a config reload, `None` once the stream has ended.
 async fn next_event(events: &mut Option<Split<BufReader<UnixStream>>>) -> Option<bool> {
     match events {
         // Window titles can hold invalid UTF-8, so events stay as bytes.
@@ -142,7 +132,6 @@ mod tests {
         for answer in [Some(b"binds, one more".to_vec()), Some(b"bind".to_vec()), None] {
             let (mut watch, _listener, _desktop) = settled_watch("changed").await;
             assert!(watch.needs_full_check(|| answer).await);
-            // Still unresolved, so the next period must look again.
             assert!(watch.needs_full_check(|| Some(b"binds".to_vec())).await);
         }
     }

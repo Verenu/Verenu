@@ -1,7 +1,3 @@
-//! Window chrome on Linux. The web UI draws the window buttons
-//! (`WindowControls.svelte`), so this module only removes the system title bar and
-//! tells the UI which buttons the desktop supports and how much room they take.
-
 use gtk::prelude::{GtkSettingsExt, GtkWindowExt, WidgetExt};
 use serde::Serialize;
 use tauri::WebviewWindow;
@@ -73,7 +69,6 @@ pub fn metrics(window: &WebviewWindow) -> Result<TitleBarMetrics, String> {
     })
 }
 
-/// Native GTK surfaces (menus, file dialogs) follow the app's light or dark mode.
 pub fn apply_theme(window: &WebviewWindow, dark: bool) {
     let Ok(gtk_window) = window.gtk_window() else {
         return;

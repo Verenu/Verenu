@@ -1,5 +1,3 @@
-// Compares the allowlists in src-tauri/src/analytics.rs with docs/ANALYTICS.md.
-// Run with --write to refresh the generated tables in the document.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -78,7 +76,6 @@ for (const [name, lines] of Object.entries(tables)) {
 }
 if (process.argv.includes('--write')) writeFileSync(resolve(root, docPath), doc);
 
-// Every event needs a description, and every description needs an event.
 const described = doc.slice(doc.indexOf('## Events'), doc.indexOf('## Properties'));
 const documented = new Set([...described.matchAll(/^\| (.+?) \|/gm)].flatMap(([, cell]) => [...cell.matchAll(/`([\w$]+)`/g)].map((match) => match[1])));
 documented.delete('$exception');
@@ -96,7 +93,6 @@ for (const source of ['MachineGuid', 'ANDROID_ID', 'hostname', 'pairing_uuid']) 
   if (production.includes(source)) fail(`identity uses a device source: ${source}`);
 }
 
-// Only the Rust boundary may talk to PostHog.
 const outside = [];
 const walk = (directory, extension, skip = () => false) => {
   for (const entry of readdirSync(resolve(root, directory), { withFileTypes: true })) {

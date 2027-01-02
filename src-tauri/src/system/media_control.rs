@@ -23,8 +23,6 @@ pub(crate) fn should_resume_after_dictation(state: MediaPlaybackState) -> bool {
     )
 }
 
-/// What happened to a player since Verenu paused it. Whoever started or stopped it since then
-/// decides what it does next, not Verenu.
 #[cfg(any(test, windows, target_os = "linux"))]
 #[derive(Default)]
 pub(crate) struct PausedMedia {
@@ -89,7 +87,6 @@ mod platform {
         generation: u64,
         paused_sessions: Vec<PausedSession>,
         is_active: bool,
-        /// Another device asked this one to be quiet.
         others: bool,
     }
 
@@ -98,7 +95,6 @@ mod platform {
             self.is_active || self.others
         }
 
-        /// What to resume now that one reason for silence is gone.
         fn released(&mut self) -> Vec<PausedSession> {
             if self.wants_silence() { Vec::new() } else { std::mem::take(&mut self.paused_sessions) }
         }
@@ -277,7 +273,6 @@ mod platform {
     }
 
     fn pause_playing_sessions() -> windows::core::Result<()> {
-        // Only what another device asked for looks for calls. A dictation here keeps its own rules.
         if !pause_state().is_active && another_app_records().unwrap_or(true) {
             log::debug!("media pause: another app may be in a call, so sound is only muted");
             return Ok(());
@@ -318,7 +313,6 @@ mod platform {
                 .map(|value| value.to_string_lossy())
                 .unwrap_or_else(|_| "unknown".to_string());
 
-            // Watched from before the pause, so nothing the person does after it is missed.
             let seen = Arc::new(Mutex::new(PausedMedia::default()));
             let watch = session.PlaybackInfoChanged(&TypedEventHandler::new({
                 let seen = seen.clone();
@@ -363,13 +357,11 @@ mod platform {
         Ok(())
     }
 
-    /// Hands the session back when silence is no longer wanted.
     fn store_paused_session(session: PausedSession) -> Option<PausedSession> {
         let mut state = pause_state();
         if !state.wants_silence() {
             return Some(session);
         }
-        // Once someone plays it again and the next dictation pauses it, only the last pause counts.
         state.paused_sessions.retain(|earlier| earlier.session != session.session && earlier.may_resume());
         state.paused_sessions.push(session);
         None
@@ -494,7 +486,6 @@ mod platform {
             sessions().unwrap()
         }
 
-        /// Registers a player with Windows. Only in CI, because it would also pause what plays on a real desktop.
         #[test]
         fn a_real_media_session_is_paused_and_only_resumed_when_nobody_touched_it() {
             if std::env::var_os("CI").is_none() {
@@ -602,7 +593,6 @@ pub fn end_dictation_media_pause() {
     platform::end();
 }
 
-/// Pauses what plays here while another device wants silence, then resumes only that.
 pub(crate) fn pause_for_others(quiet: bool) {
     platform::hold_for_others(quiet);
 }

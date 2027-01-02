@@ -1,5 +1,3 @@
-//! Two devices that are linked through a third one, over real links.
-
 use std::time::Duration;
 
 use rusqlite::params;
@@ -9,7 +7,6 @@ use super::link_tests::{join, Device, Joined, A, B, C, CLEAN, RAW};
 use super::store as sync_store;
 use crate::data::db;
 
-/// The one in the middle. `A` asks for `C` in most tests.
 const HUB: &str = B;
 
 fn print_of(uuid: &str) -> String { uuid.replace('-', "").repeat(2) }
@@ -24,7 +21,6 @@ fn now() -> i64 { sync_store::now_ms() }
 
 impl Device {
     fn found(&self) -> Vec<Introduction> { introductions::list(&self.db.lock().unwrap(), self.uuid, now(), |_| false).unwrap() }
-    /// The state of a device that is not paired, or nothing.
     fn sees(&self, other: &str) -> Option<String> { self.found().into_iter().find(|found| found.uuid == other).map(|found| found.state) }
     fn agree(&self, other: &str) { introductions::agree(&self.db.lock().unwrap(), other, now(), |_| true).unwrap(); self.poke(); }
     fn decline(&self, other: &str) { introductions::decline(&self.db.lock().unwrap(), other).unwrap(); self.poke(); }
@@ -48,7 +44,6 @@ impl Three {
         pair(&three.c, &three.hub);
         three
     }
-    /// Both links are up, and both ends have heard of each other.
     async fn meet(&self) -> (Joined, Joined) {
         let links = (join(&self.a, &self.hub), join(&self.c, &self.hub));
         self.a.waits_until("hears of the other", |a| a.sees(C).is_some()).await;
@@ -75,14 +70,12 @@ async fn two_taps_link_two_devices_and_one_does_not() {
     three.c.agree(A);
     three.a.waits_until("is linked", |_| three.is_linked()).await;
     assert_eq!((three.a.key_of(C), three.c.key_of(A)), (Some(print_of(C)), Some(print_of(A))));
-    // The same name for the pair on both sides, so that either can end it.
     let name = |device: &Device, other: &str| sync_store::pairing_id(&device.db.lock().unwrap(), other).unwrap().unwrap();
     assert!(name(&three.a, C).is_some() && name(&three.a, C) == name(&three.c, A));
     pause().await;
     for table in ["sync_requests", "sync_letters", "sync_links"] {
         for device in [&three.a, &three.hub, &three.c] { assert_eq!(device.count(&format!("SELECT COUNT(*) FROM {table}")), 0, "{table}"); }
     }
-    // Until they have met, neither tells others about the other one.
     assert_eq!(introductions::introduced_by(&three.a.db.lock().unwrap(), C).as_deref(), Some("Device e"));
     assert!(introductions::met(&three.a.db.lock().unwrap(), C).unwrap());
     assert!(!introductions::met(&three.a.db.lock().unwrap(), C).unwrap());
@@ -94,7 +87,6 @@ async fn everything_waits_for_whoever_is_away() {
     let (a, c) = three.meet().await;
     a.close().await;
     c.close().await;
-    // Each link is up alone, one after the other, and every device starts anew in between.
     three.a.agree(C);
     let a = join(&three.a, &three.hub);
     three.hub.waits_until("has the request", |hub| hub.count("SELECT COUNT(*) FROM sync_requests") == 1).await;
@@ -119,7 +111,6 @@ async fn both_can_tap_at_the_same_moment() {
         let three = Three::new();
         let (a, c) = three.meet().await;
         if apart {
-            // Neither request has reached the device in the middle when the other one is made.
             a.close().await;
             c.close().await;
             three.a.agree(C);
@@ -163,10 +154,8 @@ async fn a_no_is_passed_on_and_not_asked_again_by_itself() {
     assert!(!three.is_half_linked());
     three.a.decline(C);
     assert!(three.a.found()[0].quiet);
-    // Both can still start it.
     three.c.agree(A);
     three.a.waits_until("is asked", |a| a.sees(C).as_deref() == Some("asks")).await;
-    // And take it back.
     three.c.decline(A);
     three.a.waits_until("is no longer asked", |a| a.sees(C).as_deref() == Some("known")).await;
     three.a.agree(C);
@@ -177,7 +166,6 @@ async fn a_no_is_passed_on_and_not_asked_again_by_itself() {
 
 #[tokio::test]
 async fn a_request_dies_with_the_pair_that_carries_it() {
-    // Whoever removes it, before the second tap or right after it.
     for (who, answered) in [(HUB, false), (HUB, true), (A, false), (A, true), (C, false), (C, true)] {
         let three = Three::new();
         let (a, c) = three.meet().await;
@@ -191,7 +179,6 @@ async fn a_request_dies_with_the_pair_that_carries_it() {
             A => { sync_store::remove_peer(&three.a.db.lock().unwrap(), HUB).unwrap(); sync_store::remove_peer(&three.hub.db.lock().unwrap(), A).unwrap(); }
             _ => { sync_store::remove_peer(&three.c.db.lock().unwrap(), HUB).unwrap(); sync_store::remove_peer(&three.hub.db.lock().unwrap(), C).unwrap(); }
         }
-        // Paired anew by hand, the old request is still dead.
         if who != HUB { pair(if who == A { &three.a } else { &three.c }, &three.hub); }
         let _c = join(&three.c, &three.hub);
         let _a = (who != HUB).then(|| join(&three.a, &three.hub));
@@ -212,7 +199,6 @@ async fn time_runs_out_on_every_device() {
     c.close().await;
     let expire = |device: &Device, at: i64| introductions::expire(&device.db.lock().unwrap(), at).unwrap();
     for device in [&three.a, &three.hub, &three.c] { assert_eq!(expire(device, now() + LIFE_MS - 60_000), (vec![], false)); }
-    // A yes that comes a moment too late counts for nothing.
     three.hub.run("UPDATE sync_requests SET until_ms=1");
     three.c.agree(A);
     let link = join(&three.c, &three.hub);
@@ -221,7 +207,6 @@ async fn time_runs_out_on_every_device() {
     assert_eq!(expire(&three.a, now() + LIFE_MS + 1000), (vec![], true));
     assert_eq!(three.a.sees(C).as_deref(), Some("expired"));
     assert!(expire(&three.hub, now()).1);
-    // A clock that was set back a month does not give it another month.
     three.a.agree(C);
     assert!(expire(&three.a, now() - 30 * 86_400_000).1);
     assert!(!three.is_half_linked());
@@ -245,7 +230,6 @@ async fn devices_that_never_meet_are_not_a_pair_for_long() {
 
 #[tokio::test]
 async fn older_devices_are_left_out_of_it() {
-    // The bench runs a real older build in the middle. Here it would be this one's code.
     for old in [0, 2] {
         let mut three = Three::new();
         let device = [&mut three.a, &mut three.hub, &mut three.c].into_iter().nth(old).unwrap();
@@ -263,7 +247,6 @@ async fn older_devices_are_left_out_of_it() {
     }
 }
 
-/// One letter as it travels.
 fn letter(body: serde_json::Value) -> Vec<u8> { serde_json::to_vec(&serde_json::json!([[7, body]])).unwrap() }
 fn read(device: &Device, from: &str, body: serde_json::Value) { introductions::receive(&device.db.lock().unwrap(), device.uuid, from, &letter(body), now()).unwrap(); }
 
@@ -277,18 +260,15 @@ fn an_introduction_counts_once_and_only_for_the_two_it_names() {
     let linked = |who: &str, id: &str, key: &str| json!({ "linked": { "who": who, "name": "Phone", "id": id, "pair": pair_id, "key": key, "at": ["127.0.0.1:1", "100.64.0.3:50000"] } });
     let stranger = "99999999-9999-4999-8999-999999999999";
 
-    // Nobody here has tapped anything.
     read(&three.a, HUB, linked(C, &pair_id, &print_of(C)));
     assert!(three.a.key_of(C).is_none());
     three.a.agree(C);
     let id: String = three.a.db.lock().unwrap().query_row("SELECT id FROM sync_links", [], |r| r.get(0)).unwrap();
-    // Another request, another device, another sender, and a key that is none.
     read(&three.a, HUB, linked(C, &pair_id, &print_of(C)));
     read(&three.a, HUB, linked(stranger, &id, &print_of(stranger)));
     pair(&three.a, &Device::new("44444444-4444-4444-8444-444444444444"));
     read(&three.a, "44444444-4444-4444-8444-444444444444", linked(C, &id, &print_of(stranger)));
     assert!(three.a.key_of(C).is_none() && three.a.key_of(stranger).is_none());
-    // The real one, once. Later ones change nothing, also with another key.
     let news = introductions::receive(&three.a.db.lock().unwrap(), A, HUB, &letter(linked(C, &id, &print_of(C))), now()).unwrap().1;
     assert_eq!(news.linked, [(C.to_string(), vec!["100.64.0.3:50000".parse().unwrap()])]);
     read(&three.a, HUB, linked(C, &id, &print_of(stranger)));
@@ -297,13 +277,11 @@ fn an_introduction_counts_once_and_only_for_the_two_it_names() {
     read(&three.a, HUB, linked(C, &id, &print_of(C)));
     assert!(three.a.key_of(C).is_none(), "a replay after the pair was removed");
 
-    // A device that is paired already keeps its key, whatever the one in the middle says.
     pair(&three.a, &three.c);
     read(&three.a, HUB, json!({ "asks": { "who": C, "name": "Phone", "id": pair_id, "left": 1000 } }));
     three.a.agree(C);
     read(&three.a, HUB, linked(C, &pair_id, &print_of(stranger)));
     assert_eq!(three.a.key_of(C), Some(print_of(C)));
-    // Nor can it make this device a pair of itself or of the one in the middle.
     for who in [A, HUB] { read(&three.a, HUB, json!({ "asks": { "who": who, "name": "x", "id": pair_id, "left": 1000 } })); assert_eq!(three.a.sees(who), None); }
 }
 
@@ -314,22 +292,18 @@ fn the_middle_vouches_only_for_its_own_pairs_and_answers_only_whom_it_asked() {
     let id = uuid::Uuid::new_v4().to_string();
     let requests = || three.hub.count("SELECT COUNT(*) FROM sync_requests");
     let ask = |who: &str| json!({ "ask": { "who": who, "id": id, "left": 1000 } });
-    // Not before both have said that they can do this.
     read(&three.hub, A, ask(C));
     assert_eq!(requests(), 0);
     three.hub.run("INSERT INTO sync_told(device_uuid, version) SELECT device_uuid, 3 FROM sync_peers");
-    // One it has only heard about.
     read(&three.hub, A, json!({ "known": [["55555555-5555-4555-8555-555555555555", "Far away"]] }));
     read(&three.hub, C, ask("55555555-5555-4555-8555-555555555555"));
     assert_eq!(requests(), 0);
-    // One it was introduced to and has not met.
     three.hub.db.lock().unwrap().execute("INSERT INTO sync_introduced VALUES (?1,'x','x',?2)", params![C, now() + 1000]).unwrap();
     read(&three.hub, A, ask(C));
     assert_eq!(requests(), 0);
     three.hub.run("DELETE FROM sync_introduced");
     read(&three.hub, A, ask(C));
     assert_eq!(requests(), 1);
-    // The one who asked cannot say yes for the other, and neither can anyone else.
     let yes = |who: &str, id: &str| json!({ "answer": { "who": who, "id": id, "yes": true } });
     read(&three.hub, A, yes(C, &id));
     read(&three.hub, C, yes(A, &uuid::Uuid::new_v4().to_string()));
@@ -342,7 +316,6 @@ fn the_middle_vouches_only_for_its_own_pairs_and_answers_only_whom_it_asked() {
     assert_eq!(linked(), 0, "a yes counts once");
 }
 
-/// A device that goes away before the receipt arrives sends its request once more later on.
 #[test]
 fn a_request_that_is_over_is_not_made_again_by_a_late_copy() {
     use serde_json::json;
@@ -401,7 +374,6 @@ fn the_waiting_list_has_an_end() {
     assert!(hub.count("SELECT MAX(until_ms) FROM sync_requests") <= now() + LIFE_MS);
     assert!(hub.count("SELECT COUNT(*) FROM sync_letters WHERE body LIKE '%\"full\"%'") > 0);
     assert!(introductions::receive(&hub.db.lock().unwrap(), HUB, A, &serde_json::to_vec(&vec![(1, json!({})); 9]).unwrap(), now()).is_err());
-    // A list from a stranger thing is cut, and a letter from a newer version is only confirmed.
     let a = Device::new(A);
     pair(&a, &hub);
     read(&a, HUB, json!({ "known": (0..100).map(|index| (format!("{index:08x}-2222-4222-8222-222222222222"), "x\u{202e}".repeat(200))).collect::<Vec<_>>() }));
@@ -411,7 +383,6 @@ fn the_waiting_list_has_an_end() {
     assert_eq!((receipt, news), (7u32.to_le_bytes().to_vec(), introductions::News::default()));
 }
 
-/// Both have the same history from the device in the middle, each with a little of its own.
 #[tokio::test]
 async fn linking_does_not_send_shared_history_again() {
     let three = Three::new();
@@ -420,7 +391,6 @@ async fn linking_does_not_send_shared_history_again() {
     three.hub.word("Omarchy");
     let links = (join(&three.a, &three.hub), join(&three.c, &three.hub));
     for _ in 0..2 { links.0.flush().await; links.1.flush().await; }
-    // Something only one of them has yet.
     links.1.close().await;
     three.c.dictate("only on the phone", "Only on the phone.");
     let deleted: i64 = three.a.count("SELECT id FROM transcriptions ORDER BY id LIMIT 1 OFFSET 100");
@@ -440,7 +410,6 @@ async fn linking_does_not_send_shared_history_again() {
     assert_eq!((words(&three.a), words(&three.c)), before);
     assert!(bytes < 6000, "{bytes} bytes");
 
-    // All three linked: a change goes to each device, and nobody sends it on to one that has it.
     let links = [link, join(&three.a, &three.hub), join(&three.c, &three.hub)];
     for _ in 0..2 { for link in &links { link.flush().await; } }
     pause().await;

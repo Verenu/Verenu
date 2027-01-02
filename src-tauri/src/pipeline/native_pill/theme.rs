@@ -1,6 +1,3 @@
-//! The colors the pill wears. They follow Settings > Appearance by the same rules as
-//! `src/lib/omarchyTheme.ts`, `customTheme.ts`, `colorMath.ts` and `pill/voiceTone.ts`,
-//! and `theme.golden.json` holds the two together.
 use super::engine::Tones;
 use super::raster::Rgb;
 use serde_json::Value;
@@ -14,7 +11,6 @@ const VISIBLE: f64 = 3.0;
 const MIN_STATUS_CHROMA: f64 = 48.0;
 const STATUS_WASH: f64 = 0.12;
 
-/// Everything Settings says about colors.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Choice {
     pub(super) mode: String,
@@ -24,28 +20,23 @@ pub(super) struct Choice {
     pub(super) system_dark: bool,
 }
 
-/// A theme's own colors, by name.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Palette {
     pub(super) dark: bool,
     pub(super) colors: BTreeMap<String, String>,
-    /// Someone typed these, so they are kept wherever they can be read.
     pub(super) typed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Look {
     pub(super) body: Rgb,
-    /// Words, and the buttons that are filled.
     pub(super) ink: Rgb,
     pub(super) voice: Rgb,
     pub(super) danger: Rgb,
     pub(super) warning: Rgb,
-    /// How much of `ink` is behind a button under the pointer.
     pub(super) hover: f64,
 }
 
-/// How much of the ink a quiet button and the hairline around the pill take.
 pub(super) const QUIET: f64 = 0.85;
 pub(super) const HAIRLINE: f64 = 0.24;
 
@@ -72,10 +63,8 @@ impl Look {
             return Self { voice: accent.map_or(look.voice, |accent| voice_tone(accent, look.body)), ..look };
         };
         let look = palette.look();
-        // Plain black and white stand for no choice, which a theme fills with its own.
         let chosen = accent.filter(|accent| *accent != BLACK && *accent != WHITE);
         let accent = chosen.or_else(|| palette.accent()).or(accent);
-        // Without any of these the page's own accent stays, which is not adjusted.
         let voice = accent.map_or(if palette.dark { WHITE } else { BLACK }, |accent| voice_tone(accent, look.body));
         Self { voice, ..look }
     }
@@ -95,7 +84,6 @@ impl Palette {
         self.colors.get(name).and_then(|value| hex(value))
     }
 
-    /// The most colorful of these that is a color at all.
     fn vivid(&self, names: &[&str]) -> Option<Rgb> {
         let mut best: Option<Rgb> = None;
         for color in names.iter().filter_map(|name| self.color(name)).filter(|color| chroma(*color) >= MIN_STATUS_CHROMA) {
@@ -106,7 +94,6 @@ impl Palette {
         best
     }
 
-    /// A custom theme without an accent uses its text color, made readable like the text itself.
     fn accent(&self) -> Option<Rgb> {
         if let Some(accent) = self.color("accent") {
             return Some(accent);
@@ -157,7 +144,6 @@ fn custom_palette(theme: &Value) -> Option<Palette> {
     Some(Palette { dark, colors, typed: true })
 }
 
-/// A color as people write it in Settings, like #4F7FD8.
 fn hex(value: &str) -> Option<Rgb> {
     let digits = value.trim().strip_prefix('#')?;
     if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -171,7 +157,6 @@ fn chroma(color: Rgb) -> f64 {
     color.into_iter().fold(0.0, f64::max) - color.into_iter().fold(255.0, f64::min)
 }
 
-/// Rounds to whole steps like the page, which mixes colors that it can write down.
 fn mix(from: Rgb, to: Rgb, amount: f64) -> Rgb {
     std::array::from_fn(|i| super::springs::round(from[i] + (to[i] - from[i]) * amount))
 }
@@ -189,7 +174,6 @@ fn contrast(a: Rgb, b: Rgb) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// The first step from `color` toward `toward` that `works`, or `toward` itself.
 fn step(color: Rgb, toward: Rgb, works: impl Fn(Rgb) -> bool) -> Rgb {
     (0..20).map(|step| if step == 0 { color } else { mix(color, toward, f64::from(step) * 0.05) }).find(|color| works(*color)).unwrap_or(toward)
 }
@@ -202,7 +186,6 @@ fn readable_on_wash(color: Rgb, paper: Rgb, toward: Rgb) -> Rgb {
     step(color, toward, |color| contrast(color, mix(paper, color, STATUS_WASH)) >= READABLE)
 }
 
-/// The accent as the pill's bars wear it: moved only as far as it takes to see it.
 fn voice_tone(accent: Rgb, body: Rgb) -> Rgb {
     readable_on(accent, &[body], VISIBLE, if luminance(body) <= 0.4 { WHITE } else { BLACK })
 }
@@ -232,7 +215,6 @@ mod tests {
         colors: BTreeMap<String, String>,
     }
 
-    /// Written by `src/lib/pill/nativeTheme.test.ts` from what the page would show.
     #[test]
     fn the_pill_has_the_colors_of_the_page() {
         let cases: Vec<Case> = serde_json::from_str(include_str!("theme.golden.json")).unwrap();

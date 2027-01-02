@@ -1,13 +1,11 @@
 import { test, expect, countWords, androidPhone, openDatabase } from './fixtures.mjs';
 
 const api = 'synthetic-group-suggestion';
-/** The session has no speech key, which Home rightly puts first. And without other devices, Home offers to add one. */
 const ANSWERS = {
   get_api_key_status: { groq: true, openai: true, google: true },
   sync_get_status: { this_device: { uuid: 'synthetic-this', name: 'Studio PC', port: 48211, tailscale_ips: [] }, listener_active: true, pairing: null, discovered: [], peers: [], last_error_hint: null },
 };
 
-/** Dictations into a mail site and a code editor, in an install that never had a group. */
 async function dictated(page, session, run) {
   const db = openDatabase();
   const before = (await session.invoke('get_contexts')).map(({ id }) => id);
@@ -37,7 +35,6 @@ async function dictated(page, session, run) {
 }
 
 const card = page => page.locator('.suggestion');
-/** The confirmation. The offer is still fading out when it comes in. */
 const added = page => page.locator('.suggestion.done');
 const devices = page => page.locator('.devices-card');
 const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
@@ -77,7 +74,6 @@ for (const phone of [false, true]) {
     test('takes no for an answer, also after a restart of the page', async ({ page, session }, info) => {
       await dictated(page, session, async () => {
         await expect(card(page)).toBeVisible();
-        // While the offer is open, the next start does not show the other one first.
         if (phone) {
           await page.locator('.mobile-nav').getByRole('button', { name: 'Insights', exact: true }).click();
           await expect(card(page)).toBeHidden();

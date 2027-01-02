@@ -47,7 +47,6 @@ export interface InsightsCleanup {
   snippet_expansions: number;
   activity_incomplete: boolean;
   activity_tracked_dictations: number;
-  /** Dictations in range whose text is still saved; absent from older backends. */
   text_dictations?: number;
 }
 
@@ -65,7 +64,6 @@ export interface InsightsContextUsage {
 }
 
 export interface InsightsPlace {
-  /** Process name for an app, domain for a site. */
   name: string;
   kind: 'app' | 'site';
   words: number;
@@ -76,13 +74,9 @@ export interface InsightsPlace {
 
 export interface InsightsPlaces {
   top: InsightsPlace[];
-  /** Every app and site in range, including those past the end of `top`. */
   count: number;
-  /** Saved dictations these figures cover. Deleted history leaves no app or site behind. */
   dictations: number;
-  /** Saved dictations where Verenu could not tell the app or site. */
   unknown: number;
-  /** Whether the previous period is still fully saved, so `prev_words` is a fair comparison. */
   prev_comparable: boolean;
 }
 
@@ -92,7 +86,6 @@ export interface InsightsRecord {
   duration_ms: number;
 }
 
-/** All-time bests. They do not follow the selected range. */
 export interface InsightsRecords {
   best_day: InsightsRecord | null;
   longest: InsightsRecord | null;
@@ -115,7 +108,6 @@ export interface InsightsCorrection {
 export interface InsightsVocabulary {
   terms: number;
   added_in_range: number;
-  /** Empty when scoped to one context: the usage ledger does not record contexts. */
   used: Array<{ kind: 'dictionary' | 'snippet'; text: string; hits: number }>;
   suggestions: InsightsCorrection[];
 }
@@ -129,12 +121,10 @@ export interface InsightsModelSpeed {
   p90_ms: number;
 }
 
-/** Waits run from letting go of the shortcut to the text being inserted. */
 export interface InsightsSpeed {
   measured: number;
   median_ms: number;
   p90_ms: number;
-  /** Dictations per half second of waiting. The last bucket holds everything slower. */
   waits: number[];
   models: InsightsModelSpeed[];
   fallbacks: number;
@@ -156,7 +146,6 @@ export interface InsightsPayload {
   providers: InsightsProviderUsage[];
   cleanup: InsightsCleanup;
   words: InsightsWords;
-  /** Per-context words in range. Empty when scoped to one context; absent from older backends. */
   contexts?: InsightsContextUsage[];
   places: InsightsPlaces;
   records: InsightsRecords;

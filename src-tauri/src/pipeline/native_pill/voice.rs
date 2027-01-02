@@ -1,6 +1,3 @@
-//! Port of `src/lib/pillVisualizer.ts`: turns the microphone's level into the
-//! pill's voice bars. The numbers were chosen by `scripts/pill-motion`, so change
-//! them there first.
 use std::collections::VecDeque;
 
 pub(super) const BARS: usize = 12;
@@ -102,7 +99,6 @@ impl Voice {
 
     fn hear(&mut self, value: f64, speech: bool) -> f64 {
         self.voice += if speech { (1.0 - self.voice) * follow(VOICE_RISE_MS) } else { -self.voice * follow(VOICE_FALL_MS) };
-        // Pure zeros are a muted or still-opening microphone. They say nothing about the room.
         if value <= 0.0 {
             return 0.0;
         }
@@ -149,7 +145,6 @@ impl Voice {
         part.powf(CURVE) * (UNVOICED + (1.0 - UNVOICED) * self.voice)
     }
 
-    /// `speech` is the live speech detector's answer, true when there is none.
     pub(super) fn push(&mut self, samples: &[f32], speech: bool) {
         for sample in samples {
             let now = self.hear(f64::from(*sample), speech);
@@ -161,7 +156,6 @@ impl Voice {
         }
     }
 
-    /// The bars' heights at `now` milliseconds.
     pub(super) fn step(&mut self, now: f64) -> [f64; BARS] {
         if self.last_frame_at == 0.0 {
             self.last_frame_at = now;
@@ -178,7 +172,6 @@ impl Voice {
         let mut next = [0.0; BARS];
         for i in 0..HALF {
             let out = HALF_SPAN - i as f64;
-            // The page keeps these in single precision, and so does this.
             let taper = f64::from((1.0 - out / HALF_SPAN * (1.0 - TAPER)) as f32);
             let age = f64::from((out * AGE_STEP_MS) as f32);
             let target = self.sample_at(self.read_head_ms - age) * taper;
@@ -194,7 +187,6 @@ impl Voice {
     }
 }
 
-/// `pillBarHeight` in `src/lib/pillSizing.ts`.
 pub(super) fn bar_height(height: f64, scale: f64, width: f64) -> f64 {
     let rest = 2.0 * (width * scale / 2.0).ceil() / scale;
     rest + (height - BAR_MIN_H) * (BAR_MAX_H - rest) / (BAR_MAX_H - BAR_MIN_H)

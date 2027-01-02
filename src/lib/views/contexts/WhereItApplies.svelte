@@ -38,7 +38,6 @@
   let adding = $state(false);
   let notice = $state<{ text: string; undo: () => Promise<unknown> } | null>(null);
 
-  // Long enough to read and reach Undo. It waits while the Add dialog is open, which shows the same text.
   const NOTICE_MS = 8_000;
   $effect(() => {
     if (!notice || adding) return;
@@ -72,7 +71,6 @@
     const name = appLabel(target.executable, target.app_name);
     void attempt(async () => { await removeApp(target); removed(name, () => assignApp(context.id, { name, exe: target.executable, developer: target.developer })); });
   }
-  /** The add list on a phone switches something on and off, so a second tap takes it out again. */
   function unpick(pick: TargetPick) {
     const app = pick.kind === 'app' ? apps.find((target) => appKey(target.executable) === pick.key) : undefined;
     const site = pick.kind === 'website' ? sites.find((item) => siteKey(item.domain) === pick.key) : undefined;
@@ -127,7 +125,6 @@
       </div>
     {/if}
     {#if notice && !adding}
-      <!-- Over the page, so removing one app never moves the next one from under the pointer. -->
       <Notice text={notice.text} onundo={undo} />
     {/if}
   {#each notes.slice(0, 3) as text (text)}<p class="note"><Icon name="info" size={14} />{text}</p>{/each}

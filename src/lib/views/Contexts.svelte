@@ -23,19 +23,16 @@
   const context = $derived(selectedContext());
   const atLimit = $derived(contextsStore.contexts.filter((item) => !item.is_everywhere).length >= MAX_USER_CONTEXTS);
 
-  /** Why the page could not load. */
   let error = $state('');
   let mappings = $state<AppMapping[]>([]);
   let dialog = $state<{ mode: 'create'; from?: PageId; selected: number | null } | { mode: 'edit'; context: Context } | null>(null);
   let library = $state<ContextLibrary | null>(null);
 
-  /** Canceling goes back to the page the button was pressed on. A new group is selected, so it stays open. */
   function closeCreate() {
     if (dialog?.mode === 'create' && dialog.from && contextsStore.selectedId === dialog.selected) appStore.currentPage = dialog.from;
     dialog = null;
   }
 
-  /** A change that failed says so in a message over the page, so nothing on it moves. */
   function showError(message: string) {
     library?.dismissMenu();
     void emit('verenu:error', message);
@@ -138,7 +135,6 @@
   .ctx-chip-add { border-style: dashed; color: var(--ink-mute); }
   :global(.app[data-android='true']) .ctx-chip { min-height: 44px; }
 
-  /* Android styles written for the older header split it into loose items. */
   :global(.app[data-android='true']) .context-header > .context-heading { display: block; width: 100%; }
   :global(.app[data-android='true']) .context-header .title-line h2 { flex: 0 1 auto; }
 </style>

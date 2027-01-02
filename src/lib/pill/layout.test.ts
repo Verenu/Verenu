@@ -45,7 +45,6 @@ group.each(PILL_EDGES.map(({ id }) => id))('on the %s edge', (edge) => {
           expect(box.y).toBeGreaterThanOrEqual(3);
           expect(box.y + box.h).toBeLessThanOrEqual(l.h - 3);
         }
-        // The button that ends a mute is the speaker itself.
         const rest = [...boxes.filter(() => state !== 'muted'), { x: l.gx - 7, y: l.gy - 7, w: 14, h: 14 }];
         const listening = state === 'recording' || state === 'handsfree';
         const all = words && !listening ? [...rest, words] : rest;

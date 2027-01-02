@@ -30,7 +30,6 @@ it('asks to be shown once it has something to show, and follows the work', async
   expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('50');
   native.status = { ...base, progress: { phase: 'search', done: 0, total: 0 } };
   await waitFor(() => expect(document.querySelector('[aria-current="step"]')?.textContent).toContain('Get search ready'));
-  // The database visits an earlier step again; the page does not go back.
   native.status = { ...base, progress: { phase: 'updating', done: 9, total: 10 } };
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(document.querySelector('[aria-current="step"]')?.textContent).toContain('Get search ready');

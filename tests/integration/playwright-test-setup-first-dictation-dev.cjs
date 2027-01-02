@@ -1,7 +1,5 @@
 'use strict';
 
-// A new user must never be asked to test dictation that cannot work, and must
-// always have a way from here to their own words on screen.
 const assert = require('node:assert/strict');
 const { chromium, expect } = require('playwright/test');
 const { openSetup, setup, button, heading, press, emit, commands, savedSettings, holdShortcut, runCases, downloading } = require('./_setup-helpers.cjs');
@@ -17,7 +15,6 @@ const STARTER = 'moonshine-small';
   const at = (step, provider = 'local', more = {}) => ({ setup_progress: { version: 2, step, provider, ...more } });
   const askToTalk = page => expect(heading(page, /^Hold .* and answer/)).toBeVisible({ timeout: 10_000 });
 
-  /** Sync as a desktop app reports it. A browser on its own has none. */
   const syncStatus = (page, more) => page.evaluate(async (status) => {
     localStorage.setItem('verenu:dev-sync-status', JSON.stringify(status));
     await (await import('/src/lib/syncStore.svelte.ts')).refreshSyncStatus();
@@ -181,7 +178,7 @@ const STARTER = 'moonshine-small';
       const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq'), transcription_provider: 'groq', transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' } });
       const choose = (group, name) => page.getByTestId('setup-choices').getByRole('radiogroup', { name: group }).getByRole('radio', { name, exact: true }).click();
       await expect(heading(page, 'Make it yours.')).toBeVisible();
-      await page.waitForTimeout(400); // setup ignores a click right after a screen change
+      await page.waitForTimeout(400);
       await choose('Writing', 'Strong');
       await expect(page.getByTestId('setup-sample')).toHaveText('We should ship it tomorrow.');
       await choose('Tone', 'Very casual');
@@ -224,7 +221,6 @@ const STARTER = 'moonshine-small';
     async 'choices that were not saved yet are saved before pairing'() {
       const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });
       await expect.poll(async () => (await savedSettings(page)).mute_audio).toBe(false);
-      // Without a working speech model nothing is saved on the way.
       await page.evaluate(async () => { await (await import('/src/lib/tauri.ts')).invoke('save_setting', { key: '__provider_connected', value: {} }); window.dispatchEvent(new Event('verenu:api-key-deleted')); });
       await page.waitForTimeout(300);
       await page.getByTestId('setup-choices').getByRole('radio', { name: 'Speakers', exact: true }).click();
@@ -256,7 +252,6 @@ const STARTER = 'moonshine-small';
       await syncStatus(page, { peers: [{ uuid: 'p', name: 'Pixel Fold', added_at: null, last_sync_at: null, state: 'synced', error: null, online: true }] });
       await emit(page, 'verenu:sync-pair-result', { uuid: 'p', ok: true, message: '', name: 'Pixel Fold', new: true, muting: true });
       await expect(heading(page, 'Paired with Pixel Fold.')).toBeVisible();
-      // The computer that was set up before sends its settings, and setup keeps them.
       await page.evaluate(async () => { const { invoke } = await import('/src/lib/tauri.ts'); await invoke('save_setting', { key: 'default_tone', value: 'formal' }); });
       await emit(page, 'verenu:sync-data-changed', { tables: ['settings'] });
       await page.waitForTimeout(300);
@@ -280,7 +275,6 @@ const STARTER = 'moonshine-small';
       await expect(button(page, 'Get started')).toBeVisible({ timeout: 15_000 });
       await page.waitForTimeout(400);
       const accept = button(page, 'Accept');
-      // Timed in the page: on a busy machine the way there and back takes longer than a double-click.
       const second = page.evaluate(async () => {
         const find = () => [...document.querySelectorAll('[data-testid="setup"] button')].find(node => node.textContent.trim() === 'Accept');
         while (!find()) await new Promise(requestAnimationFrame);

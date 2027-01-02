@@ -13,7 +13,6 @@ test('history renders while its independent stats request is still pending', asy
     await held.sent;
     await expect(page.getByText(text, { exact: true })).toBeVisible();
     held.release();
-    // The first figure is every word so far. Today's words are one hover away.
     await expect(page.locator('.stat-line').first()).toContainText('total all-time words');
     await expect(page.locator('.stat-num').first()).toHaveText(expectedStats.total_words.toLocaleString('en-US'));
     await expect(page.locator('.stat-line').first()).toHaveAttribute('title', `${expectedStats.words_today.toLocaleString('en-US')} today`);
@@ -42,7 +41,6 @@ test('Home stats sit in the page header on desktop and follow the title on phone
     if (testInfo.project.name === 'desktop') {
       const expectInHeader = async () => {
         await expect(stats).toBeVisible();
-        // One reading. The page may still be easing in, and two readings would disagree.
         const { head, title, bounds, firstRow } = await stats.evaluate(node => {
           const box = element => { const { x, y, width, height } = element.getBoundingClientRect(); return { x, y, width, height }; };
           return { head: box(document.querySelector('.home-head')), title: box(document.querySelector('h1.page-h')), bounds: box(node), firstRow: box(document.querySelector('.day-row')) };
@@ -95,7 +93,6 @@ test('Home teaches the shortcut until the first dictation, then keeps it to one 
     await expect(hint).toContainText('to dictate');
     await expect(lesson).toHaveCount(0);
 
-    // Remembered, so the next load never flashes the lesson before history arrives.
     await page.reload();
     await expect(hint).toBeVisible();
     await expect(lesson).toHaveCount(0);

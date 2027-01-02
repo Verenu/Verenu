@@ -123,7 +123,6 @@ pub struct ExportContext {
     #[serde(default)]
     pub t3_skill_mentions_disabled: Option<bool>,
     pub contextual_formatting_override: Option<bool>,
-    /// The outer `None` is a backup from before this setting. Restoring it leaves the setting alone.
     #[serde(default, deserialize_with = "db::present_nullable", skip_serializing_if = "Option::is_none")]
     pub send_phrase_override: Option<Option<bool>>,
     #[serde(default)]

@@ -10,12 +10,9 @@
   import { isAnthropicKey, providerOfKey } from './providerKeyPatterns';
   import ProviderLogo from './ProviderLogo.svelte';
 
-  /** One field that takes a key of any provider, and the places to get one. */
   let { connected, want = null, replace = false, allowCustom = true, restoreFocus, onclose, onconnected, onmore, onown }: {
     connected: readonly string[];
-    /** The provider someone already chose. */
     want?: BuiltinProviderId | null;
-    /** Only asks for a new key of `want`. */
     replace?: boolean;
     allowCustom?: boolean;
     restoreFocus?: () => HTMLElement | null;
@@ -36,15 +33,12 @@
   const nameOf = (id: BuiltinProviderId) => BUILTIN_PROVIDERS.find(entry => entry.id === id)!.label;
   const recognized = $derived(providerOfKey(key));
   const target = $derived(replace ? want : recognized ?? chosen);
-  /** The key is there, but not whose it is. It goes nowhere until someone says so in the list. */
   const asking = $derived(!target && key.trim().length > 8);
   const ASK = 'Which provider is this key from?';
-  /** What is wrong with sending this key to a provider, or nothing. */
   const mismatch = (id: BuiltinProviderId | null) => isAnthropicKey(key) ? `This key is from Anthropic.${replace ? '' : ' Add it under More providers.'}`
     : recognized && id && recognized !== id ? `This key is from ${nameOf(recognized)}.` : '';
   const COST = { free: 'Free', credit: '$50 credit', paid: 'Paid' } as const;
   const listed = $derived(replace && want ? [want] : PROVIDER_ORDER);
-  /** Which button makes the key, on the site that was just opened. */
   const caption = $derived(busy ? 'Checking…' : mismatch(chosen) || (asking ? ASK : chosen ? PROVIDER_FACTS[chosen].steps[1] : replace ? 'Get a new one from' : 'Or get one from'));
 
   async function connect(id = target) {
@@ -63,7 +57,6 @@
   let before = 0;
   function oninput(event: Event) {
     error = '';
-    // Pasting a key is all there is to do when it is clear where it goes. Someone who types one presses Enter.
     if (((event as InputEvent).inputType === 'insertFromPaste' || key.length - before > 8) && target && (replace || !mismatch(chosen))) void connect();
     before = key.length;
   }

@@ -17,7 +17,6 @@ export const MOTION_PX = {
   page: 8,
 } as const;
 
-/** Top to bottom, as the rail lists them. */
 export const NAV_ORDER = ['home', 'insights', 'dictionary', 'snippets', 'style', 'contexts'] as const;
 
 export function directionFromOrder(current: string, next: string, order: readonly string[]): 1 | -1 {
@@ -35,18 +34,15 @@ export function motionMs(ms: number): number {
   return reducedMotionEnabled() ? Math.max(80, Math.round(ms * 0.6)) : ms;
 }
 
-/** Under reduced motion nothing travels, so only the fade is left. */
 export function motionPx(px: number): number {
   return reducedMotionEnabled() ? 0 : px;
 }
 
-/** Set by the phone layout, where every popup is a sheet that comes up from the bottom. */
 let sheets = false;
 export function setSheetMotion(on: boolean): void { sheets = on; }
 
 const SHEET_IN_MS = 380;
 const SHEET_OUT_MS = 240;
-/** Settles like the spring the sheet uses under a finger. */
 const sheetIn = (t: number) => 1 - Math.pow(1 - t, 4);
 
 function sheetSlide(node: HTMLElement, options?: TransitionOptions) {
@@ -54,14 +50,12 @@ function sheetSlide(node: HTMLElement, options?: TransitionOptions) {
   if (reducedMotionEnabled()) return { duration: 120, css: (t: number) => `opacity:${t};` };
   const height = Math.max(1, node.offsetHeight + 24);
   if (options?.direction !== 'out') return { duration: SHEET_IN_MS, easing: sheetIn, css: (t: number) => `transform: translate3d(0, ${(1 - t) * height}px, 0);` };
-  // A sheet that was pulled down leaves from where the finger let go.
   const from = sheetOffset(node);
   return { duration: Math.max(120, SHEET_OUT_MS * (1 - from / height)), easing: cubicOut, css: (t: number) => `transform: translate3d(0, ${from + (height - from) * (1 - t)}px, 0);` };
 }
 
 export interface MotionTransitionParams {
   duration?: number;
-  /** Already scaled for reduced motion. */
   delay?: number;
   distance?: number;
   axis?: 'x' | 'y';
@@ -98,22 +92,11 @@ export function modalCard(node: Element, params: MotionTransitionParams = {}, op
   };
 }
 
-/**
- * Slide and fade a panel in or out. Inert state is applied once when the
- * transition starts, not on every frame. Callers that can reverse a swap
- * mid-flight (the page wrappers in App.svelte) set that state themselves.
- *
- * Swapped panels overlap while both are translucent. An outro runs with an
- * ease-in so the leaving panel stays opaque while the entering one rises;
- * easing both out lets the background show through mid-swap and reads as a
- * flicker.
- */
 export function pageSwap(node: HTMLElement, params: MotionTransitionParams = {}, options: TransitionOptions = {}) {
   const duration = motionMs(params.duration ?? 260);
   const axis = params.axis ?? 'y';
   const distance = params.distance ?? motionPx(MOTION_PX.page);
   const isOutro = options.direction === 'out';
-  // Something that takes a place at once is readable from its first frame. Only one that waits for the old one starts from nothing.
   const start = isOutro || params.delay ? 0.001 : 0.5;
 
   node.inert = isOutro;
@@ -134,7 +117,6 @@ export function pageSwap(node: HTMLElement, params: MotionTransitionParams = {},
   };
 }
 
-/** The old page is gone from the first frame. Taking it apart waits a moment, so that work never lands in the new page's first frames. */
 export function pageGone(node: HTMLElement) {
   node.inert = true;
   node.setAttribute('aria-hidden', 'true');
@@ -146,12 +128,10 @@ export function pageGone(node: HTMLElement) {
   return {
     duration: MOTION_MS.base,
     css: () => 'opacity:0; visibility:hidden; pointer-events:none;',
-    // Svelte also calls this when the page is wanted back before it was taken apart.
     tick: (t: number) => { if (t === 1) for (const name of Object.keys(hidden)) node.style.removeProperty(name); },
   };
 }
 
-/** Scale and fade a popover from its top-right corner, like it grows out of its trigger. */
 export function popoverPop(_node: Element, params: MotionTransitionParams & { origin?: string } = {}) {
   const duration = motionMs(params.duration ?? MOTION_MS.fast);
   const distance = params.distance ?? motionPx(MOTION_PX.nudge) * 0.6;
@@ -168,16 +148,11 @@ export function popoverPop(_node: Element, params: MotionTransitionParams & { or
   };
 }
 
-/**
- * A menu unrolls from the edge that touches its button and rolls back into it. `.open-above` menus unroll upward.
- * Only the shell moves here. The first rows follow it in CSS (`menu-row` in ui.css).
- */
 export function menuPop(node: Element, _params: object = {}, options: TransitionOptions = {}) {
   const out = options.direction === 'out';
   const duration = motionMs(out ? 110 : MOTION_MS.base);
   if (reducedMotionEnabled()) return { duration, css: (t: number) => `opacity:${t};` };
   return () => {
-    // Read after actions ran, so a menu that opens upward is already marked.
     const up = node.classList.contains('open-above');
     return {
       duration,
@@ -188,7 +163,6 @@ export function menuPop(node: Element, _params: object = {}, options: Transition
   };
 }
 
-/** Opens a section by making room for it, then bringing its content in from under the row that opened it. `duration` is already scaled for reduced motion. */
 export function unfold(node: HTMLElement, params: { duration?: number } = {}) {
   const style = getComputedStyle(node);
   const sizes = (['height', 'paddingTop', 'paddingBottom', 'marginTop', 'marginBottom', 'borderTopWidth', 'borderBottomWidth'] as const)
@@ -203,9 +177,7 @@ export function unfold(node: HTMLElement, params: { duration?: number } = {}) {
   };
 }
 
-/** Comes in from under the bottom edge of the window and leaves the same way. */
 export function noticeSlide(node: HTMLElement) {
-  // On a phone the notice sits above the bottom bar, so it only lifts into place.
   const distance = sheets ? MOTION_PX.nudge : node.offsetHeight + 28;
   const still = reducedMotionEnabled();
   return {
@@ -215,7 +187,6 @@ export function noticeSlide(node: HTMLElement) {
   };
 }
 
-/** Brings something in from the place that had it before. Text keeps its size, lined up on its right edge. */
 export function slideFrom(node: HTMLElement, from: DOMRect, { resize = true } = {}): void {
   const to = node.getBoundingClientRect();
   if (!from.width || !to.width || reducedMotionEnabled()) return;
@@ -229,10 +200,6 @@ export function slideFrom(node: HTMLElement, from: DOMRect, { resize = true } = 
 type Mark = { node: HTMLElement; rect: DOMRect; left: number };
 const marks = new Map<string, Mark>();
 
-/**
- * The highlight of a chosen item slides over from the item that had it, across separate lists too.
- * Each chosen item draws its own highlight, and highlights with the same name take over from each other.
- */
 export function travel(node: HTMLElement, name: string) {
   const previous = marks.get(name);
   const from = previous?.node.isConnected && previous.node !== node ? previous.node.getBoundingClientRect()
@@ -243,7 +210,6 @@ export function travel(node: HTMLElement, name: string) {
   return {
     destroy() {
       const mark = marks.get(name);
-      // Svelte may have taken it out of the page already, where it measures as nothing.
       if (mark?.node === node) marks.set(name, { node, rect: node.isConnected ? node.getBoundingClientRect() : mark.rect, left: performance.now() });
     },
   };

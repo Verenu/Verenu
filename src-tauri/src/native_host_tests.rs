@@ -12,7 +12,6 @@ fn error_code(message: Value) -> &'static str {
     parse_request(message.to_string().as_bytes()).1.unwrap_err().code
 }
 
-/// Hands out one byte at a time, like a slow pipe.
 struct Trickle(io::Cursor<Vec<u8>>);
 impl Read for Trickle {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {

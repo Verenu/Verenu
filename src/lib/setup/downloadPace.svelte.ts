@@ -1,6 +1,5 @@
 import { localSttStore } from '../localSttStore.svelte';
 
-/** Progress and a steady guess at the time left for one speech model download. */
 export class DownloadPace {
   secondsLeft = $state<number | null>(null);
   private from: { id: string; at: number; bytes: number } | null = null;
@@ -12,7 +11,6 @@ export class DownloadPace {
       if (!id || !event || !event.total_bytes) { this.secondsLeft = null; return; }
       const now = performance.now();
       if (this.from?.id !== id || event.downloaded_bytes < this.from.bytes) {
-        // A resumed download starts part way, so only what arrives from here on says how fast it goes.
         this.from = { id, at: now, bytes: event.downloaded_bytes };
         this.secondsLeft = null;
         return;
@@ -24,7 +22,6 @@ export class DownloadPace {
     });
   }
 
-  /** 0 to 1. Checking and unpacking come after the last byte, so the bar keeps a little back for them. */
   readonly progress = $derived.by(() => {
     const id = this.modelId();
     if (!id) return 0;

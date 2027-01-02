@@ -35,8 +35,6 @@ fn session_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("VERENU_DEV_SESSION_DIR").expect("session directory"))
 }
 
-/// `tauri dev` compiles each session's config into the binary. A prebuilt
-/// binary reads the same file at startup, so one build can run any session.
 pub(crate) fn apply_config(config: &mut tauri::Config) -> anyhow::Result<()> {
     let Some(path) = std::env::var_os("VERENU_DEV_TAURI_CONFIG") else {
         return Ok(());
@@ -388,9 +386,6 @@ async fn session(State(bridge): State<Bridge>) -> ApiResult {
         "id": std::env::var("VERENU_DEV_SESSION_ID").unwrap_or_default(),
         "branch": std::env::var("VERENU_DEV_BRANCH").unwrap_or_default(),
         "commit": std::env::var("VERENU_DEV_COMMIT").unwrap_or_default(),
-        // The launcher fingerprints the whole checkout when it starts this worker.
-        // The compiled value covers only Rust inputs, so frontend edits do not
-        // recompile the crate but a stale binary is still detectable.
         "fingerprint": std::env::var("VERENU_DEV_SOURCE_FINGERPRINT").unwrap_or_default(),
         "buildFingerprint": env!("VERENU_BUILD_FINGERPRINT"),
         "worktree": std::env::var("VERENU_DEV_WORKTREE").unwrap_or_default(),

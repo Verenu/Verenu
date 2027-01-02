@@ -32,11 +32,8 @@ struct MuteOwners {
     shutting_down: bool,
     local: bool,
     remote: std::collections::HashSet<u64>,
-    /// One of them came while this device pauses what plays, instead of only muting it.
     pauses: bool,
-    /// Other devices that were told yes, or are about to be.
     promised: usize,
-    /// This process turns into its next copy, which would not know of a mute.
     #[cfg_attr(not(lean_tray), allow(dead_code))]
     leaving: bool,
 }
@@ -244,7 +241,6 @@ mod mute_tests {
 }
 
 impl MuteOwners {
-    /// Adds another device. Returns whether what plays has to be paused for it.
     fn add_remote(&mut self, owner: u64, pause: bool) -> bool {
         let is_new = !self.shutting_down && self.remote.insert(owner);
         let pauses = is_new && pause && !self.pauses;
@@ -252,22 +248,16 @@ impl MuteOwners {
         pauses
     }
 
-    /// Returns whether what plays may go on now.
     fn remove_remote(&mut self, owner: u64) -> bool {
         self.remote.remove(&owner) && self.remote.is_empty() && std::mem::take(&mut self.pauses)
     }
 }
 
-/// Silences this device for another one, if it still wants that by the time it is its turn.
-/// The output is muted either way, because a game or a call cannot be paused.
-/// Returns whether this device is silent because of Verenu now, and not of its own accord.
 pub fn remote_mute(owner: u64, pause: bool, wanted: impl FnOnce() -> bool) -> bool {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
-    // Asked while nobody else can change the sound: whoever takes it back later waits for this.
     if !wanted() {
         return false;
     }
-    // Before the mute, which takes a moment.
     if owners.add_remote(owner, pause) {
         crate::system::media_control::pause_for_others(true);
     }
@@ -277,14 +267,11 @@ pub fn remote_mute(owner: u64, pause: bool, wanted: impl FnOnce() -> bool) -> bo
     crate::system::volume::mute() != MuteOutcome::Failed && crate::system::volume::is_holding()
 }
 
-/// Whether the user has turned the sound on in the system's own settings, or switched to another
-/// output, while a device still wants silence. Verenu does not mute that again.
 pub fn is_heard_despite_mute() -> bool {
     let owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
     owners.muted() && crate::system::volume::is_output_muted() == Some(false)
 }
 
-/// Does nothing for a device that silences nothing.
 pub fn release_remote_mute(owner: u64) {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
     let before = owners.muted();
@@ -292,19 +279,15 @@ pub fn release_remote_mute(owner: u64) {
     if before && !owners.muted() {
         crate::system::volume::unmute();
     }
-    // Once the output is back, so nothing is missed.
     if resumes {
         crate::system::media_control::pause_for_others(false);
     }
 }
 
-/// Lets another device mute this one for as long as it lives.
 pub(crate) struct RemoteMutePromise(());
 
-/// None while Verenu restarts itself. The other device tries again.
 pub(crate) fn promise_remote_mute() -> Option<RemoteMutePromise> {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
-    // Not `then_some`: a promise that is made and dropped here would wait for this very lock.
     owners.promise().then(|| RemoteMutePromise(()))
 }
 
@@ -314,7 +297,6 @@ impl Drop for RemoteMutePromise {
     }
 }
 
-/// Promises nothing from now on. False while another device wants this one to be silent.
 #[cfg(lean_tray)]
 pub(crate) fn refuse_remote_mutes() -> bool {
     MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).leave()

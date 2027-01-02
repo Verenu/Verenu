@@ -12,7 +12,6 @@ const USER_AGENTS = {
 const idle = { current_model_id: null, is_loaded: false, is_loading: false, is_downloading: false, downloading_model_id: null };
 const downloading = (id) => ({ ...idle, is_downloading: true, downloading_model_id: id });
 
-/** Opens first-run setup against the mock backend. Page errors are pushed to `errors`. */
 async function openSetup(browser, errors, { settings = {}, os = 'linux', viewport = { width: 900, height: 600 }, motion = false, ...seed } = {}) {
   const page = await browser.newPage({ viewport, userAgent: USER_AGENTS[os], reducedMotion: motion ? 'no-preference' : 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
@@ -29,7 +28,6 @@ const setup = page => page.getByTestId('setup');
 const button = (page, name) => setup(page).getByRole('button', { name, exact: typeof name === 'string' });
 const heading = (page, name) => setup(page).getByRole('heading', { name });
 
-/** Clicks once the screen has settled: setup ignores clicks right after a change, so a double-click cannot answer twice. */
 async function press(page, name) {
   await expect(button(page, name)).toBeEnabled();
   await page.waitForTimeout(400);
@@ -46,7 +44,6 @@ const commands = page => page.evaluate(async () => {
 });
 const savedSettings = page => page.evaluate(() => JSON.parse(localStorage.getItem('verenu:dev-settings') || '{}'));
 
-/** Holds the default Linux and Windows shortcut for `ms`. */
 async function holdShortcut(page, ms = 900) {
   await page.keyboard.down('ControlLeft');
   await page.keyboard.down('MetaLeft');
@@ -55,7 +52,6 @@ async function holdShortcut(page, ms = 900) {
   await page.keyboard.up('ControlLeft');
 }
 
-/** Runs named cases a few at a time: more pages than this starve the dev server on a busy machine. */
 async function runCases(cases, errors, close) {
   const failures = [];
   const queue = Object.entries(cases);

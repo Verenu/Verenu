@@ -1,10 +1,7 @@
 import { test, expect, openModels as open } from './fixtures.mjs';
 import { fakeKeys, held, provider, setup } from './models.mjs';
 
-/** The desktop Models & providers page: automatic first, with every exact choice under Advanced options. */
-
 const ME = { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' };
-/** What the picker makes of a Groq, Gemini and OpenAI key while price matters most. */
 const PICKED = {
   ...ME, transcription_fallback_models: ['google/gemini-3.5-flash-lite', 'groq/whisper-large-v3', 'openai/gpt-transcribe'],
   cleanup_default_model: 'openai/gpt-6-luna', cleanup_fallback_models: ['google/gemini-3.5-flash-lite', 'groq/qwen/qwen3.8-27b'],
@@ -21,7 +18,6 @@ const step = (page, name) => page.locator(`.tile-${name}`);
 const menuOf = (page, name) => page.getByRole('menu', { name: `${name} model`, exact: true });
 const overflows = page => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
 
-/** One test: made-up settings and keys, and the page open. */
 function flow(name, { settings = {}, keyed = THREE, ...options }, work) {
   test(name, async ({ page, session }, testInfo) => {
     const saved = async (...wanted) => {
@@ -63,9 +59,7 @@ flow('Priority picks from every provider, and is still there after a reload', { 
   await expect.poll(async () => (await speech(saved)())[0]).toBe('xai/grok-voice-transcribe-2.0');
   await expect(role(page, 'xai')).toContainText('Speech');
   await expect(role(page, 'groq')).toHaveCount(0);
-  // Backups go from the cheapest to the most expensive, whatever the priority is.
   await expect.poll(speech(saved)).toEqual(['xai/grok-voice-transcribe-2.0', 'groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'openai/gpt-transcribe']);
-  // Balanced picks the same speech models, so they do not show that this choice was saved.
   await expect.poll(async () => (await saved('model_picker'))?.priority).toBe('accuracy');
   await openModels();
   await expect(priority(page, 'Accuracy')).toBeChecked();
@@ -100,7 +94,6 @@ flow('Advanced options pick an exact model and its backups, with the mouse or th
   await expect(menu.getByRole('menuitemradio', { name: /^Automatic/ })).toBeChecked();
   await expect(menu.getByRole('menuitemradio', { name: /^Automatic/ })).toBeFocused();
   await page.screenshot({ path: testInfo.outputPath('models-menu.png') });
-  // A backup stays in the list, so more than one can be set before the menu closes.
   await menu.getByRole('menuitemcheckbox', { name: 'Use Whisper Large v3 as a backup', exact: true }).click();
   await expect(menu).toBeVisible();
   await expect.poll(speech(saved)).toEqual(['groq/whisper-large-v3-turbo', 'google/gemini-3.5-flash-lite', 'openai/gpt-transcribe']);
@@ -153,7 +146,6 @@ flow('with nothing connected the page leads to a free key', { settings: ME, keye
   state.validating = check.wait;
   await dialog.locator('input').fill('gsk_not-a-real-key');
   await expect(dialog.getByRole('status')).toHaveText('Checking…');
-  // A key that is being checked is not thrown away.
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();
   check.release();
@@ -187,7 +179,6 @@ flow('a key can be replaced with one of the same provider, and a provider can be
 const MADE_UP = Array.from({ length: 650 }, (_, index) => `made-up/model-${index}`);
 const HOUR_AGO = Date.now() - 3600_000;
 flow('any model of OpenRouter can be added, used and taken out again', {
-  // Saved before the page opens. An open page may still be saving its own lists over it.
   settings: { ...ME, provider_model_cache: { openrouter: {
     ids: MADE_UP, everSeen: MADE_UP, lastSuccessAt: HOUR_AGO, lastAttemptAt: HOUR_AGO, lastError: null, missing: {}, warning: null,
     metadata: Object.fromEntries(MADE_UP.map((id, index) => [id, { label: `Made-up ${index}`, tasks: ['cleanup'] }])),
@@ -197,7 +188,6 @@ flow('any model of OpenRouter can be added, used and taken out again', {
   const asked = state.catalogs;
   await row(page, 'openrouter').getByRole('button', { name: /^OpenRouter/ }).click();
   const dialog = page.getByRole('dialog', { name: 'OpenRouter' });
-  // Opening it asks for a fresh list. That fails here, and the list from before still works.
   await expect.poll(() => state.catalogs).toBeGreaterThan(asked);
   const search = dialog.getByRole('textbox', { name: 'Add a model from OpenRouter' });
   await expect(search).toBeFocused();
@@ -208,7 +198,6 @@ flow('any model of OpenRouter can be added, used and taken out again', {
   await search.press('Enter');
   await expect(dialog.getByRole('listitem').first()).toContainText('Made-up 499');
   await page.screenshot({ path: testInfo.outputPath('provider-models.png') });
-  // It is a backup until someone wants it first.
   await expect.poll(async () => (await cleanup(saved)()).slice(1)).toContain('openrouter/made-up/model-499');
   await notices(page).getByRole('button', { name: 'Use it now', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -235,16 +224,13 @@ flow('a retired AssemblyAI model moves to its replacement and nothing else chang
   await expect(menuOf(page, 'Speech')).toContainText('AssemblyAI-STT-3.7');
   await expect(menuOf(page, 'Speech')).toContainText('Universal-2');
   await page.screenshot({ path: testInfo.outputPath('assemblyai-moved.png') });
-  // Opening the page again leaves the same picks.
   await openModels();
   expect(await speech(saved)()).toEqual(moved);
-  // The Sync model is offered, and only used once someone picks it.
   await step(page, 'transcription').getByRole('button').first().click();
   await menuOf(page, 'Speech').getByRole('menuitemradio', { name: 'Universal-3.6 Pro (Sync)' }).click();
   await expect.poll(async () => (await speech(saved)())[0]).toBe('assemblyai/universal-3-6-pro');
   await expect(row(page, 'assemblyai')).toContainText('Universal-3.6 Pro (Sync)');
   await page.screenshot({ path: testInfo.outputPath('assemblyai-sync.png') });
-  // A retired model as a backup moves too, without appearing twice.
   await setup(session, { ...ME, transcription_default_model: 'groq/whisper-large-v3', transcription_fallback_models: ['assemblyai/universal-3-5-pro', 'assemblyai/assemblyai-stt-3-7'] });
   await openModels();
   await expect.poll(speech(saved)).toEqual(['groq/whisper-large-v3', 'assemblyai/assemblyai-stt-3-7']);
@@ -255,7 +241,6 @@ flow('using the fastest provider keeps the exact models', {
 }, async ({ page, saved }) => {
   const fastest = page.getByRole('switch', { name: 'Use the fastest provider', exact: true });
   await expect(fastest).toBeChecked();
-  // Either one may start, so both are named and neither gets a model.
   for (const id of ['groq', 'openai']) await expect(role(page, id)).toHaveCount(2);
   await fastest.click();
   await expect.poll(() => saved('model_selection_mode')).toBe('manual');
@@ -273,7 +258,6 @@ flow('comparing shows what the last save really stored, and says what it costs',
   state.saving = { wait: first.wait, fail: true };
   await compare.click();
   await expect(notices(page)).toContainText('both models are billed');
-  // Two choices are on their way. The first one fails, and the second one includes it.
   await priority(page, 'Accuracy').click();
   first.release();
   await expect.poll(() => saved('dual_transcription_enabled')).toBe(true);
@@ -289,7 +273,6 @@ flow('a chosen model that is not downloaded stays chosen, and the page offers to
   settings: { transcription_default_model: 'local/parakeet-v3', transcription_fallback_models: ['groq/whisper-large-v3-turbo'], cleanup_enabled: false }, keyed: ['groq'], downloaded: [],
 }, async ({ page, saved }) => {
   await expect(row(page, 'local').getByRole('button', { name: 'Download models for this computer' })).toBeVisible();
-  // Until then the backup does it, and the page says so.
   await expect(role(page, 'groq')).toContainText('Speech');
   await page.waitForTimeout(1000);
   expect(await speech(saved)()).toEqual(['local/parakeet-v3', 'groq/whisper-large-v3-turbo']);
@@ -333,12 +316,10 @@ flow('a server of your own does what it was picked for', { settings: { ...ME, cu
   await expect(row(page, provider.id)).toHaveCount(0);
   await expect.poll(async () => (await speech(saved)())[0]).toMatch(/^groq\//);
   expect(await saved('custom_providers')).toEqual([]);
-  // What was picked by hand went with it, so speech is automatic again.
   await expect(page.getByRole('radiogroup', { name: 'Priority' }).getByRole('radio', { checked: true })).toHaveCount(1);
 });
 
 flow('opening the page never moves it, and shows no problem that is not there', { settings: PICKED }, async ({ page, openModels }) => {
-  // Looks at the page on every frame from the first one on. Before the saved settings arrive it is still invisible.
   await page.addInitScript(() => {
     const seen = window.__opening = { bad: 0, heights: [] };
     const look = () => {

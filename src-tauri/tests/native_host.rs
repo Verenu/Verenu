@@ -1,4 +1,3 @@
-//! Runs the real program the way a browser does, against a small loopback server.
 #![cfg(desktop)]
 use serde_json::{json, Value};
 use std::{
@@ -179,7 +178,6 @@ impl Host {
         self.receive()
     }
 
-    /// Closes stdin and returns the exit code, whatever was left on stdout, and stderr.
     fn close(mut self) -> (i32, Vec<u8>, String) {
         drop(self.input.take());
         let mut rest = Vec::new();
@@ -213,7 +211,6 @@ fn relays_pairing_and_dictation_with_the_token_only_where_it_belongs() {
         assert!(request.headers["host"].starts_with("127.0.0.1:"));
     }
     assert_eq!(server.requests("/v1/dictation/start")[0].body, json!({"site": "chatgpt.com"}));
-    // The session had already ended, so closing must not cancel it again.
     assert_eq!(server.requests("/v1/dictation/cancel").len(), 1);
 }
 
@@ -262,15 +259,12 @@ fn a_missing_or_stale_app_is_not_running() {
     std::fs::remove_dir_all(missing).unwrap();
 }
 
-/// Another process can take the port after Verenu exits. It knows everything
-/// that `/v1/status` ever showed, but not the secret.
 #[test]
 fn an_impostor_on_the_port_never_sees_a_token() {
     let impostors: [Answer; 5] = [
         |_| (200, json!({"version": 1, "instance": INSTANCE})),
         |_| (200, json!({"version": 1, "instance": INSTANCE, "proof": ""})),
         |request| (200, json!({"version": 1, "instance": INSTANCE, "proof": verenu::server_proof(INSTANCE, nonce(request))})),
-        // A proof seen earlier belongs to another nonce.
         |_| (200, json!({"version": 1, "instance": INSTANCE, "proof": verenu::server_proof(SECRET, "00112233445566778899aabbccddeeff")})),
         |request| {
             let proof = verenu::server_proof(SECRET, nonce(request));

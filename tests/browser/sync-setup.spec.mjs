@@ -135,7 +135,6 @@ test('A failing device names the cause and offers one next step', async ({ page 
     expect(await fitsWidth(device)).toEqual({ scrolls: false, overflowing: [] });
   }
 
-  // Away for a few days is still not a failure, unless the two have never met.
   await setStatus(page, failing('no_answer', 3 * 1440, 'offline'));
   await expect(page.locator('.status')).toContainText('Waiting for Old laptop');
   await expect(device.locator('.problem')).toHaveCount(0);
@@ -189,7 +188,6 @@ test('A newly paired device announces itself and needs nothing more', async ({ p
   await expect(page.getByRole('status').filter({ hasText: 'Paired with Pixel Fold.' })).toBeVisible();
   await expect(page.getByText(/One more step/)).toHaveCount(0);
 
-  // It names the network in use, and not the address that was typed in once.
   await setStatus(page, snapshot({ peers: [{ ...fresh, state: 'synced', last_sync_at: ago(5), online: true, route: 'tailscale' }] }));
   const phone = await page.locator('html').getAttribute('data-phone') === 'true';
   if (phone) await page.locator('.device', { hasText: 'Pixel Fold' }).click();
@@ -230,7 +228,6 @@ test('Motion plays when motion is allowed', async ({ page }) => {
 test('A new pair says that silencing is on, and turning it off there is saved', async ({ page, session }) => {
   const keys = ['sync_muting_enabled', 'sync_mute_allowed'];
   await openSync(page, snapshot({ peers: [] }));
-  // What Rust does before it reports the pair.
   for (const key of keys) await session.invoke('save_setting', { key, value: true });
   const fresh = { uuid: 'synthetic-new', name: 'Pixel Fold', added_at: ago(0), last_sync_at: null, state: 'connecting', error: null, online: true, connection_address: null };
   await page.evaluate(async ([uuid, name]) => {
@@ -251,7 +248,6 @@ test('A new pair says that silencing is on, and turning it off there is saved', 
   await expect.poll(async () => { const now = await session.invoke('get_all_settings'); return keys.map((key) => now[key]); }).toEqual([true, false]);
   await dialog.getByRole('button', { name: 'Done' }).click();
   await expect(dialog).toHaveCount(0);
-  // The page behind it shows the same, and does not announce the pair a second time.
   await expect(page.getByRole('switch', { name: 'Let my other devices silence this one' })).not.toBeChecked();
   await expect(page.getByText('Paired with Pixel Fold.')).toHaveCount(0);
 });
@@ -284,7 +280,6 @@ test('A silenced device pauses what plays unless someone picks only muting', asy
 
 const links = (...introductions) => snapshot({ discovered: [], introductions: introductions.map((link, index) => ({ uuid: `synthetic-link-${index}`, name: 'Tablet', via: 'Studio PC', state: 'known', quiet: false, ...link })) });
 
-/** Answers the Sync commands here, with whatever status is on screen. Returns what the page sent. */
 async function holdSync(page) {
   const sent = [];
   let current = links();
@@ -340,7 +335,6 @@ test('A request asks on any page, names who passed it on, and waits when it is c
   await openSync(page, links({ state: 'asks' }));
   await expect(page.locator('.linkable').getByRole('button', { name: 'Link', exact: true })).toBeVisible();
 
-  // Asked again later, it is a new question.
   await sync.show(links());
   await sync.show(links({ state: 'asks' }));
   await dialog.getByRole('button', { name: 'Link', exact: true }).click();

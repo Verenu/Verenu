@@ -5,11 +5,9 @@ import { invoke, isTauriRuntime, listen } from './tauri';
 import { ensureNotificationPermission, isNotificationPermissionGranted } from './notifications';
 
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
-// Spreads installs out so they do not all call the server at the same moment.
 const CHECK_JITTER_MS = 5 * 60 * 1000;
 const SERVICE_CHECKS_SETTING = 'verenu_service_checks_enabled';
 
-/** Kept with the page memory, so reopening the window does not ask again. */
 export const serviceChecks = { at: 0, restored: false, noted: () => {} };
 
 let serviceChecksEnabled = true;
@@ -100,7 +98,6 @@ export async function checkStatus(): Promise<void> {
   const globalMessage = appStore.globalMessage;
   const providerAlerts = appStore.providerStatusAlerts;
   if (providerAlerts.length === 0 && !globalMessage) {
-    // Verenu remembers the last notice for the next page, so it hears that this one is over.
     if (!isAndroid) void invoke('notify_provider_and_global_message', { providerSummary: '', globalMessage: '' }).catch(() => {});
     lastStatusNotificationKey = null;
     lastStatusPermissionDeniedKey = null;
@@ -183,14 +180,12 @@ export function startProviderStatusChecks(): () => void {
   };
   const schedule = () => {
     timer = window.setTimeout(async () => {
-      // Idle in the tray: nobody is looking and nobody has dictated.
       const wanted = dictatedSinceCheck || await isMainWindowVisible();
       if (disposed) return;
       if (wanted) check();
       schedule();
     }, CHECK_INTERVAL_MS + Math.random() * CHECK_JITTER_MS);
   };
-  // Catch up when someone opens the window after skipped checks.
   const checkIfStale = () => {
     if (Date.now() - serviceChecks.at >= CHECK_INTERVAL_MS) check();
   };

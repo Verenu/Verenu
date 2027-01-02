@@ -88,7 +88,6 @@ describe('update card', () => {
     native.answers.get_failed_update = '0.22.0';
     render(UpdateNotices);
     await screen.findByText('Verenu 0.22.0 did not install');
-    // Closing it is told to Verenu, or the next page would show it again.
     await fireEvent.click(screen.getByRole('button', { name: /dismiss/i }));
     expect(called('dismiss_failed_update')).toHaveLength(1);
   });

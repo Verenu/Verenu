@@ -2,7 +2,6 @@
   import UpdateProgressBar from '../../UpdateProgressBar.svelte';
   import type { CatchUpView } from './deviceState';
 
-  /** How far a sync is that is much bigger than normal. `plain` where the text says it already. */
   let { view, name, plain = false }: { view: CatchUpView; name: string; plain?: boolean } = $props();
 </script>
 

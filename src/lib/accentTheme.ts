@@ -5,7 +5,6 @@ export { relativeLuminance };
 
 export const ACCENT_CHANGE_EVENT = 'verenu:accent-color-changed';
 
-/** The colors offered beside Default in Settings. Nightly art is drawn for each of these. */
 export const ACCENT_PRESETS = [
   { label: 'Blue', value: '#4F7FD8' },
   { label: 'Teal', value: '#398E94' },
@@ -50,10 +49,6 @@ export function isAdaptiveDefaultAccent(value: unknown): boolean {
   return normalized === '#000000' || normalized === '#FFFFFF';
 }
 
-/**
- * Exact black and white are stored as "no accent", which a theme fills with its own. Someone who picks one of them in a
- * theme gets the neighboring color, which looks the same and stays.
- */
 const PICKED: Record<string, string> = { '#000000': '#010101', '#FFFFFF': '#FEFEFE' };
 export function accentPickedInTheme(value: string | null): string | null {
   const normalized = normalizeAccentColor(value);
@@ -89,23 +84,17 @@ const VOICE_WASH = 0.14;
 const STOCK_PAPER = { light: '#FBFAF9', dark: '#151413' };
 const STOCK_INK = { light: '#141312', dark: '#F4F3F0' };
 
-/**
- * `--voice` is used for text and thin chart lines, so it is the accent moved just far enough toward the text
- * color to stay readable on the page and on its own wash.
- */
 export function voiceForAccent(accent: string, paper: string | null): string {
   if (paper) return readableOnWash(accent, paper, VOICE_WASH, relativeLuminance(paper) <= 0.4 ? '#ffffff' : '#000000');
   return mixForStock(accent, (color, page) => contrast(color, mixHex(page, color, VOICE_WASH)) >= READABLE);
 }
 
-/** Bars and highlights are large, so they are the accent exactly as picked unless it would vanish into the page. */
 const SEEN = 2;
 export function liveAccent(accent: string, paper: string | null): string {
   if (paper) return readableOn(accent, [paper], SEEN, relativeLuminance(paper) <= 0.4 ? '#ffffff' : '#000000');
   return mixForStock(accent, (color, page) => contrast(color, page) >= SEEN);
 }
 
-/** The stock page can turn dark with the system at any time, so the mix has to work for both. */
 function mixForStock(accent: string, works: (color: string, page: string) => boolean): string {
   const readable = (theme: 'light' | 'dark', ink: number) => works(mixHex(accent, STOCK_INK[theme], ink / 100), STOCK_PAPER[theme]);
   for (let ink = 0; ink < 100; ink += 5) {
@@ -116,7 +105,6 @@ function mixForStock(accent: string, works: (color: string, page: string) => boo
   return 'var(--ink)';
 }
 
-/** The document root, or anything that collects custom properties the same way. */
 export type TokenTarget = { style: Pick<CSSStyleDeclaration, 'getPropertyValue' | 'setProperty' | 'removeProperty'> };
 
 export function applyAccentTheme(
@@ -132,7 +120,6 @@ export function applyAccentTheme(
     return;
   }
 
-  // A theme without an accent falls back to its text color. It brings its own voice instead, so live things keep a hue.
   const themeAccent = normalizeAccentColor(root.style.getPropertyValue('--accent-theme-default'));
   const themeVoice = accent === themeAccent ? normalizeAccentColor(root.style.getPropertyValue('--voice-theme-default')) : null;
   const paper = normalizeAccentColor(root.style.getPropertyValue('--paper'));

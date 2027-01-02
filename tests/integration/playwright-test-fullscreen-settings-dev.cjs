@@ -143,7 +143,6 @@ async function gotoSection(page, label) {
       'Expected exactly one .rail-pill highlight in the rail');
 
     const pillTravel = await page.evaluate(async () => {
-      // The chosen section draws its own highlight, so look it up again on every frame.
       const top = () => document.querySelector('.rail-pill')?.getBoundingClientRect().top - document.querySelector('.nav-section').getBoundingClientRect().top;
       const target = [...document.querySelectorAll('.settings-nav-item')]
         .find((b) => b.textContent.includes('Privacy'));

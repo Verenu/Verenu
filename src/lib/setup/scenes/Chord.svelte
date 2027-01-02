@@ -2,7 +2,6 @@
   import { desktopShortcut } from '../../shortcutStatus.svelte';
   import { chordNames } from '../words';
 
-  /** The dictation shortcut drawn as keys, inside a sentence. */
 </script>
 
 {#if desktopShortcut('dictation')?.active === null}the button{:else}<span class="chord">{#each chordNames() as name, i (i)}{#if i > 0}<span class="plus">+</span>{/if}<kbd>{name}</kbd>{/each}</span>{/if}

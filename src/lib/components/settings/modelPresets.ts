@@ -74,7 +74,6 @@ export type PresetOptions = {
   cache?: ModelCatalogCache;
   performance?: ModelPerformance[];
   customProviders?: CustomProvider[];
-  /** Put this service first wherever it can do the job. The other connected services become backups. */
   preferProvider?: ProviderId;
 };
 
@@ -98,7 +97,6 @@ export function supportsLocalLanguage(id: string, options: PresetOptions): boole
   return languages.some(language => language.toLowerCase() === getTranscriptionLanguageLabel(options.language!).toLowerCase());
 }
 
-/** Whether a cloud model understands the spoken language and its provider still offers it. */
 export function usableRecommendation(id: string, task: TaskType, options: PresetOptions): boolean {
   const parsed = splitModelId(id);
   if (!parsed) return false;
@@ -445,7 +443,6 @@ function sameFallbacks(a: string[], b: string[]): boolean {
   return a.every((value, index) => value === b[index]);
 }
 
-/** Leaves out a preset that, once chosen, would show up as an earlier one, such as when a service has one speech model. */
 export function distinctPresets(presets: Preset[]): Preset[] {
   return presets.filter(({ id, target }) => target
     && matchActivePreset(presets, { ...target, cleanupDefaultModel: target.cleanupDefaultModel ?? '' }) === id);

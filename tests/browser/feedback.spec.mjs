@@ -4,7 +4,6 @@ import { test, expect, emit, sessionDirectory as directory } from './fixtures.mj
 const FORM = /^https:\/\/posthogsurveys\.com\/external_surveys\//;
 
 test.beforeEach(async ({ context }) => {
-  // Keep test runs out of the real survey's view counts.
   await context.route(FORM, route => route.fulfill({ contentType: 'text/html', body: '<title>Feedback form</title>' }));
 });
 
@@ -20,7 +19,6 @@ async function expectForm(page, button) {
 }
 
 test('a failed dictation offers a report beside Retry', async ({ page }) => {
-  // Home listens for failures from mount, so an earlier event would be lost.
   await expect(page.locator('.empty-h, .day-row').first()).toBeVisible({ timeout: 30_000 });
   await emit(page, 'verenu:pipeline-failed', new Date().toISOString());
   const row = page.locator('.banner-row').filter({ hasText: 'could not be transcribed' });

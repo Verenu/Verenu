@@ -52,7 +52,6 @@ pub(crate) fn can_replace_app() -> bool {
     })
 }
 
-/// Removes the bundle the last update replaced.
 pub(crate) fn remove_previous_app() {
     let Some(folder) = app_bundle().and_then(|bundle| bundle.parent().map(Path::to_path_buf)) else { return };
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -164,7 +163,6 @@ fn replace(image: &Path, folder: &Path) -> Result<(), String> {
         "The new app is not signed like this one",
     )?;
     let previous = parent.join(format!("{PREVIOUS_PREFIX}{id}.app"));
-    // In one step, so a power cut never leaves the folder without an app.
     if swap(&next.0, &bundle).is_ok() {
         if let Err(error) = std::fs::rename(&next.0, &previous) {
             log::warn!("could not keep the previous app: {error}");

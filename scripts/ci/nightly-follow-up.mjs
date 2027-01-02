@@ -1,14 +1,6 @@
-// Runs after every attempt of the nightly and acts on how it ended:
-// - Published: closes the failure issue.
-// - Failed: reruns only the failed jobs. A job that GitHub never gave a runner may
-//   wait again many times. Any other failure gets one second chance per job, and a
-//   check that fails twice still stops the release.
-// - Out of chances: opens or updates one issue that names the failing job and test.
-// The rerun ends with another workflow_run event, so nothing waits in between.
 import { fileURLToPath } from 'node:url';
 import { githubClient } from './github.mjs';
 
-// GitHub gives up on a queued job after about 15 minutes, so this waits about four hours for a Mac.
 const MAX_ATTEMPTS = 16;
 const NOT_ACQUIRED = /^The job was not acquired by Runner of type hosted/;
 // GitHub calls a job that hit its own time limit "cancelled", like one a person stopped.
@@ -23,7 +15,6 @@ export function neverGotRunner(job, annotations) {
     && annotations.some(({ message }) => NOT_ACQUIRED.test(message));
 }
 
-/** The tests, lints, or advisories a job log blames, or nothing if it names none. */
 export function failuresInLog(log) {
   const found = new Set();
   const patterns = [
@@ -46,7 +37,6 @@ export function failuresInLog(log) {
   return [...found].slice(0, 10).map(name => name.slice(0, 200));
 }
 
-/** `attempts` lists the unsuccessful jobs of every attempt so far, oldest first. Each job knows if it was `starved` of a runner. */
 export function decide(attempts, maxAttempts = MAX_ATTEMPTS) {
   const latest = attempts.at(-1);
   const failedBefore = new Set(attempts.slice(0, -1).flat().filter(job => !job.starved).map(job => job.name));
@@ -101,7 +91,6 @@ export async function followUp({ github, runId, attempt, log = console.log }) {
   }
   const latest = attempts.at(-1);
   if (!latest.length) { log('Nothing failed and nothing was due.'); return 'nothing'; }
-  // Someone pressed Cancel, or a newer start replaced this one in the queue.
   const stopped = job => job.conclusion === 'cancelled' && !job.starved && !job.timedOut;
   if (latest.every(stopped) || (run.conclusion === 'cancelled' && !latest.some(job => job.timedOut))) { log('The run was cancelled.'); return 'cancelled'; }
 
@@ -115,7 +104,6 @@ export async function followUp({ github, runId, attempt, log = console.log }) {
   if (action === 'rerun') {
     try { await github.send('POST', `actions/runs/${runId}/rerun-failed-jobs`); }
     catch (error) {
-      // The request may have worked although its answer was lost. If not, this fails loudly.
       if ((await github.json(`actions/runs/${runId}`)).run_attempt <= attempt) await github.send('POST', `actions/runs/${runId}/rerun-failed-jobs`);
       else log(`Rerun started despite: ${error.message}`);
     }

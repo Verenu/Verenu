@@ -93,7 +93,6 @@ pub fn injection_capture_enabled() -> bool {
     is_enabled() || lock_harness().capture_injections
 }
 
-/// Sends on-device cleanup to a stand-in for the local model server.
 pub fn set_local_cleanup_endpoint(endpoint: String) {
     lock_harness().local_cleanup_endpoint = Some(endpoint);
 }

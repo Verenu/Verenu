@@ -43,7 +43,6 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
     await page.locator('.settings-nav-item:has-text("Models")').click();
     await page.locator('h2.settings-h:has-text("Models")').waitFor({ state: 'visible', timeout: TIMEOUT });
 
-    // The page being left stays in the document until its fade ends.
     await page.waitForFunction(() => document.querySelectorAll('.settings-page .panel h2.settings-h').length === 1, null, { timeout: TIMEOUT });
 
     const steps = await page.locator('.task-tile .name').allTextContents();
@@ -55,7 +54,6 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
       return Array.isArray(saved) ? saved.includes(value) : saved === value;
     }, [key, wanted], { timeout: TIMEOUT });
 
-    // Its files are here, but the engine that runs it is not, so that comes first.
     const offline = page.getByRole('button', { name: /^Offline cleanup model/ });
     await offline.click();
     await page.getByRole('option', { name: /^Qwen 2\.5 3B Instruct/ }).click();

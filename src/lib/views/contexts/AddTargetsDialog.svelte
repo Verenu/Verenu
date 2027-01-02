@@ -13,9 +13,7 @@
   let { name, picked, message, count = 0, onpick, onunpick, onclose }: {
     name: string;
     picked: Set<string>;
-    /** What the last pick did, such as moving an app out of another group. */
     message: string;
-    /** How many things are in the group now. */
     count?: number;
     onpick: (pick: TargetPick) => void;
     onunpick?: (pick: TargetPick) => void;

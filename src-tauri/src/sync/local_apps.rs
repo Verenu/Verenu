@@ -1,5 +1,3 @@
-//! The apps on this device, for devices that do not have them.
-
 use tauri::AppHandle;
 
 use super::badges::{Apps, Found};
@@ -12,7 +10,6 @@ impl Apps for LocalApps {
 
     fn find(&self, id: &str) -> Found {
         let icon = crate::system::icons::icon_image(&self.0, id);
-        // A program without an installer is known only while it runs, and then by its icon.
         match crate::system::app_names::installed(id).or_else(|| icon.is_some().then(|| crate::system::app_names::friendly(id))) {
             Some(name) => Found::App { name, icon },
             None => Found::Missing,
@@ -22,7 +19,6 @@ impl Apps for LocalApps {
 
 #[cfg(target_os = "android")]
 impl LocalApps {
-    /// The name and the exact ID, which is needed to ask for the icon.
     fn listed(&self, id: &str) -> Result<Option<crate::system::apps::InstalledApp>, String> {
         #[derive(serde::Deserialize)]
         struct Listing { apps: Vec<crate::system::apps::InstalledApp> }
@@ -33,7 +29,6 @@ impl LocalApps {
 
 #[cfg(target_os = "android")]
 impl Apps for LocalApps {
-    // While nobody can say, nothing is asked.
     fn is_installed(&self, id: &str) -> bool { self.listed(id).map_or(true, |app| app.is_some()) }
 
     fn find(&self, id: &str) -> Found {

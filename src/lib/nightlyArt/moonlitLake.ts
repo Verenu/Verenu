@@ -1,16 +1,10 @@
-/**
- * The nightly picture in the top corner of the sidebar: a lake at night, drawn from numbers so it needs no image file.
- * Colors are custom properties set in NightlyArt.svelte. The same seeds give the same picture every time.
- */
 export const LAKE_WIDTH = 220;
 export const LAKE_HEIGHT = 88;
-/** Sky above the picture's top edge. Only macOS shows it, behind the traffic lights. */
 export const SKY_ABOVE = 22;
 
 type Point = [x: number, y: number];
 type Stop = [offset: number, color: string, opacity?: number];
 type Random = () => number;
-/** Two drawings of the same size, one over the other, so the detailed one is not painted again for every ripple. */
 export type Picture = { still: string; moving: string };
 
 const SHORE_Y = 39;
@@ -30,13 +24,10 @@ const line = (points: Point[]) => `M${points.map(([x, y]) => `${round(x)} ${roun
 const id = (name: string) => `nightly-${name}`;
 const fill = (name: string) => `url(#${id(name)})`;
 
-/** A sliver with pointed ends, which is how light and ripples look on water seen from the side. */
 function lens(x: number, y: number, width: number, height: number): string {
   const [left, right] = [round(x - width / 2), round(x + width / 2)];
   return `M${left} ${round(y)}Q${round(x)} ${round(y - height)} ${right} ${round(y)}Q${round(x)} ${round(y + height)} ${left} ${round(y)}z`;
 }
-
-// ---------- Definitions ----------
 
 const stops = (list: Stop[]) => list
   .map(([offset, color, opacity]) => `<stop offset="${offset}" stop-color="var(--${color})"${opacity === undefined ? '' : ` stop-opacity="${opacity}"`}/>`)
@@ -48,9 +39,6 @@ const radial = (name: string, x: number, y: number, r: number, list: Stop[]) =>
 const blur = (name: string, x: number, y = x) =>
   `<filter id="${id(name)}" filterUnits="userSpaceOnUse" x="-20" y="-20" width="260" height="130"><feGaussianBlur stdDeviation="${x} ${y}"/></filter>`;
 
-// ---------- Land ----------
-
-/** Splits every segment in two and nudges the middle, again and again, until a few points look like a ridge. */
 function roughen(random: Random, points: Point[], amount: number, passes = 5): Point[] {
   let result = points;
   for (let pass = 0, nudge = amount; pass < passes; pass++, nudge *= 0.5) {
@@ -62,7 +50,6 @@ function roughen(random: Random, points: Point[], amount: number, passes = 5): P
   return result;
 }
 
-/** A mountain range, and the moonlit face on the side of each peak that looks at the moon. */
 function range(seed: number, outline: Point[], amount: number, faceHeight: number): { shape: string; lit: string } {
   const random = seeded(seed);
   const ridge = roughen(random, outline, amount);
@@ -79,7 +66,6 @@ function range(seed: number, outline: Point[], amount: number, faceHeight: numbe
     const foot = slope[slope.length - 1];
     if (slope.length < 4 || foot[1] - peak[1] < 2) continue;
     const drop = Math.min(faceHeight, foot[1] - peak[1] + faceHeight * 0.6);
-    // Back up to the peak in a zigzag, like a rib of rock.
     for (let k = 1; k < 7; k++) {
       const t = k / 7;
       slope.push([
@@ -92,7 +78,6 @@ function range(seed: number, outline: Point[], amount: number, faceHeight: numbe
   return { shape: `${line(ridge)}V${SHORE_Y + 0.5}H-4z`, lit };
 }
 
-/** A pine with drooping boughs and uneven sides. */
 function pine(random: Random, x: number, base: number, height: number): string {
   const width = height * (0.17 + random() * 0.05);
   const boughs = Math.max(3, Math.round(height / 1.5));
@@ -111,19 +96,15 @@ function pine(random: Random, x: number, base: number, height: number): string {
   return `M${round(x + lean)} ${round(base - height)}${left}L${round(x - 0.25)} ${round(base + 0.6)}H${round(x + 0.25)}${right}z`;
 }
 
-// ---------- Sky ----------
-
 const CASSIOPEIA: [x: number, y: number, size: number][] = [
   [116, 8.4, 0.62], [120.4, 12.6, 0.7], [125.2, 9.9, 0.78], [129.8, 13.8, 0.58], [134.2, 10.4, 0.55],
 ];
 
-/** Stars in the sky above the picture, clear of the traffic lights. */
 const HIGH_STARS: [x: number, y: number, r: number][] = [
   [12, -3, 0.3], [84, -9, 0.4], [97, -15, 0.3], [109, -6, 0.45], [128, -17, 0.35], [139, -8, 0.3],
   [160, -13, 0.55], [176, -6, 0.35], [188, -16, 0.3], [201, -10, 0.5], [213, -18, 0.3],
 ];
 
-/** Bright stars above the peaks twinkle. The rest hold still behind the mountains. */
 function stars(): Picture {
   const random = seeded(77);
   let still = '';
@@ -147,7 +128,6 @@ function stars(): Picture {
   return { still: `<g fill="var(--star)">${still}</g>`, moving: `<g fill="var(--star)">${moving}</g>` };
 }
 
-/** Seas laid out like the real near side, craters, and rays around the big southern one. Positions are in moon radii. */
 function moon(): string {
   const random = seeded(19);
   const at = (x: number, y: number) => `${round(MOON.x + x * MOON.r)} ${round(MOON.y + y * MOON.r)}`;
@@ -186,9 +166,6 @@ function moon(): string {
     + `<circle cx="${MOON.x}" cy="${MOON.y}" r="${MOON.r}" fill="${fill('limb')}"/></g>`;
 }
 
-// ---------- Water ----------
-
-/** The moon's path: glints packed at the horizon, wider and looser toward the viewer. */
 function moonPath(random: Random): string {
   let result = '';
   for (let y = SHORE_Y + 0.9, row = 0; y < 84; row++) {
@@ -211,11 +188,9 @@ function moonPath(random: Random): string {
   return result;
 }
 
-/** Left edge and height of the five bars of the logo, where Brand.svelte draws them. */
 const LOGO_BARS: Point[] = [[16, 6.6], [21.1, 13.2], [26.2, 19.6], [31.31, 11.3], [36.41, 5.9]];
 const LOGO_BAR_WIDTH = 3.59;
 
-/** The logo stands on the far shore, so the lake mirrors it. All bars share one wobble, as the same ripples cross them. */
 function logoReflection(random: Random): string {
   const wobble = (y: number) => (0.04 + y * 0.045) * Math.sin(y * 1.75 + 0.6) + y * 0.018 * Math.sin(y * 3.3 + 2);
   const radius = LOGO_BAR_WIDTH / 2;
@@ -235,7 +210,6 @@ function logoReflection(random: Random): string {
       left.push([center + wobble(y) - half - ripple * Math.sin(y * 2.9 + bar), top + y]);
       right.unshift([center + wobble(y) + half + ripple * Math.sin(y * 2.5 + bar * 2 + 1), top + y]);
     }
-    // Ripples cut through the bar, and slivers of it come loose further from the shore.
     let cuts = '';
     let loose = '';
     for (let y = 2.2 + random() * 0.6; y < depth + 1;) {
@@ -249,7 +223,6 @@ function logoReflection(random: Random): string {
   }).join('');
 }
 
-/** A rowing boat with one person, drawn around its own middle. */
 const BOAT_SHADOW = `<path d="${lens(0.2, 1.5, 13, 0.7)}" fill="var(--near)" opacity=".55"/>`;
 const BOAT = '<g class="boat">'
   + '<path d="M-5.6-1.35Q-3.4-.35 0-.35T5.8-1.6Q4.7 1 2.7 1.1H-2.8Q-4.8.9-5.6-1.35z" fill="var(--near)"/>'
@@ -257,8 +230,6 @@ const BOAT = '<g class="boat">'
   + '<path d="M.6-2.3-5.2 1.5" stroke="var(--near)" stroke-width=".38" stroke-linecap="round"/>'
   + '<g fill="none" stroke="var(--rim)" stroke-width=".28" stroke-linecap="round" opacity=".9">'
   + '<path d="M.45-5.1a.85.85 0 0 1 .4 1.15M.75-3.1c.5.5.7 1.4.8 2.5M1.2-.42Q3.8-.7 5.7-1.55"/></g></g>';
-
-// ---------- The picture ----------
 
 const WATER = `M0 ${SHORE_Y}H${LAKE_WIDTH}V${LAKE_HEIGHT}H0z`;
 
@@ -294,7 +265,6 @@ export function moonlitLake(): Picture {
   ], 3.4, 7);
   const hills = range(31, [[-4, 31], [20, 34], [48, 32], [76, 35.5], [104, 33], [130, 36.5], [158, 36], [186, 31], [224, 26]], 3.2, 4);
 
-  // The far shore is a low forest with taller trees in clumps.
   const canopy = `${line(roughen(random, [
     [-4, y - 1.5], [20, y - 2], [46, y - 1.2], [70, y - 1.9], [96, y - 1], [124, y - 1.7], [150, y - 1], [176, y - 1.3], [196, y - 1.6],
   ], 1.3, 6))}V${y}H-4z`;
@@ -304,7 +274,6 @@ export function moonlitLake(): Picture {
     if (clump >= 0.25) farTrees += pine(random, x, y, 1.3 + clump * 1.5 + random() * 1.5);
   }
 
-  // The near bank on the right has the tall ones.
   let nearTrees = '';
   for (const [x, height] of [
     [183, 7], [187.4, 10.5], [190, 7.5], [196.6, 14], [199.5, 9.5], [203, 17.5], [207, 12.5], [210.4, 21], [214, 15], [217.6, 24], [221, 18],
@@ -334,7 +303,6 @@ export function moonlitLake(): Picture {
     + `<path d="${hills.shape}" fill="${fill('hills')}"/><path d="${hills.lit}" fill="${fill('hills-lit')}"/>`
     + `<path d="${lens(96, 37.6, 190, 2.2)}" fill="var(--mist)" filter="${fill('blur-mist')}" opacity=".8"/>`
     + `<path d="${middleTrees}" fill="var(--trees-middle)"/><path d="${canopy}" fill="var(--trees-far)"/><path d="${farTrees}" fill="var(--trees-far)"/>`
-    // Haze behind the logo, so its bars stand out from the mountains.
     + `<ellipse cx="28" cy="31" rx="56" ry="27" fill="${fill('calm')}"/>`
     + `<path d="${WATER}" fill="${fill('water')}"/>`
     + `<g clip-path="${fill('water-clip')}"><g filter="${fill('blur-water')}">`

@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { planMoves, type Box, type Move } from './rearrange';
 
-/** Stacks rows from `top`, 40 px each unless said otherwise. They belong in alphabetical order. */
 const stack = (keys: string, top = 100, height = 40): Box[] => [...keys].map((key, index) => ({ key, top: top + index * height, height, order: [-key.charCodeAt(0), 0] }));
 const all = (keys: string) => (key: string) => keys.includes(key);
 
-/** Where a move is at `t`, from 0 to 1. */
 function at({ kind, from, to, height }: Move, t: number) {
   const tall = kind === 'fold' ? height * (1 - t) : kind === 'unfold' ? height * t : height;
   const top = from + (to - from) * t;
@@ -27,7 +25,6 @@ describe('planMoves', () => {
   it('folds the rows that do not match and brings the rest up', () => {
     const moves = planMoves(stack('abcdef'), stack('bexy'), all('bexy'));
     expect(kinds(moves)).toEqual({ a: 'fold', b: 'glide', c: 'fold', d: 'fold', e: 'glide', f: 'fold', x: 'glide', y: 'glide' });
-    // Later results follow from below the old list, in one piece.
     expect(moves.find((move) => move.key === 'x')).toMatchObject({ from: 340, fade: true });
     expectNoCrossing(moves);
   });

@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// Measures what a cloud dictation sends and how long it takes on simulated links.
-//
-//   node scripts/cloud-bench.mjs [--link perfect,onebar,quarter] [--seconds 5,15,60] [--reps 3]
-//                                [--provider groq] [--out file.json] [--label text] [--binary file]
-//
-// The app's own requests go to a fake service in a private network namespace, over TLS and at
-// the real addresses. Nothing leaves this PC and no key is used. The speech is LibriSpeech.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import https from 'node:https';
@@ -16,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CACHE = path.join(os.homedir(), '.cache/verenu/speech');
 const SPEECH_URL = 'https://www.openslr.org/resources/31/dev-clean-2.tar.gz';
-// Delay is one way and `limit` is the buffer in packets, as in scripts/sync-bench.mjs.
 const LINKS = {
   perfect: 'delay 0.2ms',
   onebar: 'delay 150ms rate 100kbit loss 3% limit 60',
@@ -38,7 +30,6 @@ function build() {
   return result.stdout.split('\n').filter((line) => line.includes('"executable":"') && line.includes('verenu')).map((line) => JSON.parse(line)).at(-1).executable;
 }
 
-/** Forty recordings by different people, as WAV files. */
 function speech() {
   const folder = path.join(CACHE, 'wav');
   if (fs.existsSync(folder) && fs.readdirSync(folder).length === 40) return folder;
@@ -56,7 +47,6 @@ function speech() {
 const RAW = 'So I was thinking, um, that we could move the meeting to Thursday afternoon, because on Wednesday I have, I have another call at the same time.';
 const CLEAN = 'I was thinking that we could move the meeting to Thursday afternoon, because on Wednesday I have another call at the same time.';
 
-/** Answers at once, so the measured time is all network. */
 function serve(folder) {
   sh(`cd '${folder}'
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 2 -subj '/CN=bench root' 2>/dev/null
@@ -67,7 +57,6 @@ function serve(folder) {
     request.on('end', () => {
       const audio = request.url.includes('transcriptions');
       const body = audio ? { text: RAW } : { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: CLEAN } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
-      // The next dictation comes much later, when the connection is long gone.
       const last = request.url.includes('chat');
       response.writeHead(200, { 'content-type': 'application/json', connection: last ? 'close' : 'keep-alive' });
       response.end(JSON.stringify(body));

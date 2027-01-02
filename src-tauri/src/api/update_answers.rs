@@ -1,32 +1,21 @@
-//! Which version is the newest, and when a device asked GitHub.
-//!
-//! Paired devices tell each other, so that one request serves all of them. What another device
-//! says can only save a request. It never leads to a download: a device that hears of something
-//! newer asks GitHub itself, and takes the address and the checksum from there.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::updater::{may_be_newer, release_version, UpdateChannel};
 
-/// How long an answer counts.
 pub(crate) const LASTS: i64 = 6 * 60 * 60;
-/// A device asks at least this often, whatever the others say.
 const OWN_LASTS: i64 = 7 * 24 * 60 * 60;
-/// Clocks differ a little.
 const CLOCKS: i64 = 10 * 60;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub(crate) struct Answer {
     pub at: i64,
     pub version: String,
-    /// When this device last asked GitHub itself.
     #[serde(default)]
     pub own: i64,
 }
 
 impl Answer {
-    /// Whether this answer makes a request unnecessary.
     pub fn is_enough(&self, current: &str, now: i64) -> bool {
         is_recent(self.at, now) && (-CLOCKS..OWN_LASTS).contains(&(now - self.own)) && !may_be_newer(&self.version, current)
     }
@@ -48,18 +37,15 @@ fn with(saved: Value, channel: UpdateChannel, answer: Answer) -> Value {
     saved
 }
 
-/// Notes what GitHub said.
 pub(crate) fn asked(saved: Value, channel: UpdateChannel, version: String, now: i64) -> Value {
     with(saved, channel, Answer { at: now, version, own: now })
 }
 
-/// What paired devices get to know: a time and a version for each channel.
 pub(crate) fn told(saved: &Value) -> Vec<(String, Value)> {
     [UpdateChannel::Beta, UpdateChannel::Stable].into_iter()
         .filter_map(|channel| read(saved, channel).map(|answer| (format!("update:{}", name(channel)), json!([answer.at, answer.version])))).collect()
 }
 
-/// Takes over what another device said, if it is news.
 pub(crate) fn heard(saved: Value, key: &str, value: &Value, now: i64) -> Option<Value> {
     let channel = match key { "update:beta" => UpdateChannel::Beta, "update:stable" => UpdateChannel::Stable, _ => return None };
     let (at, version): (i64, String) = serde_json::from_value(value.clone()).ok()?;

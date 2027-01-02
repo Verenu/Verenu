@@ -194,7 +194,6 @@ function patchGradle() {
       gradle.slice(at + anchor.length);
   }
   gradle = gradle.replace(/targetSdk\s*=\s*\d+/, 'targetSdk = 36');
-  // Older syncs added the PostHog SDK. Analytics now goes through the Rust backend.
   gradle = gradle.split('\n').filter((line) => !/POSTHOG_|posthog|PostHog|org\.json:json|JSONObject behavior/.test(line)).join('\n');
   const dependencies = [
     {

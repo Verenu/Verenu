@@ -2,11 +2,8 @@ use super::*;
 use crate::system::diagnostics::{self, FailureInput};
 use crate::system::dictation_records::{Failure, ProviderProblem, StageTiming};
 
-/// Invented words, with a quote inside so a redactor that stops at `"` would leak it.
-/// The number is long, because a timestamp can contain a short one.
 pub(crate) const CANARY: &str = "velvet \"otter\" parade 48213957 at zebra";
 
-/// Everything the `diagnostics` permission can read, as one string.
 pub(crate) fn every_answer(database: &db::Db) -> String {
     let range = || serde_json::from_value(json!({"start": "2000-01-01", "end": "2100-01-01"})).unwrap();
     let page = |value: Value| dictations(database, serde_json::from_value(value).unwrap()).unwrap();
@@ -62,7 +59,6 @@ async fn logs_and_failures_never_carry_dictated_text() {
     let answer = every_answer(&database);
     crate::system::logger::set_verbose(was_verbose);
     assert_no_canary(&answer);
-    // The facts around the hidden text are still there.
     assert!(answer.contains("synthetic: transcription failed provider=groq attempt=2 error=…"));
     assert!(answer.contains("synthetic: cleanup failed provider=groq model=… error=…"));
     assert!(answer.contains("webview source=window.error error=…"));

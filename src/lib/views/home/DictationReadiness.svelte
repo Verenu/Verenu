@@ -11,13 +11,10 @@
   import { listenForHomeReadinessSyncChanges } from './readinessSync';
 
   let { suspended = false, onchange }: {
-    /** Something more urgent is on screen, so keep checking but show nothing. */
     suspended?: boolean;
-    /** `blocked` while speech recognition cannot run. A cleanup problem alone does not block dictation, but it is `incomplete`. */
     onchange: (blocked: boolean, incomplete: boolean) => void;
   } = $props();
   let found = $state<ReadinessIssue[]>([]);
-  /** A cleanup model on its way is nothing to fix. */
   const issues = $derived(cleanupDownload.running ? found.filter(issue => issue.task !== 'cleanup') : found);
   let checking = $state(true);
   let failed = $state(false);
@@ -26,8 +23,6 @@
   let sequence = 0;
   let mounted = false;
   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-  // The check normally finishes well inside a second. Showing its notice at once made the page
-  // jump on every visit, so it only appears when the check is unusually slow.
   const SLOW_CHECK_MS = 2500;
   let slowCheck = $state(false);
 
@@ -57,7 +52,6 @@
     if (!appStore.settingsOpen && mounted) void refresh(isOnline);
   });
   $effect(() => {
-    // While the first check runs, Home keeps the state it remembered from the last visit.
     if (!checking) onchange(failed || connectionWarning || issues.some(issue => issue.task === 'transcription'), failed || connectionWarning || issues.length > 0);
   });
 
@@ -118,7 +112,6 @@
       >Verenu could not read this device's providers and models.</Callout>
     {:else if issues.length}
       {@const next = issues[0]}
-      <!-- One thing to do at a time. The rest is named so it is not a surprise. -->
       <section class="ui-card next-step">
         <span class="next-icon"><Icon name={next.section === 'keys' ? 'key' : 'download'} size={18} /></span>
         <div class="next-text">

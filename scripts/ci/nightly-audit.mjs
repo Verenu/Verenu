@@ -1,7 +1,3 @@
-// Audits the nightly's npm and Rust dependencies. An advisory that also applies to
-// the last published nightly is a warning: the same dependency is already installed,
-// so holding this build back protects nobody. PR Checks still fails on it until it
-// is fixed. An advisory that this nightly would add stops the release.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

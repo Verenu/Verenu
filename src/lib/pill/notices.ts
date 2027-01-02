@@ -1,16 +1,10 @@
-/**
- * The few words for everything that can go wrong or needs a choice, and the
- * longer explanation the pill shows when someone points at it. Pure.
- */
 import { classifyIpcError, severityForKind, type ErrorKind } from '../errors';
 import { whyNoText } from './card';
 import type { PillView } from './controller';
 import type { GlyphName } from './glyphs';
 
 export type Notice = {
-  /** Fits on one line on every edge. */
   text: string;
-  /** Empty if there is nothing to add. */
   detail: string;
   sign: Extract<GlyphName, 'bang' | 'micoff' | 'check' | 'flat' | 'broken'>;
   tone: 'ink' | 'danger' | 'warning';
@@ -55,7 +49,6 @@ const MIC_KINDS: ReadonlySet<ErrorKind> = new Set(['mic-permission', 'mic-unavai
 
 type Known = [pattern: RegExp, text: string, detail?: string, look?: Partial<Pick<Notice, 'sign' | 'tone'>>];
 const NO_AUDIO = /did not send any audio/i;
-/** What the pipeline says in its own words. Without a detail, its sentence is the detail. */
 const KNOWN: Known[] = [
   [NO_AUDIO, 'No mic input', 'Your microphone did not send any sound. Check it, then start a new dictation.', { sign: 'micoff' }],
   [/microphone input stopped/i, 'Mic stopped working', undefined, { sign: 'micoff' }],
@@ -66,7 +59,6 @@ const KNOWN: Known[] = [
   [/too old to retry/i, 'Recording is gone'],
   [/already running/i, 'Already dictating'],
   [/could not read its settings/i, 'Couldn’t read settings'],
-  // The provider's answer, already put into a sentence by the backend.
   [/took too long to respond/i, 'Took too long', undefined, { tone: 'warning' }],
   [/could not connect to the provider/i, 'No connection', undefined, { tone: 'warning' }],
   [/temporarily unavailable/i, 'Service isn’t answering', undefined, { tone: 'warning' }],
@@ -109,13 +101,11 @@ function explain(raw: string): Pick<Notice, 'text' | 'detail' | 'sign' | 'tone'>
   return { text, detail: message, sign: MIC_KINDS.has(kind) ? 'micoff' : 'bang', tone };
 }
 
-/** What the pill has to say in this state, or null while everything is going well. */
 export function noticeOf(view: Pick<PillView, 'state' | 'message' | 'copied' | 'steps'>): Notice | null {
   switch (view.state) {
     case 'error': {
       const why = whyNoText(view.steps);
       if (why) return { text: 'Couldn’t get the text', detail: `${why} Try again, or check your services in Settings.`, sign: 'bang', tone: 'warning', action: 'retry' };
-      // Trying again cannot find words in a recording without any sound.
       return { ...explain(view.message), action: NO_AUDIO.test(view.message) ? null : 'retry' };
     }
     case 'clipboard_warning': {

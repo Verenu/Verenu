@@ -20,7 +20,6 @@ class VerenuPillMotionTest {
     }
 
     @Test fun aHardThrowLandsAtTheEdgeWithoutLeavingTheScreen() {
-        // The pill rests 8 dp from the edge, 21 pixels on this 420 dpi screen.
         assertTrue(furthest(300f, 950f, 20_000f, VerenuPillMotion.THROWN) < 971f)
         assertTrue(furthest(900f, 950f, 20_000f, VerenuPillMotion.THROWN) < 971f)
         assertTrue("away from the edge first", furthest(300f, 950f, -20_000f, VerenuPillMotion.THROWN) < 971f)

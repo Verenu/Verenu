@@ -12,7 +12,6 @@ const show = (page, next) => page.evaluate(async (value) => {
 }, next);
 const isPhone = async (page) => await page.locator('html').getAttribute('data-phone') === 'true';
 
-/** The page asks for the status by itself now and then, and must get the same one. */
 async function openSync(page, first) {
   let current = first;
   await page.route('**/__verenu_dev/invoke', async (route) => {

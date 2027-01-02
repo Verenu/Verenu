@@ -370,11 +370,9 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
   }
   const appExecutable = await fs.realpath(path.resolve(root, cargoTargetDirectory(), 'debug', 'verenu'));
   let previousRenderer, originalApp, firstTermination;
-  // The main window's renderer ends first, then the pill's three times.
   for (let attempt = -1; attempt < 3; attempt++) {
     const endsMain = attempt < 0;
     if (attempt >= 1) {
-      // Select the pill before starting its ten-second dismissal timer.
       await browser.command('POST', '/window', { handle: 'pill' });
       const started = performance.now();
       const initialBackend = await invoke('native_test_pill', { state: 'paste_failed', message: 'Partly pasted' });
@@ -589,7 +587,6 @@ try {
     report.checks.push({ name: 'Main and pill each have their own WebKit renderer', status: 'passed' });
   }
   if (process.platform === 'win32') {
-    // The window opens without it too, so nothing else here notices a runtime that does not start.
     const titleBar = await invoke('get_native_titlebar_metrics');
     assert.equal(titleBar.extendsContent, true, 'Verenu fell back to the standard Windows title bar: the Windows App SDK files it ships did not work');
     report.checks.push({ name: 'Title bar works with the shipped Windows App SDK files', status: 'passed' });

@@ -1,7 +1,3 @@
-//! Moves the pill's window to another screen edge while it stays on screen.
-//!
-//! The window is one more spring, with the same feel as the page's `fly`. A new
-//! destination in mid air only changes where it is heading.
 use super::pill_position::{PillEdge, PillPlacement};
 use super::pill_window::PillWindow;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,10 +5,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
-/// Mirrors `FEELS.fly` in `src/lib/pill/springs.ts`.
 const OMEGA: f64 = 13.0;
 const DAMPING: f64 = 0.86;
-/// Between two moves where the window system does not say how often it draws.
 const STEP: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,7 +16,6 @@ struct Spring {
 }
 
 impl Spring {
-    /// The exact solution, so a late step lands where the motion should be.
     fn advance(&mut self, to: f64, dt: f64) {
         let rate = OMEGA * (1.0 - DAMPING * DAMPING).sqrt();
         let decay = (-DAMPING * OMEGA * dt).exp();
@@ -41,27 +34,23 @@ impl Spring {
 
 struct Flight {
     to: PillPlacement,
-    /// Tells the thread that flies it apart from one whose flight was cancelled.
     id: u64,
 }
 
 static FLIGHT: Mutex<Option<Flight>> = Mutex::new(None);
 static FLIGHTS: AtomicU64 = AtomicU64::new(0);
 
-/// While the window is in the air, nothing else may place it.
 #[cfg(target_os = "linux")]
 pub(super) fn in_progress() -> bool {
     FLIGHT.lock().is_ok_and(|flight| flight.is_some())
 }
 
-/// Drops the flight, for a pill that is about to be placed from scratch.
 pub(super) fn cancel() {
     if let Ok(mut flight) = FLIGHT.lock() {
         *flight = None;
     }
 }
 
-/// Changes where a flight is going. Returns false if there is none.
 pub(super) fn head_for(to: PillPlacement) -> bool {
     FLIGHT.lock().is_ok_and(|mut flight| match flight.as_mut() {
         Some(flight) => {
@@ -79,7 +68,6 @@ pub(super) fn fly(app: &AppHandle, pill: &PillWindow, to: PillPlacement) {
     };
     let id = {
         let Ok(mut flight) = FLIGHT.lock() else { return };
-        // Whoever flies it already looks here before every step.
         if let Some(flight) = flight.as_mut() {
             flight.to = to;
             return;
@@ -125,8 +113,6 @@ pub(super) fn fly(app: &AppHandle, pill: &PillWindow, to: PillPlacement) {
     });
 }
 
-/// One move per frame. More would only make the compositor drop frames, and fewer
-/// would show as steps.
 struct FrameClock {
     step: Duration,
     next: Instant,
@@ -147,7 +133,6 @@ impl FrameClock {
         Self { step, next: Instant::now() }
     }
 
-    /// Counts from the last deadline, not from now, so small delays do not add up.
     fn wait(&mut self) {
         #[cfg(target_os = "windows")]
         if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_ok() {
@@ -174,7 +159,6 @@ fn current_position(pill: &PillWindow) -> Option<[i32; 2]> {
     native_position(pill)
 }
 
-/// In the units that `PillPlacement` uses on this platform.
 fn native_position(pill: &PillWindow) -> Option<[i32; 2]> {
     let at = pill.outer_position().ok()?;
     if cfg!(target_os = "windows") {
@@ -200,7 +184,6 @@ fn move_to(pill: &PillWindow, [x, y]: [i32; 2]) {
     }
 }
 
-/// Where a choice in Settings starts from: the edge the pill was last shown on.
 pub(super) fn starting_edge(shown: &str, chosen: PillEdge) -> Option<PillEdge> {
     let shown = PillEdge::from_setting(shown);
     (shown != chosen).then_some(shown)
@@ -225,7 +208,6 @@ mod tests {
         let mut spring = Spring { at: 0.0, speed: 0.0 };
         let (most, time) = settle(&mut spring, 900.0, 0.004);
         assert!(time < 0.8, "took {time}");
-        // The capsule keeps 14 px to the edge of the screen.
         assert!(most - 900.0 < 9.0, "went {} too far", most - 900.0);
     }
 

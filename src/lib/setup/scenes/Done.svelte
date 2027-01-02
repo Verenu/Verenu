@@ -19,7 +19,6 @@
   const arriving = $derived(kind === 'downloading' || (kind === 'needs-download' && flow.downloading));
 
   type Missing = { id: string; name: string; why: string; action?: string; run?: () => void };
-  /** Everything that would keep a dictation from working, each with the button that fixes it. */
   const missing = $derived.by((): Missing[] => {
     const list: Missing[] = [];
     if (arriving) list.push({ id: 'model', name: `Speech model, ${Math.round(pace.progress * 100)}%`, why: 'The download carries on after you open Verenu.' });
@@ -38,9 +37,7 @@
     if (!isAndroid && desktopShortcut('dictation')?.active === null) list.push({ id: 'shortcut', name: 'Shortcut', why: 'Your desktop has not turned on the dictation shortcut.', action: 'Set it up', run: () => openSetupSettings('general') });
     return list;
   });
-  /** Only waiting is left, so there is nothing to warn about. */
   const onlyWaiting = $derived(missing.length === 1 && arriving);
-  /** Dictation itself works, only the key to start it is off. */
   const onlyShortcut = $derived(missing.length === 1 && missing[0].id === 'shortcut');
 </script>
 

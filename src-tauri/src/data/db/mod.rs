@@ -59,8 +59,6 @@ pub(crate) fn row_exists(conn: &Connection, query: &str, parameters: impl rusqli
     Ok(conn.query_row(&format!("SELECT EXISTS({query})"), parameters, |row| row.get(0))?)
 }
 
-/// `query_row` and `execute` that reuse the compiled statement. For statements
-/// that run once per row; compiling one costs more than running it.
 pub(crate) trait CachedStatements {
     fn query_row_cached<T>(&self, sql: &str, parameters: impl rusqlite::Params, map: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>) -> rusqlite::Result<T>;
     fn execute_cached(&self, sql: &str, parameters: impl rusqlite::Params) -> rusqlite::Result<usize>;
@@ -76,14 +74,10 @@ impl CachedStatements for Connection {
     }
 }
 
-/// Keeps every statement of a row-by-row batch compiled until the batch ends.
-/// The default cache is smaller than the set of statements one row can need,
-/// and without stable plans SQLite recompiles most of them for each new value.
 pub(crate) struct StatementReuse<'a>(&'a Connection);
 
 impl<'a> StatementReuse<'a> {
     const BATCH: usize = 256;
-    /// rusqlite's default.
     const DEFAULT: usize = 16;
 
     fn keep_plans(conn: &Connection, keep: bool) {

@@ -37,9 +37,7 @@
   const flow = new SetupFlow();
   const permissions = new SetupPermissions();
   const mark = new LivingMark();
-  /** The terms wait right behind the first screen, or come first after a restart. */
   const screen = $derived<Screen>(flow.scene !== 'welcome' && flow.needsTerms ? 'terms' : flow.scene);
-  /** Adding a device has steps of its own, and each is set down like a screen. */
   let add = $state.raw(new AddDevice('start'));
   const place = $derived(screen === 'devices' ? `devices-${add.view}` : screen);
   let microphones = $state<number | null>(null);
@@ -53,11 +51,9 @@
   );
 
   const upgrading = $derived(flow.engine === 'device' && !!flow.plan?.starter && !!nextDownload(flow.plan, localSttStore.models));
-  /** The model whose arrival makes dictation work. Null once it does. */
   const awaited = $derived(flow.engine === 'device' && flow.downloading && !flow.engineReady && flow.plan ? nextDownload(flow.plan, localSttStore.models)?.id ?? null : null);
   const pace = new DownloadPace(() => awaited);
 
-  // The floor is where the logo stands: the scene is above it, the words are below. Nothing is drawn there.
   let vw = $state(innerWidth);
   let vh = $state(innerHeight);
   const narrow = $derived(vw < 760);
@@ -79,9 +75,8 @@
 
   $effect(() => { mark.setFloor(floor); });
   $effect(() => { mark.level = recorder.level; });
-  $effect(() => { if (recorder.tooQuick) for (let i = 0; i < 5; i++) mark.kick(i, -900); }); // a small dip, not an alarm
+  $effect(() => { if (recorder.tooQuick) for (let i = 0; i < 5; i++) mark.kick(i, -900); });
   $effect(() => { if (recorder.phase === 'working') wordsWritten = false; });
-  // The logo is full and dictation works: say so with a ripple, not with more words.
   let wasWaiting = false;
   $effect(() => {
     if (wasWaiting && !awaited && flow.engineReady) mark.wave();
@@ -89,16 +84,14 @@
   });
   function written() {
     wordsWritten = true;
-    setTimeout(() => { if (wordsWritten) mark.wave(); }, 420); // once the bars are back from writing
+    setTimeout(() => { if (wordsWritten) mark.wave(); }, 420);
   }
-  // A choice that does not rewrite the sample still gets a nod.
   let answers = '';
   $effect(() => {
     const now = [flow.usesHeadphones, flow.language, appStore.appearanceMode].join();
     if (answers && answers !== now && screen === 'choices' && untrack(() => wordsWritten)) mark.wave(0.6);
     answers = now;
   });
-  // Settings can open over setup. What changed there is the person's choice too.
   let settingsWereOpen = false;
   $effect(() => {
     if (settingsWereOpen && !appStore.settingsOpen) untrack(() => void flow.adoptSettings());
@@ -111,27 +104,25 @@
   });
 
   function pose() {
-    if (screen === 'welcome') return; // the demo leads there
+    if (screen === 'welcome') return;
     if (screen === 'devices') {
       if (add.view === 'show' || add.view === 'type') mark.set({ kind: add.view === 'show' || add.busy ? 'think' : 'mark', h: 30 });
       else if (add.view === 'tailscale') mark.set({ kind: 'mark', h: Math.min(room * 0.72, 90) });
-      return; // everywhere else the picture leads
+      return;
     }
     if (screen === 'try') {
       if (recorder.phase === 'listening') return mark.set({ kind: 'listen', h: beside });
       if (recorder.phase === 'working') return mark.set({ kind: 'think', h: beside });
-      if (flow.firstWords) return wordsWritten ? mark.set({ kind: 'mark', h: beside }) : undefined; // the bars are writing
+      if (flow.firstWords) return wordsWritten ? mark.set({ kind: 'mark', h: beside }) : undefined;
       return mark.set({ kind: awaited ? 'fill' : 'ready', h: beside });
     }
-    if (screen === 'choices') return wordsWritten ? mark.set({ kind: 'mark', h: Math.min(room * 0.42, 84) }) : undefined; // the bars are writing the sample
+    if (screen === 'choices') return wordsWritten ? mark.set({ kind: 'mark', h: Math.min(room * 0.42, 84) }) : undefined;
     if (screen === 'key' && flow.keyCheck.status === 'checking') return mark.set({ kind: 'think', h: Math.min(room * 0.72, 120) });
     if (screen === 'terms' || screen === 'key') return mark.set({ kind: 'mark', h: Math.min(room * 0.72, 120) });
     mark.set({ kind: 'fill', h: size });
   }
 
-  // Each screen takes the focus with it, so the keyboard and a screen reader follow along.
   let shownAt = 0;
-  /** The last screen needs a moment to clear before this one is set down. Later changes on it do not. */
   let arriving = $state(true);
   let first = true;
   $effect(() => {
@@ -150,16 +141,13 @@
   });
   function recorderReset() { if (recorder.phase === 'failed' || recorder.phase === 'done') recorder.reset(); }
 
-  /** The second click of a double-click must not answer the screen that just appeared. */
   function guardClick(event: MouseEvent) {
-    if (performance.now() - shownAt > (event.detail > 1 ? 600 : 350)) return; // slow double-clicks take up to half a second
+    if (performance.now() - shownAt > (event.detail > 1 ? 600 : 350)) return;
     event.preventDefault();
     event.stopPropagation();
   }
 
-  /** Enter does the obvious thing without hunting for the button first. */
   function onkeydown(event: KeyboardEvent) {
-    // The shortcut itself must never press a focused button, and people do try it early.
     if (event.code === 'Space' && (event.altKey || event.ctrlKey || event.metaKey)) { event.preventDefault(); return; }
     if (event.key !== 'Enter' || event.repeat || event.defaultPrevented || event.isComposing || appStore.settingsOpen) return;
     const focused = document.activeElement;
@@ -172,7 +160,6 @@
   const needsTyping = $derived(flow.asksPermission && !permissions.granted);
   const afterEngine = () => flow.go(needsMicrophone ? 'microphone' : 'try');
   const afterTry = () => flow.go('choices');
-  /** Skipped where sync does not run, and by someone who has another device already. */
   const offersDevices = $derived(!!syncStore.status?.listener_active && !syncStore.status.peers.length);
   function afterChoices() {
     if (needsTyping) flow.go('typing');
@@ -201,26 +188,21 @@
     const close = untrack(() => { add = new AddDevice('start'); return add.open(); });
     return close;
   });
-  // Saved before the two are paired. Saved later, the choices would count as newer than the other device's settings.
   $effect(() => { if (screen === 'devices' && add.peer) untrack(() => { if (flow.engine && !flow.deviceBlocked) flow.saveChoices(); }); });
-  // The device it was paired with brings its settings along, now or on the last screen.
   $effect(() => {
     const heard = listenForSyncCompletion(() => void flow.adoptSettings());
     return () => void heard.then((stop) => stop());
   });
   $effect(() => { if (screen === 'devices') return add.watch(); });
   $effect(() => add.clearCode());
-  /** Back leaves a side step first, and then the screen. */
   const goBack = () => { if (screen === 'devices' && add.canGoBack) add.look(); else if (back) flow.go(back, 'jumped'); };
 
   $effect(() => {
-    // Permission screens move on by themselves, whether the answer came from a prompt or from settings.
     if (!flow.loaded || !permissions.known) return;
     if (screen === 'microphone' && permissions.microphoneGranted) untrack(() => flow.go('try'));
     if (screen === 'typing' && permissions.granted && !isAndroid) untrack(() => afterTyping());
   });
 
-  /** What stops this person right now, reported once it has lasted a moment. Typing is the second half of `permissions`. */
   const stepName = $derived(screen === 'terms' ? null : screen === 'typing' ? 'permissions' : flow.analyticsName[screen]);
   const blockReason = $derived(setupBlockReason({
     step: stepName,
@@ -260,14 +242,12 @@
 
   const swapIn = (node: HTMLElement) => pageSwap(node, { duration: 250, delay: 90, distance: 10 }, { direction: 'in' });
   let hiddenLogo: SVGElement | undefined;
-  /** The logo flies to the one in the sidebar. Without a sidebar the page just clears. */
   function leave(node: HTMLElement) {
     const logo = [...document.querySelectorAll<SVGElement>('.rail .brand svg')].find((el) => el.getBoundingClientRect().width > 0);
     node.classList.add('leaving');
     if (!logo || mark.reduced) return { duration: 260, css: (t: number) => `opacity: ${t}` };
     hiddenLogo = logo;
     logo.style.opacity = '0';
-    // The name appears once the logo has passed over its place.
     logo.closest('.brand')?.querySelector('.brand-name')?.animate({ opacity: [0, 1] }, { duration: 260, delay: 600, fill: 'backwards' });
     const { width, height } = logo.getBoundingClientRect();
     mark.set({ kind: 'mark', h: Math.min(height, width * 208 / 254), el: logo, whole: true });
@@ -293,7 +273,6 @@
     </header>
   {/if}
 
-  <!-- Each scene is measured by its own floor, so it holds still while it clears and the floor already moves on. -->
   <div class="stage">
     {#if flow.loaded && screen === 'welcome'}
       {@const own = floorOf('welcome')}
@@ -394,7 +373,6 @@
   .bars { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
   .bars > div { position: absolute; top: 0; left: 0; width: 40px; height: 900px; border-radius: 20px; overflow: hidden; transform-origin: 0 0; will-change: transform; }
   .bars > div > div { position: absolute; inset: 0; border-radius: 20px; background: var(--ink); will-change: transform; }
-  /* The mark rests in ink. The voice color lies over it only while a voice is heard or written. */
   .ink b { position: absolute; inset: 0; border-radius: 20px; background: var(--voice); opacity: 0; transition: opacity 220ms ease; }
   .bars:global(.live) .ink b { opacity: 1; }
   .bars .hollow { opacity: 0.13; }
@@ -403,7 +381,6 @@
     position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); grid-template-rows: auto 1fr; align-content: start; gap: 20px clamp(32px, 6vw, 88px);
     padding: clamp(24px, 4.6vh, 48px) var(--side) calc(24px + var(--safe-bottom)); overflow-y: auto; box-sizing: border-box;
   }
-  /* Every screen, and every change of state on it, is set down in reading order. */
   section > :global(h1), section > :global(p), section > :global(div > *) { animation: setup-rise 480ms var(--ui-ease-out) backwards; }
   section.arriving { --wait: 100ms; }
   section > :global(h1) { animation-delay: var(--wait, 0ms); }
@@ -418,14 +395,12 @@
   @keyframes -global-setup-rise { from { opacity: 0; transform: translate3d(0, 16px, 0); } }
   @keyframes -global-setup-appear { from { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { section > :global(h1), section > :global(p), section > :global(div > *) { animation-name: setup-appear; animation-delay: 0ms; } }
-  /* Leaving: the page clears and only the logo travels on, into its place in the app. */
   .setup:global(.leaving) { background: transparent; pointer-events: none; transition: background-color 320ms ease 150ms; }
   .setup:global(.leaving) .ink b { background: var(--accent); opacity: 1; transition: opacity 500ms ease 200ms; }
   .setup:global(.leaving) > :not(.bars) { opacity: 0; transition: opacity 180ms ease; }
   section.with-keys { padding-bottom: calc(var(--keyboard) + 44px); }
   .keyboard { position: absolute; z-index: 1; inset: auto var(--side) calc(24px + var(--safe-bottom)); height: var(--keyboard); }
 
-  /* One set of rules for every screen's words and buttons. */
   section :global(h1) { margin: 0; font-size: clamp(30px, 3.7vw, 50px); font-weight: 600; line-height: 1.08; letter-spacing: -0.034em; color: var(--ink); text-wrap: balance; outline: none; }
   section :global(p) { margin: 0; max-width: 46ch; text-wrap: pretty; }
   section > :global(:not(h1)) { padding-top: clamp(2px, 0.6vw, 8px); font-size: 17px; line-height: 1.5; color: var(--ink-soft); }
@@ -435,7 +410,6 @@
   section :global(.acts) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 22px; }
   section :global(.main) { min-height: 48px; padding: 10px 22px; font-size: 15px; border-radius: 10px; }
   section :global(.btn-quiet.main) { padding-inline: 14px; }
-  /* On its own, its words start where the text above does. */
   .setup:not(.narrow) section :global(.acts > .btn-quiet.main:only-child) { margin-left: -14px; }
 
   @media (max-height: 699px) {
@@ -454,6 +428,6 @@
     section :global(.acts) { margin-top: 18px; }
     section :global(.acts:not(.even) .main) { flex: 1 1 100%; }
     section :global(.acts .btn-quiet.main) { flex: 1 1 auto; }
-    section.with-keys :global(.acts:not(.even) .main) { flex: 0 1 auto; } /* one row, so the keys below stay clear */
+    section.with-keys :global(.acts:not(.even) .main) { flex: 0 1 auto; }
   }
 </style>

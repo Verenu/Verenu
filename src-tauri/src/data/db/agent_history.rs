@@ -1,4 +1,3 @@
-//! Supported, bounded historical reads. No arbitrary SQL or duplicated text storage.
 use super::{lock_conn, query_all, Db};
 use anyhow::{bail, Result};
 use chrono::NaiveDate;
@@ -65,7 +64,6 @@ pub fn agent_history_page(db: &Db, query: HistoryPage) -> Result<Value> {
         bail!("limit must be 1..500; after_id must be nonnegative");
     }
     let conn = lock_conn(db)?;
-    // Text columns are not selected at all without explicit permission.
     let columns = if query.include_text {
         "raw_text, clean_text"
     } else {
@@ -137,7 +135,6 @@ pub fn agent_history_report(db: &Db, range: HistoryRange) -> Result<Value> {
     )
 }
 
-/// Aggregate retained metadata without reading dictated text.
 pub fn agent_history_usage(db: &Db, range: HistoryRange) -> Result<Value> {
     range.validate()?;
     let conn = lock_conn(db)?;
@@ -150,14 +147,11 @@ pub fn agent_history_usage(db: &Db, range: HistoryRange) -> Result<Value> {
         "limits": "Retained history only. Application identifiers do not identify browser websites."}))
 }
 
-/// Stages a stored dictation log can name.
 const LOG_STAGES: &[&str] = &[
     "capture", "vad", "preprocessing", "transcription", "dual_transcription", "cleanup",
     "formatting", "insertion", "clipboard",
 ];
 
-/// The parts of a stored dictation log that agents may read. The log is JSON that other
-/// versions of Verenu wrote, so anything not named here is dropped.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct StoredLog {
@@ -176,11 +170,9 @@ struct StoredStage {
     model: Option<String>,
 }
 
-/// Delivered dictations from history without their text, newest first.
 pub fn stored_dictations(db: &Db, since_ms: u64, limit: usize, problems_only: bool, skip: &[i64]) -> Result<Vec<Value>> {
     use crate::system::dictation_records::{app, id};
     let conn = lock_conn(db)?;
-    // The text columns are not selected.
     let mut stmt = conn.prepare("SELECT t.id, CAST(strftime('%s', t.created_at) AS INTEGER), t.words, t.duration_ms, t.api_used, t.app_name, t.context_id, l.payload
         FROM transcriptions t LEFT JOIN dictation_logs l ON l.transcription_id = t.id
         WHERE CAST(strftime('%s', t.created_at) AS INTEGER) * 1000 >= ?1 ORDER BY t.created_at DESC, t.id DESC LIMIT 1000")?;
@@ -244,8 +236,6 @@ pub fn diagnostic_retention(db: &Db, days: Option<u32>) -> Result<u32> {
     if days == 0 {
         tx.execute("DELETE FROM diagnostic_daily_failures", [])?;
     } else {
-        // The journal stores UTC date buckets. Count today as one of the
-        // requested retention days so the table never keeps an extra bucket.
         let cutoff_days = days - 1;
         tx.execute(
             "DELETE FROM diagnostic_daily_failures WHERE day < date('now', ?1)",

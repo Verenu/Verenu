@@ -1,5 +1,3 @@
-//! Restarts Verenu into an installed update: waits until nothing would be
-//! lost, remembers how the window was, and brings it back that way.
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -9,11 +7,8 @@ use tauri::{AppHandle, Emitter, Manager};
 const FILE: &str = "update-restart.json";
 const EVENT: &str = "verenu:update-restart";
 const CHECK_EVERY: Duration = Duration::from_millis(250);
-/// A paste can still be giving the clipboard back after the dictation ended.
 const SETTLE: Duration = Duration::from_millis(1500);
-/// Long enough to read "Restarting" and see it is on purpose.
 const ANNOUNCE: Duration = Duration::from_millis(900);
-/// After this long the desktop has moved on, so the window comes back quietly.
 const FOCUS_VALID: i64 = 30;
 const WINDOW_VALID: i64 = 60 * 60;
 
@@ -48,7 +43,6 @@ pub(crate) struct WindowState {
     pub minimized: bool,
     pub maximized: bool,
     pub workspace: Option<i32>,
-    /// x, y, width, height. Desktop pixels on Hyprland, physical ones elsewhere.
     pub area: Option<[i32; 4]>,
     saved_at: i64,
 }
@@ -76,7 +70,6 @@ fn set_phase(app: &AppHandle, phase: Phase) {
     let _ = app.emit(EVENT, status);
 }
 
-/// What has to finish first. Dictation always does; the rest can be overruled.
 fn waiting_for(app: &AppHandle, last_busy: &mut Option<Instant>) -> Option<Phase> {
     if crate::pipeline::is_dictating(app) {
         *last_busy = Some(Instant::now());
@@ -97,7 +90,6 @@ fn waiting_for(app: &AppHandle, last_busy: &mut Option<Instant>) -> Option<Phase
     None
 }
 
-/// Restarts as soon as nothing would be lost. `version` is the installed one.
 pub(crate) fn schedule(app: &AppHandle, version: String) {
     static RUNNING: AtomicBool = AtomicBool::new(false);
     lock(&STATUS).version = version.clone();
@@ -107,7 +99,6 @@ pub(crate) fn schedule(app: &AppHandle, version: String) {
     CONFIRMED.store(false, Ordering::Release);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        // A dictation that ended just before the install finished may still paste.
         let mut last_busy = Some(Instant::now());
         let mut asked = false;
         loop {
@@ -122,7 +113,6 @@ pub(crate) fn schedule(app: &AppHandle, version: String) {
                 tokio::time::sleep(CHECK_EVERY).await;
                 continue;
             }
-            // From here no dictation can start, so none can be cut off.
             if !crate::pipeline::hold_new_dictations(&app) {
                 continue;
             }
@@ -154,19 +144,16 @@ pub(crate) fn get_update_restart() -> Status {
     lock(&STATUS).clone()
 }
 
-/// The page reports whether something typed in it would be lost.
 #[tauri::command]
 pub(crate) fn set_unsaved_text(unsaved: bool) {
     UNSAVED.store(unsaved, Ordering::Release);
 }
 
-/// The user chose to restart without saving or finishing a download.
 #[tauri::command]
 pub(crate) fn restart_for_update() {
     CONFIRMED.store(true, Ordering::Release);
 }
 
-/// The version an update should have brought, when this is still another one.
 #[tauri::command]
 pub(crate) fn get_failed_update() -> Option<String> {
     let failed = lock(&NOT_INSTALLED).clone();
@@ -176,13 +163,11 @@ pub(crate) fn get_failed_update() -> Option<String> {
     failed
 }
 
-/// An installed update restarts Verenu by itself.
 #[cfg(lean_tray)]
 pub(crate) fn is_pending() -> bool {
     lock(&STATUS).phase != Phase::None || !lock(&STATUS).version.is_empty()
 }
 
-/// The user has read it, so the next page does not show it again.
 #[tauri::command]
 pub(crate) fn dismiss_failed_update() {
     *lock(&NOT_INSTALLED) = None;
@@ -245,15 +230,11 @@ fn parse_marker(bytes: &[u8], current: &str, now: i64) -> (Option<WindowState>, 
     (Some(window), failed)
 }
 
-/// Whether this start follows an update of a window the user was not using.
-/// Leaves the note in place for the start that shows the main window.
 pub(crate) fn should_start_quietly() -> bool {
     let Ok(bytes) = std::fs::read(marker_path()) else { return false };
     parse_marker(&bytes, "", chrono::Utc::now().timestamp()).0.is_some_and(|window| window.hidden || !window.focused)
 }
 
-/// For an update that goes in without the usual restart. If it did not, the
-/// next start can say so. The user opens Verenu then, so it opens normally.
 #[cfg(windows)]
 pub(crate) fn note_pending_install() {
     let version = lock(&STATUS).version.clone();
@@ -262,8 +243,6 @@ pub(crate) fn note_pending_install() {
     }
 }
 
-/// The user opened Verenu while the update went in, so the next start shows
-/// the window as usual, even if it was hidden before.
 #[cfg(windows)]
 pub(crate) fn open_normally() {
     let Some(marker) = std::fs::read(marker_path()).ok().and_then(|bytes| without_window(&bytes)) else { return };
@@ -275,13 +254,10 @@ fn without_window(bytes: &[u8]) -> Option<Marker> {
     Some(Marker { window: WindowState::default(), ..marker })
 }
 
-/// Drops the note, so the next start is an ordinary one.
 pub(crate) fn forget() {
     let _ = std::fs::remove_file(marker_path());
 }
 
-/// Reads the note the previous version left. A failed update stays noted until
-/// the page has asked for it, as another launch may take over before that.
 pub(crate) fn take_marker() {
     let path = marker_path();
     let Ok(bytes) = std::fs::read(&path) else { return };
@@ -303,7 +279,6 @@ pub(crate) fn starts_without_focus() -> bool {
     lock(&WINDOW).as_ref().is_some_and(|window| window.hidden || !window.focused)
 }
 
-/// Shows the main window at launch, or brings it back as it was before an update.
 pub(crate) fn show_after_start(app: &AppHandle) {
     let Some(state) = lock(&WINDOW).take() else {
         crate::show_main_window(app);
@@ -325,7 +300,6 @@ pub(crate) fn show_after_start(app: &AppHandle) {
             window.maximize().ok();
         }
     } else if let Some([x, y, width, height]) = state.area {
-        // A monitor may be gone since.
         let reachable = window.available_monitors().is_ok_and(|monitors| {
             monitors.iter().any(|monitor| {
                 let (at, size) = (monitor.position(), monitor.size());

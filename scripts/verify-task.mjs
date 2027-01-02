@@ -118,14 +118,12 @@ if (!args.includes('--inspect-only')) {
 }
 for (const category of ['session', 'pipeline']) {
   const found = records.filter(record => record.category === category);
-  // Evidence recorded by an earlier full pipeline run still counts.
   if (required.includes(category) && found.length && !taskSessionCoverage(found, taskSessionPlan(category, required)) && !taskSessionCoverage(found)) {
     records.push({ category, status: 'incomplete', fingerprint: identity.fingerprint, worktree: identity.worktree, reason: 'Session partition coverage is missing or duplicated' });
   }
 }
 if (sourceIdentity().fingerprint !== identity.fingerprint) records.push({ category: required[0] || 'static', status: 'incomplete', reason: 'Source changed while checks ran' });
 for (const record of observed) for (const item of record.artifacts) {
-  // Checks ran after these files were hashed, and one could have changed them.
   try { if (artifact(item.path).sha256 !== item.sha256) record.status = 'incomplete'; } catch { record.status = 'incomplete'; }
 }
 const outcome = evaluate(required, records, identity, task.acceptance || [], native);

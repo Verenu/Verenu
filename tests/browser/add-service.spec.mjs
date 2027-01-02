@@ -8,7 +8,6 @@ const addProvider = async (page, entry) => {
 const openPicker = async (page) => {
   await addProvider(page, 'More providers');
   await expect(page.getByRole('dialog', { name: 'More providers' }).getByRole('searchbox', { name: 'Search providers' })).toBeFocused();
-  // The heading changes with every step, so the rest goes by the one dialog that is left.
   await expect(page.getByRole('dialog')).toHaveCount(1);
   return page.getByRole('dialog');
 };
@@ -20,7 +19,6 @@ const openOwn = async (page) => {
 };
 const overflows = (page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
 
-/** Answers key checks here, so no test key reaches a service or the credential store. */
 async function answerKeys(page, result) {
   const asked = [];
   await page.route('**/__verenu_dev/invoke', async route => {
@@ -185,7 +183,6 @@ test.describe('More providers and servers of your own', () => {
       transcription_default_model: `${id}/test-speech`,
       cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: [],
     });
-    // Opening the page again must not count the backup as picked by hand.
     await expect.poll(async () => (await session.setting('model_picker'))?.picked).not.toContain('cleanup');
   });
 
@@ -203,7 +200,6 @@ test.describe('More providers and servers of your own', () => {
 
   test('the first field does not take focus from one already in use', async ({ page }) => {
     const dialog = await openPicker(page);
-    // Everything in one go, so the click lands before the frame in which the first field asks for focus.
     await page.evaluate(async () => {
       [...document.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Cloudflare').click();
       while (!document.getElementById('add-service-form-key')) await Promise.resolve();

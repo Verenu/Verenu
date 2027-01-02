@@ -4,10 +4,8 @@ import { saveSetting } from './settings';
 import { invoke } from './tauri';
 import { ensureNotificationPermission } from './notifications';
 
-/** Verenu itself decides whether GitHub is asked, at most every 6 hours. */
 const UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 let automaticCheckInFlight = false;
-/** Kept with the page memory, so reopening the window does not ask again. */
 export const updateChecks = { at: 0, restored: false, noted: () => {} };
 
 async function checkForAutomaticUpdates(active: () => boolean): Promise<void> {
@@ -91,7 +89,6 @@ export function startAutomaticUpdateChecks(): () => void {
     timer = window.setInterval(check, UPDATE_CHECK_INTERVAL_MS);
   }
   window.addEventListener('online', check);
-  // Sent by MainActivity.kt when the user taps the update notification of the daily background check.
   const show = () => {
     appStore.settingsOpen = false;
     appStore.currentPage = 'home';

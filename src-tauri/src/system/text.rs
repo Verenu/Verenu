@@ -181,7 +181,6 @@ pub fn strip_filler_hesitations(text: &str) -> String {
         if !is_you || !matches!(&tokens[index + 1], FillerTok::Other(_)) || !is_know {
             continue;
         }
-        // Without a comma before it, "you know" can be the verb: "I'll let you know."
         let set_off = index > 0
             && matches!(&tokens[index - 1], FillerTok::Other(separator) if separator.contains(','));
         if !set_off {
@@ -277,7 +276,6 @@ pub fn collapse_degenerate_word_runs(text: &str) -> String {
                 FillerTok::Word(w) => w.to_lowercase(),
                 FillerTok::Other(_) => unreachable!("word_positions only indexes Word tokens"),
             };
-            // A number between repeats makes a list ("step 1, step 2"), not a stuck word.
             let numbered = tokens[word_positions[run_end - 1]..word_positions[run_end]]
                 .iter()
                 .any(|t| matches!(t, FillerTok::Other(s) if s.chars().any(char::is_numeric)));

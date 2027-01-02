@@ -44,15 +44,12 @@ use super::transport;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Devices that the Sync page can list as nearby.
 const MOST_NEARBY: usize = 64;
 pub(crate) const MAX_INCOMING_CONNECTIONS: usize = 8;
 pub(crate) const MAX_ACTIVE_MUTE_LEASES: usize = 64;
 pub(crate) fn pairing_busy(has_pending: bool, in_progress: &AtomicBool) -> bool {
     has_pending || in_progress.load(Ordering::Acquire)
 }
-/// No pairing may begin, as this process is about to turn into its next copy. A device that
-/// ends one is still heard.
 static PAIRING_HELD: AtomicBool = AtomicBool::new(false);
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(180);
 const PAIRING_PROMPT_LIFETIME: Duration = Duration::from_secs(180);
@@ -60,13 +57,10 @@ const MAX_BACKOFF: Duration = Duration::from_secs(600);
 const CHANGE_CHECK_INTERVAL: Duration = Duration::from_millis(750);
 const IDLE_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const DISCOVERY_RETRY_INTERVAL: Duration = Duration::from_secs(30);
-/// How often to look whether sync can start after all.
 const START_RETRY: Duration = Duration::from_secs(30);
 /// The system may ask before it hands out the key. After this long, the page says so.
 const KEY_PATIENCE: Duration = Duration::from_secs(3);
-/// During an update the old Verenu may still hold the port for a moment.
 const PORT_PATIENCE: Duration = Duration::from_secs(5);
-/// Addresses kept for each device.
 const MOST_ROUTES: usize = 12;
 const PRIVATE_PORT_START: u16 = 49_152;
 const PRIVATE_PORT_COUNT: u32 = 16_384;
@@ -178,9 +172,7 @@ pub(crate) struct Inner {
     pub pairing_generation: AtomicU64,
     pub sessions: Mutex<HashSet<String>>,
     pub mute_sessions: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    /// The recording that others are asked to be silent for, and what it is called in requests.
     pub mute_dictation: Mutex<Option<(Weak<AtomicBool>, String)>>,
-    /// The devices that this one is silent for.
     pub mute_holders: Mutex<MuteHolders>,
     pub discovered: Mutex<HashMap<String, DiscoveredDevice>>,
     pub status: Mutex<HashMap<String, PeerStatus>>,
@@ -195,18 +187,13 @@ pub(crate) struct Inner {
     pub monitor_started: AtomicBool,
     pub listener_port: AtomicU16,
     pub available: AtomicBool,
-    /// Why sync is not running on this device.
     pub start_trouble: Mutex<Option<Reason>>,
-    /// Something keeps trying to start it.
     pub starting: AtomicBool,
     pub incoming_slots: Arc<Semaphore>,
     pub mute_lease_slots: Arc<Semaphore>,
     pub limits: Arc<Limits>,
-    /// When requests to link were last checked for their age.
     pub introductions_checked: Mutex<Option<Instant>>,
-    /// What the Sync page shows of a sync that is much bigger than normal.
     catching_up: Mutex<HashMap<String, catching_up::Shown>>,
-    /// When the catch-up began that a notification was last considered for.
     catch_ups_told: Mutex<HashMap<String, i64>>,
     pub(super) links: linking::Links,
 }
@@ -344,7 +331,6 @@ pub struct DeviceInfoDto {
     pub name: String,
     pub port: u16,
     pub tailscale_ips: Vec<String>,
-    /// How the other devices show this one, if another has the same name.
     pub shown_as: Option<String>,
 }
 
@@ -366,17 +352,12 @@ pub struct PeerDto {
     pub last_sync_at: Option<String>,
     pub state: String,
     pub error: Option<String>,
-    /// One of the codes in `failure::Reason`.
     pub reason: Option<&'static str>,
     pub online: bool,
     pub connection_address: Option<String>,
-    /// The kind of network in use right now: `lan` or `tailscale`.
     pub route: Option<&'static str>,
-    /// The device that introduced the two, until they have met directly.
     pub introduced_by: Option<String>,
-    /// It did not let this device silence it the last time.
     pub refuses_mute: bool,
-    /// How far a sync is that is much bigger than normal.
     pub catch_up: Option<super::catch_up::View>,
 }
 
@@ -398,7 +379,6 @@ pub struct SyncStatusSnapshot {
     pub pairing: Option<PairingStateDto>,
     pub discovered: Vec<DiscoveredDto>,
     pub peers: Vec<PeerDto>,
-    /// Devices that a paired device knows.
     pub introductions: Vec<Introduction>,
 }
 
@@ -498,16 +478,12 @@ impl SyncManager {
         manager
     }
 
-    /// Starts sync, and tries again by itself for as long as that can help.
     async fn keep_starting(&self) {
         if self.inner.starting.swap(true, Ordering::AcqRel) { return; }
         while let Err((_, true)) = self.try_start(false).await { tokio::time::sleep(START_RETRY).await; }
         self.inner.starting.store(false, Ordering::Release);
     }
 
-    /// Starts sync if it is not running. An error also says whether trying again by itself can
-    /// help. Nobody wants a system prompt that comes back right after they declined it, and a
-    /// lost key does not return.
     async fn try_start(&self, replace_lost_key: bool) -> std::result::Result<(), (anyhow::Error, bool)> {
         match self.initialize_as(replace_lost_key).await {
             Ok(()) => { self.set_start_trouble(None); Ok(()) }
@@ -522,14 +498,12 @@ impl SyncManager {
         }
     }
 
-    /// Returns what was there before.
     fn set_start_trouble(&self, trouble: Option<Reason>) -> Option<Reason> {
         let last = std::mem::replace(&mut *self.inner.start_trouble.lock().expect("start trouble lock"), trouble);
         if last != trouble { self.inner.emit_devices_changed(); }
         last
     }
 
-    /// For **Try again**: the system may ask for the key once more.
     pub async fn restart(&self) -> Result<()> {
         crate::legal_consent::require_network()?;
         let result = self.try_start(false).await;
@@ -573,7 +547,6 @@ impl SyncManager {
         };
         let identity = read.map_err(|error| anyhow!("identity setup failed: {error}"))??;
         if replace_lost_key && identity.is_ok() {
-            // Agreed with the lost key, so nobody answers there any more. The addresses still hold.
             let conn = self.lock_db()?;
             for line in sync_store::line_keys(&conn)? {
                 if let Some(address) = line.address.and_then(|address| address.parse().ok()) { self.inner.links.remember(&line.device_uuid, address); }
@@ -588,7 +561,6 @@ impl SyncManager {
         loop {
             match TcpListener::bind(("0.0.0.0", preferred)).await {
                 Ok(listener) => return Ok(listener),
-                // Saved addresses use this port, so it is worth a short wait.
                 Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline => tokio::time::sleep(Duration::from_millis(250)).await,
                 Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
                     log::warn!("sync: preferred listener port {preferred} is occupied; using an ephemeral port");
@@ -605,7 +577,6 @@ impl SyncManager {
             let conn = self.lock_db()?;
             let (name, made) = names::choose(stored_device_name(&conn)?.as_deref(), sync_store::made_name(&conn)?.as_deref(), &names::hostname(), &identity.name);
             sync_store::ensure_self_identity(&conn, &identity.uuid, &name)?;
-            // A username from before it was synced has no stamp. Any later choice beats this one.
             let username = store::settings_handle(&self.inner.app).ok().and_then(|settings| settings.get(store::GITHUB_USERNAME));
             if username.is_some_and(|name| name.as_str().is_some_and(|name| !name.is_empty())) && sync_store::get_setting_stamp(&conn, store::GITHUB_USERNAME)?.is_none() {
                 sync_store::set_setting_stamp(&conn, store::GITHUB_USERNAME, 1, &identity.uuid)?;
@@ -637,7 +608,6 @@ impl SyncManager {
             loop {
                 match listener.accept().await {
                     Ok((tcp, from)) => {
-                        // Before anything that costs time or memory.
                         let address = from.ip();
                         let known = accept_inner.links.knows(address);
                         let full = !known && accept_inner.incoming_slots.available_permits() <= limits::RESERVED;
@@ -699,7 +669,6 @@ impl SyncManager {
             ChangeStamp::read(&conn)?
         };
         *self.inner.last_change.lock().expect("change stamp lock") = Some(initial_change);
-        // The other devices do not notice by themselves that this one is back.
         self.inner.pending_changes.lock().expect("pending changes lock").extend(conn_peers(&self.inner.db).into_iter().map(|peer| peer.device_uuid));
         if !self.inner.monitor_started.swap(true, Ordering::AcqRel) {
             if let Err(error) = self.watch_commits() { log::warn!("sync: changes are only noticed by polling: {error:#}"); }
@@ -841,7 +810,6 @@ impl SyncManager {
             .unwrap_or_default()
     }
 
-    /// How much of each limit was used at most, in percent.
     #[cfg(test)]
     pub fn limits_used(&self) -> std::collections::BTreeMap<String, u32> {
         self.inner.limits.used.lock().unwrap().iter().map(|(kind, used)| (format!("{kind:?}"), (used * 100.0).ceil() as u32)).collect()
@@ -905,7 +873,6 @@ impl SyncManager {
             .map(|peer| {
                 let online = self.inner.links.has(&peer.device_uuid) || discovered.iter().any(|d| d.uuid == peer.device_uuid);
                 let known = status.as_ref().and_then(|s| s.get(&peer.device_uuid)).cloned();
-                // Without its key, this device cannot sync with anyone until they pair again.
                 let state = if start_trouble == Some(Reason::KeyMissing) { PeerStatus { state: PeerState::Error, reason: start_trouble, error: None } } else { known.unwrap_or(PeerStatus {
                         state: PeerState::Offline,
                         reason: None,
@@ -963,11 +930,8 @@ impl SyncManager {
         }
     }
 
-    /// Tells every device that wants to pair that this one is busy, until `allow_pairing`.
-    /// False if one is pairing already, or if a wrong code still counts.
     #[cfg(lean_tray)]
     pub(crate) fn hold_pairing(&self) -> bool {
-        // Whoever starts pairing looks at all of this while holding this lock.
         self.inner.pending.try_lock().is_ok_and(|pending| {
             let free = !pairing_busy(pending.is_some(), &self.inner.pairing_in_progress) && self.inner.limits.codes_are_settled();
             PAIRING_HELD.store(free, Ordering::Release);
@@ -980,8 +944,6 @@ impl SyncManager {
         PAIRING_HELD.store(false, Ordering::Release);
     }
 
-    /// Whether the user or another device is in the middle of pairing, or a wrong code still
-    /// counts. The next copy of this process would forget it.
     #[cfg(lean_tray)]
     pub(crate) fn is_pairing(&self) -> bool {
         !self.inner.limits.codes_are_settled() || self.inner.pending.try_lock().map_or(true, |pending| pairing_busy(pending.is_some(), &self.inner.pairing_in_progress))
@@ -1020,8 +982,6 @@ impl SyncManager {
         self.start_pairing_target(target, Some(address)).await
     }
 
-    /// Pairs with a device again that is still in the list. Both keep everything they have.
-    /// This is also what replaces this device's own key after it was lost.
     pub async fn pair_again(&self, peer_uuid: &str) -> Result<String> {
         let name = {
             let conn = self.lock_db()?;
@@ -1176,7 +1136,6 @@ impl SyncManager {
             )
             .await?
             {
-                // Whoever answers has made one guess at the code, whatever comes next.
                 Message::PairAccept { spake_msg } if self.inner.limits.try_code() => spake_msg,
                 Message::PairAccept { .. } => return Err(anyhow!(limits::TOO_MANY_CODES)),
                 Message::PairReject { reason } if [nearby::PAGE_CLOSED, limits::TOO_MANY_TRIES, limits::TOO_MANY_CODES].contains(&reason.as_str()) => return Err(anyhow!(reason)),
@@ -1229,7 +1188,6 @@ impl SyncManager {
         self.inner.update_pairing_phase(generation, "verifying");
         let prepared = self.identity_exchange().and_then(|identity| {
             let (responder_msg, cipher) = pairing::responder_start(&code, &spake_msg)?;
-            // Another attempt may have used up the last one since the request came in.
             if !self.inner.limits.try_code() { return Err(anyhow!(limits::TOO_MANY_CODES)); }
             Ok((identity, responder_msg, cipher))
         });
@@ -1317,15 +1275,12 @@ impl SyncManager {
             sync_store::seed_setting_stamps(&tx, &self.device_uuid(), &keys)?;
             tx.commit()?;
         }
-        // A link from an earlier pairing remembers positions that no longer hold.
         self.inner.links.close(&outcome.device_uuid);
         drop(_pairing_generation_guard);
-        // Whether to look around depends on whether there is anyone to look for.
         self.update_nearby(false).await;
         if let Ok(routes) = self.addr_candidates_for_peer(&outcome.device_uuid) {
             self.remember_routes(&outcome.device_uuid, &routes, false);
         }
-        // Pairing the same device again keeps what someone chose since.
         let muting = is_new && self.turn_on_muting();
         self.clear_pending_if_generation(generation).await;
         self.inner.clear_pairing_status(generation);
@@ -1411,7 +1366,6 @@ impl SyncManager {
         drop(pending);
         self.inner.status.lock().map_err(|_| anyhow!("status lock poisoned"))?.remove(&peer_uuid);
         self.update_nearby(false).await;
-        // The others hear that this device no longer knows it.
         self.inner.links.look();
         self.inner.emit_devices_changed();
         Ok(())
@@ -1470,7 +1424,6 @@ impl SyncManager {
         Ok(unique_routes(addresses))
     }
 
-    /// `newest` moves known ones to the front as well.
     fn remember_routes(&self, peer_uuid: &str, addresses: &[SocketAddr], newest: bool) {
         let Ok(conn) = self.lock_db() else { return };
         if !matches!(sync_store::get_peer(&conn, peer_uuid), Ok(Some(_))) { return; }
@@ -1595,7 +1548,6 @@ impl SyncManager {
         Ok(())
     }
 
-    /// A paired device says what it is called.
     fn note_peer_name(&self, peer_uuid: &str, name: &str) {
         let name = names::tidy(name);
         if name.is_empty() { return; }
@@ -1611,7 +1563,6 @@ impl SyncManager {
         self.inner.links.check_soon();
     }
 
-    /// Notes local changes for every paired device and wakes the running links.
     fn check_for_changes(&self) {
         let stamp = self.lock_db().and_then(|conn| ChangeStamp::read(&conn));
         let mut dirty = self.inner.dirty.swap(false, Ordering::Relaxed);
@@ -1665,7 +1616,6 @@ impl SyncManager {
                         || self.addr_candidates_for_peer(&peer.device_uuid).is_ok_and(|routes| !routes.is_empty())
                 })
                 .filter(|peer| {
-                    // One of the two starts. If the other one cannot see this device, it is always this one.
                     let waits_for_us = hidden && discovered.contains(&peer.device_uuid) && !should_auto_initiate(&device_uuid, &peer.device_uuid);
                     let (starts, waits) = if waits_for_us { (&peer.device_uuid, &device_uuid) } else { (&device_uuid, &peer.device_uuid) };
                     automatic_session_due(
@@ -1702,7 +1652,6 @@ impl SyncManager {
         }
     }
 
-    /// `trigger` is `manual` for Sync now and `automatic` for background syncs.
     pub async fn sync_to_peer(&self, peer_uuid: &str, trigger: &'static str) -> Result<()> {
         crate::legal_consent::require_network()?;
         if peer_uuid == self.device_uuid() {
@@ -1711,7 +1660,6 @@ impl SyncManager {
         let replacing = trigger == linking::REPLACE;
         if !replacing && trigger != linking::CONNECT && self.inner.links.has(peer_uuid) {
             let result = self.await_link(peer_uuid, None, trigger == "manual").await;
-            // A connection may still get through where packets do not.
             if result.is_ok() || !self.inner.links.uses_packets(peer_uuid) {
                 if let Err(error) = &result { self.set_problem(peer_uuid, Reason::of(error), &format!("{error:#}")); }
                 return result;
@@ -1743,7 +1691,6 @@ impl SyncManager {
         }?;
 
         if replacing {
-            // Whichever gets through first wins: the old connection or a new one.
             return tokio::select! {
                 () = self.unstuck(peer_uuid) => Ok(()),
                 result = self.run_client_session(&peer, &addrs, false, if self.inner.links.uses_packets(peer_uuid) { linking::ONCE } else { linking::PATIENTLY }) => result.map(|_| ()),
@@ -1752,7 +1699,6 @@ impl SyncManager {
         if trigger == linking::CONNECT {
             let result = self.run_client_session(&peer, &addrs, false, linking::BRIEFLY).await.map(|_| ());
             if let Err(error) = &result {
-                // The line still open belongs to a key that is no longer in use there.
                 if Reason::of(error) == Reason::KeyChanged {
                     self.inner.links.close(peer_uuid);
                     self.bump_backoff(peer_uuid);
@@ -1786,10 +1732,8 @@ impl SyncManager {
                 self.finish_session(Some(self.lock_db()?), peer_uuid, &summary);
                 Ok(())
             }
-            // The other device got through first, or a silent line is still waiting for its signal.
             Err(dialed) if self.inner.links.has(peer_uuid) => {
                 let result = self.await_link(peer_uuid, None, manual).await;
-                // The attempt to connect knows more about why than the silence does.
                 if result.is_err() { self.set_problem(peer_uuid, Reason::of(&dialed), &format!("{dialed:#}")); }
                 result
             }
@@ -1841,7 +1785,6 @@ impl SyncManager {
 
     fn set_status(&self, peer_uuid: &str, state: PeerState) { self.show(peer_uuid, PeerStatus { state, reason: None, error: None }); }
 
-    /// A device that is away is offline, not in trouble.
     fn set_problem(&self, peer_uuid: &str, reason: Reason, error: &str) {
         let state = if reason.is_failure() { PeerState::Error } else { PeerState::Offline };
         self.show(peer_uuid, PeerStatus { state, reason: Some(reason), error: Some(error.to_string()) });
@@ -1858,11 +1801,9 @@ impl SyncManager {
         self.inner.app.emit("verenu:sync-status", news).ok();
     }
 
-    /// Logs, saves, and shows why a device could not be synced with.
     fn note_failure(&self, peer_uuid: &str, what: &str, error: &anyhow::Error) {
         let (reason, message) = (Reason::of(error), format!("{error:#}"));
         let level = if reason.is_failure() { log::Level::Warn } else { log::Level::Info };
-        // What a device is called is for the screen, not for the log.
         let name = self.lock_db().ok().and_then(|conn| sync_store::get_peer(&conn, peer_uuid).ok().flatten()).map(|peer| peer.name).filter(|name| !name.is_empty());
         let logged = name.map_or_else(|| message.clone(), |name| message.replace(&name, "the device"));
         log::log!(level, "sync: {what} with {peer_uuid} ({}): {logged}", reason.as_str());
@@ -1885,7 +1826,6 @@ impl SyncManager {
     fn keeps_failing(&self, peer_uuid: &str) -> bool { self.inner.backoff.lock().is_ok_and(|backoff| backoff.get(peer_uuid).is_some_and(|entry| entry.failures > 1)) }
 
     fn bump_backoff(&self, peer_uuid: &str) {
-        // A call goes on by itself and costs less than looking for a connection.
         let calling = self.can_call(peer_uuid);
         let waiting = !calling && self.has_changes_for(peer_uuid);
         let mut backoff = match self.inner.backoff.lock() {
@@ -1905,7 +1845,6 @@ impl SyncManager {
         let secs = base
             .saturating_mul(1u64 << entry.failures.saturating_sub(1).min(if calling { 9 } else { 5 }))
             .min(MAX_BACKOFF.as_secs());
-        // Changes that wait are worth a few small packets every now and then.
         let urgent = entry.failures < 60 && waiting;
         entry.next_attempt = Instant::now() + if urgent { Duration::from_secs(secs).min(linking::URGENT_RETRY) } else { Duration::from_secs(secs) };
     }
@@ -1997,7 +1936,6 @@ pub(crate) fn connection_candidates(
     unique_routes(candidates)
 }
 
-/// The newest are at the end, and the oldest make room.
 pub(crate) fn add_routes(saved: &mut Vec<serde_json::Value>, addresses: &[SocketAddr], newest: bool) {
     for address in addresses.iter().rev() {
         let ip = address.ip();
@@ -2117,7 +2055,6 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
         port,
     );
 
-    // Asked before the list is locked, which others wait for.
     let paired = inner.db.lock().is_ok_and(|conn| sync_store::get_peer(&conn, &uuid).is_ok_and(|peer| peer.is_some()));
     let changed = {
         let mut map = match inner.discovered.lock() {
@@ -2125,7 +2062,6 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
             Err(_) => return,
         };
         let known = map.get(&uuid);
-        // Anyone can announce as many devices as they like.
         if known.is_none() && map.len() >= MOST_NEARBY && !paired { return; }
         let changed = known.is_none_or(|known| known.name != name || known.port != port || known.addresses != addresses);
         map.insert(uuid.clone(), DiscoveredDevice { uuid: uuid.clone(), name, addresses: addresses.clone(), port, last_seen_ms: sync_store::now_ms() as u64 });
@@ -2135,9 +2071,7 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
         inner.emit_devices_changed();
     }
 
-    // A line that runs over another network may be faster here.
     if changed && paired { inner.links.lines.learn(&uuid, connection_candidates(&addresses, port, &uuid)); }
-    // Versions before this one cannot see this device while its page is closed, so they wait for it.
     let hidden = !inner.page.lock().expect("page lock").is_open(Instant::now());
     if !paired || !(hidden || should_auto_initiate(&self_uuid, &uuid)) {
         return;
@@ -2172,7 +2106,6 @@ async fn handle_connection(
             return;
         }
     };
-    // A paired device has proven who it is, and counts for itself from here on.
     let paired = conn_peers(&inner.db).into_iter().find(|peer| peer.cert_fp == peer_fp);
     if let Some(peer) = &paired {
         inner.limits.give_back(Kind::Connect, address);
@@ -2185,7 +2118,6 @@ async fn handle_connection(
         },
         None => None,
     };
-    // Kept for as long as the connection takes one of the few places.
     let permit = (permit, seat, device_seat);
     if tls.get_ref().1.alpn_protocol() == Some(transport::LINK) {
         transport::keep_open(tls.get_ref().0);
@@ -2271,7 +2203,6 @@ async fn handle_incoming_pairing(
     if protocol != PROTOCOL_VERSION {
         return reject(&mut tls, format!("One of these devices has a much older Verenu. Update Verenu on both and try again. (protocol version {protocol} not supported)")).await;
     }
-    // Whoever knows the address must not get further than whoever only sees the list.
     if !inner.page.lock().expect("page lock").is_open(Instant::now()) {
         log::info!("sync: a pairing request was refused, because the Sync page is not open");
         return reject(&mut tls, nearby::PAGE_CLOSED).await;
@@ -2291,7 +2222,6 @@ async fn handle_incoming_pairing(
             let _ = send_message(&mut tls, Message::PairBusy).await;
             return;
         }
-        // The page may have closed while this waited for its turn.
         if !inner.page.lock().expect("page lock").is_open(Instant::now()) {
             return reject(&mut tls, nearby::PAGE_CLOSED).await;
         }
@@ -2444,7 +2374,6 @@ impl SyncHost for ManagerHost {
     }
 
     fn hear_news(&self, key: &str, value: &serde_json::Value) {
-        // Others may not be connected to the device that said it.
         let new = if key == "github" { crate::commands::github::hear_contributions(&self.settings, value) } else { crate::commands::hear_about_updates(&self.settings, key, value) };
         if new {
             if let Some(manager) = self.app.try_state::<SyncManager>() { manager.mark_dirty(); }

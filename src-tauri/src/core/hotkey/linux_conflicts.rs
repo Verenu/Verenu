@@ -16,7 +16,6 @@ pub(super) struct Binding {
     pub ignore_mods: bool,
 }
 
-/// The compositor's own answer, over its socket when there is one.
 pub(super) fn read_desktop() -> Result<Vec<u8>, String> {
     if let Some(response) = crate::core::hyprland::socket_request("j/binds") {
         return response.map_err(|_| "Cannot check desktop shortcuts".to_string());

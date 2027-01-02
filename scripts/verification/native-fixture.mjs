@@ -16,8 +16,6 @@ export function formattingResult(checked, output) {
   return { status: 'verified', cases };
 }
 
-// `timeout` is the grace period for a clean exit. After SIGKILL only the scheduler
-// decides when the exit is reported, so a busy machine gets a separate, longer limit.
 export async function stopFixture(child, timeout = 1000, killTimeout = 10_000) {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise(resolve => child.once('exit', resolve));

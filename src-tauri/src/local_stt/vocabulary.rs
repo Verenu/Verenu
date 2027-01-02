@@ -1,9 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// What most speech models take.
 const COMMON_LIMIT: usize = 100;
-/// The most any speech model takes.
 const MAX_TERMS: usize = 1000;
 
 #[derive(Clone, Default)]
@@ -51,7 +49,6 @@ impl Vocabulary {
         &self.0[..self.0.len().min(COMMON_LIMIT)]
     }
 
-    /// Every term, for a service that takes more than the usual number.
     pub fn all_terms(&self) -> &[String] {
         &self.0
     }

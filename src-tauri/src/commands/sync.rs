@@ -17,9 +17,7 @@ pub struct SyncStatusDto {
     pub pairing: Option<PairingStateDto>,
     pub discovered: Vec<DiscoveredDto>,
     pub peers: Vec<PeerDto>,
-    /// Devices that a paired device knows and that this one could be linked with.
     pub introductions: Vec<Introduction>,
-    /// Why sync is not running on this device. One of the codes in `sync::failure::Reason`.
     pub problem: Option<&'static str>,
     pub last_error_hint: Option<String>,
 }
@@ -45,8 +43,6 @@ pub async fn sync_get_status(app: AppHandle) -> Result<SyncStatusDto, String> {
     })
 }
 
-/// The Sync page says every few seconds that it is open. Other devices can only see this one
-/// and ask to pair with it for as long as that goes on.
 #[tauri::command]
 pub async fn sync_page_open(app: AppHandle, open: bool) -> Result<(), String> {
     // Not every system tells the page that its window was hidden or minimized. Android does, and
@@ -98,7 +94,6 @@ fn note_pairing(app: &AppHandle, result: &anyhow::Result<String>) {
     });
 }
 
-/// Pairs with a device again that is still in the list, after one of the two got a new key.
 #[tauri::command]
 pub async fn sync_pair_again(app: AppHandle, device_uuid: String) -> Result<String, String> {
     crate::legal_consent::require_network().map_err(|e| e.to_string())?;
@@ -107,7 +102,6 @@ pub async fn sync_pair_again(app: AppHandle, device_uuid: String) -> Result<Stri
     result.map_err(|e| e.to_string())
 }
 
-/// Tries to start sync again, which may ask for the key once more.
 #[tauri::command]
 pub async fn sync_restart(app: AppHandle) -> Result<(), String> {
     manager(&app)?.restart().await.map_err(|e| e.to_string())
@@ -142,14 +136,12 @@ pub async fn sync_remove_device(app: AppHandle, device_uuid: String) -> Result<(
         .map_err(|e| e.to_string())
 }
 
-/// Asks a device that another paired device knows to link with this one, or says yes to it.
 #[tauri::command]
 pub async fn sync_link_through(app: AppHandle, device_uuid: String) -> Result<(), String> {
     crate::legal_consent::require_network().map_err(|e| e.to_string())?;
     manager(&app)?.link_through(&device_uuid).map_err(|e| e.to_string())
 }
 
-/// Says no to such a device, takes a request back, or stops suggesting it.
 #[tauri::command]
 pub async fn sync_decline_link(app: AppHandle, device_uuid: String) -> Result<(), String> {
     manager(&app)?.decline_link(&device_uuid).map_err(|e| e.to_string())

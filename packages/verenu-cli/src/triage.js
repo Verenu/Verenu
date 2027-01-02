@@ -1,16 +1,3 @@
-/**
- * `verenu triage` hands a misbehaving install to the user's own coding agent.
- *
- * The command writes a `context.md` with machine facts and the results of
- * read-only checks, then launches Claude Code or Codex interactively, seeded
- * with the playbook in PLAYBOOK.md. The agent asks the user what went wrong,
- * investigates, and files the issue. The agent's own permission prompts gate
- * anything it wants to run. With no agent CLI installed, the prompt and context
- * are written to disk for the user to paste into an agent they do have.
- *
- * This command makes no network requests itself. The playbook lets the agent
- * read from GitHub freely, and requires the user's yes before anything is posted.
- */
 import os from 'node:os';
 import path from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -25,7 +12,6 @@ export const TRIAGE_AGENTS = Object.freeze([
   { id: 'codex', command: 'codex', label: 'Codex' },
 ]);
 
-/** Default data directory, matching the app's own resolution. */
 export function defaultDataDir({ env = process.env, platform = process.platform, home = os.homedir() } = {}) {
   if (env.VERENU_APP_DATA_DIR_OVERRIDE) return env.VERENU_APP_DATA_DIR_OVERRIDE;
   if (platform === 'win32') return path.join(env.APPDATA || home, 'Verenu');
@@ -44,12 +30,10 @@ export async function cliVersion() {
   return JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 }
 
-/** Run the agent CLI as a normal interactive session. Resolves with its exit code. */
 function runInteractiveSession({ command, args, cwd }) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
     child.once('error', reject);
-    // Signal death has no exit code, so report failure rather than success.
     child.once('exit', (code, signal) => resolve(code ?? (signal === null ? 0 : 1)));
   });
 }
@@ -70,18 +54,6 @@ async function pickAgent(agents) {
   }
 }
 
-/**
- * @param {object} options
- * @param {string} options.dataDir Verenu data directory.
- * @param {string} [options.agent] `claude` or `codex`. Default: ask or pick the one installed.
- * @param {string} [options.model] Model passed through to the agent CLI.
- * @param {Date} [options.now]
- * @param {boolean} [options.interactive] Both stdin and stdout are terminals.
- * @param {(command: string) => boolean} [options.available]
- * @param {(session: object) => Promise<number>} [options.launch]
- * @param {(line: string) => void} [options.log]
- * @returns {Promise<{exitCode: number, scratchDir: string, contextFile: string, promptFile: string}>}
- */
 export async function runTriage({
   dataDir,
   agent: requested,
@@ -136,7 +108,6 @@ export async function runTriage({
   } else if (installed.length === 1) {
     [selected] = installed;
   } else if (installed.length > 1) {
-    // Both streams must be terminals, or the picker prompt is invisible and the command hangs.
     if (!interactive) throw new TriageError('Both claude and codex are installed and there is no terminal to ask which to use. Re-run with --agent claude or --agent codex.');
     selected = await pickAgent(installed);
   }

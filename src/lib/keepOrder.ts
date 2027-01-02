@@ -1,6 +1,3 @@
-/**
- * The most keys that come in the same order in both lists. Only these can slide to a new place without crossing each other.
- */
 export function keepOrder(before: readonly string[], after: readonly string[]): Set<string> {
   const place = new Map(before.map((key, index) => [key, index]));
   const shared = after.filter((key) => place.has(key));

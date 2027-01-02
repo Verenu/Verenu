@@ -11,13 +11,10 @@
   import type { AddDevice } from './addDevice.svelte';
   import { DOWNLOAD_PAGE, QR_PATH, QR_SIZE } from './download';
 
-  /** The words and buttons of the current step. The heading, the picture and the code belong to whoever shows it. */
   let { add, finish, onfinish, onskip }: {
     add: AddDevice;
-    /** What the last button says. */
     finish: string;
     onfinish: () => void;
-    /** Offers a way out on every step. A dialog has its own. */
     onskip?: () => void;
   } = $props();
 

@@ -128,7 +128,6 @@ fn list_linux_desktop_apps() -> Vec<InstalledApp> {
     apps
 }
 
-/// Every visible desktop entry with its desktop ID, in XDG precedence order.
 #[cfg(target_os = "linux")]
 fn linux_desktop_entries() -> Vec<(String, InstalledApp)> {
     use std::path::PathBuf;
@@ -176,8 +175,6 @@ fn linux_desktop_entries() -> Vec<(String, InstalledApp)> {
     found
 }
 
-/// Flatpak IDs of common apps whose other installs use a short name. Kept so history from an
-/// install that has since been removed still counts as the same app.
 const KNOWN_ALIASES: &[(&str, &str)] = &[
     ("com.discordapp.discord", "discord"),
     ("com.slack.slack", "slack"),
@@ -187,7 +184,6 @@ const KNOWN_ALIASES: &[(&str, &str)] = &[
     ("org.mozilla.firefox", "firefox"),
 ];
 
-/// Lowercase app IDs that are another ID for the same app. A shared display name is not enough.
 pub fn app_id_aliases() -> std::collections::HashMap<String, String> {
     #[cfg(target_os = "linux")]
     let entries = linux_desktop_entries();
@@ -939,12 +935,9 @@ mod alias_tests {
     #[test]
     fn a_shared_class_or_name_alone_ties_nothing_together() {
         let aliases = aliases_from(&[
-            // Two different apps behind one class.
             entry("com.example.Editor", "editor", "Example Editor"),
             entry("editor", "editor", "Other Editor"),
-            // A toolkit class says nothing about which app this is.
             entry("com.example.Chat", "electron", "Chat"),
-            // The same name under unrelated IDs.
             entry("com.example.Player", "com.example.player", "Player"),
             entry("player", "player", "Player"),
         ]);

@@ -189,7 +189,6 @@ pub(crate) fn mark_remote_delete_confirmed(data_dir: &Path) -> Result<(), String
 }
 
 pub(crate) fn clear_markers(data_dir: &Path) -> Result<(), String> {
-    // Remove the confirmation last so a crash cannot lose proof of remote deletion.
     for name in [MARKER, WIPE_COMPLETE, ANDROID_WIPE_COMPLETE, ANDROID_ORIGIN, REMOTE_CONFIRMED] {
         match std::fs::remove_file(data_dir.join(name)) {
             Ok(()) => {},

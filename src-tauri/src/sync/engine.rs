@@ -46,22 +46,16 @@ pub const SYNCABLE_SETTINGS: &[&str] = &[
     store::GROUP_SUGGESTION_DONE,
 ];
 
-/// The settings that count as chosen when two devices pair. Not these, or a device that has none
-/// would keep out the GitHub username, or the answer to the offer for groups, that the other has.
 pub(super) fn settings_chosen_by_pairing() -> Vec<String> {
     SYNCABLE_SETTINGS.iter().filter(|key| !NEW_IN_6.contains(key)).map(|key| key.to_string()).collect()
 }
 
-/// Settings that data version 6 takes, and an older one would drop.
 const NEW_IN_6: [&str; 2] = [store::GITHUB_USERNAME, store::GROUP_SUGGESTION_DONE];
 const UNRESOLVED_APP_PREFIX: &str = "?::";
 const NATURAL_KEY_TOMBSTONE_TABLE: &str = "dictionary_natural_key";
 const USER_DELETED_TRANSCRIPTION: &str = word_counts::USER_DELETED;
-/// The data version that says how recent a word counter is.
 const WORD_COUNTS_SINCE: u32 = 4;
-/// The data version that takes news.
 const NEWS_SINCE: u32 = 5;
-/// The data version that takes the GitHub username, and the answer to the offer for context groups.
 const GITHUB_SINCE: u32 = 6;
 const VOCABULARY_POLICY: &str = "vocabulary_expiration_policy";
 const VOCABULARY_TOPOLOGY: &str = "vocabulary_expiration_topology";
@@ -216,20 +210,14 @@ pub trait SyncHost: Send + Sync {
     fn device_uuid(&self) -> String;
     fn device_name(&self) -> String;
     fn app_version(&self) -> String;
-    /// The data version this build writes and the oldest one it merges. See `compat`.
     fn data_versions(&self) -> (u32, u32) { (compat::DATA_VERSION, compat::OLDEST_DATA_VERSION) }
     fn history_retention_days(&self) -> Option<i64> { None }
     fn settings_payload(&self) -> Result<Vec<SettingRecord>>;
-    /// Names and icons of apps, if this device exchanges them.
     fn badges(&self) -> Option<Arc<Badges>> { None }
-    /// Where another paired device was seen, for one that is being linked with it.
     fn places(&self, _device: &str) -> Vec<std::net::SocketAddr> { Vec::new() }
-    /// What this device learned on the internet, so that the others do not have to ask.
     fn news(&self) -> Vec<(String, serde_json::Value)> { Vec::new() }
     fn hear_news(&self, _key: &str, _value: &serde_json::Value) {}
-    /// Counts a message from `peer`, and tells when the next one may be read.
     fn pace(&self, _peer: &str, _kind: Kind) -> Option<tokio::time::Instant> { None }
-    /// Whether this version accepts the value. A newer one may offer more choices.
     fn check_setting(&self, _key: &str, _value: &serde_json::Value) -> Result<(), String> { Ok(()) }
     fn apply_remote_setting(&self, key: &str, value: &serde_json::Value) -> Result<(), String>;
     fn apply_remote_settings(
@@ -452,7 +440,6 @@ pub struct ContextAggregate {
     #[serde(default)]
     pub t3_skill_mentions_disabled: Option<bool>,
     pub contextual_formatting_override: Option<bool>,
-    /// The outer `None` is a device that does not know this setting yet. Its edits leave it alone.
     #[serde(default, deserialize_with = "db::present_nullable", skip_serializing_if = "Option::is_none")]
     pub send_phrase_override: Option<Option<bool>>,
     #[serde(default)]
@@ -910,7 +897,6 @@ fn row_payload(conn: &Connection, table: &str, uuid: &str) -> Result<Option<serd
     Ok(payload)
 }
 
-/// The row as this build stores it.
 pub(super) fn stored_payload(conn: &Connection, table: &str, uuid: &str) -> Result<Option<serde_json::Value>> {
     let mut payload = match table {
         "cleanup_cache" => conn.query_row_cached("SELECT clean_text, COALESCE(created_at_epoch, CAST(strftime('%s', created_at || 'Z') AS INTEGER)), COALESCE(expires_at_epoch, CAST(strftime('%s', expires_at || 'Z') AS INTEGER)), is_snippet FROM cleanup_cache WHERE key=?1 AND COALESCE(expires_at_epoch, CAST(strftime('%s', expires_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now') AS INTEGER) AND COALESCE(created_at_epoch, CAST(strftime('%s', created_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now','-7 days') AS INTEGER) AND COALESCE(last_hit_at_epoch, CAST(strftime('%s', last_hit_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now','-2 days') AS INTEGER)", [uuid], |r| Ok(serde_json::json!({"clean_text":r.get::<_,String>(0)?, "created":r.get::<_,i64>(1)?, "expires":r.get::<_,i64>(2)?, "snippet":r.get::<_,bool>(3)?}))).optional().map_err(Into::into),
@@ -1144,7 +1130,6 @@ pub fn collect_ops(
                     progress.last_id = *last_seq;
                 }
                 for (_, mut op) in rows {
-                    // Unknown tables have no stage of their own. Known ones were sent above.
                     if op.op == "upsert" && op.table != "cleanup_cache" {
                         if compat::synced_fields(&op.table).is_some() { continue; }
                         op.payload = row_payload(conn, &op.table, &op.row_uuid)?;
@@ -1443,8 +1428,6 @@ fn keep_unknown_fields(conn: &Connection, op: &SyncOp) -> Result<()> {
     compat::keep_unknown_fields(conn, op, &local)
 }
 
-/// Applies changes one by one and keeps the ones this build cannot read, so a single change
-/// from a newer version does not stop every other one behind it.
 pub(super) fn apply_separately(conn: &Connection, ops: &[SyncOp], days: Option<i64>) -> Result<ApplySummary> {
     let mut summary = ApplySummary::default();
     let mut ordered: Vec<&SyncOp> = ops.iter().collect();
@@ -1464,7 +1447,6 @@ pub(super) fn apply_separately(conn: &Connection, ops: &[SyncOp], days: Option<i
     Ok(summary)
 }
 
-/// Whether the change itself is at fault, and not the disk or the database.
 fn unreadable(error: &anyhow::Error) -> bool {
     !error.chain().any(|cause| matches!(cause.downcast_ref::<rusqlite::Error>(),
         Some(rusqlite::Error::SqliteFailure(failure, _)) if failure.code != rusqlite::ErrorCode::ConstraintViolation))
@@ -1481,8 +1463,6 @@ fn log_applied(conn: &Connection, op: &SyncOp) -> Result<()> {
     sync_store::append_op(conn, op)
 }
 
-// Identity links are undirected and grow only: concurrent natural-key resolutions
-// can choose different winners, but activity must follow every equivalent UUID.
 pub(crate) fn reconcile_vocabulary_identities(conn: &Connection, uuid: &str) -> Result<()> {
     let linked: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM vocabulary_identity_links WHERE left_uuid=?1 OR right_uuid=?1)", [uuid], |r| r.get(0))?;
     if !linked { return Ok(()); }
@@ -2388,9 +2368,6 @@ fn apply_dictionary_correction_op(conn: &Connection, op: &SyncOp) -> Result<Appl
         }
         return Ok(Applied::Deferred);
     };
-    // A newer correction can belong to a restored term whose UUID lost a
-    // natural-key conflict to a peer's recreation. Older corrections must
-    // still be discarded so a delayed operation cannot undo a deletion.
     let dictionary_is_deleted = latest_is_delete(conn, "dictionary", &row.dictionary_uuid)?;
     let restored_parent_conflicted = dictionary_is_deleted && conn.query_row(
         "SELECT COALESCE((SELECT MAX(seq) FROM sync_log WHERE table_name=?1 AND row_uuid=?2),0) > COALESCE((SELECT MAX(seq) FROM sync_log WHERE table_name='dictionary' AND row_uuid=?2),0)",
@@ -2725,9 +2702,6 @@ fn apply_simple_delete(
         return Ok(Applied::Skipped);
     }
     if table == "dictionary" {
-        // A pre-upgrade row has no causal evidence proving that this delete
-        // observed its local edits. Preserve the complete local values before
-        // the cascading delete so the user can review that ambiguity.
         let legacy: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM vocabulary_correction_versions WHERE dictionary_uuid=?1 AND legacy=1 UNION ALL SELECT 1 FROM vocabulary_membership_dots WHERE dictionary_uuid=?1 AND legacy=1)", [&op.row_uuid], |r| r.get(0))?;
         if legacy {
             if let Some(payload) = row_payload(conn, "dictionary", &op.row_uuid)? {
@@ -2943,8 +2917,6 @@ fn apply_everywhere_aggregate(conn: &Connection, aggregate: &ContextAggregate, p
     let formatting_override = aggregate
         .contextual_formatting_override
         .or_else(|| aggregate.contextual_formatting_disabled.then_some(true));
-    // A rename can still collide with a user context's name; keep the local
-    // name on collision rather than deleting a user context over it.
     if apply_metadata {
     let rename = conn.execute(
         "UPDATE contexts SET name = ?1, updated_at = ?2 WHERE id = ?3",
@@ -3323,9 +3295,6 @@ fn apply_deleted_words(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     Ok(Applied::Yes)
 }
 
-/// A dictation that arrives after it was deleted. An older version may not have said how many
-/// words it was, and rounds the time of the delete down to a second. A dictation that is newer
-/// than its delete was brought back from a backup.
 fn apply_deleted_history(conn: &Connection, op: &SyncOp) -> Result<bool> {
     if !latest_is_delete(conn, USER_DELETED_TRANSCRIPTION, &op.row_uuid)? { return Ok(false); }
     let words = op.payload.as_ref().and_then(|payload| payload.get("words")).and_then(|words| words.as_i64());
@@ -3683,10 +3652,7 @@ pub fn apply_settings_exchange(
     Ok(values.len())
 }
 
-/// Settings, vocabulary policy and word counts as separate values, so that only the ones
-/// that changed are sent. `version` is the data version of the other device, once it is known.
 pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>, version: Option<u32>) -> Result<Vec<Item>> {
-    // An older version would drop these, and would not get them again once it is updated.
     let knows_github = version.is_some_and(|version| version >= GITHUB_SINCE);
     let mut items: Vec<Item> = settings.into_iter().filter(|record| knows_github || !NEW_IN_6.contains(&record.key.as_str())).chain([vocabulary_policy(conn)?])
         .map(|record| Item { key: format!("setting:{}", record.key), ts_ms: record.ts_ms, origin: record.origin, value: record.value }).collect();
@@ -3705,7 +3671,6 @@ pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>, vers
     Ok(items)
 }
 
-/// An older version would drop news unread, and would not get the same news again once it is updated.
 pub(super) fn news_items(host: &dyn SyncHost, version: Option<u32>) -> Vec<Item> {
     if version.is_none_or(|version| version < NEWS_SINCE) { return Vec::new(); }
     host.news().into_iter().map(|(key, value)| Item { key: format!("news:{key}"), ts_ms: 0, origin: String::new(), value }).collect()
@@ -3734,10 +3699,8 @@ pub(super) fn apply_shared_items(conn: &Connection, host: &dyn SyncHost, peer: &
         }
     }
     let changed = apply_settings_exchange(conn, host, &settings)? + usize::from(apply_vocabulary_policy(conn, peer, &settings)?);
-    // Contributions are only taken for the username, which may have come along.
     for (key, value) in news { host.hear_news(key, value); }
     if !topology.is_empty() {
-        // The other device does not send back a policy it took over, only that it has it now.
         for entry in serde_json::from_value::<Vec<VocabularyTopology>>(topology.clone().into())?.iter().filter(|entry| entry.device == peer) {
             conn.execute("INSERT INTO vocabulary_policy_peer(device_uuid,ts_ms,origin) VALUES (?1,?2,?3) ON CONFLICT(device_uuid) DO UPDATE SET ts_ms=excluded.ts_ms,origin=excluded.origin", params![peer, entry.policy_ts, entry.policy_origin])?;
         }
@@ -3753,8 +3716,6 @@ pub(super) fn note_capabilities(conn: &Connection, peer: &str) -> Result<()> {
     Ok(())
 }
 
-/// An Everywhere Context nobody has edited has no log entry. Sending it once teaches the
-/// other device this one's identifier for it. The stamp of zero changes nothing else.
 pub(super) fn unedited_everywhere(conn: &Connection) -> Result<Option<SyncOp>> {
     let uuid: Option<String> = conn.query_row(
         "SELECT uuid FROM contexts WHERE is_everywhere=1 AND NOT EXISTS(SELECT 1 FROM sync_log WHERE table_name='contexts' AND row_uuid=contexts.uuid)", [], |r| r.get(0)).optional()?;
@@ -3763,8 +3724,6 @@ pub(super) fn unedited_everywhere(conn: &Connection) -> Result<Option<SyncOp>> {
     Ok(Some(SyncOp { table: "contexts".into(), row_uuid, op: "upsert".into(), ts_ms: 0, origin: String::new(), origin_seq: 0, payload }))
 }
 
-/// Rows from before change tracking have no log entry. Everything else about sending
-/// relies on one, so they get it here.
 pub(super) fn log_unlogged_rows(conn: &Connection) -> Result<usize> {
     let mut count = 0;
     let now = sync_store::now_ms();
@@ -4022,7 +3981,6 @@ where
     loop {
         match read_message(stream).await? {
             Message::Ops(batch) => {
-                // Without the database, so that nobody else waits.
                 if let Some(until) = host.pace(&peer.device_uuid, if snapshot { Kind::History } else { Kind::Changes }) { tokio::time::sleep_until(until).await; }
                 let OpsBatch {
                     ops, cursor, done, ..

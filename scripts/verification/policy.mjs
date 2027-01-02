@@ -69,7 +69,6 @@ export function observedRecords(args, acceptance, identity, describe) {
 export function nextSteps(issues, platform) {
   const steps = [];
   const scoped = issues.filter((issue) => issue.platform);
-  // With per-platform gaps listed, no native record or an unsupported fixture adds nothing. Stale, flaky, or incomplete records do.
   const gaps = issues.filter((issue) => !(scoped.length && !issue.platform && (issue.missing || issue.unsupported) && issue.category === 'native-integration'));
   const unchecked = new Set(gaps.filter((issue) => issue.missing).map((issue) => issue.category));
   unchecked.delete('inspection');

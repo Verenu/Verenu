@@ -444,7 +444,6 @@ pub(super) async fn inject_text(
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    // Leaving early puts the clipboard back.
     quiet.check()?;
     let mut clipboard_written = false;
     for attempt in 0..3u32 {
@@ -468,7 +467,6 @@ pub(super) async fn inject_text(
     ))
     .await;
 
-    // The next events release Ctrl and the Windows key, also for a shortcut held down now.
     quiet.check()?;
     let clear = [
         ki(VK_CONTROL, 0),
@@ -542,14 +540,12 @@ pub(super) async fn inject_text(
         Enter::NotAsked
     };
     if enter == Enter::Pressed {
-        // The text was seen in the field, so there is nothing left to verify.
         insertion::pasted(&adjusted, options, &place, &injection_probe);
         forget_sent(enter, &place);
         restore_guard.restore_now();
         return Ok(InjectionOutcome { enter, ..InjectionOutcome::new(plan, &injection_probe) });
     }
     tokio::time::sleep_until(settled).await;
-    // Before the check below, which can take long enough for the user to type.
     insertion::pasted(&adjusted, options, &place, &injection_probe);
 
     restore_guard.restore_now();
@@ -680,14 +676,11 @@ impl start_menu::Start for StartKeyboard {
         if probe.source != ContextProbeSource::CaretLocal || !probe.left_reliable {
             return None;
         }
-        // The box may complete the query behind the caret.
         let shown = format!("{}{}", probe.context_tail, probe.context_head);
         Some(start_menu::shows(&shown, text))
     }
 }
 
-/// Start closes when another window is activated and its box is no classic control, so nothing of the normal paste
-/// applies here. See `start_menu.rs`.
 async fn write_into_start(
     search_text: super::SearchText<'_>,
     target: &crate::core::window_geometry::WindowTarget,
@@ -703,7 +696,6 @@ async fn write_into_start(
     let place = Place::new(target.id, "start", target.id);
     let plan = insertion::plan_search(&search_text(), options, &place, &probe);
     let written = start_menu::write(&mut StartKeyboard, &plan.text, quiet).await;
-    // Start opens empty the next time, so the text before the caret is not worth remembering.
     insertion::paste_uncertain(&place);
     let seen = written.inspect_err(|error| log::warn!("inject: Start did not take the text: {error}"))?;
     log::info!("inject: typed into Start seen={seen}");
@@ -714,7 +706,6 @@ async fn write_into_start(
         } else if quiet.check().is_err() {
             Enter::Withheld(enter::Withheld::KeysInUse)
         } else {
-            // The results need a moment to follow the text. Enter opens the first one.
             tokio::time::sleep(std::time::Duration::from_millis(START_RESULTS_MS)).await;
             match StartKeyboard.front() {
                 None => Enter::Withheld(enter::Withheld::FocusMoved),
@@ -725,7 +716,6 @@ async fn write_into_start(
     Ok(outcome)
 }
 
-/// Shift+Enter, or a letter with Ctrl, would do something else.
 fn any_modifier_held() -> bool {
     use ::windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,

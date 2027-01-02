@@ -1,11 +1,9 @@
 import { test, expect, androidPhone, openModels as open, phoneBack } from './fixtures.mjs';
 import { fakeKeys, held, provider, setup } from './models.mjs';
 
-/** The phone keeps its own Models page, where every service is a row that opens. */
 test.use(androidPhone);
 
 const rowOf = (page, id) => page.locator(`[data-setting-target="api-key-${id}"]`);
-/** A service's choices are inside its row. */
 async function openRow(page, id) {
   const hit = rowOf(page, id).locator('.hit');
   if (await hit.getAttribute('aria-expanded') !== 'true') await hit.click();
@@ -21,7 +19,6 @@ async function openModels(page) {
 
 const GROQ = { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' };
 const fastestSwitch = page => page.getByRole('switch', { name: 'Pick the fastest service', exact: true });
-/** One of the saved settings, or several in a list. */
 const savedIn = session => async (...wanted) => {
   const all = await session.invoke('get_all_settings');
   return wanted.length === 1 ? all[wanted[0]] : wanted.map(key => all[key]);
@@ -35,7 +32,6 @@ test('choosing a service names it in the status line, and its level can change',
   const status = page.getByTestId('dictation-status');
   await use(page, provider.id, provider.name);
   await expect.poll(() => saved('transcription_default_model')).toContain(provider.id);
-  // The endpoint has an address on this computer, but it may pass on what it gets.
   await expect(status).toContainText(`${provider.name} writes your words.`);
   await expect(status).not.toContainText(/stays on this computer|private|offline/);
   await expect(status).toContainText(`Switched to ${provider.name}.`);
@@ -83,7 +79,6 @@ test('retired OpenAI speech models are saved as gpt-transcribe', async ({ page, 
   await expect.poll(saved).toEqual(['openai/gpt-transcribe', [], false]);
   await load('groq/whisper-large-v3', ['openai/whisper-1']);
   await expect.poll(saved).toEqual(['groq/whisper-large-v3', ['openai/gpt-transcribe'], true]);
-  // Older settings name the provider and model separately.
   for (const [provider, model, moved] of [['openai', 'whisper-1', 'openai/gpt-transcribe'], ['groq', 'whisper-large-v3', 'groq/whisper-large-v3']]) {
     await session.save({ transcription_provider: provider, transcription_model: model });
     await load(null, []);
@@ -130,7 +125,6 @@ test('an on-device model that is not downloaded stays chosen, and the page offer
   await openModels(page);
   await expect(page.getByTestId('dictation-status').getByRole('button', { name: 'Download it', exact: true })).toBeVisible();
   await expect(page.getByTestId('dictation-status')).toContainText('For now, Groq does it instead.');
-  // The page used to replace a missing model a moment after it opened.
   await page.waitForTimeout(1500);
   expect(await savedIn(session)(...Object.keys(chosen))).toEqual(Object.values(chosen));
 });
@@ -166,7 +160,6 @@ for (const leave of ['another settings page', 'the app itself']) {
       await page.getByRole('switch', { name: 'Keep working offline', exact: true }).click();
       await phoneBack(page);
     }
-    // The phone keeps its panes, so the page is only out of sight.
     await expect(page.locator('.pane.active .models-body')).toHaveCount(0);
     download.release();
     await expect.poll(() => savedIn(session)('transcription_default_model', 'transcription_fallback_models'))
@@ -187,7 +180,6 @@ test('Undo goes away once something else is changed', async ({ page, session }) 
 test('the fastest switch stays while only cleanup has services to pick from', async ({ page, session }) => {
   const fastest = fastestSwitch(page);
   await fakeKeys(page, ['groq', 'google'], { downloaded: ['parakeet-v3'] });
-  // It also stays when speech runs here.
   for (const speech of [{ transcription_fallback_models: ['openai/gpt-transcribe'] }, { transcription_default_model: 'local/parakeet-v3' }]) {
     await setup(session, { ...GROQ, ...speech, cleanup_fallback_models: ['google/gemini-3.5-flash-lite'], model_selection_mode: 'fastest', advanced_model_ui: true });
     await openModels(page);

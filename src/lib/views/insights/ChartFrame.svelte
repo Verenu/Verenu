@@ -3,10 +3,6 @@
   import { follows } from './chartMotion.svelte';
   import ChartTooltip from './ChartTooltip.svelte';
 
-  /**
-   * The part every bar chart here shares: equal bands across a measured width, one tab stop,
-   * arrow keys that do what hovering does, a marker on the band under the pointer, and a tooltip that stays inside the chart.
-   */
   let {
     count,
     height,
@@ -27,24 +23,18 @@
   }: {
     count: number;
     height: number;
-    /** What the chart shows, for a screen reader. */
     label: string;
     valueText: (index: number) => string;
-    /** Space kept at the right for value labels, so the bars start where the page's text does. */
     gutter?: number;
-    /** Where the band marker starts and ends. */
     plotTop?: number;
     plot?: number;
     marked?: boolean;
-    /** A small chart right under its heading: a one-line tooltip, and room for it above the tallest bar. */
     small?: boolean;
-    /** Where the keyboard starts before anything was picked. */
     start?: number;
     active?: number | null;
     tooltipY?: (index: number) => number;
     children: Snippet<[{ width: number; band: number; x: (index: number) => number; active: number | null }]>;
     tooltip: Snippet<[number]>;
-    /** Labels under the plot. They get the same scale. */
     axis?: Snippet<[{ width: number; x: (index: number) => number }]>;
     class?: string;
   } = $props();
@@ -52,15 +42,12 @@
   let width = $state(720);
   let last = $state(0);
   const band = $derived(count > 0 ? Math.max(0, width - gutter) / count : 0);
-  /** Middle of a band. */
   const x = (index: number) => band * (index + 0.5);
   const clamp = (index: number) => Math.max(0, Math.min(count - 1, index));
   const current = $derived(count > 0 ? clamp(active ?? last ?? start) : 0);
   const shown = $derived(clamp(active ?? last));
   let tipWidth = $state(0);
-  /** Over the bars only, so it does not hide the value labels beside them. */
   const tipBounds = $derived(Math.max(tipWidth, width - gutter));
-  /** Above everything the tooltip would cover, so it rides along the tops and never hides a bar. */
   const tipY = $derived.by(() => {
     if (count === 0 || band === 0) return 0;
     const left = Math.max(0, Math.min(x(shown) - tipWidth / 2, tipBounds - tipWidth));
@@ -89,7 +76,6 @@
 
   function onpointerleave(event: PointerEvent) {
     clearTimeout(touchTimer);
-    // A finger leaves the moment it lifts, so keep what was tapped long enough to read.
     if (event.pointerType === 'touch') touchTimer = setTimeout(() => { active = null; }, 2500);
     else active = null;
   }
@@ -142,7 +128,6 @@
 
 <style>
   .plot { position: relative; min-width: 0; touch-action: pan-y; }
-  /* Takes in the margin of the heading above. */
   .plot.small { margin-top: 40px; }
   .plot:focus { outline: none; }
   .plot:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 4px; }

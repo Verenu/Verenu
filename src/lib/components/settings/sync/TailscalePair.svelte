@@ -11,7 +11,6 @@
   } = $props();
 
   let typedIp = $state('');
-  /** Someone with several addresses can use another one than Verenu found. */
   let ownAddress = $state(false);
   let other = $state('');
   let busy = $state(false);

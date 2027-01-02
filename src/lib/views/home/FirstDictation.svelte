@@ -2,7 +2,6 @@
   import Icon from '../../components/Icon.svelte';
   import DictateHint from './DictateHint.svelte';
 
-  /** Shown until the first dictation, and for the rest of that visit so the result can be seen. */
   let { keyLabels, android = false, done = false }: { keyLabels: string[]; android?: boolean; done?: boolean } = $props();
 </script>
 

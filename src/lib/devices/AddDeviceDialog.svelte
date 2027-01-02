@@ -7,7 +7,6 @@
   import { AddDevice } from './addDevice.svelte';
   import DevicePicture from './DevicePicture.svelte';
 
-  /** The steps of setup, for someone who is past it. */
   let { onclose }: { onclose: () => void } = $props();
 
   const add = new AddDevice();

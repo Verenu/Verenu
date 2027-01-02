@@ -25,7 +25,6 @@ L = [10, 20, 35, 40, 50, 55, 60]
 words = {w for w in rd(["english-words", "american-words", "british-words"], L) if w == w.lower()}
 names = {w.lower() for w in rd(["english-proper-names", "american-proper-names", "english-upper", "american-upper", "british-upper"], L + [70, 80]) if w != w.upper()}
 S = str.split
-# Current vocabulary that the 2020 list lacks or ranks as rare.
 words |= set(S("""airfryer airfryers doomscroll doomscrolling binge bingeing ghosting livestreaming rizz upcycle upcycled glamping staycation kombucha dealbreaker dealbreakers app apps backend backends frontend frontends onboarding offboarding changelog changelogs dataset datasets webhook
 webhooks timestamp timestamps username usernames dropdown dropdowns tooltip tooltips checkbox checkboxes signup login logins logout
 screenshot screenshots refactor refactors refactored refactoring codebase codebases middleware runtime runtimes config configs repo repos
@@ -35,7 +34,6 @@ geolocation tokenizer autocomplete autosave autocorrect plugin plugins paywall i
 walkthrough walkthroughs workaround workarounds subfolder subfolders whitespace linter unmute unsubscribe unfollow prefetch preload
 km kg cm mm ml mg lb lbs oz kph mph sec secs min mins hr hrs pls plz ok okay yeah yep nope gonna wanna gotta kinda sorta btw tbh lol
 timezone timezones filesystem filesystems namespace namespaces keyring keyrings pathname pathnames dictation transcription ebook ebooks wifi touchpad trackpad trackpads smartwatch upvote downvote"""))
-# Almost only names: writing them in lowercase would look like damage.
 words -= set(S("""afghan afghans alps amazon amazonian antarctic arctic ares aspen auburn balboa barbie barney baptist baptists basque basques
 bates batman becquerel beryl billy bobby bob bolivar bologna brad braille buddha bursa byzantine canton carter catholic catholics chihuahua
 christian christians cheerios chuck clement clementine communion cooper cox crick curt danish danes dalmatian debs degas derrick dido
@@ -55,8 +53,6 @@ november december"""))
 names |= set(S("""english french german danish dutch welsh spanish monday tuesday wednesday thursday friday saturday sunday january mon tue tues thu thur thurs fri jan feb apr aug sept oct nov dec
 february coke lakers marines senate pope pixel ben dan ana eva leo tim sam reading
 march april may june july august september october november december christmas easter halloween hanukkah ramadan"""))
-# Everyday words that also stand alone as a person, a company, a product, a country or a month. No frequency
-# list separates these from the 700 surnames that happen to be words (Short, Case, Rather), hence a list.
 pick = set(S("""will mark bill rose grace hope faith joy frank jack pat rob sue dawn amber ruby pearl iris ivy lily daisy violet olive
 chase drew grant art dean gene guy miles ray rich rusty wade chip buck don heather holly ginger jade penny carol charity angel
 sandy robin jay reed cliff dale lance max norm pierce victor basil rocky sunny melody harmony eve misty crystal jean josh jasmine hazel

@@ -55,7 +55,6 @@ test('session folders are writable only by their owner under any umask', { skip:
       process.umask(umask);
       const stateRoot = path.join(parent, `umask-${umask.toString(8)}`);
       const directory = path.join(stateRoot, 'session');
-      // A folder left by an earlier session is corrected too.
       await fs.mkdir(path.join(directory, 'data'), { recursive: true });
       for (const session of [directory, path.join(stateRoot, 'new-session')]) {
         await createSessionDirectories(stateRoot, session);

@@ -1,6 +1,3 @@
-// Builds and signs the ARM64 APK that a release publishes. See "Android APKs" in docs/RELEASE.md.
-//   node scripts/android-release.mjs build                 unsigned APK, no signing secrets needed
-//   node scripts/android-release.mjs sign <directory>      Verenu_<version>_android_arm64-v8a.apk
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// Tauri names build targets by Rust architecture and Android by ABI.
 const TARGETS = { 'arm64-v8a': { target: 'aarch64', flavor: 'arm64' }, x86_64: { target: 'x86_64', flavor: 'x86_64' } };
 const LIBRARIES = ['libverenu.so', 'libonnxruntime.so', 'libverenu_llama_server.so'];
 
@@ -23,7 +19,6 @@ export function versionCode(version) {
   return major * 1_000_000 + minor * 1_000 + patch;
 }
 
-/** Problems that would stop phones from installing the APK or finding it. `badging` is aapt2's output. */
 export function apkProblems(badging, files, { version, abi }) {
   const problems = [];
   const expect = (what, actual, wanted) => { if (actual !== wanted) problems.push(`${what} is ${actual}, expected ${wanted}`); };
@@ -88,7 +83,6 @@ function sign(abi, { flavor }, directory) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [step, directory] = process.argv.slice(2);
-  // Emulators need x86_64. Releases use the default.
   const abi = process.env.VERENU_ANDROID_ABI || 'arm64-v8a';
   if (!TARGETS[abi]) throw new Error(`Unsupported ABI: ${abi}`);
   if (step === 'build') build(TARGETS[abi]);

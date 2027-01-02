@@ -1,5 +1,3 @@
-/** What the browser tests of Models & providers share. The settings are saved by the real backend, and everything that needs a key or a download is made up. */
-
 export const provider = {
   id: 'custom:12345678-1234-1234-8234-1234567890f1', name: 'Flow test endpoint',
   protocol: 'openai', base_url: 'http://127.0.0.1:1/v1', requires_key: false,
@@ -12,17 +10,11 @@ const base = {
   model_selection_mode: 'manual', advanced_model_ui: false, model_picker: null,
 };
 
-/** Saves made-up models. `values` wins over the defaults. */
 export const setup = (session, values) => session.save({ ...base, ...values });
 
-/**
- * Answers every key, provider and download command in the page itself.
- * `downloaded` lists the on-device models that count as here. Without it the real answer is used.
- */
 export async function fakeKeys(page, keyed, { downloaded = null } = {}) {
   const state = {
     keyed: new Set(keyed), downloaded: downloaded && new Set(downloaded), benchmarks: [], catalogs: 0, checked: [],
-    /** Set these to change what the next answers are. */
     failSaves: false, failDownload: false, validating: null, validity: { status: 'valid', message: '' }, saving: null, downloading: null,
   };
   await page.route('**/__verenu_dev/invoke', async route => {
@@ -63,7 +55,6 @@ export async function fakeKeys(page, keyed, { downloaded = null } = {}) {
   return state;
 }
 
-/** A promise and the function that ends it, for a reply the test holds back. It ends by itself after the test. */
 export function held(page) {
   const { promise: wait, resolve: release } = Promise.withResolvers();
   page.heldCommands.push(release);

@@ -15,7 +15,6 @@
     body: string;
     confirmLabel: string;
     busy?: boolean;
-    /** Opened from another dialog, so it has to sit above it. */
     priority?: boolean;
     oncancel: () => void;
     onconfirm: () => void;

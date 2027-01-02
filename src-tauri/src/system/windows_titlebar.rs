@@ -178,14 +178,12 @@ fn resolved_dark(window: &WebviewWindow, theme: Option<Theme>) -> bool {
     )
 }
 
-/// Whether Verenu's title bar is on. If not, Windows draws its own and the page starts below it.
 static EXTENDED: AtomicBool = AtomicBool::new(false);
 
 pub fn is_extended() -> bool {
     EXTENDED.load(Ordering::Acquire)
 }
 
-/// Gives a new window Verenu's title bar, or leaves it the one Windows draws if that fails.
 pub fn enable(window: &WebviewWindow, theme: Option<Theme>) {
     let result = extend(window, theme);
     EXTENDED.store(result.is_ok(), Ordering::Release);
@@ -220,7 +218,6 @@ fn extend(window: &WebviewWindow, theme: Option<Theme>) -> Result<NativeMetrics,
     Ok(native)
 }
 
-/// Nothing of the standard title bar lies over the page, so the page keeps nothing free.
 fn standard(window: &WebviewWindow) -> NativeMetrics {
     NativeMetrics {
         dpi: (window.scale_factor().unwrap_or(1.0) * 96.0).round() as u32,

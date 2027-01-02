@@ -7,7 +7,6 @@
   import { makeRoom, rollIn, rollOut, swap } from './roll';
 
   let { setup = false, onleave }: {
-    /** Settings opened from setup: there is nothing to switch to yet. */
     setup?: boolean;
     onleave: () => void;
   } = $props();
@@ -18,11 +17,9 @@
   const slot = $derived(currentSlot());
   const pushed = $derived(Boolean(slot?.open && !slot.split));
   const tools = $derived(Boolean(slot && (slot.rootTools || slot.pageTools || pushed)));
-  /** A list and its pages can share one control. It then stays put and only makes room for Back. */
   const control = $derived(pushed ? slot?.pageTools : slot?.rootTools);
   const beside = $derived(slot?.split && slot.pageTools !== slot.rootTools ? slot.pageTools : undefined);
 
-  /** A tab to the right rolls up, a tab to the left rolls down. */
   let last = 0;
   const direction = $derived.by((): 1 | -1 => {
     const turn = index >= last ? 1 : -1;
@@ -79,7 +76,6 @@
 
   .tools { position: absolute; right: 0; bottom: 36px; left: 0; height: 88px; border-radius: 24px 24px 0 0; overflow: clip; background: var(--dock); box-shadow: var(--dock-shadow-up); transition: transform 300ms var(--ui-ease-out), opacity 200ms linear; }
   .face { position: absolute; top: 8px; right: 8px; left: 8px; display: flex; height: 48px; contain: layout; }
-  /* Its button keeps to the right edge, so it slides in from the left while this grows. */
   .back { display: flex; flex: none; justify-content: flex-end; width: 48px; margin-right: 6px; }
   .controls { display: grid; flex: 1; min-width: 0; }
   .set { display: flex; grid-area: 1 / 1; gap: 6px; min-width: 0; }

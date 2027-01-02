@@ -92,7 +92,6 @@ describe('the desktop Models & providers page', () => {
     await open();
     row(/^Groq\. Speech, Whisper Large v3$/);
     expect(saves()).toHaveLength(1);
-    // Someone who asks for the automatic order gets all of it, and it is kept up from then on.
     await fireEvent.click(screen.getByRole('radio', { name: 'Accuracy' }));
     await waitFor(() => expect(speech()).toEqual(['groq/whisper-large-v3', 'groq/whisper-large-v3-turbo']));
     Object.assign(app.settings, last());
@@ -117,7 +116,6 @@ describe('the desktop Models & providers page', () => {
     await fireEvent.click(fastest);
     await waitFor(() => expect(last().model_selection_mode).toBe('manual'));
     expect(row(/^Groq/).getAttribute('aria-label')).toBe('Groq. Backup');
-    // Turning it on again would send speech online, so it is not offered.
     expect(screen.queryByRole('switch', { name: 'Use the fastest provider' })).toBeNull();
   });
 
@@ -262,7 +260,6 @@ describe('the desktop Models & providers page', () => {
     await paste('sk-ant-made-up-key');
     await screen.findByText('This key is from Anthropic. Add it under More providers.');
     await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^OpenAI/ }));
-    // The key says something else than what was chosen now.
     await paste('xai-made-up-key');
     await screen.findByText('This key is from xAI.');
     expect(checked()).toEqual([]);

@@ -78,8 +78,6 @@ pub enum CacheStatus {
     Unknown,
 }
 
-/// Source file and line of the log call. Agents see a message only through the format
-/// string found there, see `public_log`.
 pub type Origin = Option<(&'static str, u32)>;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -242,7 +240,6 @@ pub struct ResourceSnapshot {
     pub private_bytes: Option<u64>,
     pub peak_resident_bytes: Option<u64>,
     pub process_count: Option<u32>,
-    /// Verenu itself. With `child_processes` it accounts for `resident_bytes`.
     #[serde(default)]
     pub main_process: Option<ChildProcessSnapshot>,
     pub child_processes: Vec<ChildProcessSnapshot>,
@@ -430,7 +427,6 @@ fn with_store<T>(f: impl FnOnce(&mut DiagnosticsStore) -> T) -> T {
     f(&mut guard)
 }
 
-/// What the Developer page has shown so far, for a fresh copy of the process.
 #[cfg(lean_tray)]
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -444,7 +440,6 @@ pub(crate) struct Kept {
     totals: [u64; 5],
 }
 
-/// The log files have the rest.
 #[cfg(lean_tray)]
 const KEPT_LOGS: usize = 500;
 
@@ -461,7 +456,6 @@ pub(crate) fn kept() -> Kept {
     })
 }
 
-/// Goes before what this copy has recorded already.
 #[cfg(lean_tray)]
 pub(crate) fn restore_kept(kept: Kept) {
     NEXT_ID.fetch_max(kept.next_id, Ordering::Relaxed);
@@ -993,7 +987,6 @@ pub struct LogQuery {
     pub limit: Option<usize>,
 }
 
-/// Log entries for agents. Free text stays in the app, see `public_log`.
 pub fn query_logs(query: LogQuery) -> Result<serde_json::Value, String> {
     if query.limit.is_some_and(|limit| !(1..=1000).contains(&limit)) {
         return Err("limit must be between 1 and 1000".into());
@@ -1518,12 +1511,9 @@ fn elapsed_ms(duration: Duration) -> u64 {
     duration.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
-/// Tests that read or reset the process-wide store hold this.
 #[cfg(test)]
 pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-/// The logger is shared by all tests, so its lines stay out of the store
-/// unless the test holding `TEST_LOCK` wants them.
 #[cfg(test)]
 static LOGS_REACH_STORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1537,7 +1527,6 @@ impl Drop for LogsReachStore {
     }
 }
 
-/// Empties the store and records log lines until the result is dropped. Needs `TEST_LOCK`.
 #[cfg(test)]
 #[must_use]
 pub(crate) fn reset_for_test() -> LogsReachStore {

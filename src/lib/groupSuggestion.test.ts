@@ -36,7 +36,6 @@ describe('suggestGroups', () => {
   it('targets a page, never the browser it is in', () => {
     expect(suggest([site('mail.google.com', 5)])[0].places).toEqual([{ kind: 'website', key: 'site:mail.google.com', label: 'Gmail', domain: 'mail.google.com' }]);
     expect(ids([app('chrome', 9), site('news.example.test', 9), site('constructor', 9), { app_name: null, website_domain: null, dictations: 9 }])).toEqual([]);
-    // Two browsers on one page are one target.
     expect(suggest([site('mail.google.com', 3), { ...site('mail.google.com', 3), app_name: 'firefox' }])[0].places).toHaveLength(1);
   });
 

@@ -48,7 +48,6 @@ pub fn get_dictation_log(db: &Db, id: i64) -> Result<Option<serde_json::Value>> 
     payload.map(|s| serde_json::from_str(&s).map_err(Into::into)).transpose()
 }
 
-/// Whether there are at least this many.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn has_dictations(db: &Db, count: u32) -> Result<bool> {
     let conn = lock_conn(db)?;
@@ -183,11 +182,6 @@ pub(super) fn history_fts_available(conn: &rusqlite::Connection) -> bool {
     .unwrap_or(false)
 }
 
-/// History is ordered by when a dictation was spoken. Sync delivers old dictations after new
-/// ones, so the order in which they were saved here means nothing.
-///
-/// Returns the place below which the next page starts. Once the dictation that ended the last
-/// page is deleted, that is the one saved before it.
 fn page_start(conn: &rusqlite::Connection, before_id: i64) -> Result<Option<(String, i64)>> {
     let found = conn
         .prepare_cached("SELECT created_at, id FROM transcriptions WHERE id <= ?1 ORDER BY id DESC LIMIT 1")?
@@ -315,7 +309,6 @@ pub fn query_distinct_apps(db: &Db) -> Result<Vec<String>> {
     )
 }
 
-/// How many recent dictations look for a pattern. Enough to see one, and a bound on the work.
 const GROUP_SUGGESTION_SAMPLE: i64 = 200;
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -327,14 +320,10 @@ pub struct DictatedPlace {
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct GroupSuggestionUsage {
-    /// A group exists, or one did before. Ids are never used twice, so a deleted one still counts.
     pub had_groups: bool,
-    /// Where the last dictations on this device went, most used first.
     pub places: Vec<DictatedPlace>,
 }
 
-/// What Home needs to offer fitting context groups. Dictations that synced from another device are
-/// left out, because that device's apps are not the ones used here.
 pub fn query_group_suggestion_usage(db: &Db) -> Result<GroupSuggestionUsage> {
     let conn = lock_conn(db)?;
     let had_groups = had_groups_conn(&conn)?;
@@ -356,7 +345,6 @@ pub fn query_group_suggestion_usage(db: &Db) -> Result<GroupSuggestionUsage> {
     Ok(GroupSuggestionUsage { had_groups, places })
 }
 
-/// Dictations that produced text. Deleting one from history lowers this.
 pub fn completed_dictations(db: &Db) -> Result<i64> {
     Ok(lock_conn(db)?.query_row(
         "SELECT COALESCE(SUM(total_transcriptions), 0) FROM transcription_daily_stats",
@@ -456,7 +444,6 @@ fn prune_transcriptions_conn(conn: &mut Connection, max_age_days: i64) -> Result
         [],
     )?;
     let cutoff = retention_cutoff(max_age_days);
-    // Whole daily buckets are removed to avoid reporting partial days as complete.
     tx.execute("DELETE FROM library_usage_daily WHERE day <= date(?1, 'localtime')", [&cutoff])?;
     tx.execute("UPDATE library_usage_coverage SET started_at = MAX(started_at, datetime(?1, 'localtime', 'start of day', '+1 day', 'utc')) WHERE id = 1", [&cutoff])?;
     tx.execute(
@@ -630,7 +617,6 @@ mod tests {
     #[test]
     fn history_is_ordered_by_when_it_was_spoken() {
         let db = open(":memory:").expect("db");
-        // As sync delivers it: the newest first, and two spoken in the same second.
         for (hour, app) in [(9, "a"), (8, "b"), (8, "a"), (7, "b"), (6, "a"), (10, "a")] {
             lock_conn(&db).unwrap().execute(
                 "INSERT INTO transcriptions(raw_text, clean_text, words, app_name, created_at) VALUES ('spoken text', ?1, 1, ?2, ?3)",
@@ -652,7 +638,6 @@ mod tests {
         assert_eq!(pages(Some("at"), Some("a")), [6, 1, 3, 5]);
         assert_eq!(query_recent_page(&db, 1, 0, None, None).unwrap()[0].clean_text, "at 10");
 
-        // The page after a dictation that was deleted in the meantime starts next to it.
         delete_history_entry(&db, 4).unwrap();
         let rest: Vec<i64> = query_recent_page_before(&db, 9, Some(4), None, None).unwrap().iter().map(|entry| entry.id).collect();
         assert_eq!(rest, [3, 2, 5]);

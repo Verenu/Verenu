@@ -9,7 +9,6 @@
   import { phone } from '../../../phone/phone.svelte';
   import { describeLink, deviceIcon } from './deviceState';
 
-  /** Devices that a paired device knows. The same rows on desktop and phone. */
   let { devices }: { devices: Introduction[] } = $props();
 
   let busy = $state('');

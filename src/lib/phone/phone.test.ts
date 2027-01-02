@@ -34,7 +34,6 @@ describe('pillSpace', () => {
     expect(pillSpace(at(344, 300), 412, 600)).toEqual(none);
     expect(pillSpace(at(344, 610), 412, 600)).toEqual(none);
     expect(pillSpace(at(344, 597), 412, 600)).toEqual(none);
-    // Right above the field that is being typed in.
     expect(pillSpace(at(344, 476), 412, 600)).toEqual(none);
   });
 });

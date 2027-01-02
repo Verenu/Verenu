@@ -5,7 +5,6 @@
   import { phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
 
-  /** Offers a second device to someone who dictates on one. On a phone it folds away by itself; on a computer `HomeHero` does it. */
   let { onadd, ondismiss }: { onadd: () => void; ondismiss: () => void } = $props();
   const away = (node: HTMLElement) => (phone.on ? unfold(node) : { duration: 0 });
 </script>

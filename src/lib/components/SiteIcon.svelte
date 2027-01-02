@@ -28,7 +28,6 @@
   let { domain, size = 16, savedOnly = false }: {
     domain: string;
     size?: number;
-    /** Shows an icon this device already has, and asks for nothing online. */
     savedOnly?: boolean;
   } = $props();
 

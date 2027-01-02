@@ -1,10 +1,3 @@
-// Loaded into Verenu with LD_PRELOAD by scripts/first-code.mjs. Writes down each function
-// of the program the first time it runs: every function starts with a breakpoint, which
-// goes away when it is hit. x86-64 Linux only.
-//
-// FIRST_CODE_LIST: file with the 32-bit addresses of all functions, sorted.
-// FIRST_CODE_OUT: where the addresses go, in the order they ran. The process number is
-// added to the name. SIGUSR1 writes the file, and so does a normal end.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <link.h>
@@ -35,7 +28,7 @@ static int find_program(struct dl_phdr_info *info, size_t size, void *data) {
             high = low + part->p_memsz;
         }
     }
-    return 1; // The program itself comes first.
+    return 1;
 }
 
 static void write_down(int number) {
@@ -69,13 +62,12 @@ static void hit(int number, siginfo_t *info, void *context) {
             return;
         }
     }
-    signal(SIGTRAP, SIG_DFL); // Not one of ours.
+    signal(SIGTRAP, SIG_DFL);
 }
 
 __attribute__((constructor)) static void begin(void) {
     char *path = getenv("FIRST_CODE_LIST"), program[300] = {0};
     if (!path || readlink("/proc/self/exe", program, sizeof program - 1) < 0 || !strcasestr(program, "verenu")) return;
-    // The copy that shows the window. The one it turns into for the tray counts.
     if (getenv("FIRST_CODE_NEXT")) {
         unsetenv("FIRST_CODE_NEXT");
         return;

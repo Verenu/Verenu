@@ -12,11 +12,9 @@ import { EMPTY_INSIGHTS, type InsightsPayload } from './types';
 import WordsTab from './WordsTab.svelte';
 
 const day = (d: string, words: number) => ({ day: d, words, transcriptions: words ? 1 : 0, speaking_ms: words * 400 });
-// 2026-11-02 is a Monday.
 const week = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08'];
 const payload = (patch: Partial<InsightsPayload>): InsightsPayload => ({ ...EMPTY_INSIGHTS, ...patch });
 const totals = (patch: Partial<InsightsPayload['totals']>) => ({ ...EMPTY_INSIGHTS.totals, ...patch });
-/** Rendered text with the tags and Svelte's markers taken out. */
 const text = (body: string) => body.replace(/<!--.*?-->/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
 describe('HabitsTab', () => {
@@ -118,7 +116,6 @@ describe('WordsTab', () => {
 
   it('separates deleted and partly deleted text from an empty period', () => {
     expect(words({ text_dictations: 0 })).toContain('The text from this period is gone');
-    // One dictation of fifty missing still qualifies the comparison.
     expect(words({ raw_words: 520, clean_words: 498, text_dictations: 49 }, 50)).toContain('From the 49 dictations whose text is still in your history');
     expect(words({ raw_words: 520, clean_words: 498, text_dictations: 50 }, 50)).not.toContain('still in your history');
     expect(words({ text_dictations: undefined })).toContain('Nothing to compare in this period yet');

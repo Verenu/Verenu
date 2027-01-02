@@ -240,7 +240,6 @@
     if (snapshotResult.status === 'rejected') console.error('GeneralSection: settings snapshot failed:', snapshotResult.reason);
   }
 
-  /** On the mic button, the saved position stays as the place for keyboards without one. */
   async function savePillPlace(place: AndroidPillPlace) {
     const cover = place === 'mic';
     try {
@@ -682,7 +681,6 @@
 {/if}
 
 <style>
-  /* The key caps are the button. There is no box around them. */
   :is(.keybind-btn, .secondary-keybind-btn).key-badge {
     max-width: 100%;
     margin-right: -6px;
@@ -706,7 +704,6 @@
   .keybind-btn :global(kbd), .secondary-keybind-btn :global(kbd) {
     transition: transform var(--ui-duration-fast) var(--ui-ease-out), box-shadow var(--ui-duration-fast) var(--ui-ease-out), border-color var(--ui-duration-fast) var(--ui-ease-out), background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out);
   }
-  /* A key comes up under the pointer and goes down when pressed. */
   :is(.keybind-btn, .secondary-keybind-btn):hover:not(:disabled) :global(kbd) { transform: translateY(-1px); box-shadow: 0 3px 0 var(--line-strong); }
   :is(.keybind-btn, .secondary-keybind-btn):active:not(:disabled) :global(kbd) { transform: translateY(2px); box-shadow: 0 0 0 var(--line-strong); }
   :is(.keybind-btn, .secondary-keybind-btn).recording { color: var(--accent-ink); font-weight: 500; }

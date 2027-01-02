@@ -1,11 +1,6 @@
-//! Where the pill window goes. The window is one fixed transparent canvas that
-//! never resizes: the capsule morphs inside it, so no state change waits for the
-//! window manager. The canvas sits flush against the chosen edge of the work
-//! area and the frontend draws the gap.
 use crate::core::window_geometry::DesktopPoint;
 use super::pill_window::PillWindow;
 
-/// Holds the largest state (a seven line error) with room for motion.
 pub(crate) const PILL_CANVAS_WIDTH: f64 = 400.0;
 pub(crate) const PILL_CANVAS_HEIGHT: f64 = 200.0;
 
@@ -48,9 +43,7 @@ pub(crate) struct WorkArea {
     pub y: f64,
     pub width: f64,
     pub height: f64,
-    /// Units per CSS pixel. 1 where the platform positions in points.
     pub unit: f64,
-    /// Device pixels per unit, for landing on the pixel grid.
     pub device_scale: f64,
 }
 
@@ -62,8 +55,6 @@ pub(crate) struct PillPlacement {
     pub height: i32,
 }
 
-/// Moves `value` to the nearest whole unit that also lands on a whole device
-/// pixel, so the capsule is not resampled on a fractionally scaled monitor.
 fn snap(value: f64, monitor_origin: f64, device_scale: f64) -> i32 {
     let base = value.round();
     if (device_scale - device_scale.round()).abs() < 0.001 {
@@ -85,7 +76,6 @@ pub(crate) fn placement_on_edge(area: WorkArea, edge: PillEdge) -> PillPlacement
     let center_y = area.y + (area.height - height) / 2.0;
     let snap_x = |x| snap(x, area.monitor_x, area.device_scale);
     let snap_y = |y| snap(y, area.monitor_y, area.device_scale);
-    // The edge side stays exactly flush; only the free axis is snapped.
     let (x, y) = match edge {
         PillEdge::Bottom => (snap_x(center_x), (area.y + area.height - height).round() as i32),
         PillEdge::Top => (snap_x(center_x), area.y.round() as i32),
@@ -126,7 +116,6 @@ fn tauri_work_area(
         .map(|monitor| work_area_from_tauri(&monitor))
 }
 
-/// `None` when the display server gives an app no way to place its own window.
 pub(super) fn resolve_pill_placement(
     pill: &PillWindow,
     target_point: Option<DesktopPoint>,
@@ -159,13 +148,10 @@ pub(super) fn resolve_pill_placement(
     Some(placement)
 }
 
-/// Who decides where the pill window lands. Windows and macOS always let the app place its own window.
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlacementBackend {
-    /// X11: the app positions its own window.
     Native,
-    /// Hyprland places it for us over its IPC socket.
     Hyprland,
     /// Other Wayland compositors ignore a client's requested position.
     CompositorDecides,
@@ -200,7 +186,6 @@ fn differs(current: i32, desired: i32) -> bool {
     current.abs_diff(desired) > 1
 }
 
-/// Puts the window at `placement` if it is not already there.
 pub(crate) fn apply_pill_placement(pill: &PillWindow, placement: PillPlacement) {
     #[cfg(all(native_pill, target_os = "windows"))]
     if let PillWindow::Native(native) = pill {
@@ -258,7 +243,6 @@ pub(crate) fn apply_pill_placement(pill: &PillWindow, placement: PillPlacement) 
     }
 }
 
-/// Moves the mapped Hyprland window onto `placement`.
 #[cfg(target_os = "linux")]
 pub(super) fn place_hyprland_window(window: &crate::core::hyprland::ActiveWindow, placement: PillPlacement) {
     use crate::core::hyprland;
@@ -316,7 +300,6 @@ mod tests {
 
     #[test]
     fn fractional_scales_land_on_whole_device_pixels() {
-        // A 2560x1440 panel at 1.25 placed below a 1080p one.
         let placed = placement_on_edge(points(0.0, 1080.0, 2048.0, 1152.0, 1.25), PillEdge::Bottom);
         assert_eq!((placed.x, placed.y), (824, 2032));
         let offset = placement_on_edge(points(64.0, 0.0, 2048.0, 1152.0, 1.25), PillEdge::Top);
@@ -331,7 +314,6 @@ mod tests {
 
     #[test]
     fn physical_units_scale_the_canvas() {
-        // Windows: a 150% monitor to the right of a 100% one.
         let area = WorkArea {
             monitor_x: 1920.0, monitor_y: 0.0, x: 1920.0, y: 0.0, width: 2880.0, height: 1728.0,
             unit: 1.5, device_scale: 1.0,

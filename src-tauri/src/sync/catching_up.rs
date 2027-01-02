@@ -1,18 +1,12 @@
-//! The app's side of a sync that is much bigger than normal (see `catch_up`): what the Sync page
-//! shows of it, and the one notification.
-
 use super::*;
 use crate::sync::catch_up::{self, View};
 
-/// Whatever is over sooner shows neither a bar nor a notification.
 const WORTH_SHOWING_MS: i64 = 2000;
-/// How long the page says that it is done.
 const DONE_FOR: Duration = Duration::from_secs(6);
 
 pub(crate) struct Shown { started: i64, view: View }
 
 impl Shown {
-    /// A new link starts from what was last saved, which can be a moment older than what is on screen.
     fn update(&mut self, started: i64, mut view: View) {
         if started == self.started && !view.done { view.percent = view.percent.map(|percent| percent.max(self.view.percent.unwrap_or(0))); }
         *self = Self { started, view };
@@ -24,7 +18,6 @@ impl SyncManager {
         self.inner.catching_up.lock().expect("catching up lock").get(peer).map(|shown| shown.view)
     }
 
-    /// A sync that is much bigger than normal is running. Starting over would only make it longer.
     #[cfg(lean_tray)]
     pub(crate) fn is_catching_up(&self) -> bool {
         self.inner.catching_up.lock().expect("catching up lock").iter().any(|(peer, shown)| !shown.view.done && self.inner.links.has(peer))
@@ -35,11 +28,9 @@ impl SyncManager {
         let busy: Vec<String> = {
             let mut all = self.inner.catching_up.lock().expect("catching up lock");
             if view.done {
-                // It never got as far as the page.
                 if all.remove(peer).is_none() { return; }
                 all.insert(peer.to_string(), Shown { started, view });
             } else {
-                // A clock that was set back must not hide it for hours.
                 if (0..WORTH_SHOWING_MS).contains(&(now - started)) { return; }
                 all.entry(peer.to_string()).or_insert(Shown { started, view }).update(started, view);
             }
@@ -80,7 +71,6 @@ impl SyncManager {
                 Err(error) => { log::warn!("sync: could not note a notification: {error:#}"); return; }
             }
         };
-        // Android asks its own window, which this one cannot see.
         let seen = cfg!(desktop) && self.inner.app.get_webview_window("main").is_some_and(|window| window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false));
         log::info!("sync: catching up with {peer}, much more than normal{}", if seen { "" } else { ", sending a notification" });
         if !seen { crate::system::notify::notify_catch_up(&self.inner.app, &name); }

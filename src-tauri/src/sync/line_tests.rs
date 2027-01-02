@@ -1,5 +1,3 @@
-//! Lines over a pretend network that loses, repeats, delays, and damages packets.
-
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -61,7 +59,6 @@ fn only_the_right_device_can_open_a_line() {
         damaged[at] ^= 4;
         assert!(Caller::hear(&b, &a.public, &damaged).is_none(), "byte {at} changed unnoticed");
     }
-    // Somebody who only saw the call cannot answer it, and a changed answer does not count.
     let now = Instant::now();
     let other = Call::new(&c, &b.public, false, 7, b"hello").unwrap();
     let forged = Caller::hear(&b, &c.public, &other.packet).unwrap().answer(b"hi", Way::default()).unwrap().due(now).remove(0);
@@ -112,7 +109,6 @@ impl Net {
     }
 }
 
-/// Runs both ends until nothing is left to do. Returns what arrived and how long it took.
 fn run(near: &mut Line, far: &mut Line, net: &mut Net, start: Instant, limit: Duration) -> ([Vec<Vec<u8>>; 2], [usize; 2], Duration) {
     let (mut arrived, mut confirmed) = ([Vec::new(), Vec::new()], [0; 2]);
     let mut saving: VecDeque<(Instant, usize)> = VecDeque::new();
@@ -201,7 +197,6 @@ fn a_slower_network_is_noticed_after_a_few_changes() {
         for round in 0..20u64 {
             if round == 10 { net.one_way = Duration::from_millis(after); }
             let sent = net.sent;
-            // Both sides take turns, and sometimes write at the same time.
             if round % 3 != 1 { near.send(&[7; 60]); }
             if round % 3 != 0 { far.send(&[8; 60]); }
             start += run(&mut near, &mut far, &mut net, start, Duration::from_secs(600)).2 + Duration::from_secs(1);

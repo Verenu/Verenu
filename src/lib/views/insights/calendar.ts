@@ -6,12 +6,10 @@ export interface CalendarDay {
   day: string;
   words: number;
   transcriptions: number;
-  /** 0 is a quiet day, 1 to 4 are quarters of the active days, null is before the first dictation or ahead of today. */
   level: 0 | 1 | 2 | 3 | 4 | null;
 }
 
 export interface CalendarGrid {
-  /** Sunday first, seven per week, oldest first. */
   days: CalendarDay[];
   weeks: number;
   months: Array<{ week: number; label: string }>;
@@ -22,7 +20,6 @@ function dayKey(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/** Quartile edges of the active days, so one huge day does not wash out every other one. */
 export function levelEdges(words: number[]): [number, number, number] {
   const sorted = words.filter((n) => n > 0).sort((a, b) => a - b);
   if (sorted.length === 0) return [0, 0, 0];
@@ -55,7 +52,6 @@ export function buildCalendar(daily: InsightsDay[], weeks: number, historyStarte
     const month = days[week * 7].day.slice(0, 7);
     if (week > 0 && month === days[(week - 1) * 7].day.slice(0, 7)) continue;
     const previous = months[months.length - 1];
-    // A label needs three columns, or it runs into the next one.
     if (previous && week - previous.week < 3) months.pop();
     if (week > weeks - 2) continue;
     months.push({ week, label: parseLocalDay(days[week * 7].day).toLocaleDateString([], { month: 'short' }) });

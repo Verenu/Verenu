@@ -42,7 +42,6 @@
   let settingsPageEl = $state<HTMLDivElement | null>(null);
   let settingsPanelEl = $state<HTMLDivElement | null>(null);
   let previousFocusEl: HTMLElement | null = null;
-  /** Long enough to find the row after the page has moved to it. */
   const SEARCH_HIT_MS = 2600;
   let searchHighlightTimer: ReturnType<typeof setTimeout> | null = null;
   let externalSettingsChange = $state(false);
@@ -64,7 +63,6 @@
     previousSection = next;
   });
   const appVersion = $derived(appStore.appVersion);
-  /** The phone slides to a page at once and lets it fill in, instead of waiting for its code. */
   const phonePage = $derived(settingsPage(appStore.settingsSection) as Page);
   let list = $state<PhoneSettings | null>(null);
 
@@ -126,7 +124,6 @@
   function close() { externalSettingsChange = false; appStore.settingsOpen = false; }
 
   $effect(() => {
-    // On a phone Settings is a tab, so it keeps the page it was on.
     if (!appStore.settingsOpen && isAndroid && !phone.on) appStore.settingsMobileList = true;
   });
 
@@ -188,8 +185,6 @@
         return;
       }
       if (active instanceof HTMLElement && settingsPageEl?.contains(active)) return;
-      // The page is still offset by its entrance transition. A scrolling focus would nudge the whole
-      // window to reveal it and then drift back as the transition finishes.
       (isAndroid ? settingsPageEl : (firstFocusableInShell() ?? settingsPageEl))?.focus({ preventScroll: true });
     };
     requestAnimationFrame(focusSettingsPage);
@@ -300,14 +295,11 @@
     if (appStore.settingsOpen && !phone.on && e.key === 'Escape') {
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
-      // A field keeps Escape for itself, except the search once it is empty.
       const field = target?.closest('input, textarea, select, [contenteditable="true"]');
       if (field && !(field.matches('.settings-search input') && !(field as HTMLInputElement).value)) {
         return;
       }
-      // An open menu or dialog closes first. A section that is merely unfolded is part of the page.
       if (overlayOpen()) return;
-      // The page behind must not take the same press.
       e.preventDefault();
       close();
     }
@@ -357,7 +349,6 @@
   </PhoneStack>
 {:else if appStore.settingsOpen}
   <div class="settings-overlay-wrap">
-    <!-- Only this empty sheet fades out. The page on it is gone at once, so two pages never show together. -->
     <div class="settings-overlay" aria-hidden="true" onclick={close} in:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }} out:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }}></div>
     <div
       bind:this={settingsPageEl}
@@ -447,7 +438,6 @@
     flex: 0 0 auto;
     padding: 8px var(--page-pad-x) 0;
   }
-  /* Below the strip that drags the window. */
   :global(.app-macos) .setup-return-bar { padding-top: 28px; }
 
   .setup-return {
@@ -565,7 +555,6 @@
     height: 100%;
     padding: var(--page-pad-y) var(--page-pad-x) 36px;
     overflow-y: auto;
-    /* Keeps what the keyboard reaches out from under the fades. */
     scroll-padding-block: 34px;
     scrollbar-gutter: stable;
   }
@@ -588,7 +577,6 @@
 
   .panel-inner[aria-busy='true'] { opacity: 0.55; }
 
-  /* Section titles start on the same line as the app's page titles, clear of the native window controls. */
   :global(.app.app-linux) .panel-inner { margin-top: var(--native-chrome-below-clearance); }
 
   .panel-inner {
@@ -604,7 +592,6 @@
     scroll-margin-block: 72px;
   }
 
-  /* The setting a search opened. The whole row lights up, so the eye lands on it wherever the page stopped. */
   .settings-body :global(.settings-search-hit) { isolation: isolate; outline: none; }
   .settings-body :global(.settings-search-hit::after) {
     content: '';
@@ -617,7 +604,6 @@
     pointer-events: none;
     animation: settings-search-found 2600ms var(--ui-ease-out) both;
   }
-  /* A group or a heading has no padding of its own to light up. */
   .settings-body :global(.ui-group.settings-search-hit::after), .settings-body :global(.settings-h.settings-search-hit::after) { inset: -8px -10px; border-radius: var(--r-md); }
 
   @keyframes settings-search-found {
@@ -674,7 +660,6 @@
   .settings-body :global(.row-links) { color: var(--ink-soft); display: flex; flex-wrap: wrap; font-size: var(--fs-small); gap: 4px 16px; margin-top: 6px; }
   .settings-body :global(.problem + .settings-subhead.first) { margin-top: 20px; }
 
-  /* Small text controls keep their size on touch screens and get a finger-sized hit area. */
   @media (pointer: coarse) {
     .settings-body :global(.row-links) { gap: 0 16px; margin: 0 0 -8px; }
     .settings-body :global(.row-links .ui-link) { min-height: 40px; }
@@ -694,7 +679,6 @@
   .panel-reload { width: min(100%, 680px); margin: 0 auto 16px; }
   :global(.app[data-android='true']) .panel-reload { width: 100%; }
 
-  /* Inline save failures and notes that follow a card. */
   .settings-body :global(.settings-error) {
     margin: 8px 2px 0;
     color: var(--danger);
@@ -721,7 +705,6 @@
     letter-spacing: 0.04em;
   }
 
-  /* A shortcut that cannot be changed here is a keycap, not a button. */
   .settings-body :global(span.key-badge) {
     border-color: transparent;
     background: color-mix(in srgb, var(--ink) 7%, transparent);
@@ -730,6 +713,5 @@
 
   .settings-body :global(button.key-badge) { min-height: 28px; }
 
-  /* Feedback states (recording, saved, failed) set their own text color. */
   .settings-body :global(button.key-badge:not(.recording, .success, .error)) { color: var(--ink-strong); }
 </style>

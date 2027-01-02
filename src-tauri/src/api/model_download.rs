@@ -83,7 +83,6 @@ pub fn ensure_not_cancelled(cancel: &AtomicBool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Waits for the network, but not longer than the user wants the model.
 pub async fn while_wanted<T>(
     cancel: &AtomicBool,
     operation: impl std::future::Future<Output = reqwest::Result<T>>,

@@ -1,7 +1,6 @@
 use super::*;
 use std::io::{Read, Write};
 
-/// A stand-in provider's cleanup reply. `CutOff` holds the reported reason.
 #[derive(Clone, Copy)]
 enum Reply {
     CutOff(&'static str),
@@ -37,9 +36,6 @@ fn chinese(sentences: usize) -> Dictation {
     }
 }
 
-/// Serves transcription, Anthropic cleanup, and the local model server. A
-/// cut-off reply stops at the request's own `max_tokens`, or halfway if that
-/// would fit the whole reply. The last reply repeats.
 fn provider(dictation: &Dictation, replies: Vec<Reply>) -> (String, Arc<Mutex<Vec<String>>>) {
     crate::legal_consent::enable_test_consent();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -109,8 +105,6 @@ fn provider(dictation: &Dictation, replies: Vec<Reply>) -> (String, Arc<Mutex<Ve
     (url, models)
 }
 
-/// Dictates through transcription, cleanup, history, and insertion on Medium.
-/// Returns the pasted text and the model of every cleanup call.
 async fn dictate(dictation: &Dictation, on_device: bool, replies: Vec<Reply>) -> (String, Vec<String>) {
     let _local_models = install_local_cleanup_models(&["gemma-4-e2b"]);
     reset();

@@ -20,8 +20,6 @@ pub struct ProviderModelCatalog {
     warning: Option<String>,
 }
 
-/// Model details change slowly, so a copy is good for a day. Without one the page waits six
-/// seconds at most. The rest arrives in the background.
 async fn public_json(url: &'static str) -> Result<serde_json::Value, String> {
     use std::time::Duration;
     crate::api::fetch::list(url, Duration::from_secs(86400), Duration::from_secs(6)).await
@@ -92,7 +90,6 @@ fn exceptions(
     Ok(result)
 }
 
-/// The online catalog can add AssemblyAI models, but an older copy of it must not hide one this build knows.
 fn assemblyai_models(online: BTreeMap<String, ModelCapability>) -> Result<BTreeMap<String, ModelCapability>, String> {
     let mut models = bundled_exceptions(store::ASSEMBLYAI)?;
     models.extend(online);
@@ -193,7 +190,6 @@ pub async fn get_provider_model_catalog(
     if !store::PROVIDERS.contains(&provider.as_str()) || provider == store::LOCAL {
         return Err("Unknown cloud provider.".into());
     }
-    // Settings > Privacy can turn off the models.dev lookup. Labels are then omitted.
     let details_online = crate::commands::settings::model_details_online(&app);
     let mut ids = list_provider_models(app, provider.clone()).await?;
     let metadata_fetch = async {
@@ -205,7 +201,6 @@ pub async fn get_provider_model_catalog(
         }
     };
     let (public, remote) = tokio::join!(metadata_fetch, async {
-        // This copy is on GitHub too. Test sessions use the one that Verenu brings along.
         if !crate::api::github_access::Site::Web.is_real() { return Err("GitHub is unavailable in test sessions.".to_owned()); }
         public_json(EXCEPTIONS_URL).await
     });

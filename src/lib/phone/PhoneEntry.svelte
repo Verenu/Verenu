@@ -4,16 +4,12 @@
   import SiteIcon from '../components/SiteIcon.svelte';
   import { fmtTime, type Entry } from '../views/home/helpers';
 
-  /** One dictation. Tapping the text opens it in place, with what can be done to it right below. */
   let { entry, label, open, copied, when = '', query = '', ontoggle, oncopy, onshare, onmore }: {
     entry: Entry;
-    /** The app or website it went to. */
     label: string;
     open: boolean;
     copied: boolean;
-    /** The day, where the list has no day headings. */
     when?: string;
-    /** Marks what was searched for. */
     query?: string;
     ontoggle: () => void;
     oncopy: () => void;
@@ -26,7 +22,6 @@
     const q = query.trim();
     const at = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
     if (at < 0) return null;
-    // Start near the match, so it is inside the few lines that show.
     const from = open || at < 70 ? 0 : text.lastIndexOf(' ', at - 40) + 1;
     return { before: `${from ? '… ' : ''}${text.slice(from, at)}`, hit: text.slice(at, at + q.length), after: text.slice(at + q.length) };
   });

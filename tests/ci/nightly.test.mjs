@@ -22,7 +22,6 @@ const unpublished = { id: 4, name: 'Publish nightly release', conclusion: 'skipp
 const published = { ...unpublished, conclusion: 'success' };
 const marker = '<!-- verenu-nightly-failure -->';
 
-/** Follows a nightly whose attempts end with these jobs. Returns what it did and wrote. */
 async function follow(attempts, { issues = [], conclusion = 'failure', rerunError } = {}) {
   const writes = [];
   let reruns = 0;
@@ -58,7 +57,6 @@ test('a job may wait for a runner many times, but fails for real only twice', ()
   assert.equal(decide(Array(16).fill([starved])).action, 'report');
   assert.equal(decide([[broken, starved]]).action, 'rerun');
   assert.equal(decide([[broken], [starved]]).action, 'rerun');
-  // Another job's first failure still gets its own second chance.
   assert.equal(decide([[broken], [{ ...broken, name: 'Publish' }]]).action, 'rerun');
   assert.deepEqual(decide([[broken], [starved], [broken, starved]]), { action: 'report', jobs: [broken] });
 });
@@ -67,7 +65,6 @@ test('a failed nightly reruns only its failed jobs', async () => {
   for (const jobs of [[waiting, passed, unpublished], [broken, passed, unpublished], [waiting, broken, unpublished]]) {
     assert.deepEqual(await follow([jobs]), { result: 'rerun', writes: [['POST', 'actions/runs/9/rerun-failed-jobs', undefined]] });
   }
-  // The answer to a rerun got lost, but GitHub started it.
   assert.deepEqual(await follow([[waiting]], { rerunError: true }), { result: 'rerun', writes: [] });
 });
 
@@ -91,7 +88,6 @@ test('the issue closes when a nightly is published, and not when nothing was due
   const done = await follow([[broken, unpublished], [passed, published]], { issues, conclusion: 'success' });
   assert.equal(done.result, 'published');
   assert.deepEqual(done.writes.at(-1), ['PATCH', 'issues/7', { state: 'closed', state_reason: 'completed' }]);
-  // A failed APK leaves the run red although the desktop nightly is out.
   assert.equal((await follow([[{ ...broken, name: 'Build Android APK' }, published]], { issues })).result, 'published');
   assert.deepEqual(await follow([[passed, unpublished]], { issues, conclusion: 'success' }), { result: 'nothing', writes: [] });
 });
@@ -135,7 +131,6 @@ test('a scheduled start builds only while the day still needs a nightly', () => 
   assert.equal(due({ releases: [release('Verenu-0.21.0-nightly.20261228', '2026-12-28T16:00:00Z')] }), true);
   assert.equal(due({ releases: [release('Verenu-0.21.0', '2026-12-29T16:00:00Z')] }), true, 'a stable release is not a nightly');
   assert.equal(due({ releases: [release('Verenu-0.21.0-nightly.20261229', '2026-12-29T16:00:00Z')], event: 'workflow_dispatch' }), true);
-  // Master changed since the failure, so this start may contain the fix.
   assert.equal(due({ runs: [run()] }), true);
   assert.equal(due({ runs: [run({ head_sha: base.masterSha })] }), false);
   assert.equal(due({ runs: [run({ updated_at: '2026-12-29T17:59:00Z' })] }), false, 'the follow-up may be about to rerun it');
@@ -153,7 +148,6 @@ test('the nightly starts several times a morning, away from the full hour', () =
   const steps = jobs.prepare.steps;
   assert.ok(steps.findIndex(step => step.id === 'gate') < steps.findIndex(step => step.id === 'changes'));
   assert.equal(steps.find(step => step.id === 'changes').if, "steps.gate.outputs.due == 'true'");
-  // Everything after that depends on `changes`, so a skipped start does nothing.
   for (const step of steps.slice(steps.findIndex(item => item.id === 'changes') + 1)) assert.match(step.if, /steps\.changes\.outputs\.should_release == 'true'/, step.name);
 });
 
@@ -194,7 +188,6 @@ test('an advisory stops the nightly only if the last one did not have it', () =>
   const via = (severity, id) => ({ name: 'left-pad', severity, title: 'Bad', url: `https://github.com/advisories/${id}` });
   const npm = npmAdvisories({ vulnerabilities: { 'left-pad': { via: [via('high', 'GHSA-1'), via('low', 'GHSA-2')] }, parent: { via: ['left-pad'] } } });
   assert.deepEqual(npm.map(({ id }) => id), ['GHSA-1']);
-  // A broken report must not read as "no advisories".
   assert.throws(() => rustAdvisories({}));
   assert.throws(() => npmAdvisories({ error: { code: 'ENOAUDIT' } }));
 });
@@ -223,7 +216,7 @@ test('a new Rust release cannot change what CI checks until the pin is raised', 
   const texts = ['workflows/pr-checks.yml', 'workflows/release-quality.yml', 'workflows/morning-release.yml', 'actions/regression-checks/action.yml', 'actions/session-backend/action.yml']
     .map(file => fs.readFileSync(path.join(root, '.github', file), 'utf8'));
   const versions = new Set(texts.flatMap(text => [...text.matchAll(/dtolnay\/rust-toolchain@(\S+)/g)].map(match => match[1])));
-  versions.delete('1.99.1'); // Windows, see the ort-sys comment in the workflows.
+  versions.delete('1.99.1');
   assert.equal(versions.size, 1);
   assert.match([...versions][0], /^\d+\.\d+\.\d+$/);
 });

@@ -696,13 +696,11 @@ async fn builds_whose_data_does_not_fit_refuse_and_name_the_outdated_device() {
     b.host.data_versions = newest;
     let outdated_here = "on this device is too old";
     let outdated_there = "on the other device is too old";
-    // `pair` and `session` return the first device's error, so both directions cover both ends.
     assert!(pair(&a, &b, true).await.unwrap_err().to_string().contains(outdated_here));
     assert!(pair(&b, &a, true).await.unwrap_err().to_string().contains(outdated_there));
     assert!(store::get_peer(&a.db.lock().unwrap(), &b.host.uuid).unwrap().is_none());
     assert!(store::get_peer(&b.db.lock().unwrap(), &a.host.uuid).unwrap().is_none());
 
-    // A device that is already paired stays paired and picks up after the update.
     b.host.data_versions = a.host.data_versions;
     pair(&a, &b, true).await.unwrap();
     add_term(&a, "VersionFixture");
@@ -728,7 +726,6 @@ async fn builds_without_a_data_version_still_need_the_same_app_version() {
     assert!(session(&b, &a).await.unwrap_err().to_string().contains("on this device is too old"));
 }
 
-/// Three devices in a row, where the outer two know a field that the middle one does not.
 #[tokio::test]
 async fn an_older_device_in_the_middle_keeps_and_relays_what_it_does_not_know() {
     let (newer, older, last) = (Device::new(), Device::new(), Device::new());
@@ -744,7 +741,6 @@ async fn an_older_device_in_the_middle_keeps_and_relays_what_it_does_not_know() 
     assert_eq!(unknown_fields(&older, &uuid).as_deref(), Some(r#"{"pronunciation":"kept"}"#));
     assert_eq!(unknown_fields(&last, &uuid).as_deref(), Some(r#"{"pronunciation":"kept"}"#));
 
-    // Changing the row on the older device sends the field back instead of erasing it.
     tokio::time::sleep(Duration::from_millis(5)).await;
     older.db.lock().unwrap().execute("UPDATE dictionary SET term='Renamed' WHERE uuid=?1", [&uuid]).unwrap();
     set(&newer, r#"{"pronunciation":"stale"}"#);
@@ -753,7 +749,6 @@ async fn an_older_device_in_the_middle_keeps_and_relays_what_it_does_not_know() 
     assert_eq!(terms(&newer), ["Renamed"]);
     assert_eq!(unknown_fields(&newer, &uuid).as_deref(), Some(r#"{"pronunciation":"kept"}"#));
 
-    // Deleting the row leaves nothing of it behind.
     let id: i64 = older.db.lock().unwrap().query_row("SELECT id FROM dictionary WHERE uuid=?1", [&uuid], |r| r.get(0)).unwrap();
     db::delete_dictionary_entry(&older.db, id).unwrap();
     session(&older, &newer).await.unwrap();
@@ -784,7 +779,6 @@ async fn changes_to_unknown_tables_travel_through_and_apply_after_an_update() {
     session(&newer, &older).await.unwrap();
     assert_eq!(kept(&older).len(), 2);
 
-    // A device paired later gets them from the snapshot, and a delete wins over the value.
     pair(&older, &last, true).await.unwrap();
     session(&older, &last).await.unwrap();
     assert_eq!(kept(&last), kept(&older));
@@ -795,7 +789,6 @@ async fn changes_to_unknown_tables_travel_through_and_apply_after_an_update() {
     assert!(left[0].1.contains("delete") && !left[0].1.contains("Morning"));
     assert!(left[1].1.contains("Evening"));
 
-    // An update that knows the table applies the kept change once, with its own time stamp.
     let snippet = op("snippets", "33333333-3333-4333-8333-333333333333", 4, Some(json!({
         "trigger": "sig", "expansion": "Fixture", "instructions": "", "use_count": 0, "created_at": "2026-01-01 00:00:00"})));
     {
@@ -842,7 +835,6 @@ async fn one_unreadable_change_or_setting_does_not_block_the_rest() {
         assert_eq!(summary.applied, 1);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM dictionary WHERE term='Readable'"), 1);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM sync_unknown_ops"), 1);
-        // It is not announced with a value this device does not have.
         assert!(store::latest_op_stamp(&conn, "dictionary", &unreadable.row_uuid).unwrap().is_none());
     }
 
@@ -1134,7 +1126,6 @@ async fn vocabulary_activity_from_offline_third_device_survives_identity_resolut
     let a_entry = db::insert_dictionary_entry_returning(&a.db, "SharedDuplicate", None, None).unwrap();
     store::mark_peer_synced(&a.db.lock().unwrap(), &b.host.uuid, 0).unwrap();
     a.db.lock().unwrap().execute_batch("UPDATE dictionary SET created_at=datetime('now','-20 days'); UPDATE vocabulary_expiration_settings SET tracking_since=datetime('now','-20 days');").unwrap();
-    // C uses its original identity while disconnected; A later wins the collision.
     db::record_vocabulary_activity(&c.db, &[c_entry]).unwrap();
     a.db.lock().unwrap().execute("UPDATE sync_log SET ts_ms=ts_ms+10000 WHERE table_name='dictionary' AND row_uuid=(SELECT uuid FROM dictionary WHERE id=?1)", [a_entry.id]).unwrap();
     assert_eq!(db::expire_vocabulary(&a.db).unwrap(), 1);
@@ -1188,7 +1179,6 @@ async fn vocabulary_expiration_converges_with_offline_usage_and_recovery() {
         assert_eq!(db::query_snippets(&device.db).unwrap().len(), 1);
         assert!(db::vocabulary_expiration_status(&device.db).unwrap()["deleted"].as_array().unwrap().is_empty());
     }
-    // A later expiration reaches both peers and can be restored on either one.
     for device in [&a, &b] {
         device.db.lock().unwrap().execute_batch("UPDATE vocabulary_expiration_usage SET last_used_at=datetime('now','-20 days'); UPDATE vocabulary_expiration_marks SET cutoff=datetime('now','-30 days');").unwrap();
     }

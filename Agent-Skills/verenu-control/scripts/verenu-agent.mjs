@@ -51,7 +51,6 @@ export async function installSkill(selected, { home = os.homedir(), permanent = 
     if (!harness) throw new Error(`Harness not detected: ${id}`);
     return harness.destination;
   });
-  // Preflight the entire selection before writing any harness.
   const source = await fs.realpath(skillRoot);
   const copies = [];
   for (const destination of destinations) {
@@ -68,7 +67,6 @@ export async function installSkill(selected, { home = os.homedir(), permanent = 
   return destinations;
 }
 
-// A saved skill keeps one long-term grant per harness, so later sessions reuse it.
 async function savedGrantFile(env = process.env) {
   const home = env.HOME || os.homedir();
   const source = await fs.realpath(skillRoot);
@@ -130,8 +128,6 @@ function request(agent, port, route, { token, body, timeout = 5000 } = {}) {
   });
 }
 
-/** Allows one connection and never opens a second, so a request cannot reach a different program
- * than the one that gave the proof. */
 function singleConnection() {
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   const open = agent.createConnection;
@@ -151,8 +147,6 @@ async function isVerenu(agent, session) {
   return response.ok && status.version === 1 && status.instance === session.instance && status.proof === hmac(session.secret, nonce);
 }
 
-/** Sends one request. A session from the descriptor has to prove itself on the same connection
- * first. An environment grant names its port and has no descriptor. */
 async function send(session, route, options) {
   const agent = singleConnection();
   try {
@@ -161,8 +155,6 @@ async function send(session, route, options) {
   } finally { agent.destroy(); }
 }
 
-/** The Verenu profiles that run now. The port and instance are public, and another program can
- * take the port after Verenu exits, so a server only counts if it knows the session's secret. */
 async function liveSessions(env) {
   const live = [];
   for (const filename of sessionPaths(env)) {
@@ -171,7 +163,7 @@ async function liveSessions(env) {
     const agent = singleConnection();
     try {
       if (await isVerenu(agent, session)) live.push({ port: session.port, instance: session.instance, secret: session.secret, profile: await fs.realpath(path.dirname(filename)) });
-    } catch { /* A stale descriptor is not a running profile. */ } finally { agent.destroy(); }
+    } catch { } finally { agent.destroy(); }
   }
   return live;
 }

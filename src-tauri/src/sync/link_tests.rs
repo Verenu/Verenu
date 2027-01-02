@@ -1,5 +1,3 @@
-//! Two or more real databases joined by a pipe that counts bytes and can break.
-
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,7 +18,6 @@ pub(super) const C: &str = "77777777-7777-4777-8777-777777777777";
 
 pub(super) struct Device {
     pub uuid: &'static str, pub db: DbHandle, pub host: Arc<TestHost>, pub changed: watch::Sender<u64>,
-    /// A word this device adds the moment its next link is ready.
     when_ready: Arc<Mutex<Option<&'static str>>>,
 }
 
@@ -46,7 +43,6 @@ impl Device {
 
     pub fn count(&self, sql: &str) -> i64 { count(&self.db.lock().unwrap(), sql) }
 
-    /// Everything a person would notice, plus the stamps that decide later conflicts.
     pub fn contents(&self) -> Vec<String> {
         let conn = self.db.lock().unwrap();
         let mut rows = Vec::new();
@@ -58,8 +54,6 @@ impl Device {
             "SELECT 'call '||a.uuid||t.uuid||a.model||a.input_chars||a.output_chars FROM api_calls a JOIN transcriptions t ON t.id=a.transcription_id",
             "SELECT 'snippet '||uuid||trigger||expansion FROM snippets",
             "SELECT DISTINCT 'deleted '||row_uuid FROM sync_log WHERE table_name='user_deleted_transcription'",
-            // A word both devices added is kept once. The copy that lost is gone on both, which one
-            // side records as a delete and the other as an entry without a row.
             "SELECT 'stamp '||table_name||row_uuid||CASE WHEN table_name='dictionary' AND NOT EXISTS (SELECT 1 FROM dictionary WHERE uuid=l.row_uuid) THEN 'delete' ELSE op END||ts_ms||origin||origin_seq FROM sync_log l WHERE table_name IN ('dictionary','snippets','transcriptions','api_calls')
                AND seq=(SELECT MAX(seq) FROM sync_log n WHERE n.table_name=l.table_name AND n.row_uuid=l.row_uuid)
                AND NOT (table_name IN ('transcriptions','api_calls') AND NOT EXISTS (SELECT 1 FROM transcriptions WHERE uuid=l.row_uuid UNION SELECT 1 FROM api_calls WHERE uuid=l.row_uuid))",
@@ -72,9 +66,7 @@ impl Device {
     }
 }
 
-/// A running link between two devices.
 pub(super) struct Joined { pub(super) handles: [Handle; 2], bytes: Arc<[AtomicU64; 2]>, messages: Arc<AtomicUsize>, settled: watch::Receiver<[bool; 2]>, tasks: Vec<tokio::task::JoinHandle<anyhow::Result<()>>>, applied: Arc<Mutex<[usize; 2]>>,
-    /// What each device showed of a big sync.
     seen: Arc<Mutex<[Vec<View>; 2]>> }
 
 impl Joined {
@@ -84,7 +76,6 @@ impl Joined {
         for _ in 0..2 { for handle in &self.handles { tokio::time::timeout(Duration::from_secs(60), handle.flush()).await.expect("flush timed out").unwrap(); } }
     }
 
-    /// Waits a moment for the pipe to break, and closes the link if it holds.
     pub async fn breaks(mut self) {
         for task in &mut self.tasks { if let Ok(ended) = tokio::time::timeout(Duration::from_millis(500), &mut *task).await { let _ = ended.unwrap(); } else { self.handles[0].close(); let _ = task.await.unwrap(); } }
     }
@@ -95,7 +86,6 @@ impl Joined {
     }
 }
 
-/// Copies bytes until `limit` have passed in both directions together, then drops both ends.
 async fn carry(mut from: DuplexStream, mut to: DuplexStream, limit: u64, bytes: Arc<[AtomicU64; 2]>, messages: Arc<AtomicUsize>) {
     let mut buffers = [[0u8; 512], [0u8; 512]];
     let [left, right] = &mut buffers;
@@ -133,7 +123,6 @@ pub(super) fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
             link::run(&db, host.as_ref(), stream, peer, index == 0, changed, control, |event| match event {
                 Event::Settled => { settled_tx.send_modify(|settled| settled[index] = true); }
                 Event::Busy => { settled_tx.send_modify(|settled| settled[index] = false); }
-                // The app notices every commit. Other links of this device then relay it.
                 Event::Applied(summary) => { applied.lock().unwrap()[index] += summary.applied; changed_tx.send_modify(|count| *count += 1); }
                 Event::CatchUp { view, .. } => seen.lock().unwrap()[index].push(view),
                 Event::Letters(_) => changed_tx.send_modify(|count| *count += 1),
@@ -161,7 +150,6 @@ async fn first_link_exchanges_everything_and_later_changes_stay_tiny() {
     assert_eq!(a.contents(), b.contents());
     assert_eq!(b.count("SELECT COUNT(*) FROM transcriptions"), 30);
 
-    // One dictation, from saved to visible, including the word count it changes.
     let before = link.total();
     let messages = link.messages.load(Ordering::SeqCst);
     a.dictate(RAW, CLEAN);
@@ -180,7 +168,6 @@ async fn first_link_exchanges_everything_and_later_changes_stay_tiny() {
     assert!(*link.settled.borrow() == [true, true]);
     assert_eq!(a.contents(), b.contents());
 
-    // This pipe is fast, so the cleanup cache travels as well.
     db::cleanup_cache_insert_new(&a.db, &format!("cleanup-v3:{}", "ab".repeat(32)), CLEAN, "2999-01-01 00:00:00", false).unwrap();
     a.poke();
     let started = std::time::Instant::now();
@@ -188,7 +175,6 @@ async fn first_link_exchanges_everything_and_later_changes_stay_tiny() {
     link.flush().await;
     link.close().await;
 
-    // A reconnect with nothing new is only the greeting.
     let link = join(&a, &b);
     link.flush().await;
     eprintln!("reconnect: {} bytes", link.total());
@@ -213,7 +199,6 @@ async fn a_transfer_cut_anywhere_continues_without_loss_or_repeats() {
         if finished { break; }
         cuts += 1;
         limit = limit * 6 / 5 + 37;
-        // Work goes on between attempts.
         if cuts % 3 == 0 { a.dictate(&format!("late {cuts} {RAW}"), CLEAN); }
         if cuts == 5 { let id = a.count("SELECT id FROM transcriptions ORDER BY id DESC LIMIT 1"); a.delete_dictation(id); }
     }
@@ -231,7 +216,6 @@ async fn after_a_dead_spot_the_newest_dictation_comes_first() {
     let removed = a.dictate("a dictation that is deleted later", CLEAN);
     let link = join(&a, &b);
     link.flush().await;
-    // Nothing is awaited here, so the link sees all of this at once, as after a dead spot.
     for index in 0..300 { a.dictate(&format!("entry {index} {RAW} {}", index * 7919), CLEAN); }
     a.delete_dictation(removed);
     b.word("Gdynia");
@@ -241,7 +225,6 @@ async fn after_a_dead_spot_the_newest_dictation_comes_first() {
     let place = |entry: &str| b.count(&format!("SELECT id FROM transcriptions WHERE raw_text LIKE '{entry} %'"));
     assert!(place("entry 299") < place("entry 0"), "the oldest came first");
 
-    // The link is back to sending changes one by one, and a new one needs no greeting.
     let before = link.total();
     a.dictate(RAW, CLEAN);
     link.flush().await;
@@ -275,7 +258,6 @@ async fn an_answer_to_sync_now_waits_for_the_other_devices_history() {
     a.pair(&b);
     let link = join(&a, &b);
     link.flush().await;
-    // Far more than one window, because random text hardly gets smaller.
     for _ in 0..600 { a.dictate(&std::array::from_fn::<_, 6, _>(|_| uuid::Uuid::new_v4().to_string()).join(" "), CLEAN); }
     while b.count("SELECT COUNT(*) FROM transcriptions") == 0 { tokio::time::sleep(Duration::from_millis(1)).await; }
     tokio::time::timeout(Duration::from_secs(20), link.handles[1].flush()).await.unwrap().unwrap();
@@ -305,7 +287,6 @@ async fn nothing_passes_an_open_link_after_a_device_was_removed() {
         a.pair(&b);
         let link = join(&a, &b);
         link.flush().await;
-        // As if the order to close the link came a moment later.
         sync_store::remove_peer(&a.db.lock().unwrap(), B).unwrap();
         if removed_one_speaks { b.dictate(RAW, CLEAN); } else { a.dictate(RAW, CLEAN); }
         let ended = tokio::time::timeout(Duration::from_secs(20), link.tasks.into_iter().next().unwrap()).await.expect("the link went on").unwrap();
@@ -314,8 +295,6 @@ async fn nothing_passes_an_open_link_after_a_device_was_removed() {
     }
 }
 
-/// Two devices rename a Context and add a snippet to it. A third hears about both names
-/// before it has either snippet, so both changes have to wait there.
 #[tokio::test]
 async fn of_two_waiting_versions_of_a_row_the_newer_one_wins() {
     let (a, b, c) = (Device::new(A), Device::new(B), Device::new(C));
@@ -369,7 +348,6 @@ async fn deletes_stay_deleted_and_travel_through_a_third_device() {
     left.flush().await;
     right.flush().await;
     assert_eq!(a.contents(), c.contents());
-    // Taken offline, the third device keeps the dictation until it hears about the delete.
     right.close().await;
     a.delete_dictation(id);
     let word = a.count("SELECT id FROM dictionary WHERE term='Relay'");
@@ -439,7 +417,6 @@ async fn versions_that_do_not_fit_end_the_link_with_a_reason() {
     assert_eq!(b.count("SELECT COUNT(*) FROM dictionary"), 0);
 }
 
-/// One encrypted connection that carries the greeting.
 async fn encrypted(connector: &tokio_rustls::TlsConnector, acceptor: &tokio_rustls::TlsAcceptor, a: &Device, b: &Device) {
     let (near, far) = tokio::io::duplex(1 << 20);
     let (dialed, accepted) = tokio::join!(connector.connect(super::transport::server_name_for(b.uuid), near), acceptor.accept(far));
@@ -465,7 +442,6 @@ async fn a_reconnect_resumes_the_encrypted_session() {
     for _ in 0..3 { encrypted(&connector, &acceptor, &a, &b).await; }
 }
 
-/// Bytes from a change on `from` until `sql` holds on `to`, over a connection of its own.
 async fn cost(from: &Device, to: &Device, change: impl FnOnce(), sql: &str) -> u64 {
     let link = join(from, to);
     link.flush().await;
@@ -501,7 +477,6 @@ async fn an_edit_to_a_big_context_sends_only_the_edit() {
     assert!(renamed < 45 && word < 60 && back < 45, "{renamed} {word} {back}");
     assert_eq!(a.contents(), b.contents());
 
-    // Without the shared version, the other device asks for the row and gets it whole.
     b.db.lock().unwrap().execute("DELETE FROM sync_shapes", []).unwrap();
     let whole = cost(&a, &b, || { db::update_context(&a.db, context, "Work mail").unwrap(); }, "SELECT COUNT(*) FROM contexts WHERE name='Work mail'").await;
     eprintln!("asked for the whole row: {whole} bytes");
@@ -540,14 +515,12 @@ fn new_rows_are_named_by_time_and_place_and_never_twice() {
         assert!(ids.iter().all(|id| uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.get_version_num() == 8 && parsed.to_string() == *id) && id.ends_with("1111111111")), "{table}: {:?}", ids.first());
         assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len());
     }
-    // Rows that are not logged would not move the log number on, so they are named at random.
     conn.execute("UPDATE sync_state SET applying=1", []).unwrap();
     for index in 0..50 { conn.execute("INSERT INTO dictionary(term) VALUES (?1)", [format!("quiet {index}")]).unwrap(); }
     let quiet = "SELECT COUNT(DISTINCT uuid) FROM dictionary WHERE term LIKE 'quiet %' AND uuid NOT LIKE '%1111111111'";
     assert_eq!(count(&conn, quiet), 50);
 }
 
-/// A repeatable stream of random numbers.
 struct Chance(u64);
 
 impl Chance {
@@ -560,7 +533,6 @@ impl Chance {
     }
 }
 
-/// Something a person does on one device. Returns the dictation it deleted.
 fn work(device: &Device, chance: &mut Chance, step: u64) -> Option<String> {
     let pick = |chance: &mut Chance, sql: &str| {
         let ids: Vec<i64> = device.db.lock().unwrap().prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
@@ -585,7 +557,6 @@ fn work(device: &Device, chance: &mut Chance, step: u64) -> Option<String> {
     deleted
 }
 
-/// One session of the older protocol, which a device falls back to, cut after `limit` bytes.
 async fn older_session(a: &Device, b: &Device, limit: u64) {
     let (mut near, near_wire) = tokio::io::duplex(1 << 20);
     let (mut far, far_wire) = tokio::io::duplex(1 << 20);
@@ -599,8 +570,6 @@ async fn older_session(a: &Device, b: &Device, limit: u64) {
     if left || right { a.poke(); b.poke(); }
 }
 
-/// Three devices work, and links between them open, break anywhere, and fall back to the
-/// older protocol, all at random. `VERENU_SYNC_SEEDS=first..last` runs more of them.
 #[tokio::test]
 async fn three_devices_agree_after_random_work_and_random_cuts() {
     let seeds = std::env::var("VERENU_SYNC_SEEDS").ok().and_then(|range| { let (first, last) = range.split_once("..")?; Some(first.parse().ok()?..last.parse().ok()?) }).unwrap_or(0..2u64);
@@ -608,7 +577,6 @@ async fn three_devices_agree_after_random_work_and_random_cuts() {
         let mut chance = Chance(seed);
         let devices = [Device::new(A), Device::new(B), Device::new(C)];
         let pairs = [(0, 1), (1, 2), (0, 2)];
-        // Every other time, the first and the last device only know each other through the second.
         let pairs = &pairs[..if seed % 2 == 0 { 2 } else { 3 }];
         for &(a, b) in pairs { devices[a].pair(&devices[b]); }
         let mut links: Vec<Option<Joined>> = pairs.iter().map(|_| None).collect();
@@ -629,7 +597,6 @@ async fn three_devices_agree_after_random_work_and_random_cuts() {
             }
         }
         for link in links.into_iter().flatten() { link.close().await; }
-        // Two rounds, so that what the last pair learns also reaches the first.
         for &(a, b) in pairs.iter().chain(pairs) { let link = join(&devices[a], &devices[b]); link.flush().await; link.close().await; }
         let expected: Vec<String> = made.difference(&deleted).cloned().collect();
         let only = |x: &[String], y: &[String]| x.iter().filter(|row| !y.contains(row)).cloned().collect::<Vec<_>>();
@@ -637,9 +604,6 @@ async fn three_devices_agree_after_random_work_and_random_cuts() {
             let texts: Vec<String> = device.db.lock().unwrap().prepare("SELECT raw_text FROM transcriptions ORDER BY raw_text").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
             assert!(texts == expected, "seed {seed}: {} lacks {:#?}, has too much {:#?}, {} for {}", device.uuid, only(&expected, &texts), only(&texts, &expected), texts.len(), expected.len());
             assert_eq!(device.count("SELECT COUNT(*) FROM api_calls"), expected.len() as i64 * device.count("SELECT COALESCE(MAX(n),0) FROM (SELECT COUNT(*) n FROM api_calls GROUP BY transcription_id)"), "seed {seed}");
-            // Two differences are older than the link and the same without it. A word that one device
-            // removed and another used at the same time waits for the person's review on some devices.
-            // A word that is gone may be remembered by its text alone.
             let shared = |device: &Device| device.contents().into_iter().filter(|row| !row.starts_with("member ") && !(row.starts_with("stamp dictionary") && row.contains("delete"))).collect::<Vec<_>>();
             let (mine, first) = (shared(device), shared(&devices[0]));
             assert!(mine == first, "seed {seed}: {} has {:#?}, the first has {:#?}", device.uuid, only(&mine, &first), only(&first, &mine));
@@ -647,14 +611,11 @@ async fn three_devices_agree_after_random_work_and_random_cuts() {
     }
 }
 
-/// An update that renames the link format must not end a pair. The two then use the JSON
-/// messages, and each still sees the certificate it was paired with.
 #[tokio::test]
 async fn builds_with_other_link_formats_still_talk_and_know_each_other() {
     use super::transport::{client_config, link_client_config, peer_fingerprint, server_config, server_name_for, tls_connector, LINK};
     let (own, other) = (super::identity::generate_for_tests(), super::identity::generate_for_tests());
     let formats = |names: &[&[u8]]| names.iter().map(|name| name.to_vec()).collect::<Vec<_>>();
-    // What an earlier, a later, and a build from before the link offer.
     for offered in [formats(&[b"s1", b"j"]), formats(&[b"s9", b"j"]), formats(&[])] {
         for we_dial in [true, false] {
             let mut client = Arc::unwrap_or_clone(if we_dial { link_client_config(own.cert_der().clone(), own.tls_key()) } else { client_config(own.cert_der().clone(), own.tls_key()) }.unwrap());
@@ -673,7 +634,6 @@ async fn builds_with_other_link_formats_still_talk_and_know_each_other() {
     }
 }
 
-/// The percentages one device showed, checked to never go back, and whether it said that it was done.
 fn percents(views: &[View], from: u8) -> (Vec<u8>, bool) {
     let found: Vec<u8> = views.iter().filter(|view| !view.done).map(|view| view.percent.expect("the other device said how much there is")).collect();
     assert!(found.iter().all(|percent| *percent < 100) && std::iter::once(&from).chain(&found).is_sorted(), "from {from}: {found:?}");
@@ -690,11 +650,9 @@ async fn a_big_sync_shows_how_far_it_is_and_goes_on_after_a_cut() {
     let (a, b) = (Device::new(A), Device::new(B));
     a.pair(&b);
     fill(&a, 1100);
-    // One dictation makes two or three records, so this is over the limit.
     assert!(a.count("SELECT (SELECT COUNT(*) FROM transcriptions)+(SELECT COUNT(*) FROM api_calls)") >= i64::from(super::catch_up::BIG));
     fill(&b, 5);
 
-    // About half of it.
     let limit = 5000;
     let link = join_until(&a, &b, limit);
     let seen = link.seen.clone();
@@ -702,30 +660,25 @@ async fn a_big_sync_shows_how_far_it_is_and_goes_on_after_a_cut() {
     tokio::time::timeout(Duration::from_secs(60), cut).await.expect("the link reaches its limit");
     link.breaks().await;
     let before = seen.lock().unwrap().clone();
-    // The cut may come before the first device has written its first burst and says anything.
     let [_, last] = before.each_ref().map(|views| { let (found, done) = percents(views, 0); assert!(!done); found.last().copied() });
     let last = last.expect("something to see");
     assert!(last > 0);
 
-    // A new link knows only what the database knows, as after a restart.
     let saved = catch_up_percent(&b);
     assert!(saved >= last, "{saved} after {last}");
     let link = join(&a, &b);
     link.flush().await;
     let seen = link.seen.lock().unwrap().clone();
-    // The device that only sends saves less often, and counts again before it goes on.
     assert!(percents(&seen[0], 0).1);
     assert!(percents(&seen[1], last).1);
     assert_eq!(a.contents(), b.contents());
 
-    // The rest of the day is quiet.
     link.seen.lock().unwrap().iter_mut().for_each(Vec::clear);
     for index in 0..60 { a.dictate(&format!("later {index}"), CLEAN); }
     link.flush().await;
     assert!(link.seen.lock().unwrap().iter().all(Vec::is_empty));
     link.close().await;
 
-    // Pairing again: both have all of it, so nothing is shown.
     for (device, other) in [(&a, B), (&b, A)] { sync_store::remove_peer(&device.db.lock().unwrap(), other).unwrap(); }
     a.pair(&b);
     for (device, other) in [(&a, B), (&b, A)] { super::ledger::forget(&device.db.lock().unwrap(), other).unwrap(); }
@@ -744,7 +697,6 @@ fn catch_up_percent(device: &Device) -> u8 {
 #[tokio::test]
 async fn a_device_that_does_not_say_how_much_is_left_gets_no_percent() {
     let (mut a, b) = (Device::new(A), Device::new(B));
-    // B takes A for a version that would not understand the number, so it does not send one.
     let mut older = TestHost::new(A);
     older.set_data_versions((2, 1));
     a.host = Arc::new(older);
@@ -761,7 +713,6 @@ async fn a_device_that_does_not_say_how_much_is_left_gets_no_percent() {
     link.close().await;
 }
 
-/// What is counted is what is sent, from any place on.
 #[test]
 fn the_count_agrees_with_what_is_sent() {
     let a = Device::new(A);
@@ -780,7 +731,5 @@ fn the_count_agrees_with_what_is_sent() {
         lefts.push(place.left(&conn, B).unwrap());
     }
     assert_eq!(lefts.last(), Some(&0));
-    // An entry whose row is gone is counted and not sent. The first page also has the Context that
-    // every device starts with, which is in no log.
     for (index, pair) in lefts.windows(2).enumerate() { assert!((pair[0] - pair[1]).abs_diff(sent[index]) <= 1, "page {index}: {sent:?} of {lefts:?}"); }
 }

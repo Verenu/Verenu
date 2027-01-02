@@ -7,7 +7,6 @@ import { isDeepStrictEqual } from 'node:util';
 import { sourceIdentity } from '../../scripts/verification/identity.mjs';
 import { defaultMicGain } from '../../src/lib/components/settings/audioGain.ts';
 
-/** What `session` puts back after every test, in this order. The value is what an unset setting means. */
 const SETTINGS = {
   custom_providers: [], transcription_default_model: null, cleanup_default_model: null, transcription_model: null, cleanup_model: null,
   transcription_provider: 'groq', cleanup_provider: 'groq', transcription_models_by_provider: {}, cleanup_models_by_provider: {},
@@ -21,7 +20,6 @@ const SETTINGS = {
   group_suggestion_done: false, group_suggestion_shown_at: null, setup_complete: true, setup_progress: null,
 };
 
-/** A page that can use one made-up endpoint. Nothing answers at its address. */
 const withSpeech = (id, name, supports_transcription, model) => async ({ page, session }, use) => {
   const provider = {
     id, name, protocol: 'openai', base_url: 'http://127.0.0.1:1/v1', requires_key: false,
@@ -62,7 +60,6 @@ export const test = base.extend({
     try {
       await use({ access, invoke, save, setting: key => invoke('get_setting', { key }) });
     } finally {
-      // Saving one setting can change another, so look again after the first round.
       for (let round = 0; round < 2; round += 1) {
         const after = await invoke('get_all_settings');
         for (const [key, unset] of Object.entries(SETTINGS)) {
@@ -76,7 +73,6 @@ export const test = base.extend({
     const errors = [];
     page.heldCommands = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    // The first visit to Sync explains itself in a dialog. Its own test starts without this.
     await page.addInitScript(() => { if (!sessionStorage.getItem('explain-sync')) localStorage.setItem('verenu-sync-explained', '1'); });
     await page.goto(session.access.localAccessUrl);
     await expect(page.getByRole('button', { name: /^Dev tests/ })).toBeVisible({ timeout: 30_000 });
@@ -94,10 +90,6 @@ export { expect };
 const COMMANDS = '**/__verenu_dev/invoke';
 const asks = (request, command, key) => request?.command === command && (!key || request.args?.key === key);
 
-/**
- * Holds back a command of the page, for one setting if `key` is given, until `release` or the end of the test. `sent` resolves when it arrives.
- * With `answered`, the backend has run it and only its answer waits, which `sent` holds. `reply` is an answer without the backend, `once` holds only the first.
- */
 export async function holdCommand(page, command, key, { answered = false, once = false, reply } = {}) {
   const sent = Promise.withResolvers();
   const held = Promise.withResolvers();
@@ -116,15 +108,11 @@ export async function holdCommand(page, command, key, { answered = false, once =
   return { sent: sent.promise, release };
 }
 
-/** The next answer to a command of the page. */
 export const answerTo = (page, command, key) => page.waitForResponse(response => response.url().includes('/__verenu_dev/invoke') && asks(response.request().postDataJSON(), command, key));
 
-/** Sends an event the way the backend does. */
 export const emit = (page, event, payload) => page.evaluate(async ([event, payload]) => (await import('/src/lib/tauri.ts')).emit(event, payload), [event, payload]);
-/** Tells the page that an agent changed these settings. */
 export const agentChanged = (page, ...keys) => emit(page, 'verenu:agent-settings-changed', keys);
 
-/** The session's own folder, and its database, which only a test session with made-up data may hand out. */
 export const sessionDirectory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
 export function openDatabase() {
   const manifest = JSON.parse(readFileSync(path.join(sessionDirectory, 'session.json'), 'utf8'));
@@ -134,19 +122,15 @@ export function openDatabase() {
   return db;
 }
 
-/** One page of Settings, by the name it has in the code. */
 export async function openSettings(page, section) {
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator(`[data-debug-id="settings.${section}"]`).click();
 }
 
-/** What makes Verenu show its phone layout. */
 export const androidPhone = { userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 
-/** The phone's own way back, which is also how its sheets close. */
 export const phoneBack = page => page.evaluate(() => window.__verenuBack('back', 0));
 
-/** Models & providers, wherever the layout keeps it. */
 export async function openModels(page, { phone = false } = {}) {
   if (phone) {
     await page.locator('.mobile-nav').getByRole('button', { name: 'Settings', exact: true }).click();
@@ -154,18 +138,15 @@ export async function openModels(page, { phone = false } = {}) {
   } else {
     await openSettings(page, 'models');
   }
-  // The page saves settings it had to tidy up while it loads, and its controls work after that.
   await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
 }
 
-/** Style is a page of Settings on a computer. */
 export async function openStyle(page) {
   if (!(await page.locator('.settings-page').isVisible())) await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.style"]').click();
   await expect(page.getByRole('heading', { name: 'Style', level: 2 })).toBeVisible();
 }
 
-// The picker lists only providers with a saved key. Present these providers as keyed without touching the real credential store.
 export async function keyProviders(page, session, providers) {
   const status = await session.invoke('get_api_key_status');
   const keyed = Object.fromEntries(Object.keys(status).map(provider => [provider, status[provider] === true || providers.includes(provider)]));
@@ -175,7 +156,6 @@ export async function keyProviders(page, session, providers) {
   });
 }
 
-// Dictating adds to a lifetime counter, which these direct inserts skip. Home hides its stats while it is zero.
 export function countWords(db, words) {
   db.prepare('INSERT INTO lifetime_stats(id,total_words) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET total_words=total_words+excluded.total_words').run(words);
 }

@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Builds the dev-session backend once so several session runners can share it.
-// Start a session with VERENU_DEV_PREBUILT_BINARY set to the staged file.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -12,7 +10,6 @@ const index = process.argv.indexOf('--out');
 const out = index < 0 ? undefined : process.argv[index + 1];
 if (!out || out.startsWith('--')) throw new Error('Expected --out DIRECTORY');
 
-// A session checks this against the Rust files it finds when it starts.
 const fingerprint = rustFingerprint(sourceSnapshot().files);
 const identityFile = path.join(root, 'src-tauri', '.verenu-build-identity');
 await syncBuildIdentityFile(identityFile, fingerprint);

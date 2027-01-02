@@ -360,7 +360,6 @@
   padding-left: 0;
 }
 
-/* The pills carry the active state here, so the sliding underline is not needed. */
 :root[data-android='true'] .picker-card .rail-ink {
   display: none;
 }

@@ -1,13 +1,9 @@
 export type DictationState = 'recording' | 'processing' | 'done' | 'failed' | 'cancelled';
 
 export type VerenuErrorCode =
-  // Connection
   | 'not_running' | 'unauthorized' | 'permission_required' | 'denied' | 'rate_limited'
-  // Starting
   | 'busy' | 'not_ready'
-  // Failed
   | 'too_short' | 'too_quiet' | 'no_speech' | 'transcription_failed' | 'capture_failed' | 'internal'
-  // Cancelled
   | 'cancelled_by_app' | 'cancelled_by_user' | 'client_gone' | 'revoked'
   | (string & {});
 

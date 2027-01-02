@@ -15,7 +15,6 @@ pub struct SyncPeer {
     pub send_cursor: i64,
     pub needs_snapshot: bool,
     pub last_error: Option<String>,
-    /// It said no the last time this device asked to mute it.
     pub refuses_mute: bool,
 }
 
@@ -59,7 +58,6 @@ pub fn ensure_self_identity(conn: &Connection, uuid: &str, name: &str) -> Result
     Ok(())
 }
 
-/// The name that was last made automatically. Empty if a person typed the name.
 pub fn made_name(conn: &Connection) -> Result<Option<String>> {
     Ok(conn.query_row("SELECT name FROM sync_made_name", [], |r| r.get(0)).optional()?)
 }
@@ -69,7 +67,6 @@ pub fn note_made_name(conn: &Connection, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Returns whether the name is new.
 pub fn rename_peer(conn: &Connection, device_uuid: &str, name: &str) -> Result<bool> {
     Ok(conn.execute("UPDATE sync_peers SET name = ?2 WHERE device_uuid = ?1 AND name <> ?2", params![device_uuid, name])? > 0)
 }
@@ -117,7 +114,6 @@ pub fn upsert_peer(conn: &Connection, device_uuid: &str, name: &str, cert_fp: &s
     super::ledger::forget(conn, device_uuid)
 }
 
-/// Returns whether the answer is another one than last time.
 pub fn note_mute_answer(conn: &Connection, device_uuid: &str, refuses: bool) -> Result<bool> {
     Ok(conn.execute("UPDATE sync_peers SET refuses_mute = ?2 WHERE device_uuid = ?1 AND refuses_mute <> ?2", params![device_uuid, refuses])? > 0)
 }
@@ -146,15 +142,11 @@ pub fn pairing_id(conn: &Connection, device_uuid: &str) -> Result<Option<Option<
     ).optional()?)
 }
 
-/// What this device needs to reach another one with single packets (see `line`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineKey {
     pub device_uuid: String,
     pub key: [u8; 32],
-    /// When the newest call that was answered was made, by the other device's clock. Older
-    /// ones are repeats.
     pub last_call: i64,
-    /// Where the other device was last.
     pub address: Option<String>,
 }
 
@@ -167,7 +159,6 @@ pub fn ensure_line_schema(conn: &Connection) -> rusqlite::Result<()> {
         CREATE TRIGGER IF NOT EXISTS sync_line_replace AFTER UPDATE OF cert_fp ON sync_peers WHEN OLD.cert_fp <> NEW.cert_fp BEGIN DELETE FROM sync_lines WHERE device_uuid = NEW.device_uuid; END;")
 }
 
-/// `until_ms` comes from the other device's [`calls_until`]. Its calls up to then no longer count.
 pub fn save_line_key(conn: &Connection, device_uuid: &str, key: &[u8; 32], until_ms: i64) -> Result<()> {
     conn.execute(
         "INSERT INTO sync_lines (device_uuid, key, last_call) SELECT device_uuid, ?2, ?3 FROM sync_peers WHERE device_uuid = ?1
@@ -183,20 +174,15 @@ pub fn line_keys(conn: &Connection) -> Result<Vec<LineKey>> {
     Ok(rows)
 }
 
-/// The time to put into the next call to a device. Always later than the last one, even if
-/// the clock was set back.
 pub fn next_call(conn: &Connection, device_uuid: &str) -> Result<i64> {
     Ok(conn.query_row("UPDATE sync_lines SET called = MAX(called + 1, ?2) WHERE device_uuid = ?1 RETURNING called", params![device_uuid, chrono::Utc::now().timestamp_millis()], |r| r.get(0))?)
 }
 
-/// A time that no call to a device so far is later than.
-/// The clock alone would not do after it was set back.
 pub fn calls_until(conn: &Connection, device_uuid: &str) -> Result<i64> {
     let called: Option<i64> = conn.query_row("SELECT called FROM sync_lines WHERE device_uuid = ?1", [device_uuid], |r| r.get(0)).optional()?;
     Ok(called.unwrap_or(0).max(chrono::Utc::now().timestamp_millis()))
 }
 
-/// Notes an answered call. Returns false if it is not newer than the last one.
 pub fn note_call(conn: &Connection, device_uuid: &str, ts_ms: i64) -> Result<bool> {
     Ok(conn.execute("UPDATE sync_lines SET last_call = ?2 WHERE device_uuid = ?1 AND last_call < ?2", params![device_uuid, ts_ms])? > 0)
 }
@@ -340,8 +326,6 @@ pub struct LogEntry {
 
 pub fn changes_since(conn: &Connection, after_seq: i64, limit: i64) -> Result<Vec<LogEntry>> {
     let mut stmt = conn.prepare_cached(
-        // Walks forward from the cursor and stops at the limit, so a page costs
-        // the same however long the log is.
         "SELECT seq, table_name, row_uuid, op, ts_ms, origin, origin_seq
          FROM sync_log AS entry
          WHERE seq > ?1
@@ -375,10 +359,6 @@ pub fn max_log_seq(conn: &Connection) -> Result<i64> {
     Ok(seq)
 }
 
-/// Removes every entry up to the slowest peer's cursor that a newer entry for
-/// the same row supersedes. This runs after each session, so after a first full
-/// pass it only looks at rows logged since the previous one: an entry can only
-/// become removable when its row gets a newer entry or the bound passes it.
 pub fn compact_log(conn: &Connection) -> Result<usize> {
     maintain_peer_lifecycle(conn)?;
     let min_cursor: Option<i64> = conn
@@ -390,7 +370,6 @@ pub fn compact_log(conn: &Connection) -> Result<usize> {
         .optional()?
         .flatten();
     let bound = min_cursor.unwrap_or(i64::MAX).min(max_log_seq(conn)?);
-    // Temporary, so each connection starts with a full pass.
     conn.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS sync_compaction
            (id INTEGER PRIMARY KEY CHECK (id = 1), bound INTEGER NOT NULL)",
@@ -427,7 +406,6 @@ pub fn compact_log(conn: &Connection) -> Result<usize> {
     Ok(n)
 }
 
-/// A number from a version that does not say how recent it is.
 pub fn upsert_remote_stats(conn: &Connection, stats: &DeviceStats) -> Result<()> {
     conn.execute(
         "INSERT INTO sync_remote_stats (device_id, total_words, dictionary_fixes, updated_at)
@@ -518,8 +496,6 @@ pub fn seed_setting_stamps(conn: &Connection, origin: &str, keys: &[String]) -> 
     Ok(())
 }
 
-/// For a device that is still being set up. What it holds are first answers, so they lose to the
-/// first device it is paired with. Call before that one is stored: the next ones get what it brought.
 pub fn yield_setting_stamps(conn: &Connection, origin: &str, keys: &[String]) -> Result<()> {
     if !list_peers(conn)?.is_empty() { return Ok(()); }
     for key in keys { set_setting_stamp(conn, key, 0, origin)?; }

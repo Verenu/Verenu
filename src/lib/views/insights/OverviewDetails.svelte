@@ -10,7 +10,6 @@
   import type { InsightsPayload, InsightsPlace } from './types';
   import WeekdayChart from './WeekdayChart.svelte';
 
-  /** The rest of the page: the answers people come for, each with a way to see more of it. */
   let { data, rows, pricing, placeName, onopen }: {
     data: InsightsPayload;
     rows: InsightsRow[];
@@ -27,7 +26,6 @@
   const facts = $derived(overviewFacts(data, pricing));
   const cost = $derived(estimateCost(data.providers, pricing));
   const partial = $derived(cost.total > 0 && hasUnknownPrice(cost.rows));
-  // Every row shares one count column, as wide as the longest count in the list.
   const digits = (counts: number[]) => `${Math.max(0, ...counts.map((count) => fmtNumber(count).length))}ch`;
 </script>
 

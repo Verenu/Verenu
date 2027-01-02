@@ -56,7 +56,6 @@ pub(crate) fn resolve_pending_context(conn: &Connection, uuid: &str, context_id:
     Ok(())
 }
 
-/// Move already compacted pending activity out of the temporary unscoped buckets.
 fn resolve_compacted_context(conn: &Connection, uuid: &str, context_id: i64, context_uuid: &str, source_uuid: &str) -> Result<()> {
     let receipt: Option<PendingReceipt> = conn.query_row(
         "SELECT day,hour,words,spoken_words,duration_ms,counted,NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid=r.uuid) FROM transcription_receipts r WHERE uuid=?1",
@@ -94,7 +93,6 @@ fn resolve_compacted_context(conn: &Connection, uuid: &str, context_id: i64, con
         conn.execute("UPDATE provider_daily_stats SET calls=calls-1,audio_ms=audio_ms-?5,input_chars=input_chars-?6,output_chars=output_chars-?7 WHERE day=?1 AND context_id=0 AND model=?2 AND provider=?3 AND task=?4", params![day,model,provider,task,audio,input,output])?;
         conn.execute("DELETE FROM provider_daily_stats WHERE day=?1 AND context_id=0 AND model=?2 AND provider=?3 AND task=?4 AND calls<=0", params![day,model,provider,task])?;
         let call = CompactedCall { uuid:&call_uuid, transcription_uuid:Some(uuid), day:&day, context_uuid:Some(context_uuid), context_id:Some(context_id), model:&model, provider:&provider, task:&task, audio_ms:audio, input_chars:input, output_chars:output, counted:true };
-        // Check each target bucket before moving the first pending call into it.
         let key = (day.clone(), model.clone(), provider.clone(), task.clone());
         let overlap = match overlaps.get(&key) {
             Some(overlap) => *overlap,

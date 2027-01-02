@@ -80,7 +80,6 @@ export function classifyPanicOsError(log) {
   return code <= 65535 ? code : null;
 }
 
-// The app's own words about a panic, for the output of a failed test. Reports leave it out.
 export function panicMessage(log, home = os.homedir()) {
   if (typeof log !== 'string') return null;
   const lines = log.replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/);

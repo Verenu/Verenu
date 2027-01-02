@@ -1,5 +1,3 @@
-//! The pill's window on macOS: a panel that never becomes active, with one layer for the
-//! picture. All of it lives on the main thread, like every window of AppKit.
 use super::{frame, pointer, read_inbox, send, timer_fired, Message, Pointer, HEIGHT, SCALE, WIDTH};
 use crate::pipeline::native_pill::layout::{Button, BUTTONS};
 use crate::pipeline::native_pill::pill::Pill;
@@ -60,7 +58,6 @@ extern "C" {
     fn dispatch_async_f(queue: *const Queue, context: *mut c_void, work: extern "C" fn(*mut c_void));
 }
 
-/// Has `read_inbox` called on the main thread, also while a menu is open.
 pub(super) fn wake() {
     extern "C" fn run(_: *mut c_void) {
         autoreleasepool(|_| read_inbox());
@@ -75,7 +72,6 @@ pub(super) fn is_reduced() -> bool {
     }
 }
 
-/// Only on the main thread.
 pub(crate) fn system_is_dark() -> bool {
     autoreleasepool(|_| unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
@@ -86,8 +82,6 @@ pub(crate) fn system_is_dark() -> bool {
         best.as_ref().is_some_and(|best| best.to_string() == NSAppearanceNameDarkAqua.to_string())
     })
 }
-
-/* ---------- the screen ---------- */
 
 /// AppKit counts from the bottom of the first screen, everything else in Verenu from its top.
 fn first_screen_height() -> f64 {
@@ -162,7 +156,6 @@ pub(super) struct Surface {
     view: Object,
     picture: Object,
     tracking: Object,
-    /// Calls back with every refresh of the screen that the pill is on.
     link: Option<Object>,
     timer: Option<CFRunLoopTimer>,
     ticker: Option<CFRunLoopTimer>,
@@ -283,12 +276,10 @@ impl Surface {
         Shell(self.window.clone())
     }
 
-    /// How many pixels one unit of the canvas has.
     pub(super) fn scale(&self) -> f64 {
         scale_of(&self.window).max(1.0)
     }
 
-    /// Calls `timer_fired` after this long, instead of whenever it was asked to before.
     pub(super) fn set_timer(&mut self, wait: Option<Duration>) {
         extern "C" fn fire(_: CFRunLoopTimerRef, _: *mut c_void) {
             autoreleasepool(|_| timer_fired());
@@ -296,12 +287,10 @@ impl Surface {
         replace(&mut self.timer, wait.map(|wait| timer(wait.as_secs_f64(), 0.0, fire)));
     }
 
-    /// Calls `frame` once for every screen refresh for as long as it says so.
     pub(super) fn start_ticking(&mut self) {
         extern "C" fn fire(_: CFRunLoopTimerRef, _: *mut c_void) {
             autoreleasepool(|_| tick());
         }
-        // Until the first refresh is heard of, and where nobody tells about them.
         if self.ticker.is_none() {
             self.ticker = Some(timer(0.0, USUAL_FRAME, fire));
         }
@@ -341,7 +330,6 @@ impl Surface {
         }
     }
 
-    /// Shows the canvas. Only the painted part of it is handed over, which is small.
     pub(super) fn present(&mut self, canvas: &Canvas, _changed: Area) {
         let Area { left, top, right, bottom } = canvas.painted();
         let scale = canvas.width as f64 / f64::from(WIDTH);
@@ -362,7 +350,6 @@ impl Surface {
         }
     }
 
-    /// Puts the names and buttons where the pill has them now.
     pub(super) fn follow(&mut self, pill: &Pill) {
         let engine = pill.engine();
         let label = speech::describe(pill);
@@ -434,8 +421,6 @@ fn replace(slot: &mut Option<CFRunLoopTimer>, by: Option<CFRunLoopTimer>) {
     }
 }
 
-/* ---------- the picture ---------- */
-
 /// Blue, green, red, alpha, with the colors already multiplied.
 const FORMAT: u32 = (2 << 12) | 2;
 
@@ -472,7 +457,6 @@ impl Drop for Image {
     }
 }
 
-/// The page's colors are sRGB, and the screen's own are wider, so the picture says so too.
 fn picture_of(canvas: &Canvas, [left, top, right, bottom]: [usize; 4]) -> Option<Image> {
     static SPACE: OnceLock<usize> = OnceLock::new();
     let space = *SPACE.get_or_init(|| unsafe { CGColorSpaceCreateWithName(kCGColorSpaceSRGB) as usize }) as *const c_void;
@@ -493,9 +477,6 @@ fn picture_of(canvas: &Canvas, [left, top, right, bottom]: [usize; 4]) -> Option
     }
 }
 
-/* ---------- what AppKit calls ---------- */
-
-/// What a screen reader is told. It asks from inside AppKit, so this is apart from the pill.
 #[derive(Default)]
 struct Reader {
     window: Option<Object>,

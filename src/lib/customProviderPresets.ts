@@ -29,7 +29,6 @@ export type CustomProviderPreset = {
 
 export const POPULAR_PRESET_IDS = ['ollama', 'lm-studio', 'mistral', 'deepseek', 'together', 'fireworks', 'cerebras', 'anthropic', 'cloudflare'];
 
-/** Part of an address that someone has to fill in for their own account. */
 export const ACCOUNT_PLACEHOLDER = 'YOUR_ACCOUNT_ID';
 
 const cloud = (p: Omit<CustomProviderPreset, 'group' | 'protocol' | 'requires_key' | 'supports_cleanup' | 'supports_transcription' | 'transcription_models'> & Partial<CustomProviderPreset>): CustomProviderPreset => ({

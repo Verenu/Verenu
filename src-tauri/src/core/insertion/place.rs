@@ -1,36 +1,21 @@
-//! The one pure decision: given what is around the caret and how sure we are of it, how is the payload written?
-//!
-//! Two independent questions, asked in this order:
-//!   1. `gap`  - would a person put a space between these two pieces of text? Same function for both edges.
-//!   2. `flow` - is the caret at the start of a sentence, inside one, or can we not tell?
-//!
-//! A `Zone` (prose or literal text such as code, commands, addresses) switches both between their two regimes.
 use super::lang::{self, has, Lang};
 use super::types::Surface;
 use super::words::*;
 
-/// How sure we are of an edge. The thresholds in `place` are the only place that looks at it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub enum Trust {
-    /// Nothing known.
     Unknown,
-    /// Remembered, but some input we could not read happened since.
     Moved,
-    /// Remembered, and this platform cannot tell whether anything happened since.
     Assumed,
-    /// Remembered or replayed, and provably untouched.
     Held,
-    /// The app showed it just now.
     Seen,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Caret<'a> {
     pub left: &'a str,
-    /// The text begins somewhere we cannot see, so "nothing before it" proves nothing.
     pub open: bool,
     pub trust: Trust,
     pub right: Option<&'a str>,
-    /// The text the payload replaces, "" when nothing is selected.
     pub selected: &'a str,
 }
 pub struct Setting<'a> {
@@ -69,7 +54,6 @@ const BLANK: &[char] = &[
     '\u{202C}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{AD}',
 ];
 
-/// Nothing further away than this decides about the start of a sentence. Also bounds the recursion in `flow`.
 const FAR: usize = 600;
 
 pub fn place(payload: &str, caret: &Caret, set: &Setting) -> String {
@@ -77,7 +61,6 @@ pub fn place(payload: &str, caret: &Caret, set: &Setting) -> String {
     if set.surface == Surface::Password || core.is_empty() {
         return payload.to_string();
     }
-    // "Password:" in a terminal reads the answer without showing it. A space would become part of it.
     if set.surface == Surface::Terminal && asks_for_secret(line_of(caret.left)) {
         return payload.to_string();
     }
@@ -100,13 +83,11 @@ pub fn place(payload: &str, caret: &Caret, set: &Setting) -> String {
         head,
     };
 
-    // A lost caret: the payload stands as it came.
     if caret.trust == Trust::Unknown {
         return payload.to_string();
     }
 
     let after_right = caret.right.map(|r| r.trim_start_matches(BLANK));
-    // A selection that starts or ends inside a word is a piece of that word, and so is what replaces it.
     let old = caret.selected;
     let one_word = !old.is_empty()
         && !old.contains(char::is_whitespace)
@@ -138,7 +119,6 @@ pub fn place(payload: &str, caret: &Caret, set: &Setting) -> String {
     if word_goes_on {
         flow = Flow::Inside;
     }
-    // Whoever wrote a capital in the middle of a sentence meant a name, so its replacement may be one too.
     if flow == Flow::Inside && one_word && old.starts_with(char::is_uppercase) && !word_goes_on {
         flow = Flow::Keep;
     }
@@ -187,7 +167,6 @@ pub fn place(payload: &str, caret: &Caret, set: &Setting) -> String {
         }
     }
 
-    // Left whitespace: line breaks in the payload always stay; a space it brought stays unless it would double or dangle.
     let pre = if lead.contains('\n') {
         lead
     } else if space {
@@ -212,7 +191,6 @@ pub fn place(payload: &str, caret: &Caret, set: &Setting) -> String {
             {
                 ""
             }
-            // A double click selects the space behind the word too, a triple click the line break. Give them back.
             Some(_) if gap_was_selected(old, false) => &old[old.trim_end().len()..],
             Some(r) => {
                 let before = format!("{}{pre}{core}", tail(left, 200));
@@ -245,7 +223,6 @@ fn gap_was_selected(old: &str, front: bool) -> bool {
             old.ends_with(char::is_whitespace)
         }
 }
-/// "The |s are ready": the ending of a word whose stem is being replaced.
 fn suffix(right: &str, lang: &Lang) -> bool {
     let word = right
         .split(|c: char| !c.is_alphanumeric())
@@ -254,7 +231,6 @@ fn suffix(right: &str, lang: &Lang) -> bool {
     if right.starts_with('_') && right[1..].starts_with(char::is_alphanumeric) {
         return true;
     }
-    // "er" and "es" are words in half of Europe.
     right.starts_with(word)
         && (lang.code == "en" || word == "s")
         && has("s es ed d ing ly er th", word)
@@ -273,13 +249,10 @@ fn asks_for_secret(line: &str) -> bool {
         && shell_command(line).is_none_or(|c| c.trim().is_empty())
 }
 
-/// Weak evidence may add a space (cheap when wrong) but not change a letter (looks like damage when wrong).
 fn temper(flow: Flow, trust: Trust, left: &str, core: &str, surface: Surface, lang: &Lang) -> Flow {
     match trust {
         Trust::Seen | Trust::Held => flow,
         Trust::Assumed if flow == Flow::Inside => {
-            // Enter or a new field may have ended the text on the left without our noticing. One of the two pieces
-            // has to say that it is incomplete. A comma says so in a document; in a chat it may have been sent.
             let t = left.trim_end();
             let greeting = has(
                 "dear hi hello hey hallo liebe lieber bonjour hola ciao",
@@ -306,8 +279,6 @@ fn temper(flow: Flow, trust: Trust, left: &str, core: &str, surface: Surface, la
     }
 }
 
-// ---------------------------------------------------------------- text helpers
-
 fn tail(t: &str, n: usize) -> &str {
     let mut i = t.len().saturating_sub(n);
     while !t.is_char_boundary(i) {
@@ -322,7 +293,6 @@ fn front(t: &str, n: usize) -> &str {
     }
     &t[..i]
 }
-/// Drops marks nobody can see. U+FFFC (an image, a chip) is an object without text: skip it, the words around it decide.
 fn tidy(t: &str) -> &str {
     let u = t.trim_end_matches(BLANK);
     let o = u.trim_end_matches('\u{FFFC}');
@@ -351,7 +321,6 @@ fn left_token(t: &str) -> &str {
 fn first_token(t: &str) -> &str {
     t.split(char::is_whitespace).next().unwrap_or("")
 }
-/// The word right before the caret, "" when a mark other than a comma stands between them.
 fn last_word_tight(t: &str) -> &str {
     let t = t.trim_end();
     let t = t.strip_suffix('.').filter(|x| x.len() > 1).unwrap_or(t);
@@ -366,7 +335,6 @@ fn count(line: &str, c: char) -> usize {
     line.chars().filter(|x| *x == c).count()
 }
 
-/// Scripts written without spaces between words.
 fn unspaced(c: char) -> bool {
     matches!(c as u32, 0x2E80..=0x2FFF | 0x3005..=0x3007 | 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3FFFF
         | 0x0E00..=0x0E7F | 0x0E80..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF)
@@ -381,15 +349,11 @@ fn hangul(c: char) -> bool {
     matches!(c as u32, 0xAC00..=0xD7AF)
 }
 
-// ---------------------------------------------------------------- zone
-
-/// Inside a string literal of this line? Apostrophes inside words do not open one.
 fn in_string(line: &str) -> bool {
     let (mut open, mut prev) = (None, ' ');
     for c in line.chars() {
         match open {
             Some(q) if c == q && prev != '\\' => open = None,
-            // The quote of "&'a str" and "<'a>" is no quote.
             None if matches!(c, '"' | '`')
                 || c == '\'' && !prev.is_alphanumeric() && !matches!(prev, '&' | '<') =>
             {
@@ -428,7 +392,6 @@ fn in_comment(line: &str) -> bool {
             .any(|(i, _)| !line[..i].ends_with(':'))
         || line.rfind("/*") > line.rfind("*/")
 }
-/// The comment behind a line of code is a text of its own: "total = 1 // the".
 fn comment_text(left: &str, surface: Surface) -> &str {
     let line = line_of(left);
     let sign = [" // ", " # ", " -- "]
@@ -440,7 +403,6 @@ fn comment_text(left: &str, surface: Surface) -> &str {
         _ => left,
     }
 }
-/// Everyday sentence, or code? Used where the surface allows both.
 fn reads_as_prose(t: &str) -> bool {
     let t = t.trim();
     let first = t.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
@@ -461,10 +423,7 @@ fn reads_as_prose(t: &str) -> bool {
         && (t.starts_with(char::is_uppercase) && t.contains(' ') || lang::words(t).count() >= 5)
         || t.starts_with(['-', '*', '|', '>', '#', '☐', '•'])
 }
-/// What people type after a prompt that also exists in assistants. A sentence hardly ever begins with these.
 const COMMANDS: &str = "cd ls cat rm cp mv mkdir touch sudo echo git gh npm npx pnpm yarn bun node deno python python3 pip uv cargo rustc docker kubectl ssh scp curl wget grep rg sed awk vim nvim nano code open code. pacman yay apt brew systemctl journalctl chmod chown tar unzip make cmake go java ollama pass psql man which export alias source tail head less kill ps top htop bat eza fd zoxide z tmux";
-/// Splits a terminal line into its prompt kind and what was typed. A bare ">" or "❯" is where people talk to an
-/// assistant; "$", "%", "#" and named prompts such as "sqlite>" belong to a shell or an interpreter.
 fn shell_command(line: &str) -> Option<&str> {
     let t = line.trim_start_matches([' ', '│', '┃']);
     for (i, c) in t.char_indices().take(80) {
@@ -475,7 +434,6 @@ fn shell_command(line: &str) -> Option<&str> {
         }
         let (name, rest) = (t[..i].trim(), &t[i + c.len_utf8()..]);
         let first = rest.split_whitespace().next().unwrap_or("");
-        // "C:\dev>cd" has no space after its prompt.
         let windows = c == '>' && name.contains(":\\");
         if !(rest.is_empty() || rest.starts_with(' ') || windows) {
             continue;
@@ -496,12 +454,10 @@ fn shell_command(line: &str) -> Option<&str> {
         }
     }
     if t.starts_with('(') && t.contains(") ") {
-        // "(gdb) print"
         return t.split_once(") ").map(|(_, rest)| rest);
     }
     t.strip_prefix("... ").or_else(|| t.strip_prefix(">>> "))
 }
-/// Returns the zone and whether a sentence start here is only a "soft" one: capitals stay as they came.
 fn zone(left: &str, right: &str, core: &str, surface: Surface) -> (Zone, bool) {
     let line = line_of(left);
     let fenced = left
@@ -527,7 +483,6 @@ fn zone(left: &str, right: &str, core: &str, surface: Surface) -> (Zone, bool) {
         return (Zone::Literal, true);
     }
     match surface {
-        // The second line of a command that was broken with a backslash.
         Surface::Terminal
             if line.starts_with("> ")
                 && left[..left.len() - line.len()]
@@ -549,7 +504,6 @@ fn zone(left: &str, right: &str, core: &str, surface: Surface) -> (Zone, bool) {
             }
             Some(_) => (Zone::Literal, true),
             None if line.contains(" =") || command(line) => (Zone::Literal, true),
-            // A prompt's question gets the answer as it was given: "Overwrite? [y/N] y".
             None => (
                 Zone::Prose,
                 strip_markers(line).trim().is_empty() || lang::words(core).count() == 1,
@@ -591,7 +545,6 @@ fn zone(left: &str, right: &str, core: &str, surface: Surface) -> (Zone, bool) {
                 (Zone::Literal, true)
             }
         }
-        // Search and address fields need no capital: keep what the model wrote unless it is a sentence.
         Surface::Browser => (
             Zone::Prose,
             left.trim_matches(['"', ' ']).is_empty() && !core.ends_with(['.', '!', '?']),
@@ -600,13 +553,9 @@ fn zone(left: &str, right: &str, core: &str, surface: Surface) -> (Zone, bool) {
     }
 }
 
-// ---------------------------------------------------------------- list markers, quotes, tokens
-
-/// Removes quote signs, bullets, numbers, checkboxes, heading and comment marks from the start of a line.
 fn strip_markers(line: &str) -> &str {
     let mut t = line.trim_start();
     if let Some((digit, r)) = t.split_once('\u{20E3}') {
-        // "1️⃣" at the start of a line numbers it.
         if digit.trim_end_matches('\u{FE0F}').len() == 1 {
             t = r.trim_start();
         }
@@ -653,7 +602,6 @@ fn strip_markers(line: &str) -> &str {
         }
     }
 }
-/// `t` ends with a quote mark. Has it just been opened?
 fn quote_open(t: &str, literal: bool, cut: bool) -> bool {
     let Some(q) = last(t) else { return false };
     let (b, line) = (strip_last(t), line_of(t));
@@ -670,7 +618,6 @@ fn quote_open(t: &str, literal: bool, cut: bool) -> bool {
             if fresh {
                 quotes(line) % 2 == 1 || cut
             } else {
-                // f"..." and r"..." in Python and Rust.
                 let call = line_of(b).trim_end_matches(char::is_alphabetic);
                 let prefixed = call.ends_with(['(', '[', '{', '=', ','])
                     && has("f r b u rb br fr rf", &line_of(b)[call.len()..]);
@@ -681,11 +628,9 @@ fn quote_open(t: &str, literal: bool, cut: bool) -> bool {
         _ => false,
     }
 }
-/// `after` begins with a quote mark or apostrophe. Does it open something, rather than close or contract?
 fn quote_opens(before: &str, after: &str, l: &Lang) -> bool {
     let mut c = after.chars();
     let (q, rest) = (c.next().unwrap_or(' '), c.as_str());
-    // Shortened words, and names that begin with a dot.
     if has(
         "til cause em bout round tis twas n",
         rest.split(|c: char| !c.is_alphabetic())
@@ -731,7 +676,6 @@ fn linkish(t: &str) -> bool {
         || t.split_once('/')
             .is_some_and(|(h, _)| h.contains('.') && !h.ends_with('.'))
 }
-/// The payload fills in the middle of one unbroken token: a URL, an address, a path, an identifier.
 fn completes_token(left: &str, core: &str, right: &str, sc: &Scene) -> bool {
     if core.contains(char::is_whitespace)
         || right.is_empty()
@@ -756,7 +700,6 @@ fn completes_token(left: &str, core: &str, right: &str, sc: &Scene) -> bool {
             && (r.starts_with(ident) || r.starts_with('('))
             && core.chars().all(ident)
 }
-/// After these a tight join means "part of the same token", so the case is not ours to change.
 fn literal_joint(left: &str, core: &str) -> bool {
     left.ends_with(['#', '@', '$', '\\', '_', '=', '`', '<'])
         || linkish(left_token(left))
@@ -765,14 +708,12 @@ fn literal_joint(left: &str, core: &str) -> bool {
         || left.ends_with('/') && left_token(left).matches('/').count() > 1
         || core.starts_with(['.', '_'])
 }
-/// "10:" + "45", "$1," + "250", "v1." + "4": one number, not two.
 fn number_goes_on(left: &str, core: &str) -> bool {
     let digits = |t: &str| t.chars().rev().take_while(char::is_ascii_digit).count();
     let (l, r) = (
         digits(strip_last(left)),
         core.chars().take_while(char::is_ascii_digit).count(),
     );
-    // "It's 3." + "5 percent" is one number, "I ordered 6." + "5 arrived." two sentences.
     let next = core
         .split_whitespace()
         .nth(1)
@@ -784,7 +725,6 @@ fn number_goes_on(left: &str, core: &str) -> bool {
         .all(|b| b.is_ascii_digit())
         && last(left) == Some('.')
     {
-        // "1." + "2 cups of flour": a list.
         return false;
     }
     let before = |t: &str| lower_simple(left_token(t[..t.len() - left_token(t).len()].trim_end()));
@@ -796,7 +736,6 @@ fn number_goes_on(left: &str, core: &str) -> bool {
     if last(left) == Some(',') {
         return (1..=3).contains(&l) && r == 3 && !page && !has("would will were was is are", next);
     }
-    // "Python 3." + "12 is out."
     let subject = left_token(left[..left.len() - left_token(left).len()].trim_end());
     let label = has("page chapter room section step question level day week unit bus gate line row platform table floor flat apartment number part item exercise lesson track january february march april may june july august september october november december", &lower_simple(subject));
     if label {
@@ -804,7 +743,6 @@ fn number_goes_on(left: &str, core: &str) -> bool {
     }
     let version = subject.starts_with(char::is_uppercase) && !has("I It We The", subject)
         || has("version v node release build", &lower_simple(subject));
-    // "Version 2." + "5 bugs were fixed." counts things, "Python 3." + "12 is out." does not.
     let next = if has("is was or and has had will can came introduces adds brings fixes improves breaks removes beta alpha on in for", next) { "" } else { next };
     let alone = next.is_empty()
         || has(
@@ -816,7 +754,6 @@ fn number_goes_on(left: &str, core: &str) -> bool {
         && r > 0
         && (alone || version && !next.ends_with('s'))
 }
-/// "report." + "docx", "user." + "getProfile", "example." + "com": the dot is inside a name, not after a sentence.
 fn dot_goes_on(left: &str, core: &str, sc: &Scene) -> bool {
     let l = left_token(left).trim_end_matches('.');
     let one = !core.contains(char::is_whitespace)
@@ -835,10 +772,6 @@ fn dot_goes_on(left: &str, core: &str, sc: &Scene) -> bool {
 }
 const ENDINGS: &str = "com org net dev app gov edu html css js ts tsx jsx json md txt pdf docx xlsx pptx csv zip png jpg jpeg svg gif mp3 mp4 py rs go java kt sh yml yaml toml xml sql log lock";
 
-// ---------------------------------------------------------------- gap
-
-/// Would a person put a space between `before` and `after`? Neither side touches the caret with whitespace.
-/// `ours`: `after` is the payload (true) or the text already on the right (false).
 fn gap(before: &str, after: &str, sc: &Scene, ours: bool) -> bool {
     let (Some(a), Some(b)) = (last(before.trim_end_matches(BLANK)), after.chars().next()) else {
         return false;
@@ -846,7 +779,6 @@ fn gap(before: &str, after: &str, sc: &Scene, ours: bool) -> bool {
     if a.is_whitespace() || b.is_whitespace() || a == '\u{200C}' || b == '\u{200C}' {
         return false;
     }
-    // Scripts without word spaces, and their wide punctuation, which carries its own.
     if fullwidth(a) || fullwidth(b) || unspaced(a) && unspaced(b) {
         return false;
     }
@@ -869,7 +801,6 @@ fn gap(before: &str, after: &str, sc: &Scene, ours: bool) -> bool {
         }
     }
     if ours && glued_marker(line_of(before), sc) {
-        // "-" + "5 degrees" is a number, "-" + "2 eggs." an item of a list.
         let item = !matches!(a, '-' | '+') || counts_things(after);
         return !(b.is_ascii_digit()
             && !a.is_alphanumeric()
@@ -890,7 +821,6 @@ fn gap(before: &str, after: &str, sc: &Scene, ours: bool) -> bool {
                 .to_lowercase(),
         ))
 }
-/// "12 people are coming", not "5 degrees" or "20".
 fn counts_things(after: &str) -> bool {
     let next = after
         .split_whitespace()
@@ -900,7 +830,6 @@ fn counts_things(after: &str) -> bool {
     !next.is_empty() && !has("degrees percent celsius fahrenheit below in on at today tomorrow tonight outside overnight this from", next)
         || after.split(' ').next().unwrap_or("").contains(':')
 }
-/// Spaces in code and commands, where the general rules for prose are wrong. None when they are right.
 fn code_gap(
     before: &str,
     after: &str,
@@ -914,7 +843,6 @@ fn code_gap(
     let first = first_token(after);
     let shell = surface == Surface::Terminal;
     let ident = b.is_alphanumeric() || matches!(b, '_' | '{' | '(');
-    // printf("%  0x  color: #
     let hex = first.trim_end_matches([';', ',', ')']);
     if a == '#' && matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
         || ["0x", "0b", "0o"]
@@ -925,7 +853,6 @@ fn code_gap(
     {
         return Some(false);
     }
-    // "--" + "main-color: red;", "//go:" + "generate ..."
     if !shell
         && (token == "--" && line == "--" && first.contains(['-', ':'])
             || a == ':' && token.starts_with("//") && token.len() > 3)
@@ -952,7 +879,6 @@ fn code_gap(
         if keyword && !matches!(b, ')' | ']' | '}' | ',' | ';' | ':' | '"' | '\'' | '`') {
             return Some(true);
         }
-        // "count" + "> 10": an operator that has a space behind it has one in front.
         let operator = first.len() < after.trim_end().len()
             && first.len() <= 3
             && first.chars().all(|c| "<>=+-*/%&|!?".contains(c));
@@ -973,14 +899,12 @@ fn code_gap(
         '&' | '*' if !shell && !token[..token.len() - 1].ends_with(char::is_alphanumeric) => Some(false),
         '$' => Some(false),
         '.' if shell && token == "." => Some(b != '/'),
-        // A sentence behind a sentence that only looks like code: "Rename getUser()."
         '.' if b.is_uppercase() && after.contains(' ') => Some(true),
         '.' if ident => Some(false),
         '&' | '|' | ';' if shell => Some(true),
         _ => None,
     }
 }
-/// A bullet, heading or quote sign that was typed without its space: "-", "##", ">", "//", "2.".
 fn glued_marker(line: &str, sc: &Scene) -> bool {
     !line.is_empty()
         && !line.ends_with(char::is_whitespace)
@@ -992,7 +916,6 @@ fn glued_marker(line: &str, sc: &Scene) -> bool {
         && !(line.ends_with('*') && sc.right.starts_with('*'))
         && !(sc.zone == Zone::Literal && line.trim() == "--")
 }
-/// CJK next to Latin letters or digits: follow the style the text already shows, else the script that dominates.
 fn mixed_gap(before: &str, after: &str, a: char, b: char) -> bool {
     if is_emoji(a) || is_emoji(b) || !a.is_alphanumeric() || a.is_numeric() || b.is_numeric() {
         return false;
@@ -1019,10 +942,8 @@ fn mixed_gap(before: &str, after: &str, a: char, b: char) -> bool {
     }
     spaced || !tight && narrow > 2 * wide
 }
-/// Korean particles are written onto the word before them, unless that word already carries one.
 fn particle(before: &str, after: &str) -> bool {
     const P: &str = "은 는 가 을 를 에 에서 에서만 에서도 까지만 으로만 로만 부터는 에게 한테 께 의 와 과 로 으로 도 만 까지 부터 처럼 보다 마다 조차 밖에 이나 이랑 랑 하고 이라고 라고 에는 에도 에서는 으로는 입니다 이에요 예요 이었어요 였어요 이었습니다";
-    // "지금" + "만 원 있어요.", "지금 뭐" + "하고 있어?"
     let next = after.split_whitespace().nth(1).unwrap_or("");
     if after.starts_with("만 ") && next.starts_with('원')
         || after.starts_with("하고 ") && next.starts_with('있')
@@ -1032,7 +953,6 @@ fn particle(before: &str, after: &str) -> bool {
     has(P, first_token(after).trim_end_matches(['.', ',']))
         && !last(before).is_some_and(|c| "은는을를에의".contains(c))
 }
-/// Does `after` attach to whatever stands before it?
 fn joins_left(before: &str, after: &str, a: char, b: char, sc: &Scene, ours: bool) -> bool {
     let rest = &after[b.len_utf8()..];
     let n = rest.chars().next();
@@ -1045,7 +965,6 @@ fn joins_left(before: &str, after: &str, a: char, b: char, sc: &Scene, ours: boo
         {
             true
         }
-        // "name" + "@example.com" is an address, "Ask" + "@sam" a mention.
         '@' if a.is_alphanumeric() => {
             let host = first_token(rest)
                 .split(['/', ':', '?'])
@@ -1134,7 +1053,6 @@ fn joins_left(before: &str, after: &str, a: char, b: char, sc: &Scene, ours: boo
                     && bare[1..].starts_with(char::is_alphanumeric)
                     && before_run(before, b).is_multiple_of(2)
             {
-                // Nothing is open on the left, so this opens something.
                 false
             } else if n == Some(' ') {
                 before_run(before, b) % 2 == 1
@@ -1159,7 +1077,6 @@ fn joins_left(before: &str, after: &str, a: char, b: char, sc: &Scene, ours: boo
         _ => CLOSERS.contains(b),
     }
 }
-/// Quote marks on this line, without the inches of a 24" screen.
 fn quotes(line: &str) -> usize {
     let (mut open, mut prev, mut n) = (false, ' ', 0);
     let mut chars = line.chars().peekable();
@@ -1175,7 +1092,6 @@ fn quotes(line: &str) -> usize {
     }
     n
 }
-/// How many runs of the markup sign `m` stand on the current line? Odd means one is open.
 fn before_run(before: &str, m: char) -> usize {
     let (mut n, mut prev) = (0, ' ');
     for c in line_of(before).chars() {
@@ -1186,17 +1102,14 @@ fn before_run(before: &str, m: char) -> usize {
     }
     n
 }
-/// Does `before` hold on to whatever comes after it?
 fn joins_right(before: &str, after: &str, a: char, b: char, literal: bool, sc: &Scene) -> bool {
     let run = before.trim_end_matches(a);
     let p = last(strip_last(before));
-    // "Press #" + "To confirm.", "Use the @" + "And then a name."
     let sentence = b.is_uppercase()
         && after.contains(' ')
         && lang::words(after)
             .next()
             .is_some_and(|w| has(lang::EN.closed, &lower_simple(w)));
-    // An infix sign keeps on its right the spacing it has on its left: "rent + x", "Ctrl+x", "timeout = x".
     let symbols = before.trim_end_matches(|c| "&+=×÷<>|~^:!-/*".contains(c));
     let tight = !(symbols.is_empty() || symbols.ends_with(char::is_whitespace));
     match a {
@@ -1227,7 +1140,6 @@ fn joins_right(before: &str, after: &str, a: char, b: char, literal: bool, sc: &
             opened || a == '_' && literal || a == '*' && literal && tight
         }
         ')' | ']' | '}' => literal && b == '.',
-        // "Look in src/components/" + "And find the button.": the path is complete, a sentence goes on.
         '/' if run.ends_with(' ')
             && !run.trim().is_empty()
             && !literal
@@ -1248,7 +1160,6 @@ fn joins_right(before: &str, after: &str, a: char, b: char, literal: bool, sc: &
             false
         }
         '/' => !(p == Some('w') && b.is_alphabetic()),
-        // "C++ is", "C# is", "an A+ rating", "50+ people": the sign ends the word.
         '+' | '#'
             if b.is_alphabetic()
                 && !literal
@@ -1259,7 +1170,6 @@ fn joins_right(before: &str, after: &str, a: char, b: char, literal: bool, sc: &
         }
         '#' | '@' if sentence => false,
         '\\' | '#' | '@' | '−' | '±' | '√' | '־' => true,
-        // A currency or variable sign belongs to what follows only when it starts its own token: "$40", "US$40".
         '$' | '€' | '£' | '¥' | '₹' => {
             if left_token(run).is_empty() || run.ends_with(|c| OPENERS.contains(c)) {
                 let name = first_token(after).trim_end_matches(|c: char| !c.is_alphanumeric());
@@ -1285,7 +1195,6 @@ fn joins_right(before: &str, after: &str, a: char, b: char, literal: bool, sc: &
                 || literal
                 || b.is_ascii_digit() && !counts_things(after)
         }
-        // "+49 170 1234"
         '+' if b.is_ascii_digit()
             && run.ends_with(' ')
             && !run
@@ -1311,7 +1220,6 @@ fn joins_right(before: &str, after: &str, a: char, b: char, literal: bool, sc: &
         '.' if literal && b.is_alphanumeric() && p.is_some_and(|c| "/*~'\"".contains(c)) => true,
         '.' if left_token(before) == "." && b.is_ascii_lowercase() && !after.contains(' ') => true,
         '.' => dot_goes_on(before, after, sc) || before.ends_with("...") && literal,
-        // "nice :" + "thumbsup:"
         ':' if run.ends_with(' ') && after.trim_end().ends_with(':') && !after.contains(' ') => {
             true
         }
@@ -1325,15 +1233,11 @@ fn joins_right(before: &str, after: &str, a: char, b: char, literal: bool, sc: &
         '°' => has("C F", first_token(after).trim_end_matches('.')),
         '·' => p.is_some_and(|c| c.is_ascii_alphabetic()),
         '%' => literal,
-        // The Arabic conjunction "and" is a single letter written onto the next word.
-        // So are the Hebrew prefixes "in", "to", "the", "and", "from".
         'و' | 'ב' | 'ל' | 'ה' | 'ו' | 'מ' | 'כ' | 'ש' => p.is_none_or(char::is_whitespace),
-        // "Q" + "4 numbers are out."
         'Q' => b.is_ascii_digit() && p.is_none_or(|c| !c.is_alphanumeric()),
         c => OPENERS.contains(c),
     }
 }
-/// "Disney+" and "Paramount+", but not the "Ctrl+" of a shortcut.
 fn product(before: &str, core: &str) -> bool {
     let w = left_token(before).trim_end_matches('+');
     w.len() > 5
@@ -1344,7 +1248,6 @@ fn product(before: &str, core: &str) -> bool {
         && w != "Command"
         && core.contains(' ')
 }
-/// "?" + "page=2" goes on with the address, "?" + "He never replied." does not.
 fn in_address(core: &str) -> bool {
     !core.contains(char::is_whitespace)
         && !core.starts_with(char::is_uppercase)
@@ -1354,7 +1257,6 @@ fn suffix_sign(t: &str) -> bool {
     let w = left_token(t);
     w.ends_with(|c: char| c.is_ascii_digit()) || w.len() == 1 && w.starts_with(char::is_uppercase)
 }
-/// French, Italian and Catalan drop a vowel and join: l'heure, dell'arte. English and "un po'" do not.
 fn elision(before: &str, l: &Lang) -> bool {
     let w = last_word(strip_last(before)).to_lowercase();
     has("l d j m t s n c qu jusqu lorsqu puisqu quoiqu", &w)
@@ -1366,20 +1268,13 @@ fn elision(before: &str, l: &Lang) -> bool {
         || w == "o" && l.code == "en"
 }
 
-// ---------------------------------------------------------------- flow
-
 const TITLES: &str = "mr mrs ms mx dr prof gov sen rep gen col capt sgt lt rev hon pres st mt fr sr sra srta hr m mme mlle";
-/// Abbreviations that always need something after them.
 const MID: &str = "a.k.a aka excl inkl aprox max m.in zzgl e.g i.e eg ie vs approx cf fig figs pp vol ch incl esp resp ca bzw z.b d.h u.a p.ej ej par ex bijv np tzn např напр т.е";
-/// Abbreviations that mostly describe the next word: units, "U.S.", "Jr.".
 const ATTRIBUTIVE: &str = "al apt avg temp qty bldg yrs yr bros tues thur thurs u.s u.k u.n e.u jr sr ft in oz lb lbs tbsp tsp min sec hr hrs mi yd dept est no jan feb mar apr jun jul aug sep sept oct nov dec mon tue wed thu fri";
-/// Abbreviations that end a sentence as often as not.
 const EITHER: &str =
     "etc a.m p.m am pm inc ltd co corp llc ph.d m.d b.a m.a m.b.a d.c l.a ave rd blvd st usw";
 const QUOTATIVE: &str = "said say says saying asked asks replied replies answered whispered shouted yelled wrote writes read reads added thought called titled goes went like carved sagte dit dijo disse сказал";
 
-/// Where in a sentence does text stand that ends like `t`? Works by removing what does not decide (markup, closing
-/// brackets, emoji) and asking again about the rest.
 fn flow(t: &str, sc: &Scene) -> Flow {
     let trimmed = t.trim_end();
     let blank = &t[trimmed.len()..];
@@ -1388,7 +1283,6 @@ fn flow(t: &str, sc: &Scene) -> Flow {
         && sc.lang.code == "de"
         && trimmed.ends_with(',')
     {
-        // "Sehr geehrte Frau Weber," goes on in lowercase.
         return Flow::Keep;
     }
     if blank.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
@@ -1428,7 +1322,6 @@ fn flow(t: &str, sc: &Scene) -> Flow {
             }
         }
         '"' | '“' | '”' | '‘' | '’' | '\'' | '«' | '»' | '„' => {
-            // In code a quote can stand right behind a letter: print(f"
             let code = matches!(sc.surface, Surface::Code | Surface::Terminal);
             let open = quote_open(t, code, false);
             if !open
@@ -1455,7 +1348,6 @@ fn flow(t: &str, sc: &Scene) -> Flow {
                     Flow::Keep
                 }
             }
-            // ":)" and friends.
             None => after_symbol(
                 b.trim_end_matches(|c: char| ")(:;-=".contains(c)),
                 clause,
@@ -1489,7 +1381,6 @@ fn flow(t: &str, sc: &Scene) -> Flow {
         '-' | '–' | '—' | '−' | '%' | '€' | '$' | '£' | '¥' | '°' | '+' | '&' | '/' | '×' | '=' => {
             Flow::Inside
         }
-        // "Use <kbd>Esc</kbd>" goes on like "Use Esc".
         '>' if closing_tag(t).is_some() => flow(&t[..closing_tag(t).unwrap_or(0)], sc),
         '|' | '│' | '>' | '→' | '⇒' | '➜' | '▸' => Flow::Keep,
         c if is_emoji(c) => after_symbol(
@@ -1498,7 +1389,6 @@ fn flow(t: &str, sc: &Scene) -> Flow {
             sc,
         ),
         _ => {
-            // A lone "@sam" or "/command" addresses someone; what follows may or may not start a sentence.
             let near = tail(t, 60);
             if unspaced(c)
                 && near.chars().filter(|c| unspaced(*c)).count() * 2
@@ -1525,7 +1415,6 @@ fn flow(t: &str, sc: &Scene) -> Flow {
                     Flow::Inside
                 };
             }
-            // "Hi" + "Lena" stays a name, "Hello" + "World" is an ordinary word.
             let greeted = lower_simple(last_word(t));
             let plain = has("hi hello hey", &greeted)
                 && !matches!(sc.surface, Surface::Code | Surface::Terminal)
@@ -1538,7 +1427,6 @@ fn flow(t: &str, sc: &Scene) -> Flow {
         }
     }
 }
-/// ":(" and friends.
 fn sad(t: &str) -> bool {
     [":(", ";(", "=(", ":-(", ":'("].iter().any(|s| {
         t.strip_suffix(s)
@@ -1556,7 +1444,6 @@ fn emoticon(w: &str) -> bool {
 fn greek(c: char) -> bool {
     matches!(c as u32, 0x370..=0x3FF | 0x1F00..=0x1FFF)
 }
-/// A bracket or quote opened in the middle of a sentence goes on with it; at a boundary it starts its own.
 fn bracketed(outer: Flow) -> Flow {
     if outer == Flow::Inside {
         Flow::Inside
@@ -1585,7 +1472,6 @@ fn opener(t: &str, close: char) -> Option<usize> {
     }
     None
 }
-/// Where the closing tag at the end of `t` begins, when text stands before it.
 fn closing_tag(t: &str) -> Option<usize> {
     let at = t.rfind("</")?;
     let inner = &t[at + 2..t.len() - 1];
@@ -1596,11 +1482,9 @@ fn closing_tag(t: &str) -> Option<usize> {
 }
 fn opened_quote(b: &str, q: char, sc: &Scene) -> Flow {
     let before = b.trim_end();
-    // String literals and commit messages keep the capital they were given.
     if matches!(sc.surface, Surface::Code | Surface::Terminal) {
         return Flow::Keep;
     }
-    // "Close the door," he whispered, "before the cat gets out."
     if before.ends_with(',')
         && (before.contains(",\"") || before.contains(",”"))
         && has(QUOTATIVE, &lower_simple(last_word(before)))
@@ -1613,7 +1497,6 @@ fn opened_quote(b: &str, q: char, sc: &Scene) -> Flow {
     {
         return Flow::Start;
     }
-    // Quoted inside a phrase. If the payload closes the quote after a word or two it was only a term.
     let close = match q {
         '“' => '”',
         '«' => '»',
@@ -1655,7 +1538,6 @@ fn closed_quote(b: &str, sc: &Scene) -> Flow {
         _ => Flow::Inside,
     }
 }
-/// "The guard shouted.", "she asked": the words that follow quoted speech.
 fn speech_tag(sc: &Scene) -> bool {
     let w: Vec<String> = lang::words(sc.core).take(5).map(lower_simple).collect();
     let Some(h) = w.first() else { return false };
@@ -1691,7 +1573,6 @@ fn colon(b: &str, sc: &Scene) -> Flow {
         .unwrap_or(line)
         .trim_start_matches(['*', '_', '"', ' ']);
     let label = lang::words(said).count() <= 2;
-    // "Water, a map, and patience." completes the sentence; "Backups run at midnight." may stand on its own.
     let list = sc.core.contains(',')
         && [" and ", " or ", " und ", " et ", " y ", " e "]
             .iter()
@@ -1713,7 +1594,6 @@ fn period(b: &str, clause: bool, onward: bool, sc: &Scene) -> Flow {
     let word = left_token(b).trim_start_matches(['(', '"', '“', '[']);
     let mut w = lower_simple(word);
     if w.chars().count() == 1 && b.len() > word.len() {
-        // "z. B." and "p. ej." are written with a space; "J." alone is an initial.
         let prev = left_token(b[..b.len() - word.len()].trim_end());
         if prev.ends_with('.') {
             w = format!("{}{w}", lower_simple(prev));
@@ -1726,9 +1606,7 @@ fn period(b: &str, clause: bool, onward: bool, sc: &Scene) -> Flow {
     if has(MID, &w)
         || w == "no" && digits
         || w == "es" && last_word(earlier) == "ad"
-        // "The visit takes 30 min." + "And costs nothing."
         || numbered && has("min sec in", &w) && onward
-        // "The min." + "Order is ten dollars."
         || lang::words(line_of(b)).count() <= 3 && line_of(b).starts_with("The ") && (has(EITHER, &w) || has(ATTRIBUTIVE, &w))
         || sc.lang.code == "de"
             && (w.len() > 4 && w.ends_with("str")
@@ -1751,7 +1629,6 @@ fn period(b: &str, clause: bool, onward: bool, sc: &Scene) -> Flow {
             "is was are were has have had will would can could",
             &sc.head.map_or(String::new(), |h| lower_simple(h.word)),
         );
-        // "I grew up in the U.S." + "Taxes are different here."
         let next = sc.core.split_whitespace().nth(1).unwrap_or("");
         if !clause
             && !onward
@@ -1770,24 +1647,19 @@ fn period(b: &str, clause: bool, onward: bool, sc: &Scene) -> Flow {
     }
     Flow::Start
 }
-/// "Regional Sales", "Your First Cactus": the payload is a title, so its first capital is part of it.
 fn title_case(core: &str) -> bool {
     let w: Vec<&str> = lang::words(core)
         .skip(1)
         .filter(|w| w.chars().count() >= 4)
         .collect();
-    // "Hired Maria Gonzalez" is no title: names have capitals anywhere.
     w.len() >= 2
         && !core.contains(['.', ',', '!', '?'])
         && w.iter()
             .all(|w| w.starts_with(char::is_uppercase) && is_ordinary(w))
 }
-/// Words that are products or tools when a programmer writes them with a capital.
 fn names_technology(w: &str) -> bool {
     has("React Swift Rust Go Express Spring Flask Node Redis Next Vite Svelte Vue Angular Ember Docker Flutter Unity Postgres Python Ruby Java Dart Elm Bash Make Bun Chrome Edge Safari Slack Stripe Notion Linear Discord Windows", w)
 }
-/// "# Getting Started With", or "Five Ways to Save " in front of "This Winter": a heading whose words all have
-/// capitals, so the next one gets one, too.
 fn heading_in_capitals(line: &str, right: &str) -> bool {
     let capitals = lang::words(line)
         .filter(|w| w.starts_with(char::is_uppercase))

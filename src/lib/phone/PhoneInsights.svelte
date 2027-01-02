@@ -43,7 +43,6 @@
     return { value: fmtNumber(data.totals.words_in_range), unit: data.totals.words_in_range === 1 ? 'word in' : 'words in' };
   });
 
-  // Under three days there is no habit to name yet.
   const hour = $derived(activeDayCount(data.daily) >= 3 ? peakHour(data.hourly) : null);
   const loudest = $derived(Math.max(1, ...data.hourly));
   const places = $derived(data.places.top.slice(0, 3));

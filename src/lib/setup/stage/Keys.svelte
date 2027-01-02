@@ -3,17 +3,10 @@
   import { hotkeyCodes, hotkeyLabels } from '../../hotkey.svelte';
   import { desktopShortcut } from '../../shortcutStatus.svelte';
 
-  /**
-   * The edge of the person's own keyboard, so they find the shortcut by place and not by name.
-   * The other keys are only there for that, so they stay faint.
-   * A mouse cannot hold two keys, so holding the drawing holds the whole shortcut.
-   */
   let { held, down = false, disabled = false, nudge = 0, onpress, onrelease }: {
     held: ReadonlySet<string>;
-    /** The whole shortcut is held, however that happened. */
     down?: boolean;
     disabled?: boolean;
-    /** Goes up after a tap that was too short. The keys then show a proper hold. */
     nudge?: number;
     onpress: () => void;
     onrelease: () => void;
@@ -26,11 +19,9 @@
     : [{ label: 'Ctrl', code: 'Control' }, { label: isLinux ? 'Super' : 'Windows', logo: isWindows, code: 'Meta' }, { label: 'Alt', code: 'Alt' }, { ...SPACE, label: 'Space' }];
   const plain = (code: string) => code.replace(/^(Control|Meta|Alt)(Left|Right)$/, '$1');
 
-  /** The desktop has not turned the shortcut on, so there is no key to show and this is a plain button. */
   const TALK: Key = { label: 'Hold to talk', code: 'talk' };
   const noShortcut = $derived(desktopShortcut('dictation')?.active === null);
   const wanted = $derived(noShortcut ? ['talk'] : hotkeyCodes().filter(Boolean).map(plain));
-  /** The bottom row when the shortcut lives there, or else only the shortcut's own keys. */
   const keys = $derived(noShortcut ? [TALK] : wanted.every((code) => row.some((key) => key.code === code))
     ? row
     : hotkeyLabels().map((label, i): Key => ({ label, code: wanted[i] })));
@@ -83,7 +74,6 @@
   .keys:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; }
   .keys:disabled { cursor: default; }
   .key { position: relative; display: block; flex: 1 1 0; min-width: 0; height: 100%; }
-  /* The row is laid down key by key. */
   .keys:not(.show) .key { animation: lay 480ms var(--ui-ease-out) calc(160ms + var(--i) * 45ms) backwards; }
   @keyframes lay { from { opacity: 0; transform: translate3d(0, 18px, 0); } }
   .side, .cap { position: absolute; inset: 0; border-radius: var(--r-md); }
@@ -92,7 +82,6 @@
     border: 1px dashed var(--line); color: var(--ink-faint); font-size: 13px; font-weight: 500; white-space: nowrap;
     transition: transform 260ms var(--ui-ease-spring), background-color 200ms ease, border-color 200ms ease, color 200ms ease;
   }
-  /* The cap travels over a wall that stays put, so pressing it looks like a real key. */
   .mine .side { background: var(--ink); transform: translateY(var(--travel)); }
   .mine .cap { background: var(--card); border: 1px solid var(--ink); color: var(--ink); font-size: 15.5px; }
   .mine.down .cap { transform: translateY(var(--travel)); background: var(--voice); border-color: var(--voice); color: var(--on-accent); transition: transform 60ms ease-out, background-color 60ms ease-out, border-color 60ms ease-out; }

@@ -2,10 +2,8 @@ use super::*;
 use crate::api::github::{ActivitySource, CommitSnapshot};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// One device reads the calendar for all with the same username, so this is how often GitHub is asked.
 const CACHE_SECONDS: i64 = 60 * 60;
 const RETRY_SECONDS: i64 = 15 * 60;
-/// Clocks of paired devices differ a little.
 const CLOCKS: i64 = 10 * 60;
 const REFRESH_COOLDOWN_SECONDS: i64 = 60;
 const MAX_TZ_OVERRIDE_BYTES: usize = 4096;
@@ -176,8 +174,6 @@ fn refresh_attempt_is_throttled(
     (0..cooldown).contains(&elapsed).then_some(cooldown)
 }
 
-/// What paired devices get to know: whose contributions, when they were read, the last day, and
-/// one number for each day. Only GitHub's own calendar, which is the same for everybody who asks.
 pub(crate) fn told(cache: serde_json::Value, username: &str) -> Option<serde_json::Value> {
     let snapshot = cached_snapshot_for_user(Some(cache), username)?.snapshot;
     if snapshot.source != ActivitySource::Contributions || !snapshot.complete { return None; }
@@ -185,7 +181,6 @@ pub(crate) fn told(cache: serde_json::Value, username: &str) -> Option<serde_jso
     Some(serde_json::json!([snapshot.username, snapshot.fetched_at, snapshot.end_day, counts]))
 }
 
-/// Where and when this device is.
 pub(crate) struct Here { pub now: i64, pub today: chrono::NaiveDate, pub offset: i32, pub timezone: Option<String> }
 
 impl Here {
@@ -195,10 +190,8 @@ impl Here {
     }
 }
 
-/// The saved form of what another device read, if it is about the same user and day, and news.
 pub(crate) fn heard(cache: Option<serde_json::Value>, username: &str, value: &serde_json::Value, here: &Here) -> Option<serde_json::Value> {
     use crate::api::github::{CommitDay, HISTORY_DAYS};
-    /// More than anybody does in a day.
     const MOST: u64 = 100_000;
     let (name, fetched_at, end_day, counts): (String, i64, String, Vec<u64>) = serde_json::from_value(value.clone()).ok()?;
     let fits = !username.is_empty() && name.eq_ignore_ascii_case(username) && end_day == here.today.to_string()
@@ -228,7 +221,6 @@ pub(crate) fn contributions_to_tell(settings: &store::SettingsHandle) -> Option<
     told(settings.get(store::GITHUB_COMMIT_CACHE)?, &saved_username(settings)?)
 }
 
-/// Another device read the contributions of a user.
 pub(crate) fn hear_contributions(settings: &store::SettingsHandle, value: &serde_json::Value) -> bool {
     let generation = REFRESH_GENERATION.load(Ordering::Acquire);
     let Some(username) = saved_username(settings) else { return false };
@@ -432,10 +424,8 @@ where
     fetch.await
 }
 
-/// Another device answered while this one waited. Nobody reads this, the cache has the answer.
 const HEARD: &str = "A paired device already read the contributions.";
 
-/// Right after the start, paired devices need a moment to say what they know.
 async fn others_may_know(app: &AppHandle, settings: &store::SettingsHandle, username: &str) -> bool {
     static WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !app.try_state::<crate::sync::SyncManager>().is_some_and(|manager| manager.has_peers()) || WAITED.swap(true, Ordering::AcqRel) { return false; }

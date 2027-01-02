@@ -10,7 +10,6 @@
   const name = $derived(syncStore.status?.peers.find((peer) => peer.uuid === pair?.uuid)?.name || pair?.name);
   const close = () => { syncStore.paired = null; };
 
-  // Pairing changed both on this device.
   onMount(() => { void muteOthers.refresh(); void letOthersMute.refresh(); });
 </script>
 

@@ -16,8 +16,6 @@ const tempDir = async (t, prefix = 'verenu-triage-') => {
   return dir;
 };
 
-// A PATH that holds only `which`, so the real claude and codex on this machine stay hidden.
-// `agents` names fake agent CLIs that record how they were launched.
 async function makeBin(t, agents = []) {
   const bin = await tempDir(t, 'verenu-bin-');
   const which = spawnSync('/bin/sh', ['-c', 'command -v which'], { encoding: 'utf8' }).stdout.trim();

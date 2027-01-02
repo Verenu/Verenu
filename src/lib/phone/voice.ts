@@ -7,7 +7,6 @@ type Problem = ReturnType<typeof currentProblems>[number] | null;
 
 export const voiceName = (provider: ProviderId): string => (provider === 'local' ? 'This phone' : providerDisplayLabel(provider));
 
-/** Every service that is ready to hear a dictation, in the order they are tried. */
 export function voiceServices(input: Input): ProviderId[] {
   if (!input) return [];
   const runs = (model: string): ProviderId | null => {
@@ -20,7 +19,6 @@ export function voiceServices(input: Input): ProviderId[] {
   return [...new Set([input.transcriptionModel, ...(input.transcriptionFallbacks ?? [])].map(runs).filter((id): id is ProviderId => id !== null))];
 }
 
-/** What happens to your voice right now, in one or two short sentences. */
 export function voiceSentence(input: Input, problem: Problem, mode: string): string {
   if (!input) return '';
   if (problem?.level === 'blocked') return problem.title.replace(/\.?$/, '.');

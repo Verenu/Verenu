@@ -114,7 +114,6 @@ pub fn is_verbose() -> bool {
     VERBOSE_MODE.load(Ordering::Relaxed)
 }
 
-/// Keeps verbose detail out of the log until dropped, for text that belongs to another app.
 pub(crate) struct WithheldDebug(());
 
 pub(crate) fn withhold_debug() -> WithheldDebug {
@@ -138,21 +137,15 @@ pub fn unsubscribe_log_stream() {
     });
 }
 
-/// Nobody listens any more, whether they said so or not.
 pub(crate) fn end_log_streams() {
     LOG_SUBSCRIBERS.store(0, Ordering::Relaxed);
 }
 
-/// Panic-path logging. It writes straight to the session-log channel, which is a
-/// non-blocking send. It takes neither the buffer lock nor the diagnostics store, so a
-/// panic raised while either is held cannot deadlock the panic hook.
 pub(crate) fn record_panic_line(line: &str) {
     let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
     super::log_files::append(&format!("[{timestamp}] ERROR [verenu::panic] {line}"));
 }
 
-/// One startup line naming the setup that triage needs: session type, desktop, and the
-/// selected providers and models. Callers pass names and ids only, never keys.
 pub fn environment_summary(fields: &[(&str, Option<String>)]) -> String {
     fields
         .iter()
@@ -271,7 +264,6 @@ fn redact_quoted_field_value_ci(input: &str, token: &str) -> String {
                 cursor = content_start + "[REDACTED]".len();
                 continue;
             }
-            // Unterminated value (for example a truncated message): treat the rest as secret.
             remaining.replace_range(content_start.., "[REDACTED]");
             break;
         }
@@ -394,7 +386,6 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    // Diagnostics tests also switch verbose logging on.
     use crate::system::diagnostics::TEST_LOCK as LOGGER_TEST_LOCK;
 
     fn reset_buffer() {

@@ -297,10 +297,8 @@ mod known_key_code_tests {
     #[test]
     fn windows_altgr_c_is_typing_and_not_the_copy_shortcut() {
         let held = |keys: &'static [u32]| super::copy_last_chord_held(move |key| keys.contains(&key));
-        // Ctrl and left Alt, from either Ctrl key.
         assert!(held(&[0x11, 0xA2, 0x12, 0xA4]));
         assert!(held(&[0x11, 0xA3, 0x12, 0xA4]));
-        // Windows reports AltGr as left Ctrl plus right Alt.
         assert!(!held(&[0x11, 0xA2, 0x12, 0xA5]));
         assert!(!held(&[0x11, 0xA2]));
         assert!(!held(&[0x12, 0xA4]));

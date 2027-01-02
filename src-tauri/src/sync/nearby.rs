@@ -1,9 +1,3 @@
-//! What other devices on the local network can see of this one, and when.
-//!
-//! A device only says who it is while its Sync page is open. Paired devices find each other
-//! without that: over the addresses they know (see `office`), and if none of those works, with
-//! a packet to everyone that only the other device can read.
-
 use mdns_sd::{IfKind, IfPredicate, ServiceDaemon, ServiceEvent, ServiceInfo};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
@@ -12,20 +6,14 @@ use super::*;
 use crate::sync::office::EVERYONE;
 
 const SERVICE_TYPE: &str = "_verenu._tcp.local.";
-/// The page says every ten seconds that it is still there. If it crashed, was reloaded, or its
-/// phone fell asleep, nobody has to notice.
 const LEASE: Duration = Duration::from_secs(30);
 
-/// What a device hears that asks for a pairing while the page is closed. Older versions show
-/// it as it is. It must not say anything about this device.
 pub(crate) const PAGE_CLOSED: &str = "The other device is not open for pairing. Open Settings > Sync on it, then try again.";
 
-/// Whether the Sync page is open, as far as anyone can know.
 #[derive(Default)]
 pub(crate) struct Page { until: Option<Instant>, watched: bool }
 
 impl Page {
-    /// Returns whether someone has to watch from now on that the page goes on saying so.
     pub fn renew(&mut self, now: Instant) -> bool {
         self.until = Some(now + LEASE);
         !std::mem::replace(&mut self.watched, true)
@@ -35,27 +23,23 @@ impl Page {
 
     pub fn is_open(&self, now: Instant) -> bool { self.until.is_some_and(|until| now < until) }
 
-    /// When to look again. `None` ends the watch.
     pub fn next(&mut self, now: Instant) -> Option<Instant> {
         if !self.is_open(now) { self.until = None; self.watched = false; }
         self.until
     }
 }
 
-/// Looks for other devices, and shows this one while its page is open.
 pub(crate) struct Nearby { daemon: ServiceDaemon, shown: Option<String> }
 
 impl Nearby {
     pub fn into_daemon(self) -> ServiceDaemon { self.daemon }
 
     fn hide(&mut self) {
-        // Says goodbye, so that lists on other devices do not keep this one.
         if let Some(name) = self.shown.take() { let _ = self.daemon.unregister(&name); log::info!("sync: no longer visible for pairing"); }
     }
 }
 
 impl SyncManager {
-    /// The Sync page says that it is open, or that it no longer is.
     pub async fn note_page(&self, open: bool) {
         let watch = {
             let mut page = self.inner.page.lock().expect("page lock");
@@ -83,15 +67,11 @@ impl SyncManager {
         tauri::async_runtime::spawn(async move { manager.update_nearby(true).await; });
     }
 
-    /// Brings what the network sees in line with the page. A device with neither an open page
-    /// nor paired devices is silent.
     pub(super) async fn reconcile_nearby(&self, renamed: bool) -> Result<()> {
         crate::legal_consent::require_network()?;
         if !self.inner.available.load(Ordering::Acquire) { return Ok(()); }
         let mut nearby = self.inner.mdns.lock().await;
         let open = self.inner.page.lock().expect("page lock").is_open(Instant::now());
-        // Versions before this one only find a device with new addresses, and are only found
-        // there, by looking all the time.
         if !open && conn_peers(&self.inner.db).is_empty() {
             if let Some(mut nearby) = nearby.take() { nearby.hide(); let _ = nearby.daemon.shutdown(); }
             self.inner.discovered.lock().expect("discovered lock").clear();
@@ -226,13 +206,11 @@ impl SyncManager {
     }
 }
 
-/// Where packets for [`EVERYONE`] arrive, and leave from.
 pub(super) struct Group { socket: UdpSocket, joined: Mutex<HashSet<Ipv4Addr>> }
 
 impl Group {
     pub fn open() -> Result<Self> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-        // Two Verenus on one computer both listen.
         socket.set_reuse_address(true)?;
         #[cfg(target_os = "macos")]
         socket.set_reuse_port(true)?;
@@ -243,7 +221,6 @@ impl Group {
         Ok(Self { socket: UdpSocket::from_std(socket.into())?, joined: Mutex::default() })
     }
 
-    /// Listens on these networks and no others.
     pub fn follow(&self, interfaces: &[if_addrs::Interface]) {
         let now: HashSet<Ipv4Addr> = interfaces.iter().filter(|interface| is_discovery_interface_allowed(&interface.name, interface.ip(), interface.is_p2p()))
             .filter_map(|interface| match interface.ip() { IpAddr::V4(ip) => Some(ip), IpAddr::V6(_) => None }).collect();
@@ -256,14 +233,12 @@ impl Group {
         *joined = now;
     }
 
-    /// As the office wants it: from port 0.
     pub async fn receive(&self, buffer: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
         let (length, mut from) = self.socket.recv_from(buffer).await?;
         from.set_port(0);
         Ok((length, from))
     }
 
-    /// The packet does not leave this network, and comes from a port that says nothing.
     pub fn send(&self, packet: &[u8]) {
         let networks: Vec<Ipv4Addr> = self.joined.lock().expect("joined lock").iter().copied().collect();
         for ip in networks {
@@ -294,13 +269,11 @@ mod tests {
         assert!(!page.renew(at(10)), "and one is enough");
         assert!(page.is_open(at(39)));
         assert_eq!(page.next(at(30)), Some(at(40)));
-        // It crashed after ten seconds.
         assert!(!page.is_open(at(40)));
         assert_eq!(page.next(at(40)), None);
         assert!(page.renew(at(50)), "a new page is watched again");
         page.close();
         assert!(!page.is_open(at(50)));
-        // Open again before the watch has noticed.
         assert!(!page.renew(at(51)));
         assert!(page.next(at(60)).is_some());
     }

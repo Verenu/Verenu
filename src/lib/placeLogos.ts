@@ -15,7 +15,6 @@ import { knownApp, knownSite, type KnownPlace } from './knownPlaces';
 
 export type PlaceLogo = { light: string; dark: string };
 
-/** Official marks from svgl.app, kept as they are, by the labels in `knownPlaces.ts`. */
 const LOGOS = new Map<string, PlaceLogo>([
   ['GitHub', { light: github, dark: githubDark }],
   ...Object.entries({
@@ -25,7 +24,5 @@ const LOGOS = new Map<string, PlaceLogo>([
 ]);
 
 const logoOf = (place: KnownPlace | null): PlaceLogo | null => (place && LOGOS.get(place.label)) ?? null;
-/** The logo of a website people know. A favicon is often another mark, such as a plain G for Gmail. */
 export const siteLogo = (domain: string): PlaceLogo | null => logoOf(knownSite(domain));
-/** For when this device has no icon of the app itself. */
 export const appLogo = (executable: string): PlaceLogo | null => logoOf(knownApp(executable));

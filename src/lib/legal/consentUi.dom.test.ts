@@ -21,7 +21,6 @@ function state(status: ConsentStatus, extra: Partial<ConsentState> = {}): Consen
   };
 }
 
-/** Backend double: commands mutate one shared state, like the real store. */
 function backend(initial: ConsentState) {
   let current = initial;
   invoke.mockImplementation(async (command: string) => {
@@ -37,7 +36,6 @@ function backend(initial: ConsentState) {
 }
 
 beforeEach(() => {
-  // happy-dom's Web Animations reject when Svelte cancels a transition; finish them at once instead.
   Element.prototype.animate = function () {
     return { cancel() {}, effect: null as unknown, set onfinish(fn: () => void) { queueMicrotask(fn); } } as unknown as Animation;
   };

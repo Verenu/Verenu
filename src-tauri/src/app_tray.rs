@@ -34,7 +34,6 @@ impl LinuxSystemTheme {
 #[cfg(target_os = "linux")]
 pub(crate) fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
     use gtk::prelude::GtkSettingsExt;
-    // Good enough for the moment until the portal answers.
     if let (Some(settings), Ok(mut theme)) = (gtk::Settings::default(), SYSTEM_THEME.lock()) {
         theme.gtk_dark = settings.is_gtk_application_prefer_dark_theme()
             || settings.gtk_theme_name().is_some_and(|name| name.to_lowercase().ends_with("dark"));
@@ -226,7 +225,6 @@ fn spawn_relaunch_and_exit_with_args(app: &AppHandle, extra_args: &[&str]) -> Re
     Ok(())
 }
 
-/// The new process waits for this one to end.
 #[cfg(target_os = "windows")]
 pub(crate) fn spawn_relaunch(extra_args: &[&str]) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
@@ -400,8 +398,6 @@ fn apply_native_main_window_chrome(app: &AppHandle, theme_hint: Option<Theme>) {
             IconTheme::Dark => colorref(20, 17, 14),
             IconTheme::Light => colorref(249, 247, 243),
         };
-        // Verenu's own title bar hides the window's name. The standard one shows it, and its
-        // buttons have to stand out from the color below.
         let standard = !crate::system::windows_titlebar::is_extended();
         let [r, g, b, _] = foreground;
         let text = if standard { colorref(r, g, b) } else { bg };
@@ -916,7 +912,6 @@ fn resolve_icon_theme(app: &AppHandle, theme_hint: Option<Theme>) -> IconTheme {
         Some(true) => IconTheme::Dark,
         Some(false) => IconTheme::Light,
         None => {
-            // Window events can arrive after a newer portal observation.
             #[cfg(target_os = "linux")]
             let dark = {
                 let _ = theme_hint;
@@ -925,7 +920,6 @@ fn resolve_icon_theme(app: &AppHandle, theme_hint: Option<Theme>) -> IconTheme {
             #[cfg(not(target_os = "linux"))]
             let dark = matches!(
                 theme_hint.or_else(|| {
-                    // The pill is there when the main window is closed.
                     let window = ["main", "pill"].iter().find_map(|label| app.get_webview_window(label));
                     let theme = window.and_then(|window| window.theme().ok());
                     #[cfg(native_pill)]
@@ -944,7 +938,6 @@ pub(crate) fn system_is_dark() -> bool {
     SYSTEM_THEME.lock().is_ok_and(|theme| theme.is_dark())
 }
 
-/// The tray icon follows the system theme while there is no window that does.
 #[cfg(all(native_pill, not(target_os = "linux")))]
 pub(crate) fn system_theme_changed(app: &AppHandle) {
     if crate::main_window::page_is_gone(app) && appearance_mode(app).as_deref().unwrap_or("system") == "system" {

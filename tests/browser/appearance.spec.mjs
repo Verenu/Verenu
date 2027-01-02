@@ -70,7 +70,6 @@ test('Appearance saves accent and font, undoes a theme, and turns one off in one
   await solarized.click();
   await expect(solarized).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => session.setting('appearance_mode')).toBe('custom');
-  // The session's own Dev tests button can cover this one at phone width.
   await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter');
   await expect(solarized).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(async () => await session.setting('appearance_mode') ?? 'system').toBe(before);
@@ -79,7 +78,6 @@ test('Appearance saves accent and font, undoes a theme, and turns one off in one
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-font', 'mono');
 
-  // However many themes were tried, one press goes back to the mode from before them.
   await openAppearance(page);
   await expect(page.getByRole('button', { name: 'Turn off theme', exact: true })).toHaveCount(0);
   await page.getByRole('radio', { name: 'Light', exact: true }).click();
@@ -95,7 +93,6 @@ test('Appearance saves accent and font, undoes a theme, and turns one off in one
   await expect(page.getByRole('button', { name: 'No theme', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
-  // General holds no second copy of these choices.
   await page.locator('[data-debug-id="settings.general"]').click();
   await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Light', exact: true })).toHaveCount(0);
@@ -118,7 +115,6 @@ test('Reset waits for an in-flight font save instead of half resetting', async (
   await page.getByRole('radio', { name: 'Mono', exact: true }).click();
   await held.sent;
   await expect(page.getByRole('button', { name: 'Reset look', exact: true })).toHaveAttribute('aria-disabled', 'true');
-  // aria-disabled keeps it focusable, so dispatch the click to prove the handler itself refuses.
   await page.getByRole('button', { name: 'Reset look', exact: true }).dispatchEvent('click');
   held.release();
   await expect.poll(() => session.setting('interface_font')).toBe('mono');
@@ -135,7 +131,6 @@ test('font choices wait while Reset is saving', async ({ page, session }) => {
   const font = Promise.withResolvers();
   await page.route('**/__verenu_dev/invoke', async route => {
     const { command, args } = route.request().postDataJSON();
-    // Hold a font save too, so an unguarded Mono choice would still be pending when Reset reaches the font.
     if (command === 'save_setting' && args.key === 'interface_font' && args.value === 'mono') await font.promise;
     await route.fallback();
   });
@@ -143,7 +138,6 @@ test('font choices wait while Reset is saving', async ({ page, session }) => {
   await held.sent;
   const mono = page.getByRole('radio', { name: 'Mono', exact: true });
   await expect(mono).toHaveAttribute('aria-disabled', 'true');
-  // aria-disabled keeps it focusable, so dispatch the click to prove the handler itself refuses.
   await mono.dispatchEvent('click');
   held.release();
   await expect.poll(() => session.setting('accent_color')).toBeNull();

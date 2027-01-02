@@ -73,15 +73,10 @@ fn requested_control_keys() -> [String; 2] {
         .unwrap_or_else(|| ["Escape".into(), "Space".into()])
 }
 static CONFIG_GENERATION: AtomicU64 = AtomicU64::new(0);
-/// Wakes the portal session for work that cannot wait for the next desktop check.
 static SESSION_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
-/// Automatic rebinds triggered by the periodic desktop check since the last
-/// settled check or user change. Bounded so a persistent failure cannot loop.
 static DESKTOP_REBINDS: AtomicU64 = AtomicU64::new(0);
 const MAX_DESKTOP_REBINDS: u64 = 5;
 
-/// Minimum session age before the next automatic desktop rebind: none for the
-/// first, then 10s doubling, capped at 5 minutes.
 fn desktop_rebind_backoff(attempts: u64) -> Duration {
     match attempts {
         0 => Duration::ZERO,
@@ -624,7 +619,6 @@ fn refresh_space_listening() {
     }
 }
 
-/// While idle, an armed control means an earlier disarm failed.
 fn controls_armed() -> bool {
     ESCAPE_ARMED.load(Ordering::SeqCst) || SPACE_ARMED.load(Ordering::SeqCst)
 }
@@ -1035,7 +1029,6 @@ fn failure_statuses(
                 .map(|status| status.requested.clone()).unwrap_or_else(|| default.into()),
             active: None,
             codes: vec![],
-            // One cause, said once. The other rows on that page only show as unavailable.
             note: match id {
                 "dictation" => Some(failure.note()),
                 "capture" => Some("Shortcuts are off. See Settings > General.".into()),

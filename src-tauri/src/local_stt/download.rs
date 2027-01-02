@@ -331,7 +331,6 @@ pub async fn download_model(
         .truncate(start_bytes == 0)
         .open(&partial_path)
         .await?;
-    // Only now has a download that starts over given back the space of the old one.
     model_download::ensure_disk_space(root, downloaded_bytes, total_bytes)?;
 
     while let Some(chunk) = while_wanted(&cancel, download.chunk()).await? {

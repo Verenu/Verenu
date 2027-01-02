@@ -57,7 +57,6 @@
     { value: 'benchmark', label: 'Benchmark' }, { value: 'settings', label: 'Developer Settings' },
   ]);
 
-  // Settings search names a place on one of the tabs, so show that tab before the page looks for it.
   const TARGET_VIEW: Record<string, View> = {
     'developer-benchmark': 'benchmark', 'developer-download-logs': 'overview', 'developer-latest-failures': 'overview', 'developer-overview': 'overview',
     'developer-pipeline': 'dictations', 'developer-log-stream': 'logs', 'developer-resources': 'resources',
@@ -73,7 +72,6 @@
     statusTimer = setTimeout(() => (status = ''), 5000);
   }
 
-  /** Everything that leaves this page goes through the scrub, whichever button copied it. */
   async function copy(text: string, what: string) {
     try { await navigator.clipboard.writeText(scrubReport(text)); say(what); }
     catch { say('Could not use the clipboard.'); }
@@ -188,7 +186,6 @@
 <style>
   .head { align-items: flex-start; display: flex; gap: 16px; justify-content: space-between; }
   .head > div { min-width: 0; }
-  /* The phone header already says "Developer", so there is no heading for the lede to tuck under. */
   :global(.app[data-compact-nav='true']) .head { gap: 12px; }
   .copy { align-items: center; display: inline-flex; flex: 0 0 auto; gap: 7px; }
   .status-line { align-items: center; color: var(--ink-soft); display: flex; font-size: var(--fs-small); line-height: 1.4; min-height: 24px; overflow-wrap: anywhere; padding: 4px 0; }

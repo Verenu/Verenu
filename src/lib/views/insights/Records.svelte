@@ -32,7 +32,6 @@
     return rows;
   });
 
-  /** The page opens at its top, with its name and the way back. Then it scrolls down to the row, only as far as needed. */
   function streakRow(node: HTMLElement, wanted: boolean) {
     if (!wanted) return;
     insightsSession.showStreak = false;
@@ -68,7 +67,6 @@
   .total { margin: calc(-1 * var(--s-2)) 0 var(--s-4); color: var(--ink); font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.025em; overflow-wrap: anywhere; }
   .track { height: 6px; overflow: hidden; border-radius: var(--r-full); background: var(--paper-3); }
   .track span { display: block; height: 100%; min-width: 6px; border-radius: inherit; background: var(--voice); }
-  /* The same light as a setting that search opened, reaching past the text like a row on Home. */
   tr { scroll-margin-block: 72px; }
   tr:global(.lit) { position: relative; isolation: isolate; }
   tr:global(.lit) th::before { content: ''; position: absolute; z-index: -1; inset: 0 -10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--voice) 16%, transparent); opacity: 0; animation: streak-lit 2200ms 420ms var(--ui-ease-out); pointer-events: none; }

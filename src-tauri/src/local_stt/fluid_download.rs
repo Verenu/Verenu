@@ -38,21 +38,17 @@ struct Bundle {
 }
 #[derive(Deserialize)]
 struct Artifact {
-    /// Local file name, relative to the installed model folder.
     path: String,
     sha256: String,
     size: u64,
-    /// Path inside the Hugging Face repo, when it differs from `path`.
     #[serde(default)]
     source: Option<String>,
-    /// Repo and revision for this file, when it differs from the bundle.
     #[serde(default)]
     repo: Option<String>,
     #[serde(default)]
     revision: Option<String>,
 }
 
-/// Bundles for FluidAudio (CoreML) models and for speech models hosted on Hugging Face.
 fn load_bundles() -> anyhow::Result<Vec<Bundle>> {
     let mut bundles: Vec<Bundle> = serde_json::from_str(include_str!("fluid_assets.json"))?;
     bundles.extend(serde_json::from_str::<Vec<Bundle>>(include_str!(
@@ -68,7 +64,6 @@ fn bundle_by_id(id: &str) -> anyhow::Result<Bundle> {
         .ok_or_else(|| anyhow::anyhow!("unknown CoreML bundle"))
 }
 
-/// True when a model is installed from pinned Hugging Face files instead of an archive.
 pub fn has_bundle(id: &str) -> bool {
     bundle_by_id(id).is_ok()
 }

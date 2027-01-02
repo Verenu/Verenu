@@ -9,8 +9,6 @@ use tokio::time::{timeout, Duration};
 pub const PROTOCOL_VERSION: u32 = 4;
 
 pub const MAX_MESSAGE_BYTES: u32 = 64 * 1024 * 1024;
-// Negotiated frames set the length's high bit and prefix gzip data with the
-// uncompressed JSON length. Older peers only receive the original framing.
 const COMPRESSED_FRAME: u32 = 1 << 31;
 const COMPRESSION_MIN_BYTES: usize = 1024;
 
@@ -20,7 +18,6 @@ const FRAME_MEMORY_PERMITS: u32 = (FRAME_MEMORY_BUDGET_BYTES / FRAME_MEMORY_UNIT
 const OUTGOING_MEMORY_PERMITS: u32 = FRAME_MEMORY_PERMITS + 1;
 const MUTE_CONTROL_MEMORY_PERMITS: usize = 64;
 const MAX_MUTE_DEVICE_UUID_BYTES: usize = 128;
-/// A UUID with room to spare. Longer ones are ignored.
 pub(crate) const MAX_MUTE_DICTATION_BYTES: usize = 64;
 const MAX_MUTE_CONTROL_BYTES: usize = 1024;
 
@@ -34,8 +31,6 @@ fn frame_memory() -> Arc<Semaphore> {
 }
 
 fn incoming_small_frame_memory() -> Arc<Semaphore> {
-    // Frame type is unknown until decoding, so reserve space for any small
-    // uncompressed frame independently of the bulk pool.
     static MEMORY: OnceLock<Arc<Semaphore>> = OnceLock::new();
     MEMORY
         .get_or_init(|| Arc::new(Semaphore::new(MUTE_CONTROL_MEMORY_PERMITS)))
@@ -43,8 +38,6 @@ fn incoming_small_frame_memory() -> Arc<Semaphore> {
 }
 
 fn outgoing_frame_memory() -> Arc<Semaphore> {
-    // Separate inbound and outbound pools keep full-duplex peers from holding
-    // all permits while each waits for the other to read a frame.
     static MEMORY: OnceLock<Arc<Semaphore>> = OnceLock::new();
     MEMORY
         .get_or_init(|| Arc::new(Semaphore::new(OUTGOING_MEMORY_PERMITS as usize)))
@@ -76,7 +69,6 @@ pub struct Hello {
     pub vocabulary_usage: bool,
     #[serde(default, rename = "z", skip_serializing_if = "is_false")]
     pub compressed_frames: bool,
-    /// See `compat`. Zero means a build from before versions could differ.
     #[serde(default)]
     pub data_version: u32,
     #[serde(default)]
@@ -148,7 +140,6 @@ pub struct DeviceStatsDto {
     pub device_id: String,
     pub total_words: i64,
     pub dictionary_fixes: i64,
-    /// See `word_counts`. Versions from before it do not send one.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub epoch: i64,
 }
@@ -230,7 +221,6 @@ pub struct OpsBatch {
 pub enum Message {
     DictationMute {
         device_uuid: String,
-        /// Random, and the same for every request of one dictation. Older versions do not send it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dictation: Option<String>,
     },
@@ -329,7 +319,6 @@ async fn send_message_with_budgets<W: AsyncWrite + Unpin>(
     if !is_mute_control {
         return send_message_with_budget(writer, message, compression, bulk_budget).await;
     }
-    // Keep bounded mute frames independent of bulk writes and blocking workers.
     let _memory = control_budget
         .acquire_owned()
         .await
@@ -457,8 +446,6 @@ pub async fn read_message_with_timeout<R: AsyncRead + Unpin>(
     }
 }
 
-/// Refuses everything that is compressed or bigger than a message about muting, by its header.
-/// Has no time limit, and does not check whether the network may be used.
 pub async fn read_mute_control<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Message> {
     let nothing_big = Arc::new(Semaphore::new(0));
     nothing_big.close();
@@ -555,7 +542,6 @@ mod tests {
         let bulk = Arc::new(Semaphore::new(1));
         let small = Arc::new(Semaphore::new(1));
         let (mut sender, mut reader) = tokio::io::duplex(32);
-        // Reserve the bulk pool for a compressed frame whose body never arrives.
         sender
             .write_all(&(super::COMPRESSED_FRAME | 8).to_be_bytes())
             .await
@@ -595,7 +581,6 @@ mod tests {
 
     #[test]
     fn a_mute_names_its_dictation_only_if_there_is_a_name_and_older_versions_can_read_it() {
-        /// The request as 0.18.0 knows it.
         #[derive(serde::Deserialize)]
         #[serde(tag = "type", rename_all = "snake_case")]
         enum Older {

@@ -16,14 +16,12 @@ class VerenuApplication : Application() {
   private var unlockReceiver: BroadcastReceiver? = null
   private var wantsMute = false
 
-  /** A request made before the unlock is kept, and applied by startup. */
   @Synchronized
   fun updateMediaMute(muted: Boolean) {
     wantsMute = muted
     if (started) audioMute.update(muted) else startIfUnlocked()
   }
 
-  /** Another device wants silence, so what plays here waits. */
   fun updateMediaPause(pause: Boolean) = mediaPause.update(pause)
 
   override fun onCreate() {
@@ -43,14 +41,9 @@ class VerenuApplication : Application() {
     }
     unlockReceiver = receiver
     registerReceiver(receiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
-    // The unlock can land between the first check and the registration.
     startIfUnlocked()
   }
 
-  /**
-   * Runs startup once, as soon as storage is readable. A mute request also goes
-   * through here, so a late unlock broadcast cannot undo it.
-   */
   @Synchronized
   private fun startIfUnlocked(): Boolean {
     if (started) return true
@@ -58,7 +51,6 @@ class VerenuApplication : Application() {
     started = true
     unlockReceiver?.let(::unregisterReceiver)
     unlockReceiver = null
-    // Restores the volume an earlier process left muted, before any new mute.
     audioMute.update(false)
     if (wantsMute) audioMute.update(true)
     removeOldAnalyticsData()
@@ -66,7 +58,6 @@ class VerenuApplication : Application() {
     return true
   }
 
-  /** Older versions kept a second analytics identity and event queue outside the Rust backend. */
   private fun removeOldAnalyticsData() {
     val preferences = File(applicationInfo.dataDir, "shared_prefs").list().orEmpty()
       .filter { it.endsWith(".xml") }

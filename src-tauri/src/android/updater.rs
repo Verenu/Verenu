@@ -53,8 +53,6 @@ pub async fn install(
     Ok(crate::commands::InstallOutcome::InstallerOpened)
 }
 
-/// Posts the same notification as the daily check, so there is never a second
-/// one and an update clears it.
 pub async fn notify(app: &AppHandle, version: &str) -> Result<(), String> {
     app.state::<AndroidUpdater<tauri::Wry>>()
         .0
@@ -63,7 +61,6 @@ pub async fn notify(app: &AppHandle, version: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Says that a big sync has started, unless the app is on screen or notifications are off.
 pub async fn notify_sync(app: &AppHandle, title: &str, text: &str) -> Result<(), String> {
     app.state::<AndroidUpdater<tauri::Wry>>()
         .0
@@ -72,8 +69,6 @@ pub async fn notify_sync(app: &AppHandle, title: &str, text: &str) -> Result<(),
         .map_err(|e| e.to_string())
 }
 
-/// Runs the shared update check for `VerenuUpdateJob`, with or without the app
-/// open. Returns the version to announce, or null.
 #[no_mangle]
 pub extern "system" fn Java_com_verenu_app_VerenuUpdateJob_updateToAnnounce<'local>(
     mut env: jni::JNIEnv<'local>,
@@ -99,11 +94,9 @@ pub extern "system" fn Java_com_verenu_app_VerenuUpdateJob_updateToAnnounce<'loc
 }
 
 fn update_to_announce(data_dir: &std::path::Path) -> anyhow::Result<Option<String>> {
-    // The next start wipes these files, so leave them alone.
     if crate::legal_deletion::marker_path(data_dir).try_exists()? {
         return Ok(None);
     }
-    // The app sets the same value when it starts.
     std::env::set_var("VERENU_APP_DATA_DIR_OVERRIDE", data_dir);
     let settings = crate::data::store::SettingsHandle::shared().map_err(anyhow::Error::msg)?;
     crate::legal_consent::install_network_settings(settings.clone());

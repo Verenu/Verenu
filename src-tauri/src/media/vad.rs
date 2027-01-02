@@ -14,8 +14,6 @@ const MIN_SPEECH_MS_BASE: u64 = 300;
 const MIN_SPEECH_RATIO_BASE: f32 = 0.12;
 const MIN_LONGEST_RUN_MS_BASE: u64 = 250;
 
-/// Proof for writing text that a speech model did not find by itself. Key clicks pass
-/// the normal check, but only speech keeps scoring this high.
 const CLEAR_SPEECH_PROBABILITY: f32 = 0.9;
 const MIN_CLEAR_SPEECH_MS: u64 = 300;
 
@@ -209,14 +207,12 @@ impl LiveSpeechDetector {
         self.speech_confirmed
     }
 
-    /// Its model for the next check, unless it never loaded or failed.
     pub fn into_model(self) -> Option<SpeechModel> {
         let mut vad = self.vad?;
         transcribe_rs::vad::Vad::reset(&mut vad);
         Some(SpeechModel(vad))
     }
 
-    /// Without the speech model `speech_active` stays false, which says nothing.
     pub fn has_model(&self) -> bool {
         self.vad.is_some()
     }
@@ -249,20 +245,16 @@ fn gain_leniency_scale(active_gain: f32) -> f32 {
     }
 }
 
-/// A loaded speech model that remembers nothing it heard. Loading takes most of the time of
-/// a check, so the recording hands over the one it used.
 pub struct SpeechModel(transcribe_rs::vad::SileroVad);
 
 impl SpeechModel {
     fn load() -> anyhow::Result<Self> {
-        // `scan_for_speech` compares the probabilities itself, so this threshold is not used.
         transcribe_rs::vad::SileroVad::new(&staged_model_path()?, SPEECH_PROBABILITY_THRESHOLD)
             .map(Self)
             .map_err(|e| anyhow::anyhow!("failed to load Silero VAD model: {e}"))
     }
 }
 
-/// Loads the speech model if there is none to reuse.
 pub fn analyze_speech_with_sensitivity(
     model: Option<SpeechModel>,
     samples_16k: &[f32],
@@ -277,8 +269,6 @@ pub fn analyze_speech_with_sensitivity(
     })
 }
 
-/// Stricter than the check that starts transcription, and never relaxed for mic gain
-/// or repeated attempts.
 pub fn has_clear_speech(samples_16k: &[f32]) -> anyhow::Result<bool> {
     let SpeechModel(mut vad) = SpeechModel::load()?;
     scan_for_clear_speech(samples_16k, |frame| {
@@ -309,9 +299,6 @@ fn speech_probability_threshold(sensitivity_level: u8) -> f32 {
     (SPEECH_PROBABILITY_THRESHOLD * adaptive_scale).max(0.16)
 }
 
-/// Stops at the first frame that proves speech. The user waits for this scan
-/// before transcription starts, and later frames cannot undo an accept: the clip
-/// length is fixed, while speech time and the longest run only grow.
 #[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 fn scan_for_speech(
     samples_16k: &[f32],
@@ -402,7 +389,6 @@ mod tests {
 
     #[test]
     fn clicks_that_pass_the_normal_check_are_not_clear_speech() {
-        // 5 ms noise bursts, nine a second, like fast typing.
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
         let clicks: Vec<f32> = (0..5 * 16_000)
             .map(|i| {
@@ -438,7 +424,6 @@ mod tests {
             .collect();
         assert!(has_clear_speech(&speech).expect("clear speech check"));
 
-        // The model of a recording starts over, as if it had heard nothing.
         let mut recording = LiveSpeechDetector::new(store::DEFAULT_MIC_GAIN);
         recording.push(&speech);
         let SpeechModel(mut reused) = recording.into_model().expect("model");
@@ -466,7 +451,6 @@ mod tests {
     const GAINS: [f32; 4] = [1.0, store::DEFAULT_MIC_GAIN, 5.0, store::MAX_MIC_GAIN];
     const SENSITIVITY_LEVELS: std::ops::RangeInclusive<u8> = 0..=4;
 
-    /// The verdict from every frame of the clip, without stopping early.
     fn full_scan_verdict(probabilities: &[f32], active_gain: f32, level: u8) -> bool {
         let threshold = speech_probability_threshold(level);
         let scale =
@@ -488,8 +472,6 @@ mod tests {
         )
     }
 
-    /// Scans a clip with the given per-frame probabilities; returns the verdict
-    /// and how many frames were inferred.
     fn scan_probabilities(probabilities: &[f32], active_gain: f32, level: u8) -> (bool, usize) {
         let samples = vec![0.0; probabilities.len() * FRAME_SAMPLES];
         let mut inferred = 0;
@@ -515,7 +497,6 @@ mod tests {
 
     #[test]
     fn early_exit_matches_full_scan_for_random_probabilities() {
-        // xorshift with a fixed seed, so a failure repeats.
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
         let mut random = || {
             state ^= state << 13;
@@ -526,7 +507,6 @@ mod tests {
         let (mut accepted, mut rejected) = (0, 0);
         for _ in 0..2_000 {
             let frames = (random() * 400.0) as usize;
-            // Mostly quiet to mostly speech, in runs of varying length.
             let speech_share = random() * random();
             let run_change = random();
             let mut speaking = false;
@@ -561,14 +541,12 @@ mod tests {
             (true, 10)
         );
 
-        // Two-frame bursts never make a long run, so this passes on ratio alone.
         let bursts: Vec<f32> = (0..1_000).map(|i| f32::from(i % 4 < 2)).collect();
         assert_eq!(
             scan_probabilities(&bursts, store::DEFAULT_MIC_GAIN, 0),
             (true, 238)
         );
 
-        // A rejection still needs every frame.
         let silence = vec![0.0; 1_000];
         assert_eq!(
             scan_probabilities(&silence, store::DEFAULT_MIC_GAIN, 0),

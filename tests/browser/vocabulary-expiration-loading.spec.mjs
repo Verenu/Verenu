@@ -7,7 +7,6 @@ const rowOf = page => page.locator('[data-setting-target="text-vocabulary-expira
 const selectOf = page => rowOf(page).getByRole('button', { name: 'Delete unused vocabulary after' });
 const failCommand = (page, command, error) => page.route('**/__verenu_dev/invoke', route => route.request().postDataJSON()?.command === command
   ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error }) }) : route.fallback());
-/** Keeps the first answer about the policy, as it is at that moment, until the test lets it through. */
 const holdPolicy = page => holdCommand(page, 'get_vocabulary_expiration', null, { answered: true, once: true });
 
 test.afterEach(({ session }) => expireAfter(session, null));

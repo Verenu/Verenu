@@ -57,8 +57,6 @@ impl fmt::Display for ChunkedPasteError {
 }
 impl std::error::Error for ChunkedPasteError {}
 
-/// Pauses while the user talks. Before the first chunk it gives up instead, so that the whole
-/// insertion can start over.
 pub(super) async fn paste(backend: &mut impl PasteBackend, text: &str, quiet: &super::Quiet<'_>) -> anyhow::Result<()> {
     let mut attempted_chunks = 0;
     let result = async {
@@ -204,12 +202,10 @@ mod tests {
     #[tokio::test]
     async fn paste_chunks_pause_while_the_user_talks() {
         use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-        // Talking from the start: nothing is written.
         let mut backend = fixture();
         let error = paste(&mut backend, "text", &Quiet(&|| true)).await.unwrap_err();
         assert!(error.is::<super::super::TalkingAgain>());
         assert!(backend.writes.is_empty());
-        // Talking between two chunks: the rest follows, once.
         let (polls, talked) = (AtomicU32::new(0), AtomicBool::new(false));
         let talks = || {
             let talking = (2..6).contains(&polls.fetch_add(1, Ordering::SeqCst));

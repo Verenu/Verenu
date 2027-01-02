@@ -1,6 +1,5 @@
 import { test, expect, holdCommand } from './fixtures.mjs';
 
-// Delay delivery of the real module, without substituting its response or IPC.
 async function holdModule(page, filename) {
   const held = Promise.withResolvers();
   const started = Promise.withResolvers();
@@ -12,7 +11,6 @@ async function holdModule(page, filename) {
   return { started: started.promise, release: held.resolve };
 }
 
-/** The rail on a desktop, the bottom bar on a phone. */
 async function navigate(page, target) {
   const rail = page.locator(`[data-debug-id="nav.${target}"]`);
   if (await rail.isVisible()) await rail.click();
@@ -117,7 +115,6 @@ test('slow Context data fills the same tab panel without replaying its entrance'
   await expect(page.locator('.tab-panel')).toHaveAttribute('id', 'context-panel-vocabulary');
 });
 
-// The phone layout slides its pages side by side and keeps their place. See phone-layout.spec.mjs.
 test('page swaps show one page in every frame and start at the top', async ({ page }) => {
   await expect(page.locator('h1.page-h').filter({ hasText: 'Welcome back' })).toBeVisible();
   for (const target of ['insights', 'home', 'insights', 'home']) {

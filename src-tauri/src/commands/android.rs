@@ -219,13 +219,11 @@ pub async fn android_read_permissions(app: AppHandle) -> Result<serde_json::Valu
     }
 }
 
-/// Milliseconds until the pill comes back after the user dropped it on the hide area.
 #[tauri::command]
 pub async fn android_pill_hidden_ms(app: AppHandle) -> Result<u64, String> {
     pill_visibility(&app, "pillHidden").await
 }
 
-/// Brings a hidden pill back now.
 #[tauri::command]
 pub async fn android_show_pill(app: AppHandle) -> Result<u64, String> {
     pill_visibility(&app, "showPill").await

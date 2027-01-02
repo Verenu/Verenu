@@ -35,7 +35,6 @@ data class BridgeStateSnapshot(
     val hidePillOffline: Boolean = true,
     val appearanceMode: String = "system",
     val audioMuteRequested: Boolean = false,
-    /** The devices whose dictation keeps this one silent, or null. */
     val mutedBy: String? = null,
     val syncMutingEnabled: Boolean = false,
 )
@@ -152,7 +151,6 @@ class VerenuBridge(appContext: Context) {
         )
     }
 
-    /** [cover] also switches "on the keyboard's mic button", or leaves it alone when null. */
     fun savePillPosition(target: String, position: String, cover: Boolean? = null): Boolean =
         request(
             "POST",
@@ -183,7 +181,6 @@ class VerenuBridge(appContext: Context) {
                 .put("supportsSetText", supportsSetText),
         )
 
-    /** Turns the sound back on for the rest of the dictations that kept this device silent at [uptimeMs]. */
     fun unmute(uptimeMs: Long): Boolean = request("POST", "/v1/unmute", JSONObject().put("uptimeMs", uptimeMs))?.optBoolean("ok") == true
 
     fun reportServiceFailure(): JSONObject? = request("POST", "/v1/recording/service-failed")
@@ -217,7 +214,6 @@ class VerenuBridge(appContext: Context) {
     fun stopAppDictation(digest: String, session: String): JSONObject? =
         request("POST", "/v1/app-dictation/stop", JSONObject().put("app", digest).put("session", session))
 
-    /** Cancels whatever this app has running, so it also covers a start that was not answered. */
     fun cancelAppDictation(digest: String): JSONObject? =
         request("POST", "/v1/app-dictation/cancel", JSONObject().put("app", digest))
 
@@ -244,7 +240,6 @@ class VerenuBridge(appContext: Context) {
                 .put("copied", copied),
         )
 
-    /** Text around the caret. It is only used to format the pending insertion and is never stored. */
     class CaretText(
         val left: String,
         val right: String,
@@ -254,7 +249,6 @@ class VerenuBridge(appContext: Context) {
         val field: FieldNames,
     )
 
-    /** What the app calls the field. Only used to recognise a search box. */
     class FieldNames(
         val viewId: String,
         val webRole: String,

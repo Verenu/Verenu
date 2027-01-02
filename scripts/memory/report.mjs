@@ -1,4 +1,3 @@
-/** Turns the samples of `measure-memory.mjs` into medians, ranges and a table. Pure. */
 export const STATES = [
   { id: 'open', label: 'Fresh launch, window open' },
   { id: 'tray', label: 'Window closed to the tray' },
@@ -23,7 +22,6 @@ export function spread(values) {
   return { median, min: sorted[0], max: sorted[sorted.length - 1], n: sorted.length };
 }
 
-/** Processes of one kind, so WebKit's helpers add up under one name. */
 export function byName(processes) {
   const sums = {};
   for (const { name, bytes } of processes) sums[name] = (sums[name] ?? 0) + bytes;

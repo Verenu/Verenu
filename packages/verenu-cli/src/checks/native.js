@@ -27,7 +27,7 @@ export async function nativeChecks({ dataDir, settings, env = process.env, platf
       const content = await readFile(p, 'utf8');
       crash ||= /(?:panic(?:ked)? at|fatal startup|frontend watchdog|segmentation fault)/i.test(content);
       keyringError ||= /(?:secret service|keyring|keychain|credential manager).{0,100}(?:unavailable|locked|failed|error)/i.test(content);
-    } catch { /* A non-readable log cannot establish an error. */ }
+    } catch { }
   }
   const launch = result('launch', !binary ? 'warn' : crash ? 'fail' : 'pass', !binary ? 'Executable not found on PATH. Set VERENU_BINARY to the installed binary.' : crash ? 'Executable found; logs contain a crash marker. Inspect local logs.' : 'Executable is present and executable; no crash markers found in inspected logs.');
   let keyring;

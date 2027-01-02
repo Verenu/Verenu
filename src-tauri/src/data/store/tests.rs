@@ -362,10 +362,8 @@ fn deprecated_assemblyai_models_migrate_without_touching_other_picks() {
     assert!(cfg.dual_transcription_enabled);
     assert_eq!(cfg.transcription_language, "pl");
     assert_eq!(cfg.cleanup_default_model, "google/gemini-helium");
-    // Settings from before the default and backup models had their own keys.
     assert_eq!(load(&[(TRANSCRIPTION_MODEL, json!("assemblyai/universal-3-5-pro"))]).transcription_default_model, new);
     assert_eq!(load(&[(TRANSCRIPTION_PROVIDER, json!(ASSEMBLYAI)), (TRANSCRIPTION_MODEL, json!("assemblyai/"))]).transcription_default_model, new);
-    // As a backup, next to the new one.
     let cfg = load(&[
         (TRANSCRIPTION_DEFAULT_MODEL, json!("groq/whisper-large-v3")),
         (TRANSCRIPTION_FALLBACK_MODELS, json!(["assemblyai/universal-3-5-pro", new])),
@@ -523,7 +521,6 @@ fn an_existing_muting_choice_stands_for_both_directions_once() {
         assert_eq!(settings.get(SYNC_MUTE_ALLOWED), Some(json!(both)));
         assert_eq!(settings.get(SYNC_MUTING_ENABLED), old.map(|old| json!(old)), "the first setting stays as it was");
 
-        // From then on they are separate, also for later starts.
         settings.save_value(SYNC_MUTING_ENABLED, json!(!both)).unwrap();
         split_sync_muting(&settings).unwrap();
         assert_eq!(settings.get(SYNC_MUTE_ALLOWED), Some(json!(both)));

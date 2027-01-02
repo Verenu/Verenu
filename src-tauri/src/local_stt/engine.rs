@@ -57,7 +57,6 @@ mod tests {
         let mut engine = load_engine(&manifest, Path::new(&model)).unwrap();
         let vocabulary = super::super::vocabulary::Vocabulary::from_terms([]);
         let cancellation = std::sync::atomic::AtomicBool::new(false);
-        // Steady hiss, for which the model picks end-of-text at once.
         let mut seed = 1u32;
         let hiss: Vec<f32> = (0..32_000)
             .map(|_| {

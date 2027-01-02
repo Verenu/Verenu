@@ -484,7 +484,6 @@ const PHONE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 fn all_time(fixture: &Fixture) -> i64 { db::query_stats(&fixture.db).unwrap().total_words }
 
-/// The same backup from a version that did not know how recent a counter is.
 fn from_an_older_version(mut backup: serde_json::Value) -> serde_json::Value {
     let activity = backup["activity"].as_object_mut().unwrap();
     activity.remove("deleted_words");
@@ -501,7 +500,6 @@ fn an_old_backup_does_not_bring_back_a_number_that_was_too_high() {
     let words = |fixture: &Fixture, sql: &str| { fixture.db.lock().unwrap().execute(sql, []).unwrap(); };
     words(&phone, "UPDATE lifetime_stats SET total_words = 721");
     let old = from_an_older_version(backup_of(&phone));
-    // The phone corrects itself, and the PC hears of it.
     words(&phone, "UPDATE lifetime_stats SET total_words = 100, epoch = 2");
     let exchange = crate::sync::engine::build_stats_exchange(&phone.db.lock().unwrap(), PHONE).unwrap();
     crate::sync::engine::apply_stats_exchange(&pc.db.lock().unwrap(), &exchange).unwrap();
@@ -510,7 +508,6 @@ fn an_old_backup_does_not_bring_back_a_number_that_was_too_high() {
         for _ in 0..2 { restore(&pc, backup); restore(&phone, backup); }
         assert_eq!((all_time(&pc), all_time(&phone)), (102, 100));
     }
-    // Without the phone, its old number is all there is, until the phone says better.
     let fresh = Fixture::new();
     restore(&fresh, &old);
     assert_eq!(all_time(&fresh), 723);
@@ -528,11 +525,9 @@ fn a_backup_keeps_deletes_and_can_bring_a_dictation_back() {
     let id = phone.number("SELECT id FROM transcriptions WHERE raw_text LIKE 'four%'");
     db::delete_history_entry(&phone.db, id).unwrap();
     assert_eq!(all_time(&phone), total - 4);
-    // Another device that starts from this backup shows the same.
     let own = all_time(&fresh);
     restore(&fresh, &backup_of(&phone));
     assert_eq!(all_time(&fresh), own + total - 4);
-    // The one from before the delete has the dictation, so its words are back, once.
     for backup in [&from_an_older_version(before.clone()), &before] { restore(&phone, backup); assert_eq!(all_time(&phone), total); }
     let id = phone.number("SELECT id FROM transcriptions WHERE raw_text LIKE 'four%'");
     db::delete_history_entry(&phone.db, id).unwrap();

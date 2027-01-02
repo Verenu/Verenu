@@ -116,7 +116,6 @@ pub const ANDROID_PILL_SCREEN_POSITIONS: [&str; 9] = [
 ];
 
 pub const ANDROID_PILL_POSITIONS: [&str; 12] = [
-    // Right above or below the text field.
     "field",
     "keyboard-left",
     "keyboard-right",
@@ -134,7 +133,6 @@ pub const DEFAULT_ANDROID_PILL_POSITION: &str = "field";
 
 pub const DEFAULT_ANDROID_PILL_DOCK_POSITION: &str = "screen-bottom";
 
-/// `free:<x>,<y>`: where the user dropped the pill, each from 0 (left, top) to 1.
 fn is_free_pill_position(value: &str) -> bool {
     let fraction = |part: &str| {
         part.len() <= 8
@@ -151,7 +149,6 @@ pub fn is_android_pill_position(value: &str) -> bool {
     ANDROID_PILL_POSITIONS.contains(&value) || is_free_pill_position(value)
 }
 
-/// Where the pill can rest without a keyboard.
 pub fn is_android_pill_dock_position(value: &str) -> bool {
     ANDROID_PILL_SCREEN_POSITIONS.contains(&value) || is_free_pill_position(value)
 }

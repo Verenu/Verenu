@@ -62,7 +62,6 @@ class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
   fun notifySync(invoke: Invoke) {
     val args = invoke.parseArgs(SyncNoticeArgs::class.java)
     activity.runOnUiThread {
-      // Someone who looks at Verenu sees the bar.
       if (!activity.hasWindowFocus()) VerenuSyncNotice.show(activity, args.title, args.text)
       invoke.resolve()
     }

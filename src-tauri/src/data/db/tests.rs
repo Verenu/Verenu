@@ -143,7 +143,6 @@ fn unicode_correction_conflicts_are_consistent_for_recovery_and_projection() {
     let request = status["deleted"][0]["request_id"].as_str().unwrap();
     insert_dictionary_entry_returning(&db, "Second", Some("école"), None).unwrap();
     assert!(restore_expired_vocabulary(&db, request).is_err());
-    // Concurrent offline changes can leave both corrections active after sync.
     db.lock().unwrap().execute("DELETE FROM vocabulary_expiration_marks", []).unwrap();
     let entries = query_dictionary(&db).unwrap();
     assert_eq!(entries.len(), 2);
@@ -1823,8 +1822,6 @@ fn repair_aligns_legacy_inflated_counts_and_refunds_lifetime() {
     assert_eq!(daily, 3);
 }
 
-/// SQLite virtual-machine steps spent in `f`: counts work, so it does not
-/// depend on how fast the machine is.
 fn sqlite_steps(conn: &mut Connection, f: impl FnOnce(&mut Connection)) -> u64 {
     unsafe extern "C" fn tick(count: *mut std::ffi::c_void) -> std::ffi::c_int {
         *count.cast::<u64>() += 1;
@@ -1838,8 +1835,6 @@ fn sqlite_steps(conn: &mut Connection, f: impl FnOnce(&mut Connection)) -> u64 {
     steps
 }
 
-/// `count` dictations, eight per day, each with one stray "-" that older
-/// versions counted as a word. `spoken_words` is an SQL expression.
 fn legacy_history(count: i64, words: i64, spoken_words: &str) -> Db {
     let db = test_db();
     lock_conn(&db).unwrap().execute_batch(&format!(
@@ -1899,7 +1894,6 @@ fn word_repair_and_history_deletes_do_not_rescan_history_per_row() {
 fn upgrade_from_0_21_0_indexes_days_before_counting_them() {
     let path = temp_db_path("day_index_upgrade");
     drop(open(&path).unwrap());
-    // 0.21.0 released schema 32, before the day column had an index.
     Connection::open(&path)
         .unwrap()
         .execute_batch(
@@ -1910,9 +1904,6 @@ fn upgrade_from_0_21_0_indexes_days_before_counting_them() {
         .unwrap();
     let db = open(&path).unwrap();
     let conn = lock_conn(&db).unwrap();
-    // The refresh after all migrations creates the context index first. The day
-    // index only precedes it in the catalog if migration 34 made it, which is
-    // what keeps that migration from reading the history once per dictation.
     let day_index_is_older: bool = conn
         .query_row(
             "SELECT (SELECT rowid FROM sqlite_master WHERE name = 'idx_transcriptions_activity_day')
@@ -2249,8 +2240,6 @@ fn failed_schema_refresh_rolls_back_and_the_next_launch_recovers() {
     let path = temp_db_path("schema_refresh_rollback");
     drop(open(&path).unwrap());
     let fresh = schema_objects(&path);
-    // A table that owns a late index name makes the refresh fail after it has
-    // already replaced most triggers.
     Connection::open(&path)
         .unwrap()
         .execute_batch(
@@ -2304,7 +2293,6 @@ fn library_matches_count_on_the_local_day() {
         assert_eq!(hits, [("greeting", 2), ("Kubernetes", 1)], "range of {days} days");
     }
 
-    // Retention removes whole local days: the cutoff's own day goes and the next one stays.
     let day = |age: i64| (chrono::Local::now() - chrono::Duration::days(age)).format("%Y-%m-%d").to_string();
     {
         let conn = db.lock().unwrap();

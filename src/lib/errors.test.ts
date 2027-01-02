@@ -97,7 +97,6 @@ describe('actionable errors', () => {
       .toBe('Verenu on this device is too old to sync with the other one. Update Verenu here and try again.');
     expect(formatSyncError('peer error: Verenu on the other device is too old to sync with this one. Update Verenu there and try again.'))
       .toContain('Update Verenu there');
-    // Older versions refuse every other version with this message.
     expect(formatSyncError('pairing handshake failed: Both devices must run the same Verenu version. Update the older device and try again.'))
       .toContain('Update Verenu there');
     for (const raw of ['pairing rejected: protocol version 4 not supported', 'peer error: peer speaks sync protocol v4, this device speaks v3', 'peer runs sync protocol v3 but this device speaks v4']) {

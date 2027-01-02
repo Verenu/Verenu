@@ -12,7 +12,6 @@ export interface RunStage {
   label: string;
   ms: number | null;
   state: StageState;
-  /** Provider and model, when the backend recorded them. */
   by: string;
 }
 
@@ -21,11 +20,9 @@ export interface Run {
   startedAt: number;
   totalMs: number | null;
   result: RunResult;
-  /** One or two words for the end of the row. */
   resultLabel: string;
   stages: RunStage[];
   slow: RunStage | null;
-  /** What went wrong, as the app reported it. */
   error: string;
   kind: ErrorKind | null;
   trace: PipelineTrace;
@@ -41,14 +38,11 @@ export interface Problem {
   id: string;
   severity: 'bad' | 'warn';
   title: string;
-  /** The real error, or the measurement that crossed a line. */
   error: string;
   cause: string;
   count: number;
   lastSeen: number;
-  /** Newest first. */
   times: number[];
-  /** False once the same thing worked again. */
   current: boolean;
   dictation: boolean;
   action: ProblemAction;
@@ -67,7 +61,6 @@ export const STAGE_ORDER: readonly { id: StageId; label: string; spans: readonly
   { id: 'insert', label: 'Insert', spans: ['injection'] },
 ];
 
-/** The person stopped, or there was nothing to write down. Nothing is broken. */
 const NOT_A_FAULT: ReadonlySet<ErrorKind> = new Set(['already-recording', 'too-short', 'too-quiet', 'no-speech', 'nothing-transcribed', 'retry-expired', 'consent-required']);
 const NOTHING_HEARD: ReadonlySet<ErrorKind> = new Set(['too-short', 'too-quiet', 'no-speech', 'nothing-transcribed']);
 const PROVIDER_KINDS: ReadonlySet<ErrorKind> = new Set(['auth-401', 'quota', 'missing-key', 'timeout', 'network', 'provider-unavailable', 'provider-response', 'model-unavailable']);
@@ -76,7 +69,6 @@ const PROVIDERS: [RegExp, string][] = [
   [/groq/i, 'Groq'], [/openrouter/i, 'OpenRouter'], [/openai/i, 'OpenAI'], [/gemini|google/i, 'Gemini'], [/assemblyai/i, 'AssemblyAI'], [/\bxai\b/i, 'xAI'],
 ];
 
-/** A slow stage must be slow for this person, not merely the largest part of a quick dictation. */
 const SLOW_MS = 3_000;
 const SLOW_RATIO = 2.5;
 const LOG_LAG_MS = 1_500;
@@ -92,7 +84,6 @@ function median(values: readonly number[]): number | null {
 const spanEnd = (trace: PipelineTrace) => trace.ended_at_ms ?? Number.POSITIVE_INFINITY;
 const stageOf = (span: SpanRecord): StageId | null => STAGE_ORDER.find((stage) => stage.spans.includes(span.stage ?? ''))?.id ?? null;
 
-/** Drop the wrapper the pipeline puts around an error, so the same fault reads the same everywhere. */
 export function plainError(cause: string): string {
   return cause
     .replace(/^pipeline(?: error)?:\s*/i, '')
@@ -118,7 +109,6 @@ function stageInText(text: string): StageId | null {
   return null;
 }
 
-/** Local models and providers arrive as `groq/whisper/transcription` or `primary=a;fallback=b`. */
 function servedBy(spans: readonly SpanRecord[]): string {
   const span = [...spans].reverse().find((item) => item.provider || item.model);
   if (!span) return '';
@@ -128,7 +118,6 @@ function servedBy(spans: readonly SpanRecord[]): string {
 
 const isDictationEvent = (event: Pick<FailureEvent, 'cause' | 'subsystem'>) => /^(pipeline|inject)\b/i.test(event.cause) || /pipeline/i.test(event.subsystem);
 
-/** Every recorded dictation, newest first, with its four stages and what went wrong. */
 export function buildRuns(snapshot: DiagnosticsSnapshot): Run[] {
   const traces = [...snapshot.active_pipelines, ...[...snapshot.recent_pipelines].reverse()]
     .filter((trace, index, all) => all.findIndex((other) => other.trace_id === trace.trace_id) === index)
@@ -193,7 +182,6 @@ export function buildRuns(snapshot: DiagnosticsSnapshot): Run[] {
   });
 }
 
-/** What a usual dictation costs, from the ones that worked. */
 export function typicalRun(runs: readonly Run[]): { total: number; stages: Record<StageId, number | null>; count: number } | null {
   const good = runs.filter((run) => run.result === 'ok' && run.totalMs != null);
   const total = median(good.map((run) => run.totalMs!));
@@ -245,7 +233,6 @@ function titleFor(kind: ErrorKind, provider: string, stage: StageId | null, subs
 
 const readableSubsystem = (value: string) => value.replace(/^verenu::/, '').replace(/::/g, ' ').replace(/_/g, ' ').replace(/^tauri$/, 'the app');
 
-/** Failures grouped by cause, one entry per thing to fix, with the most urgent first. */
 export function buildProblems(snapshot: DiagnosticsSnapshot, runs: readonly Run[], findings: readonly Finding[], now: number): Problem[] {
   interface Bucket { kind: ErrorKind; provider: string; stage: StageId | null; subsystem: string; error: string; times: number[]; recorded: number; dictation: boolean; operation: string }
   const buckets = new Map<string, Bucket>();
@@ -257,7 +244,6 @@ export function buildProblems(snapshot: DiagnosticsSnapshot, runs: readonly Run[
     const stage = stageInText(`${source.cause} ${source.operation ?? ''}`);
     const key = kind === 'unknown' ? `${stage ?? source.subsystem}:${error.toLowerCase().replace(/\d+/g, '#').slice(0, 90)}` : `${kind}:${provider}`;
     const bucket = buckets.get(key) ?? { kind, provider, stage, subsystem: readableSubsystem(source.subsystem), error, times: [], recorded: 0, dictation, operation: source.operation ?? '' };
-    // The longest wording usually carries the status code or the reason.
     if (error.length > bucket.error.length) bucket.error = error;
     bucket.stage ??= stage;
     bucket.dictation ||= dictation;
@@ -268,7 +254,6 @@ export function buildProblems(snapshot: DiagnosticsSnapshot, runs: readonly Run[
   for (const event of snapshot.latest_failures) add(event, [event.timestamp_ms], 0);
   for (const group of snapshot.failure_groups) add({ ...group, cause: group.representative_cause }, [group.last_seen_ms], group.count);
 
-  // The pipeline logs the raw error and then its own wording of it. Keep the one that names a cause.
   const named = [...buckets.values()].filter((bucket) => bucket.dictation && bucket.kind !== 'unknown').flatMap((bucket) => bucket.times);
   for (const [key, bucket] of buckets) {
     if (bucket.dictation && bucket.kind === 'unknown' && bucket.times.every((time) => named.some((other) => Math.abs(other - time) <= SAME_EVENT_MS))) buckets.delete(key);
@@ -276,7 +261,6 @@ export function buildProblems(snapshot: DiagnosticsSnapshot, runs: readonly Run[
 
   const problems: Problem[] = [];
   for (const [key, bucket] of buckets) {
-    // One failed dictation is logged by several layers within moments. Count it once.
     const times = [...bucket.times].sort((a, b) => b - a).filter((time, index, all) => index === 0 || all[index - 1] - time > SAME_EVENT_MS);
     const count = Math.max(times.length, bucket.recorded);
     const heardNothing = NOTHING_HEARD.has(bucket.kind);
@@ -327,7 +311,6 @@ export function buildProblems(snapshot: DiagnosticsSnapshot, runs: readonly Run[
   return problems.sort((a, b) => rank(a) - rank(b) || b.lastSeen - a.lastSeen);
 }
 
-/** One sentence that answers "is something wrong?". */
 export function verdictFor(snapshot: DiagnosticsSnapshot, runs: readonly Run[], problems: readonly Problem[]): Verdict {
   if (snapshot.generated_at_ms === 0) return { tone: 'waiting', title: 'Checking…', detail: '' };
   const current = problems.filter((problem) => problem.current);
@@ -362,7 +345,6 @@ export function readDiagnostics(snapshot: DiagnosticsSnapshot, frontend: readonl
   return { runs, problems, findings, verdict: verdictFor(snapshot, runs, problems), notes: findings.filter((finding) => finding.severity === 'info') };
 }
 
-/** Last pass before text leaves the app. The backend already redacts, this catches what slips through. */
 export function scrubReport(text: string): string {
   return text
     .replace(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g, '[email]')
@@ -372,13 +354,10 @@ export function scrubReport(text: string): string {
     .replace(/\b(?:sk|gsk|xai|pk|rk|ghp|gho|github_pat)[-_][A-Za-z0-9_-]{8,}/g, '[key]')
     .replace(/\bAIza[A-Za-z0-9_-]{16,}/g, '[key]')
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, '[address]')
-    // Long unbroken tokens are keys or hashes. Trace ids keep their dashes and stay.
     .replace(/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{32,}\b/g, '[key]')
-    // Quoted sentences could be something a person said.
     .replace(/"[^"\n]{40,}"/g, '"[text]"');
 }
 
-/** One unit per column, so times line up and compare at a glance. */
 export function shortDuration(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return '';
   if (ms < 60_000) return ms < 50 ? '<0.1 s' : `${(ms / 1_000).toFixed(1)} s`;

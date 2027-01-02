@@ -1,8 +1,6 @@
-/** One entry of `pipeline/steps.rs`, on this page's clock. */
 export type Step = {
   id: number;
   kind: 'record' | 'check' | 'load' | 'transcribe' | 'clean' | 'paste';
-  /** The service, or the app that gets the text. */
   service: string | null;
   local: boolean;
   state: 'running' | 'done' | 'failed' | 'skipped' | 'dropped';
@@ -11,7 +9,6 @@ export type Step = {
   took: number | null;
 };
 
-/** Accepts what the backend sent and moves its ages onto this page's clock. */
 export function readSteps(value: unknown, now: number): Step[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item): Step[] => {

@@ -36,7 +36,6 @@ SETS = {
         'vacuum': 'noise_train/WasherDryer_2', 'typing': 'noise_test/Typing_2',
     },
 }
-# name: speech level in dBFS, room noise in dBFS, then what else happens to it.
 SPOKEN = {
     'normal': dict(level=-28, floor=-68),
     'loud': dict(level=-14, floor=-62),
@@ -133,7 +132,6 @@ def whispered(x, rng):
         a = np.r_[1, np.linalg.solve(signal_toeplitz(r[:-1]), -r[1:])]
         voiced = signal.lfilter([1], a, breath[at:at + size]) * window
         out[at:at + size] += voiced * energy / rms(voiced)
-    # Whispering has little below 500 Hz.
     out = signal.sosfilt(signal.butter(2, 450, 'high', fs=16_000, output='sos'), out[:len(low)])
     return signal.resample_poly(out, 3, 1)[:len(x)]
 
@@ -193,7 +191,6 @@ def build(cache, name, out):
 
     def save(clip, audio, truth):
         audio = np.clip(audio, -1, 1)
-        # Some microphones open with a moment of pure zeros.
         if len(index) % 2:
             audio[:RATE * 60 // 1000] = 0
         wavfile.write(out / f'{clip}.wav', RATE, np.round(audio * 32767).astype(np.int16))
@@ -215,7 +212,6 @@ def build(cache, name, out):
             if spec.get('whisper'):
                 x = whispered(x, rng)
             if spec.get('close'):
-                # Closer means more bass and bursts of breath on the first sound.
                 x = x + 1.4 * signal.sosfilt(signal.butter(1, 180, 'low', fs=RATE, output='sos'), x)
                 puff = signal.sosfilt(signal.butter(2, 70, 'low', fs=RATE, output='sos'), rng.standard_normal(n))
                 gate = np.interp(np.arange(n), np.arange(len(truth)) * RATE / 100, np.maximum(0, np.diff(truth, prepend=0)) > 0.25)

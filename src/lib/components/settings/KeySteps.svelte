@@ -1,7 +1,6 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
 
-  /** How to get a key: open the site, then do this there. */
   let { site, url, steps }: { site: string; url: string; steps: string[] } = $props();
 
   async function openSite() {

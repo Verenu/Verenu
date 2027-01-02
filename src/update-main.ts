@@ -16,7 +16,6 @@ const MODES: readonly unknown[] = ['system', 'light', 'dark', 'omarchy', 'custom
 const systemTheme = () => (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 const setting = (key: string) => invoke<unknown>('get_setting', { key }).catch(() => null);
 
-/** The page has no settings of its own, so it reads the look once and keeps it. */
 async function applyLook() {
   const root = document.documentElement;
   root.dataset.theme = systemTheme();

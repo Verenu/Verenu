@@ -80,7 +80,6 @@ const failure = {
     await recovery.getByRole('button', { name: 'Open shortcut settings' }).click();
     await expect(recovery.locator('.settings-page').getByRole('heading', { name: 'General', exact: true })).toBeVisible();
     await closeSettings(recovery);
-    // General reads the status again, and the mock has none to give. The real backend repeats the failure.
     await publish(recovery, failure);
     await expect(recovery.getByRole('heading', { name: 'Dictation shortcut unavailable' })).toBeVisible();
     await assertSafe(recovery);

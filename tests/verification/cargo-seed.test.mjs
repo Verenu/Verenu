@@ -86,7 +86,6 @@ test('a seeded worktree does not refer to the worktree that built the units', { 
     assert.equal(fs.readFileSync(path.join(targets[1], list), 'utf8'), listing(targets[1]));
     const drift = built - fs.statSync(path.join(targets[1], list), { bigint: true }).mtimeNs;
     assert.ok(drift >= 0n && drift < 10_000n, `timestamp moved by ${drift}ns`);
-    // A seeded worktree can fill a new store in turn.
     const next = storeKey('rustc 1', 'lock 2');
     assert.equal(save({ target: targets[1], base, key: next }), 1);
     assert.equal(restore({ target: targets[2], base, key: next }), 1);

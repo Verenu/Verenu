@@ -1,5 +1,3 @@
-//! Holds this port to the page's pill. `src/lib/pill/nativeParity.test.ts` played
-//! dictations through the page and kept every value; the same ones have to come out here.
 use super::card::Step;
 use super::controller::{Command, Update};
 use super::engine::{Rest, Tones, STALE};
@@ -12,7 +10,6 @@ use serde_json::{json, Value};
 
 const FRAME_MS: f64 = 16.0;
 const BUTTON_NAMES: [&str; BUTTONS.len()] = ["dismiss", "cancel", "confirm", "retry", "resume", "copy", "more", "sign", "unmute"];
-/// The page's text has been cut to four decimals.
 const CLOSE: f64 = 0.0006;
 
 fn recorded() -> Vec<Value> {
@@ -76,7 +73,6 @@ fn update(value: &Value, now: f64) -> Update {
     }
 }
 
-/// The same widths the recording was made with. They need no font.
 fn ruler(text: &str) -> f64 {
     text.chars()
         .map(|letter| match letter {
@@ -110,7 +106,6 @@ fn close(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Everything that is on screen, in the order the page's recorder wrote it.
 fn look(pill: &Pill) -> Vec<Value> {
     let engine = pill.engine();
     let tone = |tone: Tone| match tone {
@@ -190,19 +185,15 @@ fn the_native_pill_moves_exactly_like_the_page() {
         let mut page: Vec<Value> = Vec::new();
         for now in 1..=script["end"].as_u64().unwrap() {
             let now = now as f64;
-            // A frame that was asked for in this very moment is the next one.
             let framed = now % FRAME_MS == 0.0 && play.pill.engine().wants_frame();
             play.pill.run_timers(now);
             play.collect(now);
-            // Windows announces every setting this way. What stays the same changes nothing.
             if now % 70.0 == 0.0 {
                 play.pill.set_reduced(now, play.pill.engine().is_reduced());
             }
-            // The card of the "reduced motion" session, as a screen reader finds it.
             if now == 1168.0 && *title == "reduced motion" {
                 assert_eq!(super::speech::describe(&play.pill), "Dictation. Notes. Listening for speech, Listening, Notes");
             }
-            // A sentence that takes several lines is still one sentence.
             if now == 1400.0 && *title == "a retry that fails at once" {
                 assert!(super::speech::describe(&play.pill).contains("The service is temporarily unavailable. Wait a moment, then try again"));
             }
@@ -257,8 +248,6 @@ fn the_native_pill_says_the_same_about_every_problem() {
     }
 }
 
-/// Paints sessions for a look at them beside the page. `PILL_GALLERY` names a file with a
-/// list of them, and `PILL_GALLERY_OUT` the folder that gets one picture for each moment.
 #[test]
 #[ignore = "only for scripts/compare-pills.mjs"]
 fn gallery() {
@@ -314,7 +303,6 @@ fn gallery() {
             while events.get(event).is_some_and(|event| event[0].as_f64() == Some(now)) {
                 let what = &events[event].as_array().unwrap()[1..];
                 match what[0].as_str().unwrap() {
-                    // These two only exist here: the pointer rests on a button, and holds it down.
                     "over" => pointer = BUTTON_NAMES.iter().position(|name| *name == what[1]).map(|i| BUTTONS[i]),
                     "down" => touch.press(now, play.pill.engine()),
                     _ => play.happen(now, what),

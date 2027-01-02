@@ -243,7 +243,6 @@ static RELEASE_CB: Callback = Callback::new();
 static HANDLESS_CB: Callback = Callback::new();
 static CANCEL_CB: Callback = Callback::new();
 
-/// Injected keys are ignored: Verenu sends its own while the shortcut is held.
 fn is_other_key_in_chord(is_down: bool, is_injected: bool, is_chord_key: bool, chord_down: bool) -> bool {
     is_down && !is_injected && !is_chord_key && chord_down
 }
@@ -422,7 +421,6 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         }
 
         if vk == VK_C {
-            // Read keys directly: `modifier_held` cannot tell right Alt from left.
             if is_down && super::copy_last_chord_held(|key| unsafe { GetAsyncKeyState(key as i32) } < 0) {
                 // Only intercept (swallow) the chord when there's a callback
                 // to act on it — otherwise the user's Ctrl+Alt+C would be

@@ -647,8 +647,6 @@ impl FocusedTextReader {
 
             if let Some(pattern) = &text_pattern2 {
                 let mut is_active = windows::core::BOOL::default();
-                // Also ask for the caret when a plain caret was found but the
-                // text around it could not be read.
                 if !range_seen || (range_collapsed && context_edges.is_none()) {
                     if let Ok(range) = pattern.GetCaretRange(&mut is_active) {
                         if is_active.as_bool() {
@@ -744,13 +742,11 @@ impl FocusedTextReader {
                 selection_state,
                 control_identity_hash,
                 target_id,
-                // Last, so that it never delays what is read above.
                 search: self.search_evidence(&element, &automation_id, &class_name),
             }
         }
     }
 
-    /// Whether the app calls this field a search box. Only reads what the field is called, not what is in it.
     unsafe fn search_evidence(
         &self,
         element: &windows::Win32::UI::Accessibility::IUIAutomationElement,
@@ -787,7 +783,6 @@ impl FocusedTextReader {
         if let Some(evidence) = look(&signals) {
             return evidence;
         }
-        // Only web pages mark their search area.
         if !matches!(text(element.CurrentFrameworkId()).as_str(), "Chrome" | "Gecko") {
             return inside_search_area(false);
         }
@@ -809,7 +804,6 @@ impl FocusedTextReader {
     }
 }
 
-/// Tells two elements apart that look alike, such as two fields of one web page.
 #[cfg(windows)]
 fn runtime_id(element: &windows::Win32::UI::Accessibility::IUIAutomationElement) -> String {
     use windows::Win32::System::Ole::{

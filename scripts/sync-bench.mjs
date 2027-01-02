@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-// Measures the real device sync over simulated links.
-//
-//   node scripts/sync-bench.mjs [--link perfect,onebar,quarter,rtt] [--scenario edits,...]
-//                               [--reps 10] [--history 2000] [--out file.json] [--label text]
-//                               [--binary file] [--other file]   test builds for the two devices
-//                                                  In `update`, both start on `--other`, the older one.
-//                               [--wall udp|answers]             a firewall that stops packets
-//                               [--icon file.png]                the icon in the `app` scenario
-//                               [--old 0|1|2]                    which device runs `--other` in `mixed`
-//                               [--break cut|restart|route]      what happens during the first sync of `big`
-//                               [--retries 41] [--receipts 2352]   more records in `first` and `cut`
-//
-// Two devices run in separate network namespaces joined by a virtual cable. netem shapes
-// the cable, so nothing here touches the PC's own network. Data directories are temporary
-// and the text is a public-domain book. See docs/lan-sync.md for the scenarios.
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -31,12 +16,9 @@ const CORPUS = {
   url: 'https://www.gutenberg.org/cache/epub/308/pg308.txt',
   file: path.join(os.homedir(), '.cache/verenu/sync-bench/pg308.txt'),
 };
-// Delay is one way. `limit` is the bottleneck buffer in packets, a few seconds deep as on a
-// phone network.
 const LINKS = {
   perfect: { netem: 'delay 0.2ms', rttMs: 0.4 },
   rtt: { netem: 'delay 500ms limit 100000', rttMs: 1000 },
-  // Wide enough for everything, and slow enough to change something halfway through a first sync.
   narrow: { netem: 'delay 20ms rate 150kbit limit 200', rttMs: 40 },
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
@@ -48,10 +30,8 @@ const HOME = ['192.168.50.1', '192.168.50.2'];
 
 const args = Object.fromEntries(process.argv.slice(2).join('\0').split(/(?:^|\0)--/).filter(Boolean)
   .map((part) => { const [key, ...value] = part.split('\0'); return [key, value.join(' ') || 'true']; }));
-// Dictations come from these on both devices. Only the first device has the last one.
 const APPS = { firefox: 'Firefox', code: 'Code', slack: 'Slack', 'org.gnome.evolution': 'Evolution', 'sample-studio': 'Sample Studio' };
 const ONLY_ON_FIRST = 'sample-studio';
-/** A `wpctl` with one speaker, which is muted while the file is there. */
 const SPEAKER = `#!/bin/sh
 muted="$HOME/speaker-muted"
 case "$1" in
@@ -72,7 +52,6 @@ function quantile(values, q) {
 function testBinary() {
   if (args.binary) return path.resolve(args.binary);
   const build = spawnSync('node', ['scripts/cargo-jobs.mjs', 'test', '--manifest-path', 'src-tauri/Cargo.toml', '--lib', '--no-run', '--message-format=json',
-    // Compression and SQLite run at release speed. The app crate stays quick to build.
     '--config', 'profile.dev.package."*".opt-level=2'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit'] });
   if (build.status !== 0) throw new Error('the bench build failed');
   const line = build.stdout.split('\n').filter((text) => text.includes('"executable":"') && text.includes('verenu')).map((text) => JSON.parse(text)).at(-1);
@@ -113,7 +92,6 @@ class Device {
       fs.writeFileSync(path.join(applications, `${id}.desktop`), `[Desktop Entry]\nType=Application\nName=${name}\nExec=${id}\nIcon=${icon}\n`);
     }
     fs.writeFileSync(path.join(directory, 'user-dirs.dirs'), 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n');
-    // Without a speaker there is nothing to mute.
     const tools = path.join(directory, 'bin');
     fs.mkdirSync(tools, { recursive: true });
     fs.writeFileSync(path.join(tools, 'wpctl'), SPEAKER, { mode: 0o755 });
@@ -127,7 +105,6 @@ class Device {
         PATH: `${tools}:${process.env.PATH}`, HOME: directory, XDG_CONFIG_HOME: directory, XDG_RUNTIME_DIR: directory, TMPDIR: directory,
         LANG: 'C.UTF-8', GDK_BACKEND: 'x11', DISPLAY: process.env.DISPLAY, NO_AT_BRIDGE: '1', RUST_LOG: args.log ?? 'warn',
         VERENU_APP_DATA_DIR_OVERRIDE: path.join(directory, 'data'), VERENU_SYNC_BENCH_UUID: UUIDS[this.index], VERENU_SYNC_BENCH_SEED: String(seed * 10 + this.index + 1),
-        // The app limits itself to two of these on Linux when it starts.
         MALLOC_ARENA_MAX: '2',
         VERENU_SYNC_BENCH_CORPUS: text, VERENU_SYNC_BENCH_OUT: pipe, ...(args.trace ? { TRACE: '1' } : {}),
       },
@@ -154,12 +131,10 @@ class Device {
     });
   }
 
-  /** What the Sync page says while it is open. Older builds have no such page. */
   page(open) { return this.has_page ? this.send('page', { open }) : null; }
 
   async query(sql) { return (await this.send('query', { sql })).value; }
 
-  /** Bytes and packets this device has put on the link, headers included. */
   sent(name = 'sent') {
     const [command, ...prefix] = [...this.enter, 'nft', '-j', 'list', 'counters'];
     const counter = JSON.parse(execFileSync(command, prefix, { encoding: 'utf8' })).nftables.find((entry) => entry.counter?.name === name).counter;
@@ -171,7 +146,6 @@ class Device {
     if (!this.exited) this.process.kill('SIGKILL');
   }
 
-  /** Ends the app without a goodbye, as a crash or a dead battery would. */
   async crash() {
     const gone = once(this.process, 'exit');
     this.process.kill('SIGKILL');
@@ -189,7 +163,7 @@ class Lab {
     const pid = this.peer.pid;
     for (let attempt = 0; ; attempt++) {
       const own = fs.readlinkSync('/proc/self/ns/net');
-      try { if (fs.readlinkSync(`/proc/${pid}/ns/net`) !== own) break; } catch { /* not started yet */ }
+      try { if (fs.readlinkSync(`/proc/${pid}/ns/net`) !== own) break; } catch { }
       if (attempt > 200) throw new Error('the second namespace did not start');
       sh('sleep 0.01');
     }
@@ -206,7 +180,6 @@ class Lab {
     execFileSync('nsenter', ['-t', String(pid), '-n', 'bash', '-c', setup(1)]);
   }
 
-  /** `--wall udp` drops every UDP packet. `--wall answers` lets only answers in to the first device. */
   firewall(index) {
     if (args.wall === 'udp') return "nft 'add chain inet bench in { type filter hook input priority 0; meta l4proto udp drop; }'";
     if (args.wall === 'answers' && index === 0) return "nft 'add chain inet bench in { type filter hook input priority 0; meta l4proto udp ct state new drop; }'";
@@ -231,7 +204,6 @@ class Lab {
     await this.pair[1].send('seed', { contexts: 0, terms: 0, dictations: peerHistory });
   }
 
-  /** Pairs the way a person does it: details from one device, code typed on the other. */
   async connect() {
     const [a, b] = this.pair;
     await b.page(true);
@@ -253,7 +225,6 @@ class Lab {
   async converge(limit) {
     const started = Date.now();
     for (;;) {
-      // Slow links leave the cleanup cache out on purpose.
       const digests = await Promise.all(this.pair.map(async (device) => { const { cache, ...rest } = (await device.send('digest')).digest; return JSON.stringify(rest); }));
       if (digests.every((digest) => digest === digests[0])) return true;
       if (Date.now() - started > limit) { log(`not equal: ${digests.join(' ')}`); return false; }
@@ -272,7 +243,6 @@ class Lab {
 
   counters() { return this.pair.map((device) => device.sent()); }
 
-  /** Waits until the link has been silent for `quiet` ms, for at most `limit` ms. */
   async quiet(quiet, limit) {
     const started = Date.now();
     let last = JSON.stringify(this.counters());
@@ -291,20 +261,17 @@ class Lab {
   record(row) {
     const full = { label: args.label ?? '', link: this.link, ...row };
     this.rows.push(full);
-    // The rest is still measured, but a run that lost or missed something must not look fine.
     if (full.failed || full.equal === false || full.missed) process.exitCode = 1;
     log(JSON.stringify(full));
     if (args.out) fs.writeFileSync(args.out, JSON.stringify(this.rows, null, 1));
   }
 
-  /** One change at a time on either device, timed from its commit to its arrival. */
   async changes(kinds, reps) {
     const limit = 300_000;
     for (const kind of kinds) {
       const samples = [];
       for (let rep = 0; rep < reps; rep++) {
         const [from, to] = rep % 2 ? [1, 0] : [0, 1];
-        // `--quick` only collects times: it does not wait for silence to count bytes.
         if (args.quick) await sleep(LINKS[this.link].rttMs * 1.5); else await this.quiet(2500, 45_000);
         await sleep(Math.random() * (args.quick ? 300 : 1500));
         const before = this.counters();
@@ -328,8 +295,6 @@ class Lab {
     }
   }
 
-  /** An app only the first device has: its first dictation there, the name and icon that
-      follow, and the next dictations. An older second device never asks. */
   async app(asks) {
     const [a, b] = this.pair;
     for (const step of ['first dictation from an unknown app', 'second', 'third']) {
@@ -344,7 +309,6 @@ class Lab {
     }
   }
 
-  /** Lets both ends learn how slow the link has become, as they would have on a real one. */
   async warm(link) {
     for (let turn = 0; turn < 12; turn++) { await Promise.all(this.pair.map((device) => device.send('dictate'))); await sleep(LINKS[link].rttMs * 1.3); }
     await this.converge(120_000);
@@ -361,8 +325,6 @@ class Lab {
     this.record({ scenario: 'idle', seconds, total: Math.round((moved.up + moved.down) * scale), out: Math.round(moved.up * scale), back: Math.round(moved.down * scale), packets: Math.round(moved.packets * scale) });
   }
 
-  /** Every mix of "silence the others" and "let the others silence this one", spoken on each device in
-      turn. An older second device has a single setting for both. */
   async muting() {
     this.shape(LINKS[this.link].netem);
     await this.devices(Number(args.seed ?? 1), { contexts: 1, terms: 1, history: 1, peerHistory: 1 });
@@ -378,7 +340,6 @@ class Lab {
         await sleep(25);
       }
     };
-    // The first versions with this had one setting for both, and pairing turned nothing on.
     let older = false;
     const choose = async (index, asks, allows) => {
       await this.pair[index].send('set', { key: 'sync_muting_enabled', value: asks });
@@ -404,7 +365,6 @@ class Lab {
         if (asks && allows) {
           let seen;
           ({ ms, seen } = await until(to, ({ muted }) => muted));
-          // The answer is there as soon as the mute is, and nobody may show an old refusal.
           ok = ms !== null && (older && to === 1 || seen.pauses) && (older && from === 1 || (await until(from, ({ refused }) => refused === false)).ms !== null);
         } else {
           const told = !asks || (older && from === 1) || (await until(from, ({ refused }) => refused === true)).ms !== null;
@@ -420,7 +380,6 @@ class Lab {
 
     await choose(0, true, true);
     await choose(1, true, true);
-    // A click on the pill of the first device, while the second one speaks.
     const speak = (on) => this.pair[1].send('speak', { on });
     const stays = async (wanted, ms) => {
       for (const started = Date.now(); Date.now() - started < ms; await sleep(25)) if (!wanted(await state(0))) return false;
@@ -432,7 +391,6 @@ class Lab {
     await this.pair[0].send('unmute');
     const clicked = await until(0, ({ muted, by }) => !muted && !by, 300);
     record('a click unmutes at once', clicked.ms !== null, { ms: clicked.ms });
-    // Several heartbeats, and longer than the lease of a mute.
     record('it stays unmuted for the rest of the dictation', await stays(({ muted, by }) => !muted && !by, 9000));
     if (!older) record('the click does not look like a refusal', (await state(1)).refused === false);
     this.cut();
@@ -477,7 +435,6 @@ class Lab {
     record('a removed device counts as new', fresh.ms !== null, fresh.seen);
   }
 
-  /** The signal disappears, one device keeps working, then the signal returns. */
   async offline(name, { dictations, words, seconds }, limit) {
     const [a, b] = this.pair;
     this.cut();
@@ -500,8 +457,6 @@ class Lab {
       arrived: await b.query('SELECT COUNT(*) FROM transcriptions'), expected: total });
   }
 
-  /** The signal goes and comes back. Then packets stop getting through although connections
-      still would, and then nothing does. */
   async detour() {
     const [a, b] = this.pair;
     const rename = async (name) => {
@@ -525,8 +480,6 @@ class Lab {
     this.record({ scenario: 'signal back', ms: await rename('Detour three') });
   }
 
-  /** The second device is closed without a goodbye, the first keeps working, then the
-      second starts again. `ms` counts from the moment its app is ready. */
   async restart(name, { dictations, words, seconds }, limit) {
     const [a, b] = this.pair;
     await this.quiet(4000, 60_000);
@@ -545,12 +498,10 @@ class Lab {
     this.record({ scenario: name, dictations, words, ms: seen.at ? seen.at / 1000 - started : null, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, equal });
   }
 
-  /** Pairs with a big history already there. `cut` drops the signal halfway through. */
   async first(name, history, limit, cut) {
     this.shape(LINKS[this.link].netem);
     await this.devices(Number(args.seed ?? 1), { history, retries: Number(args.retries ?? 0), receipts: Number(args.receipts ?? 0) });
     const records = '(SELECT COUNT(*) FROM transcriptions)+(SELECT COUNT(*) FROM api_calls)+(SELECT COUNT(*) FROM transcription_receipts)';
-    // Both devices end with everything from both.
     const want = (await Promise.all(this.pair.map((device) => device.query(`SELECT ${records}`)))).reduce((sum, rows) => sum + rows);
     const start = await this.usage('measure');
     const before = this.counters();
@@ -577,7 +528,6 @@ class Lab {
       }
     }
     const done = await count(want, remaining());
-    // Comparing the devices takes memory of its own.
     const peak = await this.usage('usage');
     const equal = done.at ? await this.converge(120_000) : false;
     await this.quiet(4000, 60_000);
@@ -587,9 +537,6 @@ class Lab {
       arrived: await b.query(`SELECT ${records}`), expected: want, devices: end.map((now, index) => ({ written: now.written - start[index].written, cpu_ms: now.cpu_ms - start[index].cpu_ms, memory_kb: start[index].memory_kb, peak_kb: peak[index].peak_kb, database: now.database })), status: done.at ? undefined : (await a.send('status')).peers });
   }
 
-  /** Both devices pair on the older build and update one after the other. Then the first one's
-      key cannot be read for a while, and after that it is gone. Nobody may lose their pair,
-      except where the key is gone, and then pairing again must keep all data. */
   async update() {
     const newer = this.binaries[0];
     this.binaries = [this.binaries[1], this.binaries[1]];
@@ -627,7 +574,6 @@ class Lab {
     await restart(b);
     await both('both updated');
 
-    // A folder in its place: something is there, and it cannot be read.
     await restart(a, (key) => { fs.renameSync(key, `${key}.aside`); fs.mkdirSync(key); });
     await expect(a, 'key cannot be read', ({ problem }) => problem === 'key_unreadable', 5000);
     await b.send('sync');
@@ -649,7 +595,6 @@ class Lab {
     await both('after pairing again');
     this.record({ scenario: 'update', step: 'nothing was lost', missed: (await Promise.all([a, b].map((device) => device.query('SELECT COUNT(*) FROM transcriptions')))).some((count, index) => count < before[index] + 2) ? 1 : 0 });
 
-    // Asleep: the cable is there and nothing answers. Closed: the device answers for itself.
     this.cut();
     await a.send('sync');
     await expect(a, 'the other device is silent', ({ peers: [peer] }) => peer.state === 'offline');
@@ -662,8 +607,6 @@ class Lab {
     execFileSync(program, prefix);
   }
 
-  /** Two devices pair over Tailscale. Then both are at home as well, leave, and come back.
-      Discovery is blocked, so all they can know about home is what they tell each other. */
   async routes() {
     this.shape('delay 20ms');
     await this.devices(Number(args.seed ?? 1), { history: 60, peerHistory: 20, terms: 40 });
@@ -675,7 +618,6 @@ class Lab {
       const started = Date.now();
       change();
       const routes = async () => (await Promise.all(this.pair.map((device) => device.send('status')))).map(({ peers: [peer] }) => peer.route);
-      // With an older build on one side, the data only has to arrive.
       const there = (found) => !!args.other || found.every((route) => route === wanted);
       let found = await routes();
       while (!there(found) && Date.now() - started < 30_000) { await sleep(100); found = await routes(); }
@@ -708,8 +650,6 @@ class Lab {
     this.shape(LINKS.perfect.netem);
   }
 
-  /** Two devices on the same Wi-Fi. What a stranger there sees is written to a file and searched.
-      Then both get new addresses at once, with multicast DNS blocked. */
   async nearby() {
     sh(`ip link add eth0 type veth peer name eth0 netns ${this.peer.pid}`);
     const home = (last) => [0, 1].forEach((index) => this.inside(index, `ip addr flush dev eth0; ip addr add 192.168.50.${last + index}/24 dev eth0; ip link set eth0 up; ip route replace default dev eth0`));
@@ -723,7 +663,6 @@ class Lab {
     const sees = async (device) => (await device.send('status')).nearby > 0;
     const file = path.join(this.root, 'seen.pcap');
     const listen = async () => { const process = spawn('tcpdump', ['-Z', 'root', '-i', 'eth0', '-U', '-w', file, 'not arp and not icmp'], { stdio: 'ignore' }); await sleep(1000); if (process.exitCode !== null) throw new Error('tcpdump did not start'); return process; };
-    /** Whether anything on the network said who is there, and to whom packets went. */
     const heard = async (process) => {
       await sleep(300);
       process.kill('SIGINT');
@@ -745,7 +684,6 @@ class Lab {
     record('refused by address while the page is closed', !!pairing?.error?.includes('Open Settings > Sync') && !(await a.query('SELECT COUNT(*) FROM sync_peers')), { error: pairing?.error });
     this.shape('loss 100%');
 
-    // The first device's page stays open until they are paired. It does not look around without.
     await a.page(true);
     const watching = setInterval(() => a.page(true), 10_000);
     ear = await listen();
@@ -796,7 +734,6 @@ class Lab {
     await sleep(3000);
     await both('both moved again');
 
-    // As after an update of both devices from a version that noted no addresses.
     await Promise.all(this.pair.map((device) => device.crash()));
     this.pair.forEach((device) => {
       const data = path.join(device.directory, 'data');
@@ -821,8 +758,6 @@ class Lab {
     this.shape(LINKS.perfect.netem);
   }
 
-  /** A stranger floods one device with connections and packets while a pair syncs. Then somebody
-      guesses codes. The pair has to stay as quick as before, and to stay a pair. */
   async limits() {
     await this.settledPair(Number(args.seed ?? 1), { history: 60, peerHistory: 20, terms: 40 });
     const [a, b] = this.pair;
@@ -870,7 +805,6 @@ class Lab {
     const answers = [];
     for (let guess = 1; guess <= 7; guess++) {
       await b.page(true);
-      // It forgets its own count, as an attacker would.
       if (guess === 6) { await a.stop(); await a.again(); await sleep(1500); }
       const start = await a.send('pair again', { uuid: b.uuid });
       if (start.error) { answers.push(start.error); continue; }

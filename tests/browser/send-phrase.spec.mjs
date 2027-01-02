@@ -46,7 +46,6 @@ test('A phrase changed while the last one is still being saved is saved too', as
   await openText(page);
   const field = page.getByRole('textbox', { name: 'Send phrase', exact: true });
   await expect(field).toHaveValue('okay, send it');
-  // Verenu has stored the phrase, but the page does not know yet.
   const answer = Promise.withResolvers();
   await page.route('**/__verenu_dev/invoke', async (route) => {
     const { command, args } = route.request().postDataJSON() ?? {};

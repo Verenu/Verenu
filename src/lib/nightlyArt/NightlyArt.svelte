@@ -8,9 +8,7 @@
 
   const picture = moonlitLake();
 
-  /** The last ripple settles just before this. */
   const PLAY_MS = 14_500;
-  /** Dictating moves focus in and out all day, and the lake should not move every time. */
   const REST_MS = 5 * 60_000;
   let moving = $state(false);
   let playedAt = -Infinity;
@@ -38,7 +36,6 @@
 </div>
 
 <style>
-  /* Under the sidebar's rows and their highlight, and gone before the second row. */
   .nightly-art {
     --fade: linear-gradient(to top, transparent, rgb(0 0 0 / 0.08) 9px, rgb(0 0 0 / 0.28) 20px, rgb(0 0 0 / 0.58) 33px, rgb(0 0 0 / 0.86) 46px, #000 58px);
     position: absolute;
@@ -50,7 +47,6 @@
     -webkit-mask-image: var(--fade);
     mask-image: var(--fade);
 
-    /* Moonlight on a pale morning. Every color is the accent with another lightness and strength. */
     --sky-top: oklch(from var(--night) 0.86 calc(c * 0.36) h);
     --sky: oklch(from var(--night) 0.905 calc(c * 0.26) h);
     --sky-low: oklch(from var(--night) 0.965 calc(c * 0.12) h);
@@ -102,14 +98,11 @@
     --calm: oklch(from var(--night) 0.2 calc(c * 0.36) h);
   }
 
-  /* Moves down with the logo it reflects. The sky above it is part of the drawing. */
   .layer { position: absolute; inset: var(--traffic-lights, 0px) 0 0; }
-  /* Each on its own surface, so the detailed one under the ripples is painted once. */
   .moving .layer { will-change: transform; }
   .layer > :global(svg) { display: block; overflow: visible; }
 
   .nightly-art :global(:is(.star, .glint, .boat)) { transform-box: fill-box; transform-origin: center; }
-  /* Plays through once and stops, so a window left open costs nothing. */
   @media (prefers-reduced-motion: no-preference) {
     .moving :global(.star) { animation: twinkle 4.5s ease-in-out calc(var(--i) * 0.6s) 2; }
     .moving :global(.glint) { animation: ripple 3.6s ease-in-out calc(var(--i) * 0.14s) 3; }
@@ -125,6 +118,5 @@
     70% { transform: translateY(-0.25px) rotate(1deg); }
   }
 
-  /* Only the bars fit in the narrow sidebar. */
   @media (max-width: 720px), (forced-colors: active) { .nightly-art { display: none; } }
 </style>

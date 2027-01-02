@@ -9,7 +9,6 @@
 
   const plan = $derived(flow.plan);
   const next = $derived(plan ? nextDownload(plan, localSttStore.models) : null);
-  /** The better model that follows by itself once the first one works. */
   const later = $derived(plan?.starter && next?.id === plan.starter.id ? plan.main : null);
   const keepSaved = $derived(flow.engine === 'saved' && flow.engineReady);
 

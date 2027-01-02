@@ -1,16 +1,3 @@
-//! Links two devices through one that both are paired with.
-//!
-//! The device in the middle tells each of its devices which others it knows, passes on a
-//! request from one to the other, and after a yes from both it gives each the fingerprint of
-//! the other's certificate. That it names the right one is what both trust it for. From then on
-//! they are a pair like any other: nothing syncs before a direct connection has shown that the
-//! other side holds the key of that certificate.
-//!
-//! Everything travels in short letters over the encrypted links between paired devices. A
-//! letter waits in the database until the other device confirms it, so nobody has to be online
-//! at the same moment. There is one letter for each pair of reader and subject, and a newer one
-//! takes the place of an older one.
-
 use std::net::{IpAddr, SocketAddr};
 
 use anyhow::{anyhow, ensure, Result};
@@ -20,59 +7,38 @@ use sha2::{Digest, Sha256};
 
 use super::{engine, names, store as sync_store};
 
-/// The first data version of `compat` that reads letters.
 pub const SINCE: u32 = 3;
-/// How long a request counts, from the first tap to the first direct connection.
 pub const LIFE_MS: i64 = 7 * 86_400_000;
-/// Bytes read from one message with letters.
 pub const MOST_BYTES: usize = 16 << 10;
-/// Letters in one message.
 const MOST_LETTERS: usize = 8;
-/// Requests that wait on the device in the middle, and those of one device.
 const MOST_REQUESTS: i64 = 32;
 const MOST_FROM_ONE: i64 = 8;
-/// Finished requests that the device in the middle remembers.
 const MOST_OVER: i64 = 256;
-/// Devices that one device tells about.
 const MOST_KNOWN: usize = 32;
-/// Addresses passed on for a device.
 const MOST_PLACES: usize = 8;
 
-/// Why a request ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum End {
-    /// The other person said no.
     Declined,
-    /// The one who asked took it back.
     Withdrawn,
-    /// The device in the middle has no such request, or does not know one of the two any more.
     Gone,
-    /// Too many requests wait there.
     Full,
 }
 
-/// `who` is always the third device, seen from the reader and the writer. `id` belongs to one
-/// request and is used once.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Letter {
-    // From the device in the middle.
-    /// All devices that can be asked for, as pairs of ID and name.
     Known(Vec<(String, String)>),
-    /// `who` would like to link. `left` is a time here and the milliseconds until then on the way.
     Asks { who: String, name: String, id: String, left: i64 },
-    /// Both said yes. `pair` names the new pair, and `key` is a fingerprint.
     Linked { who: String, name: String, id: String, pair: String, key: String, at: Vec<SocketAddr> },
     Over { who: String, id: String, why: End },
-    // To the device in the middle.
     Ask { who: String, id: String, left: i64 },
     Answer { who: String, id: String, yes: bool },
     Cancel { who: String, id: String },
 }
 
 impl Letter {
-    /// What a newer letter replaces. The list is about nobody.
     fn about(&self) -> &str {
         match self {
             Self::Known(_) => "",
@@ -81,7 +47,6 @@ impl Letter {
     }
 }
 
-/// Everything that hangs on the pair with one device.
 const FORGET: &str = "DELETE FROM sync_letters WHERE device_uuid=?1 OR about=?1;
     DELETE FROM sync_requests WHERE asker=?1 OR target=?1;
     DELETE FROM sync_links WHERE via=?1;
@@ -89,14 +54,12 @@ const FORGET: &str = "DELETE FROM sync_letters WHERE device_uuid=?1 OR about=?1;
     DELETE FROM sync_introduced WHERE device_uuid=?1;
     DELETE FROM sync_told WHERE device_uuid=?1;";
 
-/// For a device that is paired anew. Removing one does the same by itself.
 pub fn forget(conn: &Connection, device: &str) -> Result<()> {
     for statement in FORGET.split_terminator(';') { conn.execute(statement, [device])?; }
     Ok(())
 }
 
 pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
-    // sync_requests is kept by the device in the middle, sync_links by the two others.
     let gone = FORGET.replace("?1", "OLD.device_uuid");
     conn.execute_batch(&format!("
         CREATE TABLE IF NOT EXISTS sync_letters (device_uuid TEXT NOT NULL, about TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(device_uuid, about)) WITHOUT ROWID;
@@ -111,12 +74,9 @@ pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
         CREATE TRIGGER IF NOT EXISTS sync_introductions_replace AFTER UPDATE OF cert_fp ON sync_peers WHEN OLD.cert_fp <> NEW.cert_fp BEGIN {gone} END;"))
 }
 
-/// Something for the app to do after letters were read.
 #[derive(Debug, Default, PartialEq)]
 pub struct News {
-    /// New pairs, and where the other device was seen.
     pub linked: Vec<(String, Vec<SocketAddr>)>,
-    /// Names of a device that would like to link and of the one that passed it on.
     pub asked: Option<(String, String)>,
 }
 
@@ -124,7 +84,6 @@ fn is_uuid(text: &str) -> bool { uuid::Uuid::parse_str(text).is_ok_and(|uuid| uu
 fn is_fingerprint(text: &str) -> bool { text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) }
 fn new_id() -> String { uuid::Uuid::new_v4().to_string() }
 
-/// A clock that was set back does not make a request last longer.
 fn is_open(until: i64, now: i64) -> bool { (now..=now + LIFE_MS + 86_400_000).contains(&until) }
 
 fn print_of(body: &str) -> u32 { u32::from_le_bytes(Sha256::digest(body)[..4].try_into().expect("four bytes")) }
@@ -133,25 +92,20 @@ fn name_of(conn: &Connection, device: &str) -> Result<Option<String>> {
     Ok(sync_store::get_peer(conn, device)?.map(|peer| names::tidy(&peer.name)).map(|name| if name.is_empty() { "Paired device".into() } else { name }))
 }
 
-/// Notes the other device's data version when it says it.
 pub fn note_version(conn: &Connection, peer: &str, version: u32) -> Result<()> {
     conn.execute("INSERT INTO sync_told(device_uuid, version) SELECT device_uuid, ?2 FROM sync_peers WHERE device_uuid=?1 ON CONFLICT DO UPDATE SET version=excluded.version WHERE version<>excluded.version", params![peer, version])?;
     Ok(())
 }
 
-/// The data version a device last said it has.
 pub fn version_of(conn: &Connection, peer: &str) -> Result<Option<u32>> {
     Ok(conn.query_row("SELECT version FROM sync_told WHERE device_uuid=?1", [peer], |r| r.get(0)).optional()?)
 }
 
-/// The other device lost data and may have forgotten what it was told.
 pub fn tell_again(conn: &Connection, peer: &str) -> Result<()> {
     conn.execute("UPDATE sync_told SET print=NULL WHERE device_uuid=?1", [peer])?;
     Ok(())
 }
 
-/// The devices that `reader` can be linked with through this one: only pairs of its own, and not
-/// one that it was introduced to and has never met.
 fn known_to(conn: &Connection, reader: &str) -> Result<Vec<(String, String)>> {
     let mut known = Vec::new();
     for peer in sync_store::list_peers(conn)? {
@@ -161,7 +115,6 @@ fn known_to(conn: &Connection, reader: &str) -> Result<Vec<(String, String)>> {
     Ok(known)
 }
 
-/// Whether this device can pass letters to a device and vouch for it.
 fn is_reachable(conn: &Connection, device: &str) -> Result<bool> {
     Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM sync_peers JOIN sync_told USING(device_uuid) WHERE device_uuid=?1 AND version>=?2) AND NOT EXISTS(SELECT 1 FROM sync_introduced WHERE device_uuid=?1)",
         params![device, SINCE], |r| r.get(0))?)
@@ -173,7 +126,6 @@ fn write(conn: &Connection, reader: &str, letter: &Letter) -> Result<()> {
     Ok(())
 }
 
-/// The letters that wait for a device.
 pub struct Mail(Vec<(u32, Letter)>);
 
 impl Mail {
@@ -201,7 +153,6 @@ impl Mail {
 
     pub fn is_empty(&self) -> bool { self.0.is_empty() }
 
-    /// `places` says where a device was seen.
     pub fn pack(mut self, places: impl Fn(&str) -> Vec<SocketAddr>) -> Result<Vec<u8>> {
         for (_, letter) in &mut self.0 {
             if let Letter::Linked { who, at, .. } = letter { *at = places(who).into_iter().filter(is_useful).take(MOST_PLACES).collect(); }
@@ -215,7 +166,6 @@ fn is_useful(place: &SocketAddr) -> bool {
     place.port() != 0 && !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() && !ip.is_multicast() && !ip.is_broadcast()
 }
 
-/// The other device has read these.
 pub fn delivered(conn: &Connection, reader: &str, prints: &[u8]) -> Result<()> {
     let prints: Vec<u32> = prints.as_chunks::<4>().0.iter().map(|print| u32::from_le_bytes(*print)).collect();
     let letters = conn.prepare("SELECT about, body FROM sync_letters WHERE device_uuid=?1")?.query_map([reader], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -227,8 +177,6 @@ pub fn delivered(conn: &Connection, reader: &str, prints: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Reads letters from a paired device. Returns the receipt for them. Reading one twice changes
-/// nothing. A letter that a newer version invented is left alone.
 pub fn receive(conn: &Connection, own: &str, from: &str, bytes: &[u8], now: i64) -> Result<(Vec<u8>, News)> {
     let letters: Vec<(u32, serde_json::Value)> = serde_json::from_slice(bytes)?;
     ensure!(letters.len() <= MOST_LETTERS, "the other device sent too many letters at once");
@@ -249,16 +197,13 @@ fn read(conn: &Connection, own: &str, from: &str, letter: Letter, now: i64, news
             for (device, name) in known.iter().take(MOST_KNOWN).filter(|(device, _)| is_uuid(device) && device != own && device != from) {
                 conn.execute("INSERT OR REPLACE INTO sync_suggested(via, device_uuid, name) VALUES (?1,?2,?3)", [from, device, &names::tidy(name)])?;
             }
-            // It cannot pass on anything between this device and one it no longer knows.
             conn.execute("DELETE FROM sync_links WHERE via=?1 AND state IN ('asked','asks','answered') AND device_uuid NOT IN (SELECT device_uuid FROM sync_suggested WHERE via=?1)", [from])?;
         }
         Letter::Asks { who, name, id, left } => {
             if !is_uuid(&id) || left <= 0 { return Ok(()); }
             match find(conn, &who)? {
                 Some(link) if link.id == id => return Ok(()),
-                // Both asked at once. The device in the middle sees that and links them.
                 Some(link) if link.state == "asked" && link.via == from => return Ok(()),
-                // Both asked at once through different devices. One of the two requests is enough.
                 Some(link) if link.state == "asked" => {
                     if own > who.as_str() { return Ok(()); }
                     write(conn, &link.via, &Letter::Cancel { who: who.clone(), id: link.id })?;
@@ -273,12 +218,9 @@ fn read(conn: &Connection, own: &str, from: &str, letter: Letter, now: i64, news
         }
         Letter::Linked { who, name, id, pair, key, at } => {
             let Some(link) = find(conn, &who)?.filter(|link| link.via == from && link.id == id && matches!(link.state.as_str(), "asked" | "answered") && is_open(link.until, now)) else { return Ok(()) };
-            // Used up, whatever comes of it.
             conn.execute("DELETE FROM sync_links WHERE device_uuid=?1", [&who])?;
             if !is_uuid(&pair) || !is_fingerprint(&key) { return Ok(()); }
             if let Some(peer) = sync_store::get_peer(conn, &who)? {
-                // Nobody can change the key of a device that is paired already. The same key means
-                // that only the other one had removed the pair.
                 if peer.cert_fp != key { log::warn!("sync: {from} named another key for {who}, which is paired already"); return Ok(()); }
                 sync_store::set_pairing_id(conn, &who, Some(&pair))?;
                 news.linked.push((who, Vec::new()));
@@ -316,9 +258,7 @@ fn read(conn: &Connection, own: &str, from: &str, letter: Letter, now: i64, news
         }
         Letter::Answer { who, id, yes } => {
             match request(conn, &who, from, now)? {
-                // It has read the question, also if the receipt never came.
                 Some((known, _)) if known == id => { conn.execute("DELETE FROM sync_letters WHERE device_uuid=?1 AND about=?2", [from, &who])?; }
-                // An answer to an earlier request. The letter about the new one must still arrive.
                 Some((known, until)) => return write(conn, from, &Letter::Asks { name: name_of(conn, &who)?.unwrap_or_default(), who, id: known, left: until }),
                 None => return write(conn, from, &Letter::Over { who, id, why: End::Gone }),
             }
@@ -336,14 +276,11 @@ fn read(conn: &Connection, own: &str, from: &str, letter: Letter, now: i64, news
     Ok(())
 }
 
-/// A request that waits here: its ID, and until when.
 fn request(conn: &Connection, asker: &str, target: &str, now: i64) -> Result<Option<(String, i64)>> {
     let found: Option<(String, i64)> = conn.query_row("SELECT id, until_ms FROM sync_requests WHERE asker=?1 AND target=?2", [asker, target], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
     Ok(found.filter(|(_, until)| is_open(*until, now)))
 }
 
-/// Takes a request off the list. Its ID is kept: a device that went away before the receipt
-/// arrived sends the same letter again when it is back, and that is not a new request.
 fn end(conn: &Connection, asker: &str, target: &str) -> Result<()> {
     conn.execute("INSERT OR REPLACE INTO sync_requests_over(id, until_ms) SELECT id, until_ms FROM sync_requests WHERE asker=?1 AND target=?2", [asker, target])?;
     conn.execute("DELETE FROM sync_requests WHERE asker=?1 AND target=?2", [asker, target])?;
@@ -355,11 +292,9 @@ fn is_over(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM sync_requests_over WHERE id=?1)", [id], |r| r.get(0))?)
 }
 
-/// Both said yes. Gives each device what it needs to recognize the other, and forgets the request.
 fn introduce(conn: &Connection, a: (&str, &str), b: (&str, &str), now: i64) -> Result<()> {
     end(conn, a.0, b.0)?;
     end(conn, b.0, a.0)?;
-    // If both asked, the second request was never on the list.
     for id in [a.1, b.1] { conn.execute("INSERT OR IGNORE INTO sync_requests_over(id, until_ms) VALUES (?1,?2)", params![id, now + LIFE_MS])?; }
     let pair = new_id();
     for ((reader, id), (who, _)) in [(a, b), (b, a)] {
@@ -369,7 +304,6 @@ fn introduce(conn: &Connection, a: (&str, &str), b: (&str, &str), now: i64) -> R
     Ok(())
 }
 
-/// How things stand with a device that this one is not paired with.
 #[derive(Debug, Clone, PartialEq)]
 struct Link { who: String, via: String, name: String, id: String, state: String, until: i64 }
 
@@ -383,8 +317,6 @@ fn save(conn: &Connection, link: &Link) -> Result<()> {
     Ok(())
 }
 
-/// Somebody tapped Link for a device: a yes if it has asked, and else a request to it.
-/// `prefer` says whether a device in the middle can be reached now. Returns the one that is used.
 pub fn agree(conn: &Connection, who: &str, now: i64, prefer: impl Fn(&str) -> bool) -> Result<String> {
     let waiting = find(conn, who)?.filter(|link| is_open(link.until, now));
     if let Some(link) = waiting {
@@ -408,7 +340,6 @@ pub fn agree(conn: &Connection, who: &str, now: i64, prefer: impl Fn(&str) -> bo
     Ok(via)
 }
 
-/// Somebody said no to a device, or no longer wants to ask it. It is not suggested again.
 pub fn decline(conn: &Connection, who: &str) -> Result<()> {
     if let Some(link) = find(conn, who)? {
         match link.state.as_str() {
@@ -426,17 +357,12 @@ pub fn stop_suggesting(conn: &Connection, who: &str) -> Result<()> {
     Ok(())
 }
 
-/// The first direct connection. The other device has shown that it holds the key that this one
-/// was told about, and the two are a pair like any other. Returns whether this was news.
 pub fn met(conn: &Connection, peer: &str) -> Result<bool> { Ok(conn.execute("DELETE FROM sync_introduced WHERE device_uuid=?1", [peer])? > 0) }
 
-/// Who introduced a device that this one has not met yet.
 pub fn introduced_by(conn: &Connection, peer: &str) -> Option<String> {
     conn.query_row("SELECT via_name FROM sync_introduced WHERE device_uuid=?1", [peer], |r| r.get(0)).optional().ok().flatten()
 }
 
-/// Ends what is over its time. Returns the devices that were linked and never met, which are no
-/// longer paired, and whether anything changed.
 pub fn expire(conn: &Connection, now: i64) -> Result<(Vec<String>, bool)> {
     let longest = now + LIFE_MS + 86_400_000;
     let mut changed = 0;
@@ -454,18 +380,12 @@ pub fn expire(conn: &Connection, now: i64) -> Result<(Vec<String>, bool)> {
     Ok((never_met.iter().map(|(who, ..)| who.clone()).collect(), changed > 0 || !never_met.is_empty()))
 }
 
-/// A device that this one could link with, or is about to, for the Sync page.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Introduction {
     pub uuid: String,
     pub name: String,
-    /// The paired device that knows both.
     pub via: String,
-    /// `known`: could be linked. `asked`: waits for the other person. `asks`: waits for an answer
-    /// here. `answered`: waits for the device in the middle. `declined`, `expired`, `gone`,
-    /// `full` and `unmet`: ended, and why.
     pub state: String,
-    /// Somebody said no here or removed the pair, so it is only offered where one looks for it.
     pub quiet: bool,
 }
 

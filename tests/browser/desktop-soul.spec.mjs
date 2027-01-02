@@ -2,11 +2,9 @@ import { test, expect, countWords, openDatabase, openSettings } from './fixtures
 
 const near = (a, b, message) => expect(Math.abs(a - b), message).toBeLessThanOrEqual(0.6);
 const center = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
-/** A page slides into place when it opens. Positions are only worth comparing once it has. */
 const settled = (page) => page.evaluate(() => Promise.allSettled(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
 
 test('an emoji group lines up with the groups that have a drawn icon', async ({ page, session }) => {
-  // The narrow rail shows icons only.
   await page.setViewportSize({ width: 1280, height: 820 });
   const icon = 'custom-icon:' + JSON.stringify({ kind: 'emoji', text: '🤖', background: '#333333', foreground: '#ffffff' });
   const robot = await session.invoke('create_context', { name: 'Synthetic robot', contextualFormattingDisabled: false });
@@ -77,14 +75,12 @@ test('copying a dictation answers in its row, again on every copy, and then show
     await expect(entry.locator('.copied-mark')).toHaveCount(0, { timeout: 4000 });
     await expect(entry.locator('.day-time')).toContainText(/\d/);
 
-    // Moving on by keyboard while "Copied" is up must not land on something hidden.
     await entry.getByRole('button', { name: 'Copy', exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(entry.locator('.copied-mark')).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(entry.locator('.day-actions')).toHaveCSS('opacity', '1', { timeout: 1000 });
     await expect(entry.locator('.copied-mark')).toHaveCount(1);
-    // The page's own entrance once caught menus too and held them half faded.
     await entry.hover();
     await entry.getByRole('button', { name: 'More actions' }).click();
     const menu = page.getByRole('menu', { name: 'Dictation actions' });
@@ -198,7 +194,6 @@ test('what the keyboard reaches in Settings stays clear of the fades', async ({ 
   }
 });
 
-// Home shows the banner once speech is set up, so the test brings a speech service of its own.
 test('Home keeps the shortcut in a banner that follows a dictation, and the new one makes room for itself', async ({ page, readySpeech }) => {
   const emit = (name, payload) => page.evaluate(async ([name, payload]) => (await import('/src/lib/tauri.ts')).emit(name, payload), [name, payload]);
   const db = openDatabase();
@@ -208,7 +203,6 @@ test('Home keeps the shortcut in a banner that follows a dictation, and the new 
     const banner = page.locator('.dictate-banner');
     await expect(banner.getByRole('heading', { name: /^Hold .* to dictate$/ })).toBeVisible();
     await settled(page);
-    // The history heading once lay over the bottom edge of the banner.
     const { gap, covered } = await page.evaluate(() => {
       const box = document.querySelector('.dictate-banner').getBoundingClientRect();
       return {
@@ -222,7 +216,6 @@ test('Home keeps the shortcut in a banner that follows a dictation, and the new 
 
     await emit('verenu:pill-state', { state: 'recording' });
     await expect(banner.getByRole('status')).toHaveText('Listening');
-    // Leaving Home and coming back in the middle of a dictation still shows it.
     await page.locator('[data-debug-id="nav.insights"]').click();
     await expect(banner).toHaveCount(0);
     await page.locator('[data-debug-id="nav.home"]').click();
@@ -231,7 +224,6 @@ test('Home keeps the shortcut in a banner that follows a dictation, and the new 
     await expect(banner.getByRole('status')).toHaveText('Writing it down');
     await emit('verenu:pill-state', { state: 'idle' });
     await expect(banner.getByRole('status')).toHaveText('');
-    // At rest nothing on the page keeps moving.
     await expect.poll(() => page.evaluate(() => document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations === Infinity).length)).toBe(0);
 
     await page.evaluate(() => {
@@ -244,7 +236,6 @@ test('Home keeps the shortcut in a banner that follows a dictation, and the new 
     await expect.poll(() => page.evaluate(() => window.heights.length)).toBeGreaterThan(20);
     const heights = await page.evaluate(() => window.heights);
     expect(heights[0]).toBeLessThan(heights.at(-1) - 5);
-    // It grows once and never jumps back.
     expect(heights.every((height, i) => i === 0 || height >= heights[i - 1] - 0.5)).toBe(true);
   } finally {
     db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
@@ -278,7 +269,6 @@ test('a long dictation arrives at its full height, and a deleted one closes its 
     expect(await remove('Synthetic gone quietly')).toBe(1);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-    // "Show all" is there from the first frame, so the row does not grow again once it has opened.
     await page.evaluate(() => {
       window.offered = null;
       const watch = () => {
@@ -294,7 +284,6 @@ test('a long dictation arrives at its full height, and a deleted one closes its 
     await expect.poll(() => page.evaluate(() => window.offered)).toBe(true);
     await page.waitForTimeout(500);
 
-    // Pressed again halfway, it turns around from the height it has, instead of growing on and snapping shut.
     const back = await page.evaluate(() => new Promise((resolve) => {
       const button = document.querySelector('.day-more');
       const text = button.parentElement.querySelector('.day-text');
@@ -380,7 +369,6 @@ test('going to Settings and back never shows two pages at once', async ({ page }
 });
 
 test('search marks what matched, moves with the arrow keys, and lights the setting it opens', async ({ page }) => {
-  // The narrow rail shows icons only.
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.locator('[data-debug-id="nav.settings"]').click();
   const search = page.getByRole('searchbox', { name: 'Search settings' });
@@ -431,7 +419,6 @@ test('the label over a chart glides from bar to bar', async ({ page }) => {
     expect(to).toBeGreaterThan(from + 40);
     const between = (await page.evaluate(() => window.seen)).filter((x) => x > from + 2 && x < to - 2);
     expect(new Set(between.map(Math.round)).size, 'positions on the way').toBeGreaterThan(2);
-    // At the last bar it stays over the bars, clear of the value labels beside them.
     await plot.focus();
     await page.keyboard.press('End');
     await page.waitForTimeout(500);
@@ -465,9 +452,7 @@ test('Set up turns into Cancel in the same place', async ({ page, session }) => 
     return parent?.scrollTop ?? 0;
   });
   const cancel = page.getByRole('region', { name: 'GitHub' }).getByRole('button', { name: 'Cancel' });
-  // GitHub is not the first row. With its form below the edge, focusing the field would have to scroll.
   await page.getByRole('region', { name: 'GitHub' }).evaluate((node) => node.scrollIntoView({ block: 'center' }));
-  // The page has settled.
   await page.waitForTimeout(600);
   const [before, scroll] = [await place(open), await scrolled()];
   await open.evaluate((node) => node.click());
@@ -482,7 +467,6 @@ test('Set up turns into Cancel in the same place', async ({ page, session }) => 
 });
 
 test('clearing the settings search keeps typing in it, and Escape leaves Settings past an unfolded section', async ({ page }) => {
-  // The narrow rail has no search field.
   await page.setViewportSize({ width: 1320, height: 860 });
   const settingsPage = page.locator('.settings-page');
   await page.locator('[data-debug-id="nav.settings"]').click();
@@ -498,7 +482,6 @@ test('clearing the settings search keeps typing in it, and Escape leaves Setting
   await expect(settingsPage).toHaveCount(0);
 
   await page.locator('[data-debug-id="nav.settings"]').click();
-  // An open menu still takes Escape for itself.
   await page.locator('[data-debug-id="settings.general"]').click();
   const menu = settingsPage.locator('[aria-haspopup][aria-expanded]:visible').first();
   await menu.click();
@@ -517,14 +500,12 @@ test('clearing the settings search keeps typing in it, and Escape leaves Setting
 
 test('the bars keep their place between figures, and the calendar is named after the weeks it shows', async ({ page }) => {
   const db = openDatabase();
-  // Long enough that time saved needs wider labels than words do.
   const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,900000,9000000,?) RETURNING id').get('Synthetic scale', 'Synthetic scale', 'fixture');
   countWords(db, 900_000);
   try {
     await page.reload();
     await page.locator('[data-debug-id="nav.insights"]').click();
     const base = page.locator('.plot .base').first();
-    // A flat line has no height, so it never counts as visible.
     await expect(base).toHaveCount(1);
     const ends = [];
     for (const figure of ['Time saved', 'Pace', 'Words']) {
@@ -549,7 +530,6 @@ test('the bars keep their place between figures, and the calendar is named after
 });
 
 test('Escape closes an open setup form first, wherever the focus is', async ({ page }) => {
-  // The search field is only there in a wide window.
   await page.setViewportSize({ width: 1320, height: 860 });
   await openSettings(page, 'integrations');
   const settingsPage = page.locator('.settings-page');
@@ -573,9 +553,7 @@ test('a new window width keeps the dictation being read in its place', async ({ 
   const db = openDatabase();
   const ids = [];
   const insert = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,2,1000,'fixture') RETURNING id");
-  // Different lengths wrap to different heights, so a new width moves every row.
   for (let i = 0; i < 60; i += 1) { const text = `Synthetic row ${i} ${'that goes on for a while '.repeat((i * 7) % 11)}`; ids.push(insert.get(text, text).id); }
-  /** The first row that starts below the sticky head, or the named one, and how far below. */
   const place = (text = null) => page.evaluate((text) => {
     const edge = document.querySelector('.history-head').getBoundingClientRect().bottom;
     const row = [...document.querySelectorAll('.day-row')].find((node) => text === null ? node.getBoundingClientRect().top >= edge - 1 : node.querySelector('.day-text').textContent === text);
@@ -588,30 +566,25 @@ test('a new window width keeps the dictation being read in its place', async ({ 
     await page.mouse.move(600, 600);
     for (let i = 0; i < 10; i += 1) { await page.mouse.wheel(0, 200); await page.waitForTimeout(40); }
     await page.waitForTimeout(300);
-    // Right at the edge of the head, where being a few pixels off once picked the next row instead.
     await page.evaluate((by) => { document.querySelector('.content').scrollTop += by; }, (await place()).offset - 3);
     await page.waitForTimeout(300);
     for (const width of [760, 1300, 1000, 760, 1440, 760]) {
       const before = await place();
       await page.setViewportSize({ width, height: 880 });
-      // Long enough for the rows around it to be measured again as well.
       await page.waitForTimeout(500);
       const after = await place(before.text);
       expect(after, `row still drawn at ${width}`).not.toBeNull();
       expect(Math.abs(after.offset - before.offset), `moved at ${width}`).toBeLessThan(3);
     }
 
-    // A scroll in the same moment as the new width goes where it was sent.
     const scrollTop = () => page.evaluate(() => document.querySelector('.content').scrollTop);
     await page.evaluate(() => { document.querySelector('.content').scrollTop = 1000; });
     await page.waitForTimeout(400);
     await page.mouse.wheel(0, 1600);
     await page.setViewportSize({ width: 1300, height: 880 });
     await page.waitForTimeout(600);
-    // The same rows sit higher up when the window is wider, so this is less than was scrolled. Taken back, it would be under 700.
     expect(await scrollTop()).toBeGreaterThan(1400);
 
-    // End reaches the last row at once, although the rows down there were never measured before.
     await page.evaluate(() => { const list = document.querySelector('.content'); list.scrollTop = 850; list.tabIndex = -1; list.focus({ preventScroll: true }); });
     await page.waitForTimeout(400);
     await page.keyboard.press('End');
@@ -635,10 +608,8 @@ test('a chart label only glides when motion is allowed, and Sync comes to rest',
     const calendar = page.locator('.calendar');
     await calendar.scrollIntoViewIfNeeded();
     const label = calendar.locator('.chart-tooltip');
-    // New colors hold every transition back for a moment after the page loads.
     await page.waitForTimeout(600);
     const moves = () => label.evaluate((node) => getComputedStyle(node).transitionProperty);
-    // From a short text to a long one and back, because a growing label once kept its glide.
     for (const key of ['Home', 'End', 'Home', 'End']) {
       await calendar.focus();
       await page.keyboard.press(key);
@@ -676,7 +647,6 @@ test('Insights keeps the way back from a context group in sight, even with a sin
     await menu.click();
     await page.getByRole('option', { name: 'All groups' }).click();
     await expect(menu).toHaveCount(0);
-    // The menu is gone, so the keyboard goes on from what is next to it.
     await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('.insights .head')))).toBe(true);
   } finally {
     db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
@@ -709,7 +679,6 @@ test('a filter folds the other dictations away, starts at the top, and opens the
       return Math.round(document.querySelector('.history-list .day-row').getBoundingClientRect().top - head);
     });
     await settled(page);
-    // From the middle of the list, so the results also have to come to the top.
     await page.locator('.content').evaluate((node) => { node.scrollTop = 900; });
     await expect.poll(() => page.evaluate(() => document.querySelector('.history-head').getBoundingClientRect().top)).toBeLessThan(2);
     const heading = await page.locator('.history-head').boundingBox();
@@ -724,7 +693,6 @@ test('a filter folds the other dictations away, starts at the top, and opens the
     await expect.poll(() => rows.count()).toBeGreaterThan(8);
     await expect(page.locator('.leaving-rows')).toHaveCount(0);
     expect((await moves()).some((move) => !move.gone && move.folds), 'the others open between them').toBe(true);
-    // Nothing matches, then everything does. There is no moment that says the history is empty.
     await search.fill('zzqqxx');
     await expect(page.getByText('No matches', { exact: true })).toBeVisible();
     await page.evaluate(() => {
@@ -734,7 +702,6 @@ test('a filter folds the other dictations away, starts at the top, and opens the
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await expect(rows.first()).toBeVisible();
     expect(await page.evaluate(() => window.__blank)).toBe(false);
-    // Without motion the list only fades.
     await settled(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await moves();
@@ -790,7 +757,6 @@ test('a search closes the menu of a dictation, and Escape closes one thing at a 
     await expect(row).toHaveCount(0);
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(page.getByLabel('Search history')).toBeFocused();
-    // The app menu is open over a search. The search stays until the menu is gone.
     const apps = page.locator('.history-app-dropdown .ui-dropdown-trigger');
     await apps.click();
     await page.keyboard.press('Control+f');
@@ -852,7 +818,6 @@ test('a settings search gives way to the list of pages when the window gets narr
   await expect(page.locator('.settings-search-result').first()).toBeVisible();
   await page.setViewportSize({ width: 720, height: 820 });
   await expect(page.locator('[data-debug-id="settings.general"]')).toBeVisible();
-  // Only the icons are left, so each says what it is.
   await expect(page.getByRole('button', { name: 'Privacy', exact: true })).toHaveAttribute('title', 'Privacy');
   await page.setViewportSize({ width: 1000, height: 820 });
   await expect(page.locator('.settings-search-result').first()).toBeVisible();

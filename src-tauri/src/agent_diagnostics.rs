@@ -1,9 +1,3 @@
-//! Answers for the `diagnostics` permission.
-//!
-//! Dictated text must never leave through here, whatever a log, an error or a setting
-//! holds. Every value is therefore built from numbers, flags, fixed labels, ids the
-//! user selected, or a message rebuilt by `system::public_log`. The app's own
-//! diagnostics page shows more, because it is on the user's screen.
 use crate::commands;
 use crate::data::{credentials, db, store};
 use crate::system::diagnostics::{DiagnosticsSnapshot, FailureGroup, LogLevel, PipelineTrace};
@@ -96,7 +90,6 @@ fn install_type() -> &'static str {
 }
 
 fn shortcuts(statuses: &[crate::core::hotkey::shortcut_status::ShortcutStatus]) -> Value {
-    // `note` and the conflict description can quote the desktop's own binding names.
     statuses
         .iter()
         .map(|status| {
@@ -115,7 +108,6 @@ fn microphone(settings: &store::SettingsSnapshot) -> Value {
     let config = store::load_audio_config(settings);
     let devices = crate::media::audio::list_input_devices();
     json!({
-        // Device names can hold a person's name. `get_microphones` lists them.
         "selected": if config.device.is_some() { "specific_device" } else { "system_default" },
         "selected_available": config.device.as_ref().map(|device| devices.contains(device)),
         "input_devices": devices.len(),
@@ -180,13 +172,11 @@ fn models(app: &AppHandle, config: &store::PipelineConfig) -> Value {
     })
 }
 
-/// Outcomes in this process, and how each provider last behaved.
 fn dictation_summary(records: &[DictationRecord]) -> Value {
     let mut outcomes = BTreeMap::<&str, u64>::new();
     let mut providers = BTreeMap::<String, Value>::new();
     for record in records {
         *outcomes.entry(record.outcome).or_default() += 1;
-        // Newest first, so the first entry of a provider is its latest state.
         for problem in &record.provider_problems {
             let entry = providers.entry(format!("{}/{}", problem.provider, problem.model)).or_insert_with(|| {
                 json!({"last_result": problem.category, "last_used_ms": record.started_at_ms, "ok": 0, "failed": 0, "skipped": 0})
@@ -213,7 +203,6 @@ fn problem(code: &str, severity: &str, detail: Value, next: &str) -> Value {
     json!({"code": code, "severity": severity, "detail": detail, "next": next})
 }
 
-/// What the app itself can tell is wrong, most serious first.
 fn problems(environment: &Value, records: &[DictationRecord], now_ms: u64) -> Vec<Value> {
     let mut found = Vec::new();
     for permission in ["accessibility", "microphone"] {
@@ -295,7 +284,6 @@ fn advice(category: &str) -> &'static str {
     }
 }
 
-/// Logs, failures and timings from the app's internal diagnostics.
 fn activity(internal: &DiagnosticsSnapshot) -> Value {
     let mut groups = BTreeMap::<String, Value>::new();
     for group in &internal.failure_groups {

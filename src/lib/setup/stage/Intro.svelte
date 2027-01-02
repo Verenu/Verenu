@@ -3,10 +3,8 @@
   import { fade } from 'svelte/transition';
   import type { LivingMark } from './mark';
   import Writer from './Writer.svelte';
-  /** Three short scenes of the product happening. Nothing waits for them: the button below works throughout. */
   let { mark, size, small }: { mark: LivingMark; size: number; small: number } = $props();
 
-  // A tilde marks what clean-up takes out: the "um"s, and what the speaker took back.
   const scenes = [
     { place: 'chat', said: "~um hey I'm ~uh ten minutes late ~um just order without me", written: "Hey, I'm ten minutes late. Just order without me." },
     { place: 'mail', said: 'hi Dana ~uh does ~Tuesday ~sorry Thursday work for you', written: 'Hi Dana, does Thursday work for you?' },
@@ -24,7 +22,6 @@
   const said = $derived(scene.said.split(' ').map((w) => ({ text: w.replace('~', ''), stray: w[0] === '~' })));
 
   const pose = (kind: 'listen' | 'think') => mark.set({ kind, h: small });
-  // Alone on the stage the logo is large. Beside a scene it keeps out of the way.
   // svelte-ignore state_referenced_locally
   let resting = $state<'' | 'alone' | 'beside'>(mark.reduced ? 'beside' : 'alone');
   $effect(() => { if (resting) mark.set({ kind: 'mark', h: resting === 'alone' ? size : small * 1.15 }); });
@@ -51,7 +48,6 @@
         }
         mark.level = 0;
         await wait(300);
-        // Let go. What does not belong is crossed out first, then the rest falls into the bars.
         struck = true;
         pose('think');
         await wait(620);

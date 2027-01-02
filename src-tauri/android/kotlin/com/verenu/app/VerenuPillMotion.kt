@@ -3,17 +3,10 @@ package com.verenu.app
 import android.view.Choreographer
 import kotlin.math.abs
 
-/**
- * Where the pill is on the screen. Under a finger it follows the finger. Let go,
- * springs take it to its place, starting from the speed the finger gave it.
- * A new place on the way there only changes the target, so it never stops short.
- */
 internal class VerenuPillMotion(private val moved: () -> Unit) {
     companion object {
-        /** After being let go: quick, with a little give at the edge. */
         val THROWN = VerenuFeel(15.0, 0.82)
 
-        /** Following a text field or a keyboard: no bounce. */
         val FOLLOW = VerenuFeel(19.0, 1.0)
 
         private val CATCH_UP = VerenuFeel(26.0, 1.0)
@@ -22,13 +15,11 @@ internal class VerenuPillMotion(private val moved: () -> Unit) {
         private const val SLACK_X = 2
         private const val SLACK_Y = 3
 
-        /** The most speed that still lands on the target instead of shooting far past it. */
         fun landingSpeed(speed: Float, from: Float, to: Float, how: VerenuFeel): Float {
             val most = abs(to - from) * how.omega.toFloat() * 0.7f
             return if (speed * (to - from) > 0f) speed.coerceIn(-most, most) else speed.coerceIn(-SIDEWAYS, SIDEWAYS)
         }
 
-        /** Speed away from the target, in pixels a second. More would swing the pill off the screen. */
         private const val SIDEWAYS = 600f
     }
 
@@ -53,7 +44,6 @@ internal class VerenuPillMotion(private val moved: () -> Unit) {
         moved()
     }
 
-    /** The anchor moves to another point of the capsule. The capsule itself stays where it is. */
     fun shift(byX: Float, byY: Float) {
         springs.position[X] += byX
         springs.position[Y] += byY
@@ -69,10 +59,6 @@ internal class VerenuPillMotion(private val moved: () -> Unit) {
         wake()
     }
 
-    /**
-     * The finger already moved from ([downX], [downY]) before this counted as a
-     * drag. The pill catches up instead of trailing by that much, or jumping.
-     */
     fun grab(downX: Float, downY: Float, atX: Float, atY: Float) {
         held = true
         gripX = x - downX

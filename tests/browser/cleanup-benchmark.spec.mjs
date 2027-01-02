@@ -2,7 +2,6 @@ import { test, expect, openDatabase, openSettings, sessionDirectory as directory
 import path from 'node:path';
 
 const RAW = 'um send the synthetic invoice Tuesday no sorry Wednesday';
-// Entry and menu transitions last under 300 ms; wait so evidence shows the settled UI.
 async function settledScreenshot(page, file) {
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await page.waitForTimeout(700);

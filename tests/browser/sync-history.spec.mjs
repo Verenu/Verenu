@@ -29,7 +29,6 @@ for (const [when, event, payload] of [
 ]) test(`Home refreshes imported history and totals ${when}`, async ({ page, session }) => {
   await page.locator('[data-debug-id="nav.home"]').click();
   const before = await session.invoke('get_stats');
-  // Home shows no stats until there is a word to count.
   if (before.total_words > 0) await expect(page.locator('.stat-num').first()).toHaveText(before.total_words.toLocaleString('en-US'));
   else await expect(page.locator('.stat-line')).toHaveCount(0);
   const text = `Synthetic synced history ${randomUUID()}`;

@@ -77,7 +77,6 @@
     font-weight: 500;
     text-align: right;
   }
-  /* The input is taller than its track so the thumb is easy to grab. */
   .slider-input {
     -webkit-appearance: none;
     appearance: none;

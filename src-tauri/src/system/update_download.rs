@@ -1,4 +1,3 @@
-//! Fetches an update and checks it before anything is installed.
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use tauri::{AppHandle, Emitter};
@@ -27,7 +26,6 @@ pub(crate) fn progress(app: &AppHandle, phase: &'static str, downloaded: u64, to
     );
 }
 
-/// Whether the file on disk still is the one that was checked.
 #[cfg(any(test, windows))]
 pub(crate) fn has_checksum(path: &Path, expected: &str) -> bool {
     let mut hash = Sha256::new();
@@ -35,7 +33,6 @@ pub(crate) fn has_checksum(path: &Path, expected: &str) -> bool {
         && format!("{:x}", hash.finalize()).eq_ignore_ascii_case(expected)
 }
 
-/// A weak signal may take its time. A broken connection goes on where it stopped.
 pub(crate) async fn download_file(
     url: &str,
     destination: &Path,

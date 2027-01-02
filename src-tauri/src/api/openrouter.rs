@@ -31,8 +31,6 @@ struct ModelPricingFields {
     completion: String,
 }
 
-/// Everything OpenRouter offers. The model list, the model details and the prices all come from
-/// it, and it is 145 KB, so one copy serves them all.
 pub async fn models() -> Result<serde_json::Value, String> {
     const PATIENCE: Duration = Duration::from_secs(30);
     super::fetch::list(MODELS_URL, Duration::from_secs(600), PATIENCE).await

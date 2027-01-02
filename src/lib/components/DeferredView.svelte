@@ -17,7 +17,6 @@
     <Callout severity="error" action={{ label: 'Reload app', onclick: () => location.reload() }}>Couldn't load this view.</Callout>
   </div>
 {:else}
-  <!-- Views load in a few frames. Announce it without putting a line of text into the layout. -->
   <p class="deferred-loading" role="status">Loading…</p>
 {/if}
 

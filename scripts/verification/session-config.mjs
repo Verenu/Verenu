@@ -25,11 +25,8 @@ export function sessionTauriConfig({ id, localUrl, native = false }) {
   };
 }
 
-// How to start the backend. `config` is the session's own config file and
-// `shared` holds sharedTauriConfig.
 export function sessionLaunch({ native = false, prebuilt, config, shared }) {
   if (prebuilt) return { waitForFrontend: true, env: { VERENU_DEV_TAURI_CONFIG: config } };
-  // Native-test permissions name the session's origin, so they are compiled in.
   if (native) return { waitForFrontend: false, env: {}, cli: ['dev', '--features', 'native-testing', '--no-watch', '--config', config] };
   return {
     // The CLI would wait on the shared devUrl, which nothing serves.

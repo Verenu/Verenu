@@ -9,7 +9,6 @@ pub struct RuntimeStatus {
     pub state: &'static str,
     pub message: String,
     pub has_files: bool,
-    /// Whole-number setup progress while installing, or `None` when it cannot be measured.
     pub progress: Option<u8>,
 }
 
@@ -28,7 +27,6 @@ impl Drop for OwnedInstallChild {
     fn drop(&mut self) {
         #[cfg(unix)]
         if let Some(pid) = self.0.id() {
-            // The child is the leader of a process group created for this install.
             unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
         }
     }
@@ -84,7 +82,6 @@ fn set_install_progress(message: impl Into<String>, progress: u8) {
     }
 }
 
-/// Where setup stands when `install.sh` prints a stage line. Unknown lines keep the current value.
 fn stage_progress(line: &str) -> Option<u8> {
     Some(match line {
         "Downloading runtime installer" => 2,
@@ -98,7 +95,6 @@ fn stage_progress(line: &str) -> Option<u8> {
 
 const DEPENDENCY_START: u8 = 10;
 const DEPENDENCY_END: u8 = 84;
-/// Rough unpacked size of the GPU wheels in the installer cache. Only the dependency step uses it, and it never reaches the end of its range early.
 const DEPENDENCY_EXPECTED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 fn dependency_progress(cache_bytes: u64) -> u8 {
@@ -322,7 +318,6 @@ async fn nvidia_driver_available() -> bool {
 }
 
 fn compatible_gpu(output: &str) -> bool {
-    // The worker selects CUDA device 0. Match its supported PyTorch CUDA architectures.
     let Some(first) = output.lines().next() else { return false };
     let mut fields = first.split(',').map(str::trim);
     let Some((major, minor)) = fields.next().and_then(|s| s.split_once('.')) else { return false };

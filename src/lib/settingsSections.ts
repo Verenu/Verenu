@@ -29,13 +29,11 @@ interface SettingsSection {
   desktopOnly?: boolean;
 }
 
-// Ids are stable: the tray, setup, and saved links open sections by id. Only labels and order change.
 const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: 'general',      label: 'General',            icon: 'sliders', group: 'Dictation' },
   { id: 'models',       label: 'Models & providers', icon: 'cpu',     group: 'Dictation' },
   { id: 'advanced',     label: 'Microphone & sound', icon: 'mic',     group: 'Dictation' },
   { id: 'text',         label: 'Text',               icon: 'type',    group: 'Dictation' },
-  // Android keeps Style inside Groups, or as its own page in the older layout.
   { id: 'style',        label: 'Style',              icon: 'pencil',  group: 'Dictation', desktopOnly: true },
   { id: 'subapps',      label: 'Sub-apps',           icon: 'apps',    group: 'Dictation', desktopOnly: true },
   { id: 'apps',         label: 'App Mappings',       icon: 'apps',    group: 'Dictation', legacyOnly: true },
@@ -55,7 +53,6 @@ export function isSettingsSectionId(value: string): value is SettingsSectionId {
   return value === 'keys' || (SETTINGS_SECTION_ORDER as readonly string[]).includes(value);
 }
 
-/** The page an id opens. Providers used to be its own page, and links to it now open Models & providers. */
 export function settingsPage(id: SettingsSectionId): SettingsSectionId {
   if (id === 'style' && isAndroid) return 'text';
   return id === 'keys' ? 'models' : id;

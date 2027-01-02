@@ -4,48 +4,29 @@ import { isAndroid, isMac } from '../platform';
 import { classifyIpcError, formatIpcError, type ErrorKind } from '../errors';
 import { hotkeyWatchCodes, matchesHotkey } from '../hotkey.svelte';
 
-/** Shorter than this is a tap, not a sentence. Matches the shortest recording the pipeline accepts (MIN_RECORDING_MS). */
 const TAP_MS = 700;
-/** Longer than the double-tap window, so a double-tap is never called too quick. */
 const TAP_HINT_DELAY_MS = 500;
-/** Quieter than this for a whole recording means the microphone picked up nothing. */
 const SILENCE = 0.03;
 
 export type TryPhase = 'idle' | 'listening' | 'working' | 'done' | 'failed';
 
-/** True while a test is running or its error is on screen, so the app does not repeat the same error in a toast. */
 export const setupTest = { active: false };
 
-/** How long to wait for text after the keys are released before saying it is taking long. */
 const SLOW_MS = 12_000;
 
-/**
- * Runs the test dictation: the same recording and transcription as everywhere else,
- * reported as events instead of typed into another app.
- *
- * On macOS the native hook sees the shortcut even while Verenu is focused, so only the
- * other platforms watch keys here.
- */
 export class TryRecorder {
   phase = $state<TryPhase>('idle');
   text = $state('');
   error = $state<{ kind: ErrorKind; message: string } | null>(null);
-  /** Microphone level while listening, 0 to 1. */
   level = $state(0);
   slow = $state(false);
-  /** The shortcut's keys that are down right now, to light them up on screen. */
   readonly held = new SvelteSet<string>();
-  /** The last try ended before anything could be said. */
   tooQuick = $state(false);
-  /** This recording is only a rehearsal: no speech model is ready, so its audio is thrown away. */
   practicing = $state(false);
-  /** Rehearsals that lasted long enough to say something, and whether the last one was silent. */
   practiced = $state(0);
   silent = $state(false);
 
-  /** Names the running recording to the backend, so a late stop never ends a newer one. */
   private recordingId = 0;
-  /** Setup moved to another screen. What a try from before still reports is not shown. */
   private away = true;
   private visits = 0;
   private stale = false;
@@ -58,14 +39,9 @@ export class TryRecorder {
   private destroyed = false;
   private slowTimer: ReturnType<typeof setTimeout> | undefined;
   private tapTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The second half of a double-tap, or a hold cut short because the window lost focus. */
   private excused = false;
   private stops: Array<() => void> = [];
 
-  /**
-   * `ready` says whether a recording made now can become text. `practice` allows a rehearsal
-   * while that is still false, which never asks for a transcription.
-   */
   constructor(private ready: () => boolean, private onText: (text: string) => void, private practice: () => boolean = () => false) {
     $effect(() => {
       const keydown = (event: KeyboardEvent) => this.keydown(event);
@@ -77,9 +53,7 @@ export class TryRecorder {
       this.on<string>('verenu:transcribed', (text) => this.transcribed(text));
       this.on<string>('verenu:error', (message) => { if (!this.ignores(true) && this.phase !== 'idle') this.fail(message); });
       this.on('verenu:setup-try-ended', () => { if (!this.ignores(true)) this.ended(); });
-      // The shortcut also reaches Verenu system-wide, where a tap records nothing.
       this.on('verenu:tap-hint', () => { if (this.phase === 'idle') this.tooQuick = true; });
-      // The pill reports the same states when the shortcut was caught outside this window.
       this.on<string>('pill-state', (state) => this.pillState(state));
       this.on<{ state?: string }>('pill-snapshot', (snapshot) => this.pillState(snapshot?.state ?? ''));
       this.on<number>('audio-level', (level) => this.heard(level));
@@ -118,7 +92,6 @@ export class TryRecorder {
     if (phase === 'working') this.slowTimer = setTimeout(() => { this.slow = true; }, SLOW_MS);
   }
 
-  /** Setup shows the test, or has left it. Leaving throws away a try that is still running. */
   visit(present: boolean) {
     if (present === !this.away) return;
     this.away = !present;
@@ -129,11 +102,6 @@ export class TryRecorder {
     this.reset();
   }
 
-  /**
-   * Leaves nothing recording. One that is still starting is thrown away as soon as the backend has
-   * named it. Without a number, it is one the native shortcut started. That one may still be opening
-   * the microphone, which nothing here can see, so the backend is always asked.
-   */
   private discard() {
     if (!this.starting) this.throwAway(this.recording ? this.recordingId : null);
     this.recording = false;
@@ -144,7 +112,6 @@ export class TryRecorder {
     void invoke('discard_setup_try_recording', { recording }).catch(() => {});
   }
 
-  /** True for reports from a try that was left behind, up to the one that ends it. */
   private ignores(ended: boolean): boolean {
     const ignored = this.away || this.stale;
     if (ended) this.stale = false;
@@ -158,7 +125,6 @@ export class TryRecorder {
     } else if ((state === 'processing' || state === 'loading_local_model') && this.phase !== 'working') {
       this.setPhase('working');
     } else if ((state === 'idle' || state === '') && this.phase === 'listening' && !this.recording && !this.starting) {
-      // A tap too short to hold any speech ends without text or an error.
       this.tapped();
       this.setPhase('idle');
     } else if (state === 'idle') {
@@ -166,12 +132,10 @@ export class TryRecorder {
     }
   }
 
-  /** The try is over. Text or an error comes first, so without either nothing usable was heard. */
   private ended() {
     if (this.phase === 'working') this.fail('Nothing was transcribed');
   }
 
-  /** Says the hold was too quick, unless a second tap follows and makes it a double-tap. */
   private tapped() {
     clearTimeout(this.tapTimer);
     this.tapTimer = undefined;
@@ -213,7 +177,6 @@ export class TryRecorder {
     this.setPhase('failed');
   }
 
-  /** On macOS the native hook handles the shortcut, except for a rehearsal it knows nothing about. */
   private listens() {
     return !isMac && !isAndroid && (this.ready() || this.practice());
   }
@@ -258,7 +221,6 @@ export class TryRecorder {
       this.stale = false;
       if (left()) { this.throwAway(this.recordingId); this.recording = false; this.practicing = false; }
     } catch (err) {
-      // The native shortcut got there first and is already recording.
       const native = classifyIpcError(err).kind === 'already-recording';
       if (left()) { if (native) this.throwAway(null); } else if (!native) this.fail(err);
     } finally {
@@ -268,12 +230,10 @@ export class TryRecorder {
   }
 
   async stop() {
-    // Keys released while the microphone was still opening.
     if (this.starting) { this.stopWhenStarted = true; return; }
     if (!this.recording) return;
     this.recording = false;
     const quick = performance.now() - this.startedAt < TAP_MS;
-    // A model that became ready during a rehearsal turns it into the real thing.
     if (this.practicing && (quick || !this.ready())) {
       if (quick) this.tapped();
       this.silent = !quick && this.levels > 5 && this.peak < SILENCE;
@@ -298,7 +258,6 @@ export class TryRecorder {
     }
   }
 
-  /** For the on-screen button, which works without the shortcut. */
   toggle() {
     void (this.phase === 'listening' ? this.stop() : this.start());
   }

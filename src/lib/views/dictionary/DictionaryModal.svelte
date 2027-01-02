@@ -51,11 +51,9 @@
       && contextId !== EVERYWHERE_ID
       && conflictContexts.some((context) => context.is_everywhere),
   );
-  // The context pages say "word", the older Dictionary page still says "term".
   const noun = $derived(contextId != null ? 'word' : 'term');
   const inheritedTerm = $derived(contextScoped && contextId !== EVERYWHERE_ID && Boolean(entry?.inherited_from_everywhere));
 
-  /** Other groups that use this word, since editing it here edits it there. */
   let sharedWith = $state('');
   onMount(() => {
     if (mode !== 'edit' || !contextScoped || inheritedTerm || !entry) return;
@@ -162,7 +160,6 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key !== 'Enter' || e.isComposing || saving) return;
-    // Enter alone saves from a one-line field, and starts a new line in the bigger ones.
     if (e.ctrlKey || e.metaKey || e.target instanceof HTMLInputElement) { e.preventDefault(); void saveModal(); }
   }
 </script>

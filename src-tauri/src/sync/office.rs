@@ -1,11 +1,3 @@
-//! Calls other devices over [`super::line`], answers their calls, and sorts out which packet
-//! belongs to which line.
-//!
-//! One socket serves every device. Whoever starts, or has lost its side of a line, calls. A
-//! line then lasts until one of the devices closes Verenu. It costs nothing while it is idle.
-//!
-//! This file does not touch the network, so tests can put anything between two offices.
-
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -24,52 +16,31 @@ use super::manager::listener_port_for_uuid;
 use super::store::{self as sync_store, LineKey};
 use crate::DbHandle;
 
-/// Two calls that cross on the way are this close together.
 const CROSSING: Duration = Duration::from_secs(3);
-/// A call that only checks whether packets get through ends after this many attempts.
 const BRIEF: u32 = 3;
-/// Reading a call takes a tenth of a millisecond for each paired device.
 const CALLS_A_SECOND: f64 = 5.0;
 const MOST_CALLS: f64 = 20.0;
 const KNOCKS: u32 = 4;
-/// How long the last message, normally a goodbye, may take.
 const LAST_WORDS: Duration = Duration::from_secs(2);
 const RECALL_PAUSE: Duration = Duration::from_secs(60);
-/// Lets a network that has just changed come to rest, and changes go first.
 const TELL_AFTER: Duration = Duration::from_secs(2);
-/// Builds that do not know the packet never answer it.
 const TELLS: u32 = 3;
-/// When to compare addresses after a line has started or new ones are known. The device with
-/// the bigger name waits longer, so that the two do not choose at the same moment.
 const RACE_AFTER: Duration = Duration::from_secs(1);
 
-/// Every device on the local network. When no known address answers, the packet that would
-/// have gone there goes here as well. It is a call or a ping, so it only means something to the
-/// device it is for, and looks new to anyone else each time.
 pub const EVERYONE: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(239, 255, 86, 82), 38_686));
 
-/// What an office wants from its owner.
 #[derive(Debug)]
 pub enum News {
-    /// Run a session. `first` is what the other device said, if it called.
     Start { peer: String, id: u64, first: Option<Vec<u8>>, arrivals: mpsc::UnboundedReceiver<Arrival> },
-    /// The other device is at another address now.
     Moved { peer: String, address: SocketAddr },
-    /// Where else the other device says it can be reached.
     Places { peer: String, places: Vec<SocketAddr> },
-    /// What the other device is called.
     Named { peer: String, name: String },
-    /// Nothing comes back, or something does again.
     Silent { peer: String, id: u64, silent: bool },
-    /// This device can call but not be called here.
     Unreachable { peer: String, id: u64 },
-    /// Nobody answered a brief call.
     Unanswered { peer: String },
-    /// The devices have lost each other. Call again.
     Lost { peer: String },
 }
 
-/// What the rest of the app asks for.
 #[derive(Debug)]
 pub enum Order {
     Call(Target),
@@ -78,24 +49,16 @@ pub enum Order {
     Ended { peer: String, id: u64, deliver: bool },
     Learn(String, Vec<SocketAddr>),
     Wake { moved: bool },
-    /// This device's own addresses.
     Here(Vec<SocketAddrV4>),
-    /// What this device is called.
     Name(String),
-    /// Lets goodbyes go out, then ends.
     Stop,
 }
 
-/// Where packets come from and go to.
 pub trait Post: Send + Sync {
-    /// Waits for a packet. Giving up on waiting loses nothing. One that was sent to
-    /// [`EVERYONE`] comes from port 0, because its real one says nothing.
     fn receive(&self) -> impl Future<Output = (Vec<u8>, SocketAddr)> + Send;
-    /// Sends a packet, or leaves it if that is not possible now.
     fn send(&self, packet: Vec<u8>, to: SocketAddr, unused_port: bool) -> impl Future<Output = ()> + Send;
 }
 
-/// Someone to call, with the most likely address first.
 #[derive(Debug, Clone)]
 pub struct Target { pub key: LineKey, pub addresses: Vec<SocketAddr>, pub recall: bool, pub brief: bool }
 
@@ -103,7 +66,6 @@ struct Contact {
     id: u64,
     key: [u8; 32],
     addresses: Vec<SocketAddr>,
-    /// It moved, and that is not saved yet.
     moved: bool,
     arrivals: mpsc::UnboundedSender<Arrival>,
     phase: Phase,
@@ -111,31 +73,21 @@ struct Contact {
     trouble: bool,
     silent: bool,
     knocks: Option<Knocks>,
-    /// Addresses over which this device can call but not be called.
     closed: Vec<SocketAddr>,
-    /// When to find out which address answers first.
     race: Option<Instant>,
-    /// Attempts to tell something about this device, and when the next one is due.
     tell: Option<(u32, Instant)>,
-    /// When it was last told something.
     told: Instant,
-    /// Attempts without an answer since this device was last in touch, woke up, or moved.
     missed: u32,
-    /// Packets from this device that no line can read.
     unreadable: u32,
     ending: Option<Instant>,
 }
 
 enum Phase {
-    /// The call is there once the session has written its greeting.
     Calling { call: Option<Call>, recall: bool, brief: bool, tries: u32, sent: Option<Instant>, next: Option<Instant> },
     Answering { caller: Option<Caller>, start: [u8; 32] },
-    /// `start` tells a repeat of the call that was answered.
     Talking { line: Box<Line>, start: Option<[u8; 32]> },
 }
 
-/// Finds out whether an unexpected packet from the other device would get through to this
-/// one, since a firewall may only let answers in. Without `door`, any sign of life will do.
 struct Knocks { door: bool, tries: u32, since: Instant, next: Instant }
 
 impl Knocks {
@@ -143,8 +95,6 @@ impl Knocks {
 }
 
 impl Contact {
-    /// Asks every address at once. The other device answers the copy that arrives first and
-    /// both go on there, so the fastest address wins and one that does not work never does.
     fn race(&mut self, out: &mut Vec<(Vec<u8>, SocketAddr, bool)>) {
         self.race = None;
         let Phase::Talking { line, .. } = &mut self.phase else { return };
@@ -154,19 +104,15 @@ impl Contact {
     }
 }
 
-/// Whether an attempt should reach for [`EVERYONE`] too: the second one in a row without an
-/// answer, the third, and then ever less often, because most devices are just off.
 fn seeks(missed: &mut u32) -> bool {
     *missed = missed.saturating_add(1);
     *missed > 1 && (*missed - 1).is_power_of_two()
 }
 
-/// Where a packet to everyone came from. A device listens on the same port everywhere.
 fn whereabouts(peer: &str, from: SocketAddr, known: Option<SocketAddr>) -> SocketAddr {
     if from.port() != 0 { from } else { SocketAddr::new(from.ip(), known.map_or_else(|| listener_port_for_uuid(peer), |known| known.port())) }
 }
 
-/// What this device says about itself, and what each other device has read of it.
 #[derive(Default)]
 struct Facts { here: Vec<SocketAddrV4>, name: String, places: HashMap<String, Vec<SocketAddrV4>>, names: HashMap<String, String>, answers: HashSet<String> }
 
@@ -184,7 +130,6 @@ impl Facts {
         }
     }
 
-    /// When to tell `peer` the next thing.
     fn plan(&self, peer: &str, now: Instant) -> Option<(u32, Instant)> { self.untold(peer).map(|_| (0, now + TELL_AFTER)) }
 }
 
@@ -200,7 +145,6 @@ pub struct Office {
     recalled: HashMap<String, Instant>,
     facts: Facts,
     news: Vec<News>,
-    /// Packets, and whether each has to leave from a port that was not used before.
     out: Vec<(Vec<u8>, SocketAddr, bool)>,
 }
 
@@ -209,7 +153,6 @@ impl Office {
         Self { db, own, keys, ids, contacts: HashMap::new(), ways: HashMap::new(), calls: (MOST_CALLS, now), limits, recalled: HashMap::new(), facts: Facts::default(), news: Vec::new(), out: Vec::new() }
     }
 
-    /// Calls a device. If a call is already under way, it only learns the new addresses.
     fn call(&mut self, mut target: Target, now: Instant) {
         let peer = target.key.device_uuid.clone();
         if let Some(contact) = self.contacts.get_mut(&peer) {
@@ -236,15 +179,12 @@ impl Office {
         self.news.push(News::Start { peer: peer.to_string(), id, first, arrivals: arriving });
     }
 
-    /// Ends a line without a word. Its session ends because nothing can arrive any more.
     fn drop_contact(&mut self, peer: &str) {
         let Some(contact) = self.contacts.remove(peer) else { return };
-        // New lines are limited too, so this needs no room of its own.
         if contact.moved { self.news.push(News::Moved { peer: peer.to_string(), address: contact.addresses[0] }); }
         if let Phase::Talking { line, .. } = contact.phase { self.ways.insert(peer.to_string(), line.way); }
     }
 
-    /// Carries out what the rest of the app asks for.
     fn take(&mut self, order: Order, now: Instant) {
         match order {
             Order::Call(target) => self.call(target, now),
@@ -253,8 +193,6 @@ impl Office {
             Order::Ended { peer, id, deliver } => self.ended(&peer, id, deliver, now),
             Order::Learn(peer, addresses) => self.learn(&peer, &addresses, now),
             Order::Wake { moved } => self.wake(moved, now),
-            // Whatever others knew before may be out of date by now, even if it is the same again:
-            // an answer to what was told in between may have got lost.
             Order::Here(places) if !places.is_empty() => { if self.facts.here != places { self.facts.places.clear(); } self.facts.here = places; self.tell(now); }
             Order::Here(_) => {}
             Order::Name(name) => { if self.facts.name != name { self.facts.names.clear(); } self.facts.name = name; self.tell(now); }
@@ -262,7 +200,6 @@ impl Office {
         }
     }
 
-    /// Runs until told to stop.
     pub async fn run(mut self, mut orders: mpsc::UnboundedReceiver<Order>, post: impl Post, news: impl Fn(News)) {
         let mut stop: Option<Instant> = None;
         loop {
@@ -284,12 +221,10 @@ impl Office {
         }
     }
 
-    /// Stops calling. A line stays.
     fn hang_up(&mut self, peer: &str) {
         if matches!(self.contacts.get(peer), Some(Contact { phase: Phase::Calling { .. }, .. })) { self.drop_contact(peer); }
     }
 
-    /// A message or a confirmation from session `id`.
     fn depart(&mut self, peer: &str, id: u64, departure: Departure, now: Instant) {
         let way = self.ways.get(peer).copied().unwrap_or_default();
         let Some(contact) = self.contacts.get_mut(peer).filter(|contact| contact.id == id) else { return };
@@ -308,7 +243,6 @@ impl Office {
         let mut talking = None;
         let done = match &mut contact.phase {
             Phase::Talking { line, .. } => { line.send(&message); Ok(()) }
-            // Nobody is there to say goodbye to.
             Phase::Calling { call: Some(_), .. } => Ok(()),
             Phase::Calling { call, recall, next, .. } => {
                 let time = self.db.lock().map_err(|_| anyhow!("database lock was poisoned")).and_then(|conn| sync_store::next_call(&conn, peer));
@@ -328,13 +262,11 @@ impl Office {
         if let Err(error) = done { log::warn!("sync: could not make a packet: {error:#}"); self.drop_contact(peer); }
     }
 
-    /// Session `id` has ended. With `deliver`, what it said last still goes out.
     fn ended(&mut self, peer: &str, id: u64, deliver: bool, now: Instant) {
         let Some(contact) = self.contacts.get_mut(peer).filter(|contact| contact.id == id) else { return };
         if deliver && matches!(contact.phase, Phase::Talking { .. }) { contact.ending = Some(now + LAST_WORDS); } else { self.drop_contact(peer); }
     }
 
-    /// Tells every other device that this one is awake. It may have `moved` to another network.
     fn wake(&mut self, moved: bool, now: Instant) {
         for (peer, contact) in &mut self.contacts {
             contact.missed = 0;
@@ -353,11 +285,9 @@ impl Office {
         }
     }
 
-    /// Other addresses to try when the usual one stops working. If it has, tries them now.
     fn learn(&mut self, peer: &str, addresses: &[SocketAddr], now: Instant) {
         let Some(contact) = self.contacts.get_mut(peer) else { return };
         let known = contact.addresses.len();
-        // Right behind the one in use, because the last ones may never get a turn.
         for address in addresses { if !contact.addresses.contains(address) { contact.addresses.insert(1, *address); } }
         if contact.addresses.len() == known { return; }
         contact.addresses.truncate(2 * MOST_PLACES);
@@ -369,7 +299,6 @@ impl Office {
         }
     }
 
-    /// Something about this device is new. Devices that know it differently are told.
     fn tell(&mut self, now: Instant) {
         for (peer, contact) in &mut self.contacts {
             if let Phase::Talking { line, .. } = &mut contact.phase { line.stop_telling(); }
@@ -386,7 +315,6 @@ impl Office {
         }
     }
 
-    /// Whether a paired device was last heard or is looked for at this address.
     fn knows(&self, from: SocketAddr) -> bool { self.contacts.values().any(|contact| contact.addresses.iter().any(|address| address.ip() == from.ip())) }
 
     fn hear_call(&mut self, packet: &[u8], from: SocketAddr, now: Instant) {
@@ -399,8 +327,6 @@ impl Office {
                 _ => {}
             }
         }
-        // Finding out who calls takes the database and some work. Addresses can be made up, so
-        // all strangers together have a limit too, and cannot use up what paired devices need.
         if !self.limits.allow_address(Kind::Call, from.ip()) { return; }
         if !self.knows(from) {
             let (left, at) = self.calls;
@@ -417,16 +343,12 @@ impl Office {
         let mut addresses = vec![from];
         if let Some(contact) = self.contacts.get(&peer) {
             match &contact.phase {
-                // Both devices called at once. The more urgent call counts, or that of the
-                // device with the smaller name.
                 Phase::Calling { sent: Some(sent), recall: own, .. } if now - *sent < CROSSING && (*own, self.own < peer) > (recall, peer < self.own) => return,
-                // This one left before the other device heard the call that led to this line.
                 Phase::Talking { start: None, .. } if now - contact.since < CROSSING && !recall => return,
                 _ => {}
             }
             addresses.extend(contact.addresses.iter().filter(|address| **address != from));
         }
-        // The caller repeats its call, so this only makes it wait.
         if !self.limits.allow(Kind::Call, &peer) { return; }
         let new = { let Ok(conn) = self.db.lock() else { return }; sync_store::note_call(&conn, &peer, caller.ts_ms as i64).unwrap_or(false) };
         if !new { return; }
@@ -441,7 +363,6 @@ impl Office {
         let found = self.contacts.iter_mut().find_map(|(peer, contact)| {
             let Phase::Calling { call: Some(call), tries, sent, .. } = &mut contact.phase else { return None };
             let mut way = ways.get(peer).copied().unwrap_or_default();
-            // An answer to a repeated call may belong to any of its copies.
             if let (1, Some(sent)) = (*tries, *sent) { way.learn(now - sent, call.packet.len()); }
             let (line, message) = call.answered(packet, way, now)?;
             Some((peer.clone(), contact, line, message))
@@ -456,7 +377,6 @@ impl Office {
         let _ = contact.arrivals.send(Arrival::Confirmed { messages: 1, window: way.window(), round_trip: way.round_trip() });
         contact.addresses.retain(|address| *address != from);
         contact.addresses.insert(0, from);
-        // The address that worked last was asked first, and another one may be better by now.
         contact.race = (contact.addresses.len() > 1).then_some(now + RACE_AFTER);
         contact.missed = 0;
         contact.tell = self.facts.plan(&peer, now);
@@ -478,7 +398,6 @@ impl Office {
             return self.heard(&peer.clone(), heard, from, now);
         }
         if stranger { self.limits.allow_address(Kind::Noise, from.ip()); }
-        // A device that this one has a line with speaks on another one.
         let Some(peer) = order.first().filter(|_| message) else { return };
         let contact = self.contacts.get_mut(peer).expect("listed above");
         if contact.addresses[0] != from || !matches!(contact.phase, Phase::Talking { .. }) || now - contact.since < CROSSING * 3 { return; }
@@ -493,11 +412,9 @@ impl Office {
     }
 
     fn heard(&mut self, peer: &str, mut heard: Heard, from: SocketAddr, now: Instant) {
-        // Without an answer, the other device tells it again.
         if (heard.name.is_some() || heard.places.is_some()) && !self.limits.allow(Kind::Fact, peer) { (heard.name, heard.places, heard.reply) = (None, None, None); }
         let contact = self.contacts.get_mut(peer).expect("it just spoke");
         let Phase::Talking { line, .. } = &mut contact.phase else { return };
-        // Going on where this device cannot be called would only bring the other one back there.
         let avoided = contact.addresses[0] != from && contact.closed.contains(&from) && !line.in_trouble();
         if heard.fresh && contact.addresses[0] != from && !avoided {
             contact.addresses.retain(|address| *address != from);
@@ -526,7 +443,6 @@ impl Office {
         }
     }
 
-    /// Passes on whether packets get through.
     fn watch(news: &mut Vec<News>, peer: &str, contact: &mut Contact, now: Instant) {
         let Phase::Talking { line, .. } = &contact.phase else { return };
         if contact.trouble != line.in_trouble() {
@@ -540,14 +456,12 @@ impl Office {
         }
     }
 
-    /// Packets to send now, where to, and whether from an unused port.
     fn due(&mut self, now: Instant) -> Vec<(Vec<u8>, SocketAddr, bool)> {
         let mut out = std::mem::take(&mut self.out);
         let mut lost = Vec::new();
         let mut over = Vec::new();
         for (peer, contact) in &mut self.contacts {
             let addresses = &contact.addresses;
-            // It is answered where it is now either way. The news is saved, which costs more.
             if contact.moved && self.limits.allow(Kind::Move, peer) {
                 contact.moved = false;
                 self.news.push(News::Moved { peer: peer.clone(), address: addresses[0] });
@@ -556,7 +470,6 @@ impl Office {
                 Phase::Calling { call: Some(call), brief, tries, sent, next: Some(next), .. } if *next <= now => {
                     if *brief && *tries >= BRIEF { self.news.push(News::Unanswered { peer: peer.clone() }); over.push(peer.clone()); continue; }
                     out.push((call.packet.clone(), addresses[0], false));
-                    // The second attempt goes everywhere, because this device may have moved.
                     let turn = *tries as usize % addresses.len();
                     let others = if *tries == 1 { 1..addresses.len().min(MOST_PLACES) } else if turn > 0 { turn..turn + 1 } else { 0..0 };
                     for address in &addresses[others] { out.push((call.packet.clone(), *address, false)); }
@@ -571,12 +484,9 @@ impl Office {
                     let failed = line.attempts();
                     let mut packets = line.due(now);
                     let mut alone = line.attempts() >= 2;
-                    // One lost packet is common. Two in a row may mean that this address is gone.
                     if failed < 2 && line.attempts() == 2 && addresses.len() > 1 { contact.race = Some(now); }
                     if let Some((tries, next)) = contact.tell.as_mut().filter(|(_, next)| *next <= now && !line.in_trouble() && contact.ending.is_none()) {
                         if *tries < TELLS {
-                            // Tells a build that does not know the packet from a device that is asleep.
-                            // It goes first, because a line drops what a later packet has overtaken.
                             if *tries + 1 == TELLS { packets.push(line.ping(false)); }
                             match self.facts.untold(peer) {
                                 Some(Fact::Places) => packets.push(line.tell_places(&self.facts.here)),
@@ -587,11 +497,8 @@ impl Office {
                             contact.told = now;
                             *next = now + line.way.patience(0, now).max(Duration::from_secs(1)) * 2;
                         } else if line.way.heard().is_none_or(|heard| heard < contact.told) || self.facts.answers.remove(peer) {
-                            // Goes on when there is a sign of life. A build that has answered before
-                            // knows the packet, so all three got lost.
                             contact.tell = None;
                         } else {
-                            // This build does not know the packet. It may know the next one.
                             if let Some(fact) = self.facts.untold(peer) { self.facts.note(peer, fact); }
                             contact.tell = self.facts.plan(peer, now);
                         }
@@ -602,7 +509,6 @@ impl Office {
                         else if knocks.tries < KNOCKS {
                             alone |= !alive && knocks.tries > 0;
                             if knocks.door { packets.push(line.ping(true)); }
-                            // Tells a closed door from an empty house.
                             if knocks.tries > 0 || !knocks.door { packets.push(line.ping(false)); }
                             knocks.tries += 1;
                             knocks.next = now + line.way.patience(0, now).max(Duration::from_secs(1)) * (1 << knocks.tries) / 2;
@@ -634,7 +540,6 @@ impl Office {
         out
     }
 
-    /// When [`Self::due`] has something to do next.
     fn next(&self) -> Option<Instant> {
         let saves = self.contacts.iter().filter(|(_, contact)| contact.moved).map(|(peer, _)| self.limits.ready(Kind::Move, peer));
         self.contacts.values().filter_map(|contact| match &contact.phase {
@@ -646,7 +551,6 @@ impl Office {
     }
 }
 
-/// Whether another device can be at this address at all.
 fn is_place(place: &SocketAddrV4) -> bool {
     let ip = place.ip();
     !(ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast())

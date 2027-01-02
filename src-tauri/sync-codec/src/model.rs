@@ -5,10 +5,8 @@
 
 use crate::wide;
 
-/// Guesses per bit: one per context, taken two ways, plus the match model and a constant.
 const CONTEXTS: usize = 12;
 const INPUTS: usize = CONTEXTS * 2 + 3;
-/// Room for the inputs in whole vector registers. The rest stays zero and changes nothing.
 const WIDE: usize = INPUTS.next_multiple_of(4);
 const TABLE_BITS: u32 = 20;
 const HISTORY_BITS: u32 = 20;
@@ -37,7 +35,6 @@ static SQUASH: [i16; 4096] = {
     table
 };
 
-/// The inverse of `SQUASH`.
 static STRETCH: [i16; 4096] = {
     let mut table = [2047; 4096];
     let mut next = 0;
@@ -66,7 +63,6 @@ fn mix_hash(a: u32, b: u32) -> u32 {
     h ^ (h >> 13)
 }
 
-/// A probability that starts by moving fast and settles as it is used.
 #[derive(Clone, Copy)]
 pub(crate) struct Chance { p: u16, seen: u8 }
 
@@ -109,7 +105,6 @@ impl<const N: usize> Mixer<N> {
     }
 }
 
-/// Corrects a finished prediction from how often it was right in the same situation.
 #[derive(Clone)]
 struct Refine { cells: Vec<u16>, index: usize }
 
@@ -134,11 +129,9 @@ impl Refine {
     }
 }
 
-/// What differs from the same table in another model, in the smaller of two forms.
 #[derive(Clone)]
 enum Changes<T> {
     Few(Vec<(u32, T)>),
-    /// One bit for each cell says whether its value follows.
     Many(Vec<u64>, Vec<T>),
 }
 
@@ -185,7 +178,6 @@ impl<T: Copy + PartialEq> Changes<T> {
     }
 }
 
-/// The large tables of a model that is put away. The rest of it is small and stays as it is.
 #[derive(Clone)]
 pub(crate) struct Rest {
     slots: Changes<Slot>,
@@ -211,13 +203,11 @@ pub struct Model {
     inputs: [i32; WIDE],
     middle: [i32; 3],
     hashes: [u32; CONTEXTS],
-    /// Where the next bit's guesses are, and which text they must belong to.
     index: [usize; CONTEXTS],
     check: [u8; CONTEXTS],
     trust_index: [usize; CONTEXTS],
     partial: usize,
     prediction: i32,
-    // Text history.
     history: Vec<u8>,
     position: usize,
     recent: u64,
@@ -227,7 +217,6 @@ pub struct Model {
     shape: u32,
     word_length: u32,
     kind: u32,
-    // Repeats of earlier text.
     long_matches: Vec<u32>,
     short_matches: Vec<u32>,
     match_at: usize,
@@ -244,7 +233,6 @@ impl Default for Model {
 
 impl Model {
     pub fn new() -> Self {
-        // One row of 64 probabilities for each context and each number of sightings.
         let trust = (0..CONTEXTS * 1024).map(|cell| Chance { p: ((cell & 63) * 1024 + 512) as u16, seen: 6 }).collect();
         let mut model = Self {
             slots: vec![EMPTY; 1 << TABLE_BITS],
@@ -282,7 +270,6 @@ impl Model {
         model
     }
 
-    /// Puts the large tables away. Until `wake`, the model cannot be used.
     pub(crate) fn rest(&mut self, start: &Self) -> Rest {
         let rest = Rest {
             slots: Changes::between(&self.slots, &start.slots),
@@ -295,7 +282,6 @@ impl Model {
         rest
     }
 
-    /// `start` has to be the same as for `rest`.
     pub(crate) fn wake(&mut self, rest: &Rest, start: Self) {
         (self.slots, self.history, self.long_matches, self.short_matches) = (start.slots, start.history, start.long_matches, start.short_matches);
         rest.slots.apply(&mut self.slots);
@@ -308,7 +294,6 @@ impl Model {
         }
     }
 
-    /// Tells the model what sort of text comes next.
     pub fn begin(&mut self, kind: u8) {
         self.kind = u32::from(kind) & 7;
         self.word = 0;
@@ -334,14 +319,12 @@ impl Model {
         for context in 0..CONTEXTS {
             let slot = &mut self.slots[self.index[context]];
             let check = self.check[context];
-            // Another text used this place, so start again.
             let same = -i32::from(slot.check == check);
             slot.p = ((i32::from(slot.p) - 32768 & same) + 32768) as u16;
             slot.seen &= same as u8;
             slot.check = check;
             let trust = context * 1024 + usize::from(slot.seen.min(15)) * 64 + usize::from(slot.p >> 10);
             self.trust_index[context] = trust;
-            // Nothing seen yet means no guess.
             let known = slot.seen != 0;
             informed += usize::from(known);
             let mask = -i32::from(known);
@@ -379,7 +362,6 @@ impl Model {
         self.inputs[slot + 1] = if expected { length } else { -length };
     }
 
-    /// Keeps the place in the earlier text: one changed character does not end the likeness.
     fn lose_match(&mut self) {
         self.recovering = self.match_length >= 8;
         self.match_length = 0;
@@ -448,7 +430,6 @@ impl Model {
         self.byte_done();
     }
 
-    /// How many of the last bytes also came before `candidate`, up to 32.
     #[inline(never)]
     fn shared_length(&self, candidate: usize, mask: usize) -> usize {
         (1..=candidate.min(32))

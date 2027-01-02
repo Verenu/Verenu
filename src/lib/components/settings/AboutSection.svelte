@@ -22,7 +22,6 @@
   let versionTapTimer: ReturnType<typeof setTimeout> | null = null;
   let devModeHintVisible = $state(false);
   let confirmBetaUpdates = $state(false);
-  // Android has no stable build yet. The updater keeps it on beta until one is published.
   let betaOnly = $state(isAndroid);
 
   const SOURCE_REPO = 'Verenu/Verenu';
@@ -138,7 +137,6 @@
       await installAvailableUpdate();
     } catch (e) {
       console.error('Install failed:', e);
-      // On a computer the update card says what went wrong.
       if (isAndroid) void emit('verenu:error', appStore.updateInstallError || formatIpcError(e, 'Could not install the update'));
     }
   }

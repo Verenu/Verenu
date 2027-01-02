@@ -1,6 +1,5 @@
 import { test, expect, openSettings } from './fixtures.mjs';
 
-/** Sessions run the version of their source, which is a nightly one while a nightly is being released. */
 async function runVersion(page, version) {
   await expect.poll(() => page.evaluate(async () => (await import('/src/lib/stores.svelte.ts')).appStore.appVersion)).not.toBe('');
   await page.evaluate(async (value) => { (await import('/src/lib/stores.svelte.ts')).appStore.appVersion = value; }, version);
@@ -41,7 +40,6 @@ test('nightly art follows its switch, the accent, and the theme', async ({ page,
   await expect(art).toHaveCount(1);
   await expect.poll(() => saved('nightly_art_enabled')).toBe(true);
 
-  // An accent without a picture turns it off and locks the switch, and the saved choice stays.
   await page.getByRole('button', { name: 'Custom accent color' }).click();
   await page.getByRole('textbox', { name: 'Accent color hex value' }).fill('12AB34');
   await expect(toggle).toBeDisabled();
@@ -64,7 +62,6 @@ test('nightly art follows its switch, the accent, and the theme', async ({ page,
 });
 
 test('nightly art plays once, rests, and stays still under reduced motion', async ({ page }) => {
-  // The narrow sidebar has no room for the picture.
   await page.setViewportSize({ width: 1320, height: 860 });
   const running = () => page.evaluate(() => document.querySelector('.nightly-art')?.getAnimations({ subtree: true })
     .filter((animation) => animation instanceof CSSAnimation).length ?? -1);

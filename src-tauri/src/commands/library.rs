@@ -85,7 +85,6 @@ pub async fn get_app_icon(app: AppHandle, exe: String) -> Option<String> {
     .flatten()
 }
 
-/// Names of apps that only another device has, by ID.
 #[tauri::command]
 pub async fn get_app_badge_names(app: AppHandle) -> std::collections::BTreeMap<String, String> {
     run_blocking("get_app_badge_names", move || Ok(app.try_state::<crate::sync::SyncManager>().map(|sync| sync.badges().names()).unwrap_or_default()))

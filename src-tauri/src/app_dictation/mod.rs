@@ -1,4 +1,3 @@
-//! Dictation for another app. The text goes to that app and never into a window.
 #![cfg_attr(target_os = "android", allow(dead_code))]
 #[cfg(desktop)]
 pub(crate) mod http;
@@ -44,7 +43,6 @@ pub(crate) enum StartError {
     Internal,
 }
 
-/// Every session whose result can still be read.
 #[derive(Clone, Default)]
 pub(crate) struct AppDictations(Arc<Mutex<Vec<AppSession>>>);
 
@@ -55,7 +53,6 @@ impl AppDictations {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Another app's session looks the same as one that does not exist.
     fn find(&self, owner: &str, id: uuid::Uuid, now: Instant) -> Option<AppSession> {
         self.lock()
             .iter()
@@ -115,7 +112,6 @@ pub(crate) fn find(app: &AppHandle, owner: &str, id: uuid::Uuid) -> Option<AppSe
     app.state::<AppDictations>().find(owner, id, Instant::now())
 }
 
-/// Whether a dictation could start now. Never opens the microphone.
 pub(crate) fn readiness(app: &AppHandle) -> Result<(), NotReady> {
     if !matches!(
         crate::legal_deletion::marker_path(&crate::app_data_dir()).try_exists(),
@@ -145,8 +141,6 @@ pub(crate) fn readiness(app: &AppHandle) -> Result<(), NotReady> {
     Ok(())
 }
 
-/// Starts recording for the app that holds `grant`. The returned session is already
-/// cancelled if the user or a revocation stopped it while the microphone was opening.
 pub(crate) async fn start(
     app: AppHandle,
     grant: Grant,
@@ -196,9 +190,7 @@ fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
     readiness(app).map_err(StartError::NotReady)?;
     let state = app.state::<SharedState>().inner().clone();
     pipeline::reserve_starting_for_app(&state, session).map_err(|_| StartError::Busy)?;
-    // Listed before the grant is checked again, so a revocation from here on finds it.
     app.state::<AppDictations>().insert(session.clone());
-    // Supervised before the microphone opens, so a client that is gone by then loses it.
     tauri::async_runtime::spawn(supervise(app.clone(), session.clone()));
     if !app_access::store(app).is_ok_and(|access| access.contains(session.owner())) {
         cancel(app, session, CancelReason::Revoked);
@@ -243,7 +235,6 @@ fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
     Ok(())
 }
 
-/// Stops recording. The text follows through the session.
 pub(crate) fn stop(app: &AppHandle, session: &AppSession) {
     let Some(ended_early) = session.stop_capture() else {
         return;
@@ -262,8 +253,6 @@ pub(crate) fn cancel(app: &AppHandle, session: &AppSession, reason: CancelReason
         return;
     }
     let state = app.state::<SharedState>().inner().clone();
-    // Nothing to take means the pipeline is closing the microphone or saving the text.
-    // It finds the session cancelled.
     let Some(taken) = pipeline::take_for_app_cancel(&state, session) else {
         return;
     };
@@ -284,7 +273,6 @@ pub(crate) fn cancel(app: &AppHandle, session: &AppSession, reason: CancelReason
     }
 }
 
-/// For a caller that never learned the id of the session it started.
 #[cfg_attr(desktop, allow(dead_code))]
 pub(crate) fn cancel_owned_by(app: &AppHandle, owner: &str, reason: CancelReason) {
     for session in app.state::<AppDictations>().owned_by(owner) {
@@ -292,7 +280,6 @@ pub(crate) fn cancel_owned_by(app: &AppHandle, owner: &str, reason: CancelReason
     }
 }
 
-/// Ends the sessions of a revoked app and erases their results. `None` means every app.
 pub(crate) fn owner_revoked(app: &AppHandle, owner: Option<&str>) {
     for session in app.state::<AppDictations>().take_owned_by(owner) {
         cancel(app, &session, CancelReason::Revoked);

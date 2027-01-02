@@ -12,9 +12,7 @@
   let { data, contextName, onadded, details = $bindable(false) }: {
     data: InsightsPayload;
     contextName: (id: number) => string | null;
-    /** The vocabulary changed, so the page has newer figures to read. */
     onadded: () => void;
-    /** What cleanup changed, closed until asked for. */
     details?: boolean;
   } = $props();
 
@@ -44,7 +42,6 @@
 
   const keyOf = (item: InsightsCorrection) => `${item.context_id}:${item.wrong}:${item.correct}`;
   let states = $state<Record<string, 'saving' | 'added' | { error: string }>>({});
-  // An added word stays in view as "Added" until the page is left, so the click has an answer.
   let kept = $state<InsightsCorrection[]>([]);
   const suggestions = $derived([
     ...vocabulary.suggestions,
@@ -59,7 +56,6 @@
       await invoke<unknown>('create_dictionary_entry', { term: item.correct, mistake: item.wrong, contextId: item.context_id });
       kept = [...kept, item];
       states[key] = 'added';
-      // The pressed button is gone, so the keyboard moves on to the next word.
       await tick();
       (list?.querySelector<HTMLElement>('button') ?? list)?.focus({ preventScroll: true });
       onadded();

@@ -3,10 +3,6 @@
   import { quartOut } from 'svelte/easing';
   import { MOTION_MS, MOTION_PX, motionMs, motionPx, reducedMotionEnabled } from '../motion';
 
-  /**
-   * One place that shows one thing or another. When `view` changes, the old content is gone at once, like a page that
-   * is left, the new one comes in, and the box moves from the one height to the other, so what is below never jumps.
-   */
   let { view, children }: { view: string; children: Snippet } = $props();
 
   let box = $state<HTMLElement | null>(null);
@@ -14,7 +10,6 @@
   let running: Animation | null = null;
   let from = 0;
 
-  // The height it has right now, which halfway through a change is neither of the two.
   $effect.pre(() => { if (view !== shown && box) from = box.getBoundingClientRect().height; });
   $effect(() => {
     if (view === shown) return;
@@ -32,7 +27,6 @@
     easing: quartOut,
     css: (t: number, u: number) => `opacity:${0.25 + 0.75 * t}; transform: translate3d(0, ${u * motionPx(MOTION_PX.panel)}px, 0);`,
   });
-  /** Out of the flow at once, so the box can already measure the new content. */
   const leave = (node: HTMLElement) => {
     node.inert = true;
     node.style.cssText += 'position:absolute; inset:0 0 auto; visibility:hidden;';

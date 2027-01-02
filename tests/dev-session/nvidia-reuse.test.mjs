@@ -8,7 +8,6 @@ import { access, accessFile, invoke, request } from './helpers/session.mjs';
 
 const runtime = process.env.VERENU_REUSE_TEST_RUNTIME;
 
-/** Opens NVIDIA RE-USE. It sits under More options, which opens by itself when something in it needs attention. */
 async function openSection(page) {
   await page.goto(access.localAccessUrl);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -20,7 +19,6 @@ async function openSection(page) {
   return page.locator('[data-setting-target="audio-nvidia-reuse"]');
 }
 
-/** Answers the named commands with what each returns, and lets the others through. */
 const answer = (page, answers) => page.route('**/__verenu_dev/invoke', route => {
   const { command } = route.request().postDataJSON();
   return answers[command] ? route.fulfill({ json: null, ...answers[command]() }) : route.continue();

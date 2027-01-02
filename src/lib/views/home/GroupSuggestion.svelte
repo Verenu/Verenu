@@ -19,13 +19,9 @@
   import { dictation, followDictation } from './dictationPhase.svelte';
   import { clear, come } from './heroMotion';
 
-  /** Offers ready-made context groups once, for the apps someone really dictates into. */
   let { blocked, showing = $bindable(false), looked = $bindable(false) }: {
-    /** Something on Home needs attention first. */
     blocked: boolean;
-    /** The offer is on screen. */
     showing?: boolean;
-    /** Whether there is an offer is known. */
     looked?: boolean;
   } = $props();
 
@@ -33,15 +29,11 @@
   const RETRY_MS = 800;
   const LOGO = $derived(phone.on ? 36 : 32);
 
-  /** There may be something to offer. It is checked once everything about the moment is right. */
   let due = $state(false);
-  /** It may only come up while another app has the focus. */
   let behind = false;
   let tone = $state('casual');
   let groups = $state.raw<SuggestedGroup[]>([]);
-  /** Kinds they unchecked. */
   let skipped = $state.raw<string[]>([]);
-  /** Groups the person just added here, and can still take back. */
   let added = $state.raw<{ groups: SuggestedGroup[]; ids: number[] } | null>(null);
   let declined = $state(false);
   let notice = $state('');
@@ -60,16 +52,10 @@
   const visible = $derived(atHome && offering && !blocked && !added);
   $effect(() => { showing = visible; });
 
-  /** Ends the offer without a word. If this fails, the next look ends it again. */
   const finish = () => invoke('save_setting', { key: 'group_suggestion_done', value: true }).catch(() => {});
 
   const ready = $derived(!blocked && atHome && dictation.phase === 'ready');
 
-  /**
-   * Looks again. Only called when a new card cannot move the list from under a pointer: as Home
-   * opens, when the window comes back, or while another app has the focus. An open card stays as it
-   * is, or leaves if it got an answer on another device or its time is over.
-   */
   function look(whileAway = false) {
     clearTimeout(retryTimer);
     behind = whileAway;
@@ -82,17 +68,14 @@
     untrack(() => void check());
   });
 
-  /** Whether the offer may still be made, by what is stored right now. */
   async function eligible(): Promise<{ usage: GroupSuggestionUsage; tone: string } | null> {
     const [settings] = await Promise.all([loadSettingsSnapshot(), loadContexts()]);
-    // Last, because it says whether someone is dictating.
     const usage = await invoke<GroupSuggestionUsage | null>('get_group_suggestion_usage');
     if (!usage || !settings || usage.had_groups || settings.group_suggestion_done || appStore.legacyFeaturesEnabled) return null;
     if (offerExpired(settings.group_suggestion_shown_at)) {
       void finish();
       return null;
     }
-    // A group has its own cleanup level, so it would turn cleanup on for someone who chose Off or Basic.
     const everywhere = contextsStore.contexts.find((context) => context.is_everywhere);
     const cleanup = everywhere?.cleanup_intensity ?? settings.cleanup_intensity ?? 'medium';
     if (settings.cleanup_enabled === false || ['none', 'rules'].includes(cleanup)) return null;
@@ -107,11 +90,9 @@
       if (mine !== seq || added || declined || busy) return;
       if (!found) { groups = []; return; }
       if (groups.length > 0) return;
-      // Something changed while this was read. It comes back once the moment is right again.
       if (!ready) { due = true; return; }
       if (behind && document.hasFocus()) return;
       if (found.usage.dictating) {
-        // A dictation is stored a moment before it is over.
         behind = true;
         if (tries > 0) retryTimer = setTimeout(() => { if (ready) void check(tries - 1); }, RETRY_MS);
         return;
@@ -135,13 +116,11 @@
         await invoke('save_setting', { key: 'group_suggestion_shown_at', value: shown });
       }
       if (gone) return;
-      // A card that stays open leaves on time too.
       clearTimeout(endTimer);
       endTimer = setTimeout(look, Date.parse(shown) + OFFER_MS - Date.now());
-    } catch { /* The next visit tries again. */ }
+    } catch { }
   }
 
-  // Tabs on the phone stay in place, so coming back to Home counts as opening it.
   let seeing = false;
   let wasHome = untrack(() => atHome);
   $effect(() => {
@@ -151,7 +130,6 @@
       wasHome = home;
       if (home) return look();
       due = false;
-      // They may look at the new groups and still take them back.
       if (!seeing) added = null;
       seeing = false;
       hideNotice();
@@ -191,7 +169,6 @@
     notice = '';
   }
 
-  /** The card is about to leave with the button that was pressed, so the keyboard goes on from its place. */
   function keepPlace() {
     const place = card?.parentElement;
     if (!place || !card?.contains(document.activeElement)) return;
@@ -209,7 +186,6 @@
     error = '';
     try {
       const wanted = chosen;
-      // Another device may have answered, or the week may be over, while the card was open.
       const ids = (await eligible()) ? await createSuggestedGroups(wanted) : null;
       if (ids) void finish();
       if (ids) added = { groups: wanted, ids };
@@ -261,7 +237,6 @@
   async function undoDecline() {
     hideNotice();
     await saveSetting('group_suggestion_done', false).catch(() => {});
-    // The week may have ended meanwhile.
     if (!(await eligible().catch(() => null))) groups = [];
     declined = false;
     await focusCard();
@@ -269,7 +244,6 @@
 
   const toggle = (id: string, on: boolean) => { skipped = on ? skipped.filter((item) => item !== id) : [...skipped, id]; };
 
-  /** In a window the card takes the place of the shortcut, and becomes it again. */
   const enter = (node: HTMLElement) => (phone.on ? unfold(node) : come(node));
   const leave = (node: HTMLElement) => (phone.on ? unfold(node) : clear(node));
 </script>
@@ -335,7 +309,6 @@
   .problem { margin-top: 12px; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
   .sr { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap; }
 
-  /* Each kind in a column of its own. */
   .groups { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 32px 40px; margin-top: 20px; }
   .group { min-width: 0; }
   .who { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; }

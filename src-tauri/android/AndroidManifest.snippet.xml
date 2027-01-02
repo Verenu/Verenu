@@ -90,7 +90,6 @@
       android:name=".VerenuDictationService"
       android:exported="false"
       android:foregroundServiceType="microphone" />
-    <!-- Exported on purpose: other apps start it for a result. -->
     <activity
       android:name=".VerenuDictateActivity"
       android:exported="true"

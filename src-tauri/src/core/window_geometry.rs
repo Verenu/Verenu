@@ -11,8 +11,6 @@ pub struct DesktopPoint {
 pub struct WindowTarget {
     pub id: usize,
     pub display_point: Option<DesktopPoint>,
-    /// The field that had the focus when the dictation started. Filled in only when Enter may be
-    /// pressed afterwards, and shared by all copies because it is read in the background.
     pub field: std::sync::Arc<std::sync::OnceLock<String>>,
     #[cfg(target_os = "linux")]
     pub linux: Option<LinuxWindowTarget>,

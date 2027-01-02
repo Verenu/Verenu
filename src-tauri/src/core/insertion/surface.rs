@@ -1,7 +1,5 @@
-//! What kind of text a window holds, from its process name or window class.
 use super::Surface;
 
-/// `foot`, `org.wezfurlong.wezterm`, `windowsterminal.exe`, `iterm2.app`: matched as a part of the name.
 const TERMINALS: &[&str] = &[
     "foot",
     "kitty",
@@ -24,7 +22,6 @@ const TERMINALS: &[&str] = &[
     "iterm",
     "warp.app",
 ];
-/// Names too short to look for inside others.
 const TERMINALS_EXACT: &[&str] = &["cmd", "hyper", "warp", "terminal"];
 const EDITORS: &[&str] = &[
     "vscod",

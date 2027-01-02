@@ -291,7 +291,6 @@ CREATE TABLE IF NOT EXISTS openrouter_pricing (
 );
 ";
 
-/// The schema this build reads and writes. A newer one is never opened.
 pub const SCHEMA_VERSION: i64 = 43;
 
 type ColumnStep = (i64, &'static str, &'static [(&'static str, &'static str)], &'static str);
@@ -305,10 +304,8 @@ const COLUMN_STEPS: [ColumnStep; 7] = [
     (19, "contexts", &[("contextual_formatting_disabled", "INTEGER NOT NULL DEFAULT 0 CHECK (contextual_formatting_disabled IN (0, 1))")], ""),
 ];
 
-/// Where a schema change has got to. Only stages that can be counted carry numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MigrationStage {
-    /// Schema version reached so far.
     Version(i64),
     Words { done: i64, total: i64 },
     Search,
@@ -320,7 +317,6 @@ thread_local! {
     static MIGRATION_OBSERVER: std::cell::RefCell<Option<MigrationObserver>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Runs `work` and reports the schema steps this thread takes to `observer`.
 pub fn observe_migration<T>(observer: impl Fn(MigrationStage) + 'static, work: impl FnOnce() -> T) -> T {
     struct Clear;
     impl Drop for Clear {
@@ -341,8 +337,6 @@ fn report_migration(stage: MigrationStage) {
     });
 }
 
-/// Set when this launch replaced a corrupt database, so it can be reported once
-/// analytics is ready.
 pub(crate) static REPLACED_CORRUPT_DATABASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn open_with_recovery(path: impl AsRef<std::path::Path>) -> Result<Db> {
@@ -418,8 +412,6 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
     // default. Context-owned correction/evidence rows use cascading foreign
     // keys, so enable enforcement before schema work or application queries.
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-    // Tests open thousands of throwaway databases and never simulate power
-    // loss, so waiting for each commit to reach the disk only adds time.
     #[cfg(test)]
     conn.execute_batch("PRAGMA synchronous = OFF;")?;
     let user_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -428,8 +420,6 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
         let _ = std::fs::copy(db_path, db_path.with_extension("db.bak"));
     }
 
-    // Outside a transaction every schema statement commits and flushes to disk
-    // by itself: about 250 flushes on a first launch and 40 on every later one.
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute_batch(SCHEMA)?;
     tx.commit()?;
@@ -903,10 +893,6 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
     Ok(Arc::new(Mutex::new(conn)))
 }
 
-/// Recreates the triggers, indexes and views this build expects. It runs on
-/// every launch, not only after a version change, so a database last opened by
-/// another build never keeps that build's definitions. The caller wraps it in
-/// one transaction; a failure leaves the previous schema for the next launch.
 fn ensure_current_schema(conn: &Connection, user_version: i64) -> Result<()> {
     if user_version <= 40 {
         conn.execute("DELETE FROM agent_library_changes WHERE created_at < datetime('now','-30 days')", [])?;
@@ -1533,19 +1519,13 @@ fn backfill_canonical_uuids(conn: &Connection, table: &str) -> Result<()> {
     Ok(())
 }
 
-/// How triggers written by earlier versions name a new row.
 const RANDOM_ID: &str = "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(6)))";
 const RANDOM_ID_PLAIN: &str = "lower(hex(randomblob(16)))";
-/// A new row's identifier: the time, the number of its entry in the change log and the
-/// device that made it, as a version 8 UUID. No two rows share all three. Device sync sends
-/// these with every change anyway, so a new row's identifier costs it nothing. Rows that
-/// are not logged get a random one.
 const MADE_ID: &str = "COALESCE((SELECT printf('%08x-%04x-8%03x-%04x-%02x', ts >> 16, ts & 65535, (seq >> 22) & 4095, 32768 | ((seq >> 8) & 16383), seq & 255) || substr(device, 1, 8) || substr(device, 10, 2)
     FROM (SELECT uuid AS device, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS ts,
                  COALESCE((SELECT MAX(origin_seq) FROM sync_log WHERE origin = sync_identity.uuid), 0) + 1 AS seq
             FROM sync_identity WHERE length(uuid) = 36 AND (SELECT COALESCE(applying, 0) FROM sync_state) = 0))";
 
-/// Rewrites the triggers that name new rows to use [`MADE_ID`].
 fn name_new_rows(conn: &Connection) -> Result<()> {
     let triggers = conn.prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND sql LIKE '%randomblob%' AND sql NOT LIKE '%printf(%'")?
         .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -2426,9 +2406,6 @@ fn backfill_spoken_words(conn: &Connection) -> Result<()> {
         };
         let Some((id, _)) = rows.last() else { break };
         last_id = *id;
-        // One commit per batch, not per row: each commit waits for the disk. An
-        // interrupted launch keeps the finished batches. Migrations already hold
-        // a transaction, which this must not end.
         let tx = conn.is_autocommit().then(|| conn.unchecked_transaction()).transpose()?;
         {
             let mut update =
@@ -2448,10 +2425,6 @@ fn backfill_spoken_words(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn repair_inflated_word_counts(conn: &mut Connection) -> Result<()> {
-    // Holds only rows that need work, so it is normally empty and this check does
-    // not read the history on every launch. SQLite maintains it on each write,
-    // including from sync, backup import and older versions, so it cannot go
-    // stale the way a "repaired" flag could.
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_transcriptions_word_repair
            ON transcriptions(id) WHERE spoken_words IS NULL OR words > spoken_words;",
@@ -2467,8 +2440,6 @@ pub(crate) fn repair_inflated_word_counts(conn: &mut Connection) -> Result<()> {
         return Ok(());
     }
     let tx = conn.transaction()?;
-    // Only what this device counted itself. Every other device corrects its own number, and
-    // dictations from a backup were never added to this one.
     let overcount: i64 = tx.query_row(
         "SELECT COALESCE(SUM(words - spoken_words), 0) FROM transcriptions AS t
           WHERE spoken_words IS NOT NULL AND words > spoken_words

@@ -39,7 +39,6 @@ const MAC_USER_AGENT =
       window.dispatchEvent(new Event('focus'));
     }, key);
 
-    // The microphone is asked for right before the first test, and the screen moves on by itself.
     await press('Get started');
     await press('Use an API key');
     await setup.getByLabel('Groq API key').fill('dev-session-placeholder');
@@ -49,10 +48,9 @@ const MAC_USER_AGENT =
     await grant('microphone_permission_status');
     await screen('try').waitFor({ state: 'visible', timeout: TIMEOUT });
 
-    // Leaving early names what still keeps dictation from working.
     await press('Finish later');
     await page.getByTestId('setup-missing').getByText('Accessibility').first().waitFor({ state: 'visible', timeout: TIMEOUT });
-    await page.waitForTimeout(500); // setup ignores a click right after a screen change
+    await page.waitForTimeout(500);
     await page.getByTestId('setup-missing').getByRole('button', { name: 'Allow' }).first().click();
     await setup.getByRole('heading', { name: 'Now let it type for you.' }).waitFor({ state: 'visible', timeout: TIMEOUT });
     await grant('accessibility_permission_status');

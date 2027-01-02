@@ -11,7 +11,6 @@
     onchange,
   }: {
     value: string | null;
-    /** The accent the current colors use when none is chosen. */
     fallback: string;
     disabled?: boolean;
     onchange: (value: string | null) => void;
@@ -23,7 +22,6 @@
 
   let customOpen = $state(false);
   let customButton = $state<HTMLButtonElement | null>(null);
-  /** What is being typed, which may not be a color yet. Null shows the accent in use. */
   let draft = $state<string | null>(null);
   let invalid = $state(false);
   const current = $derived(value ?? fallback);
@@ -35,7 +33,6 @@
     invalid = false;
   }
 
-  /** Settings leaves Escape alone while this is open, so it closes this first. */
   function closeOnEscape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !customOpen) return;
     event.preventDefault();
@@ -136,7 +133,6 @@
 
 <style>
   .all { display: flex; flex-wrap: wrap; gap: 8px; }
-  /* One line of dots for the eye, but the custom color is a button and not one of the radio choices. */
   .swatches { display: contents; }
   .swatch {
     align-items: center;

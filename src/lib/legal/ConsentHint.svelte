@@ -1,10 +1,6 @@
 <script lang="ts">
   import { consentBlocked, requireConsent } from './consentStore.svelte';
 
-  /**
-   * Shown under a feature that needs accepted terms. Renders nothing once accepted.
-   * "Review and accept" opens the accept dialog; `thenEnable` runs after Accept.
-   */
   let { feature, thenEnable }: { feature: string; thenEnable?: () => void | Promise<void> } = $props();
 
   const gated = $derived(consentBlocked());

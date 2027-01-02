@@ -79,21 +79,17 @@ pub(super) fn transcription_model_chain(cfg: &store::PipelineConfig) -> Vec<(Str
     )
 }
 
-/// The recorded AssemblyAI flow. It stands in for the Sync API, with the same key.
 fn recorded_assemblyai() -> (String, String) {
     (store::ASSEMBLYAI.into(), store::ASSEMBLYAI_STT_MODEL.into())
 }
 
 fn put_recorded_at(chain: &mut Vec<(String, String)>, index: usize) {
     let recorded = recorded_assemblyai();
-    // It has already had its turn, or is about to have it.
     if chain[..index].contains(&recorded) { return; }
     chain.retain(|entry| *entry != recorded);
     chain.insert(index, recorded);
 }
 
-/// Sends what the Sync API does not take to the recorded flow: very long recordings and the
-/// languages it does not know.
 pub(super) fn chain_for_recording(
     mut chain: Vec<(String, String)>,
     language: &str,
@@ -108,8 +104,6 @@ pub(super) fn chain_for_recording(
     chain
 }
 
-/// Changes what is left of the chain after a Sync request failed. The recorded flow comes next,
-/// except after a wrong key, which no other AssemblyAI model would accept either.
 pub(super) fn after_sync_failure(
     chain: &mut Vec<(String, String)>,
     next: usize,
@@ -158,7 +152,6 @@ mod sync_tests {
             (vec![SYNC, GROQ], 1, vec![SYNC, RECORDED, GROQ]),
             (vec![SYNC], 1, vec![SYNC, RECORDED]),
             (vec![SYNC, GROQ, RECORDED], 1, vec![SYNC, RECORDED, GROQ]),
-            // Comparing has already started the second model.
             (vec![SYNC, GROQ], 2, vec![SYNC, GROQ, RECORDED]),
             (vec![RECORDED, SYNC, GROQ], 2, vec![RECORDED, SYNC, GROQ]),
         ] {
@@ -177,7 +170,6 @@ mod sync_tests {
         let mut now = chain(&[SYNC, RECORDED, GROQ, "assemblyai/universal-2"]);
         after_sync_failure(&mut now, 1, "assemblyai", "universal-3-6-pro", &refused(401));
         assert_eq!(now, chain(&[SYNC, GROQ]));
-        // An account without the Sync API may still have the recorded one.
         let mut now = chain(&[SYNC]);
         after_sync_failure(&mut now, 1, "assemblyai", "universal-3-6-pro", &refused(403));
         assert_eq!(now, chain(&[SYNC, RECORDED]));
@@ -265,7 +257,6 @@ fn transcription_chain_root(
         .unwrap_or_else(crate::local_stt::LocalTranscriptionManager::models_root)
 }
 
-/// Whether a dictation has a speech model it may use now.
 pub(crate) fn transcription_readiness(app: &AppHandle) -> Result<(), crate::app_dictation::NotReady> {
     use crate::app_dictation::NotReady;
     let settings = store::settings_snapshot(app).map_err(|_| NotReady::NotConfigured)?;
@@ -287,8 +278,6 @@ fn local_model_is_downloaded(model: &str, root: &std::path::Path) -> bool {
     })
 }
 
-/// Why no speech engine can run: the message for the user and the fixed
-/// category for analytics.
 #[derive(Debug)]
 pub(super) struct ChainProblem {
     pub(super) category: FailureCategory,
@@ -351,7 +340,6 @@ pub(super) fn has_cleanup_key_in_chain(cfg: &store::PipelineConfig) -> bool {
             return false;
         }
         if provider == store::LOCAL {
-            // The model cannot run without its engine, and the two arrive separately.
             crate::local_llm::model::manifest_by_id(model).is_some_and(|manifest| {
                 manifest.is_downloaded(&crate::local_llm::LocalLlmManager::models_root())
                     && crate::local_llm::binary::is_runtime_available()
@@ -364,8 +352,6 @@ pub(super) fn has_cleanup_key_in_chain(cfg: &store::PipelineConfig) -> bool {
     })
 }
 
-/// The level this dictation can get. While the chosen on-device model is missing, for example because it is still
-/// downloading, the built-in rules do what they can. They only know English.
 pub(super) fn effective_intensity(cfg: &store::PipelineConfig) -> &str {
     if cfg.cleanup_enabled
         && !matches!(cfg.cleanup_intensity.as_str(), "none" | "rules")

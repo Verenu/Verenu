@@ -1,8 +1,3 @@
-//! The explorable half of Insights: places, records, fillers, vocabulary, and pipeline speed.
-//!
-//! Each part takes the database lock for one short read and does its counting after letting
-//! go, so opening Insights never holds up a dictation that is being saved.
-
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -14,13 +9,10 @@ use super::{lock_conn, DateRange, Db, InsightsDay};
 const PLACES_LIMIT: usize = 12;
 const VOCABULARY_LIMIT: i64 = 6;
 const CORRECTIONS_LIMIT: i64 = 5;
-/// Text rows read per lock.
 const TEXT_BATCH: i64 = 500;
-/// Newest dictation logs read for speed. Medians stop moving long before this.
 const LOG_LIMIT: i64 = 2_000;
 pub const WAIT_BUCKET_MS: u64 = 500;
 pub const WAIT_BUCKETS: usize = 11;
-/// A pace record needs enough speech to mean something.
 const PACE_RECORD_MIN_WORDS: i64 = 20;
 const PACE_RECORD_MIN_MS: i64 = 5_000;
 
@@ -36,20 +28,15 @@ pub struct InsightsDetail {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct InsightsPlaces {
     pub top: Vec<InsightsPlace>,
-    /// Distinct apps and sites, including those past the end of `top`.
     pub count: i64,
-    /// Saved dictations these figures cover. Pruned history leaves no app or site behind.
     pub dictations: i64,
-    /// Saved dictations where Verenu could not tell the app or site.
     pub unknown: i64,
-    /// Whether the previous period is still fully saved, so `prev_words` is a fair comparison.
     pub prev_comparable: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct InsightsPlace {
     pub name: String,
-    /// `app` or `site`.
     pub kind: String,
     pub words: i64,
     pub transcriptions: i64,
@@ -89,15 +76,12 @@ pub struct InsightsFiller {
 pub struct InsightsVocabulary {
     pub terms: i64,
     pub added_in_range: i64,
-    /// Terms and snippets that changed the most dictations in range, on this device.
     pub used: Vec<InsightsLibraryUse>,
-    /// Corrections made by hand more than once and not in the vocabulary yet.
     pub suggestions: Vec<InsightsCorrection>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct InsightsLibraryUse {
-    /// `dictionary` or `snippet`.
     pub kind: String,
     pub text: String,
     pub hits: i64,
@@ -113,18 +97,14 @@ pub struct InsightsCorrection {
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct InsightsSpeed {
-    /// Dictations with a saved log.
     pub measured: i64,
-    /// From letting go of the shortcut to the text being inserted.
     pub median_ms: i64,
     pub p90_ms: i64,
-    /// Dictations per half second of waiting. The last bucket holds everything slower.
     pub waits: Vec<i64>,
     pub models: Vec<InsightsModelSpeed>,
     pub fallbacks: i64,
     pub cleanup_failures: i64,
     pub insert_failures: i64,
-    /// Dictations with none of the problems above.
     pub smooth: i64,
 }
 
@@ -145,7 +125,6 @@ pub(super) fn query_detail(
     context_id: Option<i64>,
     lifetime_daily: &[InsightsDay],
 ) -> Result<InsightsDetail> {
-    // Reads desktop entries from disk, so it happens before taking the database lock.
     let aliases = crate::system::apps::app_id_aliases();
     let (places, mut records, vocabulary) = {
         let conn = lock_conn(db)?;
@@ -173,7 +152,6 @@ pub(super) fn query_detail(
     })
 }
 
-/// Rows the daily totals count too, in the range `?1..?2` and the context `?3`.
 const IN_RANGE: &str = "(t.activity_day BETWEEN ?1 AND ?2
        OR (t.activity_day IS NULL AND date(t.created_at, 'localtime') BETWEEN ?1 AND ?2))
    AND (?3 IS NULL OR t.context_id = ?3)
@@ -211,12 +189,10 @@ fn read_places(
         dictations += count;
         let lower = name.to_lowercase();
         let id = lower.strip_suffix(".exe").unwrap_or(&lower);
-        // A site is never another name for an app.
         let key = match aliases.get(id) {
             Some(app) if !is_site => app.clone(),
             _ => id.to_string(),
         };
-        // The merged row goes by the ID the others point to, which is the one apps are listed under.
         let canonical = id == key;
         let place = places
             .entry((is_site, key))
@@ -290,7 +266,6 @@ fn query_places(
     })
 }
 
-/// Records come from saved dictations and from the receipts that pruned ones leave behind.
 fn query_records(conn: &Connection, context_id: Option<i64>) -> Result<InsightsRecords> {
     let everything = "SELECT COALESCE(t.activity_day, date(t.created_at, 'localtime')) AS day,
                 COALESCE(t.spoken_words, t.words) AS words, t.duration_ms AS duration_ms
@@ -340,7 +315,6 @@ fn query_vocabulary(
         params![start, end, context_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    // The usage ledger does not record which context a match happened in.
     let used = if context_id.is_none() {
         let mut stmt = conn.prepare(
             "SELECT u.kind, COALESCE(d.term, s.trigger) AS text, SUM(u.hits) AS hits
@@ -361,7 +335,6 @@ fn query_vocabulary(
     } else {
         Vec::new()
     };
-    // Skip anything the vocabulary already covers here or everywhere: adding it again would fail.
     let mut stmt = conn.prepare(
         "SELECT a.context_id, a.wrong_word, a.correct_word, a.seen_count
            FROM auto_learn_candidates a
@@ -392,11 +365,8 @@ fn query_vocabulary(
     })
 }
 
-/// Sounds that never carry meaning. Words such as "like" and "you know" can, so a missing one is as
-/// often an edit as a removed filler.
 const FILLERS: &[&str] = &["um", "uh", "er", "hmm", "ah"];
 
-/// Drawn-out spellings of the same sound: "ummm" is "um".
 fn squash_filler(word: &str) -> &str {
     let Some(first) = word.chars().next() else {
         return word;
@@ -539,7 +509,6 @@ fn query_speed(db: &Db, range: &DateRange, context_id: Option<i64>) -> Result<In
     let mut waits = Vec::with_capacity(payloads.len());
     let mut by_model: HashMap<(String, String, String), Vec<u64>> = HashMap::new();
     for payload in &payloads {
-        // An unreadable log is a missing measurement, not a reason to lose the page.
         let Ok(log) = serde_json::from_str::<SavedLog>(payload) else {
             continue;
         };
@@ -568,7 +537,6 @@ fn query_speed(db: &Db, range: &DateRange, context_id: Option<i64>) -> Result<In
             if stage.stage != "transcription" && stage.stage != "cleanup" {
                 continue;
             }
-            // A failed first attempt is part of the stage's time, so it says nothing about the model that answered.
             if log.failures.iter().any(|f| f.stage == stage.stage) {
                 continue;
             }
@@ -593,7 +561,6 @@ fn query_speed(db: &Db, range: &DateRange, context_id: Option<i64>) -> Result<In
             }
         })
         .collect();
-    // Transcription first, as it runs, then the models used most.
     speed.models.sort_by(|a, b| {
         b.task
             .cmp(&a.task)

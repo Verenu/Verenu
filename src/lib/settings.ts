@@ -33,11 +33,9 @@ export type AndroidPillScreenPosition =
   | 'screen-bottom'
   | 'screen-bottom-right'
   | 'punch-hole'
-  /** Where the user dropped the pill: x and y from 0 (left, top) to 1. */
   | `free:${number},${number}`;
 
 export type AndroidPillPosition =
-  /** Right above or below the text field. */
   | 'field'
   | 'keyboard-left'
   | 'keyboard-right'
@@ -55,11 +53,9 @@ export const ANDROID_PILL_SCREEN_POSITION_OPTIONS: { id: AndroidPillScreenPositi
   { id: 'punch-hole', label: 'Under the camera' },
 ];
 
-/** A first spot for "Where I drop it": the right edge, a third of the way down. */
 const ANDROID_PILL_FIRST_DROP: AndroidPillScreenPosition = 'free:1.0000,0.3500';
 const FREE_SPOT = /^free:[01](\.\d+)?,[01](\.\d+)?$/;
 
-/** What the Pill position menu shows. `mic` and `free` stand for a switch and a dropped spot. */
 export type AndroidPillPlace = 'mic' | 'free' | AndroidPillPosition;
 
 export function androidPillPlace(position: string | null | undefined, fallback: AndroidPillPosition): AndroidPillPlace {
@@ -67,7 +63,6 @@ export function androidPillPlace(position: string | null | undefined, fallback: 
   return ANDROID_PILL_POSITION_OPTIONS.find((option) => option.id === position)?.id ?? fallback;
 }
 
-/** The value to save for a menu choice. Keeps a spot the user already chose. */
 export function androidPillPosition<P extends AndroidPillPosition>(place: P | 'free', current: P): P {
   if (place !== 'free') return place;
   return FREE_SPOT.test(current) ? current : (ANDROID_PILL_FIRST_DROP as P);
@@ -161,9 +156,7 @@ export type SettingsValueMap = {
   update_dismissed_version: string | null;
   update_notified_version: string | null;
   last_seen_version: string | null;
-  /** Home's offer of context groups got an answer, or ended. Synced between devices. */
   group_suggestion_done: boolean;
-  /** When this device first showed that offer, as an ISO time. */
   group_suggestion_shown_at: string | null;
   beta_updates_enabled: boolean;
   verenu_service_checks_enabled: boolean;
@@ -179,7 +172,6 @@ export type SettingsValueMap = {
   interface_font: InterfaceFont;
   nightly_art_enabled: boolean;
   pill_edge: PillEdge;
-  /** Shows the pill in a web page instead of drawing it natively. */
   web_pill: boolean;
   android_pill_position: AndroidPillPosition;
   android_pill_dock_position: AndroidPillScreenPosition;
@@ -191,11 +183,8 @@ export type SettingsValueMap = {
   provider_model_cache: Record<string, unknown>;
   legacy_features_enabled: boolean;
   sync_enabled: boolean;
-  /** Asks the other devices to be silent during a dictation here. */
   sync_muting_enabled: boolean;
-  /** Lets the other devices silence this one. */
   sync_mute_allowed: boolean;
-  /** Pauses what plays while another device silences this one, instead of only muting it. On when missing. */
   sync_pause_media: boolean;
   sync_peer_addresses: Record<string, string> | null;
   sync_discovered_routes: Record<string, string[]> | null;

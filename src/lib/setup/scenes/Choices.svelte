@@ -20,13 +20,11 @@
   import { chordNames, computerWord } from '../words';
   import type { SetupFlow } from '../setupFlow.svelte';
 
-  /** The first settings, asked once dictation has already worked. Every row has a sensible answer picked. */
   let { flow, onnext, onkey }: { flow: SetupFlow; onnext: () => void; onkey: () => void } = $props();
 
   const levels = $derived([
     { value: 'none' as CleanupIntensity, label: 'Off' },
     ...(!flow.canRewrite || flow.cleanupLevel === 'rules' ? [{ value: 'rules' as CleanupIntensity, label: 'Basic' }] : []),
-    // A level that came from another device stays in view, even while nothing here can do it.
     ...cleanupCards.filter((card) => card.id !== 'none' && (flow.canRewrite || card.id === flow.cleanupLevel)).map((card) => ({ value: card.id, label: card.name })),
   ]);
   const DETAIL: Record<CleanupIntensity, string> = $derived({
@@ -44,7 +42,6 @@
     .sort((a, b) => a.label.localeCompare(b.label))
     .map((language) => ({ value: language.code as TranscriptionLanguageCode, label: language.label }));
   const spoken = $derived(languages.find((language) => language.value === flow.language)?.label ?? '');
-  /** Everything the chosen language still has to download, the starter included. */
   const missing = $derived.by(() => {
     const plan = flow.plan;
     const first = plan && nextDownload(plan, localSttStore.models);
@@ -125,7 +122,6 @@
   .choices :global(.ui-row) { padding-inline: 0; }
   .choices :global(.ui-row::before) { left: 0; }
   .choices :global(.ui-row-control) { display: flex; align-items: center; gap: 10px; }
-  /* A wide choice goes below its label when there is no room beside it. */
   @container (max-width: 430px) {
     .choices :global(.ui-row:has([aria-label='Writing'] > :nth-of-type(4))) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
     .choices :global([aria-label='Writing']:has(> :nth-of-type(4))) { width: 100%; }
@@ -136,6 +132,5 @@
   }
   .choices :global(.ui-row-below .callout) { margin-top: 6px; }
   .choices .more { font-size: 13px; }
-  /* The way on stays in reach while the choices scroll behind it. */
   .finish { position: sticky; z-index: 1; bottom: calc(-24px - var(--safe-bottom, 0px)); margin-top: 0; padding-block: 10px 24px; background: var(--paper); }
 </style>

@@ -6,12 +6,8 @@ use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 
 const DISPLAY_GAIN: f32 = 15.0;
-/// The Android pill draws the loudness of the processed audio. The desktop pill
-/// measures the microphone itself with `VoiceLevel`.
 const SHOWS_PROCESSED_AUDIO: bool = cfg!(target_os = "android");
 
-/// The microphone's rate is known only after opening it, and restarting the
-/// speaker capture at another rate would leave the first moments uncovered.
 #[cfg(target_os = "linux")]
 static LAST_ECHO_SAMPLE_RATE: AtomicU32 = AtomicU32::new(44_100);
 
@@ -229,7 +225,6 @@ fn find_microphone(name: Option<String>) -> Result<(cpal::Device, cpal::Supporte
 fn quick_default_microphone(host: &cpal::Host) -> Option<(cpal::Device, cpal::SupportedStreamConfig)> {
     let format = crate::system::volume::default_input_format()?;
     let device = host.default_input_device()?;
-    // Unchanged on both sides, so the device in between is the one that was asked.
     if crate::system::volume::default_input_format()? != format {
         return None;
     }
@@ -242,7 +237,6 @@ fn quick_default_microphone(host: &cpal::Host) -> Option<(cpal::Device, cpal::Su
     Some((device, config))
 }
 
-/// Cheap check that does not open or list devices.
 pub(crate) fn has_input_device() -> bool {
     cpal::default_host().default_input_device().is_some()
 }
@@ -269,9 +263,6 @@ pub fn list_input_devices() -> Vec<String> {
     names
 }
 
-/// The profile that gives an output-only card its microphone, or `None` when the
-/// active profile already captures. Playback is kept when the card offers a
-/// profile with both directions.
 #[cfg(target_os = "linux")]
 fn capture_profile_to_activate(params: &serde_json::Value) -> Option<u64> {
     use serde_json::Value;
@@ -453,7 +444,6 @@ pub struct EnvelopeTap {
     peak: AtomicU32,
     count: AtomicU32,
     window_samples: AtomicU32,
-    /// What the live speech detector last said, or `VOICE_UNKNOWN` without one.
     voice: AtomicU8,
 }
 
@@ -461,10 +451,6 @@ const VOICE_UNKNOWN: u8 = 0;
 const VOICE_ABSENT: u8 = 1;
 const VOICE_PRESENT: u8 = 2;
 
-/// Measures how loud the voice is for the desktop pill: unclipped and before any
-/// automatic gain, so the pill can tell a whisper from a shout. Keeping the band
-/// where voices carry leaves out rumble and most of a key click.
-/// `envelope` in `scripts/pill-motion/score.ts` mirrors this.
 struct VoiceLevel {
     b0: f64,
     a1: f64,
@@ -512,7 +498,6 @@ impl VoiceLevel {
             self.count += 1;
             if self.count == self.window {
                 let level = (self.sum / f64::from(self.window)).sqrt() as f32;
-                // The filters ring on after a microphone goes silent.
                 tap.push_level(if level < 1e-6 { 0.0 } else { level });
                 self.sum = 0.0;
                 self.count = 0;
@@ -541,7 +526,6 @@ impl EnvelopeTap {
         self.voice.store(voice, Ordering::Relaxed);
     }
 
-    /// Whether the live speech detector hears a voice now. None when it is unavailable.
     pub fn voice(&self) -> Option<bool> {
         match self.voice.load(Ordering::Relaxed) {
             VOICE_ABSENT => Some(false),
@@ -622,16 +606,12 @@ pub struct RecordingSession {
     pub active: Arc<AtomicBool>,
     pub speech_detected: Arc<AtomicBool>,
     pub stream_error: Arc<AtomicBool>,
-    /// Capture stopped by itself, at the duration limit or after losing samples.
     pub(crate) ended_early: Arc<AtomicBool>,
     pub(crate) started_at: std::time::Instant,
-    /// Recorded for another app, so the audio is never kept for this user to resume.
     pub(crate) for_app: bool,
-    /// Set when a recording is cancelled, until its copy is stored or thrown away.
     pub(crate) closing: Option<crate::pipeline::failover::Closing>,
 }
 
-/// The microphone delivered no samples before the recording stopped.
 #[derive(Debug)]
 pub(crate) struct NoAudioCaptured;
 
@@ -650,10 +630,8 @@ pub struct RecordingResult {
     pub rms: f32,
     pub raw_rms: f32,
     pub termination: RecordingTermination,
-    /// The on-disk recovery copy is incomplete.
     pub recovery_write_failed: bool,
     pub speech_model: Option<crate::media::vad::SpeechModel>,
-    /// Whether echo cancellation ran throughout, or `None` when it was off.
     #[cfg(target_os = "linux")]
     pub echo_outcome: Option<std::result::Result<(), crate::media::pipewire_echo::EchoProblem>>,
 }
@@ -666,7 +644,6 @@ pub enum RecordingTermination {
     StreamError,
 }
 
-/// Samples, why capture ended, raw input level, whether the recovery copy failed, and the speech model.
 type ProcessedAudio = (Vec<f32>, RecordingTermination, f32, bool, Option<crate::media::vad::SpeechModel>);
 
 struct ProcessingWorker {
@@ -856,7 +833,6 @@ impl RecordingSession {
     ) -> Result<Self> {
         #[cfg(lean_tray)]
         crate::lean_tray::recorded();
-        // Started before the microphone, so the reference covers its first samples.
         #[cfg(target_os = "linux")]
         let speakers = echo_cancellation.then(|| {
             let rate = LAST_ECHO_SAMPLE_RATE.load(Ordering::Relaxed);
@@ -906,7 +882,6 @@ impl RecordingSession {
                 speakers
             } else {
                 LAST_ECHO_SAMPLE_RATE.store(sample_rate, Ordering::Relaxed);
-                // Ending the capture waits for its process, which the microphone must not.
                 std::thread::spawn(move || drop(speakers));
                 crate::media::pipewire_echo::SpeakerCapture::start(sample_rate)
             };
@@ -986,7 +961,6 @@ impl RecordingSession {
                     if let Some(echo) = echo_removal.as_mut() {
                         raw_samples.clear();
                         raw_samples.extend(std::iter::from_fn(|| worker_queue.pop()));
-                        // The level display follows the voice, not the held audio.
                         if SHOWS_PROCESSED_AUDIO {
                             for &sample in &raw_samples {
                                 worker_envelope.push_sample(sample, display_gain);
@@ -1576,7 +1550,6 @@ mod tests {
         assert_eq!(result.termination, super::RecordingTermination::StreamError);
         assert!(result.duration_ms >= 1_000);
     }
-    /// Records like a dictation inside `scripts/verification/echo-room/room.sh`.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "run through scripts/verification/echo-room/measure.py"]
@@ -1678,14 +1651,12 @@ mod tests {
         }
     }
 
-    /// Loudness values of a steady tone, skipping the filters' first moments.
     fn heard(hz: f32, amplitude: f32) -> f32 {
         let tap = super::EnvelopeTap::new();
         let samples: Vec<f32> = (0..24_000)
             .map(|i| amplitude * (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin())
             .collect();
         let mut level = super::VoiceLevel::new(48_000);
-        // Uneven batches, as a sound card delivers them.
         for batch in samples.chunks(701) {
             level.push(batch, &tap);
         }
@@ -1716,8 +1687,6 @@ mod tests {
         assert_eq!(tap.drain().last(), Some(&0.0));
     }
 
-    /// Runs the clips of `scripts/pill-motion` through the app's own detector:
-    /// `PILL_CLIPS=<folder> cargo test save_voice_answers -- --ignored`.
     #[test]
     #[ignore = "needs the clips from scripts/pill-motion/make_clips.py"]
     fn save_voice_answers() {
@@ -1937,7 +1906,6 @@ mod tests {
         assert!(clipping_advice(&unity, 1.0).contains("lower the system microphone volume"));
     }
 
-    // Needs a microphone to compare anything; a machine without one passes.
     #[cfg(target_os = "macos")]
     #[test]
     fn the_quick_format_is_the_one_cpal_finds() {

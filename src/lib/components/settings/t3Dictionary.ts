@@ -5,7 +5,6 @@ type Shareable = { scopes?: string[]; dictionary?: T3DictionarySync };
 
 export const T3_DICTIONARY_LIMIT = 100;
 
-/** One status sentence for the T3 Code row, and whether it needs attention. */
 export function dictionaryStatus(connection: Shareable, nowMs = Date.now()): { text: string; warn: boolean } {
   if (!connection.scopes?.includes('settings:write')) {
     return { text: 'This pairing is too old to share your dictionary. Pair again to share it.', warn: true };

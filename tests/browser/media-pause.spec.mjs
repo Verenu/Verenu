@@ -1,6 +1,5 @@
 import { test, expect, openSettings } from './fixtures.mjs';
 
-// Development sessions never pause the real player on this machine, so the page's copy of that setting is kept here.
 async function keepPauseInPage(page, pauses) {
   const state = { pauses };
   await page.route('**/__verenu_dev/invoke', async route => {

@@ -14,7 +14,6 @@
     label: string;
     onchange: (value: T) => void;
     tabClass?: string;
-    /** Id of the panel these tabs switch. */
     controls?: string;
   } = $props();
 
@@ -30,7 +29,6 @@
     onchange(tabs[target].value);
   }
 
-  /** Slide the underline from the tab that had it, using a transform only. */
   let last: { left: number; width: number } | null = null;
   function underline(node: HTMLElement) {
     const tab = node.parentElement!;
@@ -42,7 +40,6 @@
       );
     }
     last = mark;
-    // In a narrow window the row scrolls, so bring the chosen tab all the way into view.
     const row = tab.parentElement!;
     const [box, view] = [tab.getBoundingClientRect(), row.getBoundingClientRect()];
     if (box.left < view.left) row.scrollLeft -= view.left - box.left;

@@ -18,7 +18,6 @@
   import UpdateProgressBar from './UpdateProgressBar.svelte';
 
   type Highlights = { items: string[]; url: string };
-  /** The window appears first. A slow connection shows the card without a list. */
   const HIGHLIGHTS_WAIT_MS = 2500;
 
   let unsavedText = $state(false);
@@ -50,16 +49,14 @@
   });
 
   async function retry() {
-    try { await installAvailableUpdate(); } catch { /* The card shows what went wrong. */ }
+    try { await installAvailableUpdate(); } catch { }
   }
 
-  /** The page can close and open again, so Verenu itself has to forget it too. */
   function dismissNotInstalled() {
     notInstalled = null;
     void invoke('dismiss_failed_update').catch(() => {});
   }
 
-  /** After a restart there is no offer yet, so it is looked up again. */
   async function retryAfterRestart() {
     if (retrying) return;
     retrying = true;

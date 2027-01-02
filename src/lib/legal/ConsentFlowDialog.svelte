@@ -43,7 +43,6 @@
 {/if}
 
 <style>
-  /* Above the setup overlay (z-index 100) so it works during onboarding. */
   .consent-flow-layer { z-index: 300; }
   .ui-modal-card.consent-flow-layer { z-index: 301; }
   .flow-links { margin-top: 12px; }

@@ -1,4 +1,3 @@
-//! Opt-in local script API. Native command handlers remain the write boundary.
 use crate::{
     app_dictation::{self, http::ApiError},
     app_access::{self, AppAccess, Digest as TokenDigest, NewGrant, DICTATION, SCOPES},
@@ -37,7 +36,6 @@ pub(crate) struct Agent {
     gate: Arc<tokio::sync::Semaphore>,
 }
 
-/// Lets one request at a time change something.
 #[cfg(lean_tray)]
 struct Gate(Arc<tokio::sync::Semaphore>);
 
@@ -70,7 +68,6 @@ fn descriptor_path() -> std::path::PathBuf {
     crate::app_data_dir().join("agent-session.json")
 }
 
-/// Removes the descriptor on a normal exit, unless a newer Verenu already replaced it.
 pub fn withdraw_discovery(app: &AppHandle) {
     if let Some(identity) = app.try_state::<Arc<Identity>>() {
         remove_own_descriptor(&descriptor_path(), &identity.instance);
@@ -86,13 +83,11 @@ fn remove_own_descriptor(path: &std::path::Path, instance: &str) {
     }
 }
 
-/// Tells this run of Verenu apart from a program that took over its old port.
 struct Identity {
     instance: String,
     secret: String,
 }
 
-/// Lets apps that found this run find its fresh copy at the same place, with the same secret.
 #[cfg_attr(not(lean_tray), allow(dead_code))]
 #[derive(serde::Deserialize, Serialize)]
 pub(crate) struct Kept {
@@ -100,7 +95,6 @@ pub(crate) struct Kept {
     instance: String,
     secret: String,
     denied: VecDeque<TokenDigest>,
-    /// The file that takes connections. Those that come in between wait for the next copy.
     #[serde(default)]
     listener: Option<i32>,
 }
@@ -108,19 +102,16 @@ pub(crate) struct Kept {
 #[cfg_attr(not(lean_tray), allow(dead_code))]
 struct Port(u16);
 
-/// A second hold on what takes the connections.
 #[cfg(lean_tray)]
 struct Entrance(std::net::TcpListener);
 
 #[cfg(lean_tray)]
 impl Kept {
-    /// Programs started from here do not get the port. None if there is no such file.
     pub(crate) fn keep_from_children(&self) -> Option<i32> {
         let number = self.listener.filter(|number| *number > 2)?;
         (unsafe { libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) } >= 0).then_some(number)
     }
 
-    /// None if the file is not what it should be, so it has to be opened again.
     fn entrance(&self) -> Option<std::net::TcpListener> {
         use std::os::fd::{FromRawFd, IntoRawFd};
         let number = self.keep_from_children()?;
@@ -129,14 +120,12 @@ impl Kept {
             if listener.local_addr().is_ok_and(|address| address.port() == self.port && address.ip().is_loopback()) {
                 return Some(listener);
             }
-            // Whatever it is, it belongs to somebody else.
             let _ = listener.into_raw_fd();
             None
         }
     }
 }
 
-/// The token in the environment. The next copy must not find it once the user took its access away.
 pub(crate) const TOKEN: &str = "VERENU_AGENT_TOKEN";
 static REVOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -145,15 +134,12 @@ pub(crate) fn token_is_revoked() -> bool {
     REVOKED.load(std::sync::atomic::Ordering::Acquire)
 }
 
-/// What has to stay open for the next copy. Needs no lock.
 #[cfg(lean_tray)]
 pub(crate) fn kept_listener(app: &AppHandle) -> Option<i32> {
     use std::os::fd::AsRawFd;
     Some(app.try_state::<Entrance>()?.0.as_raw_fd())
 }
 
-/// `last` if this copy ends right after it. Whoever wants to change something then waits
-/// until it is gone.
 #[cfg(lean_tray)]
 pub(crate) fn kept(app: &AppHandle, last: bool) -> Option<Kept> {
     let identity = app.try_state::<Arc<Identity>>()?;
@@ -172,13 +158,9 @@ pub(crate) fn kept(app: &AppHandle, last: bool) -> Option<Kept> {
     Some(kept)
 }
 
-/// Asks the user nothing new until `ask_again`, or for good if this process turns into its
-/// next copy. False while the user has a request to answer, or refused one a moment ago: the
-/// limits on new requests count from there and must not start over.
 #[cfg(lean_tray)]
 pub(crate) fn stop_asking(app: &AppHandle) -> bool {
     let (Some(approvals), Some(gate)) = (app.try_state::<Arc<Mutex<Approvals>>>(), app.try_state::<Gate>()) else { return true };
-    // A change that another program asked for has to end first. The next one is told to try again.
     let (Ok(mut approvals), Ok(permit)) = (approvals.lock(), gate.0.clone().try_acquire_owned()) else { return false };
     let stopped = approvals.stop(Instant::now());
     approvals.closed = stopped.then_some(permit);
@@ -198,7 +180,6 @@ impl Identity {
         Self { instance: uuid::Uuid::new_v4().to_string(), secret: native_host::hex(&rand::random::<[u8; 32]>()) }
     }
 
-    /// Shows that this server can read the descriptor. `None` for a malformed nonce.
     fn proof(&self, nonce: &str) -> Option<String> {
         if !(16..=64).contains(&nonce.len()) || !nonce.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return None;
@@ -206,14 +187,11 @@ impl Identity {
         Some(native_host::server_proof(&self.secret, nonce))
     }
 
-    /// Whether the caller can read the descriptor, which only this user's programs can.
-    /// A browser app cannot, even when it removes the headers that give it away.
     fn proves_access(&self, token: &str, proof: &str) -> bool {
         is_same_secret(proof, &native_host::client_proof(&self.secret, token))
     }
 }
 
-/// Compares two strings of public length in constant time.
 fn is_same_secret(given: &str, expected: &str) -> bool {
     given.len() == expected.len() && given.bytes().zip(expected.bytes()).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
 }
@@ -270,20 +248,15 @@ const MAX_REMEMBERED_DENIALS: usize = 64;
 struct Approvals {
     pending: Option<Pending>,
     legacy_token: Option<String>,
-    /// Tokens the user denied. They are not asked about again in this run.
     denied: VecDeque<TokenDigest>,
-    /// When requests were denied, withdrawn or left to expire.
     refusals: VecDeque<Instant>,
     prompts: VecDeque<Instant>,
-    /// This process turns into its next copy, which would not know of a new request.
     stopped: bool,
-    /// Keeps changes away for as long.
     #[cfg(lean_tray)]
     closed: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 struct Pending {
-    /// Random, so an answer to one request never fits the next one for the same token.
     id: String,
     digest: TokenDigest,
     expires: Instant,
@@ -291,7 +264,6 @@ struct Pending {
     client: Option<Client>,
 }
 
-/// An app that asks for named access. An agent sends none and is asked to choose permissions.
 #[derive(Clone, Serialize)]
 pub struct Client {
     name: String,
@@ -358,7 +330,6 @@ impl Approvals {
         }
     }
 
-    /// Returns the grant to store when the user approved.
     fn respond(&mut self, id: &str, approve: bool, scopes: Option<Vec<String>>, now: Instant) -> Result<Option<NewGrant>, String> {
         let pending = self.pending.as_ref().ok_or("Request expired")?;
         if pending.expires <= now || pending.id != id {
@@ -505,7 +476,6 @@ fn required_scopes(request: &Request) -> Vec<&'static str> {
 }
 
 pub fn start(app: AppHandle) -> anyhow::Result<()> {
-    // Taken over first, so whatever goes wrong from here on also closes the port.
     #[cfg(lean_tray)]
     let kept = crate::lean_tray::agents();
     #[cfg(not(lean_tray))]
@@ -528,7 +498,6 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
         0
     };
     let bind = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
-    // Another program can have taken the port meanwhile. Then this run gets a new secret too.
     let kept = kept.and_then(|kept| entrance.or_else(|| bind(kept.port).ok()).map(|listener| (listener, kept)));
     let (listener, identity, denied) = match kept {
         Some((listener, kept)) => (listener, Identity { instance: kept.instance, secret: kept.secret }, kept.denied),
@@ -548,7 +517,6 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     app.manage(identity.clone());
     let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, denied, ..Default::default() }));
     app.manage(approvals.clone());
-    // Last, so a server that could not start leaves nothing open.
     #[cfg(lean_tray)]
     app.manage(entrance);
     let gate = Arc::new(tokio::sync::Semaphore::new(1));
@@ -579,7 +547,6 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Stops a website from reaching the API through DNS rebinding.
 async fn require_loopback_host(State(port): State<u16>, request: HttpRequest, next: Next) -> Response {
     if !is_loopback_host(request.headers(), port) {
         return (StatusCode::FORBIDDEN, Json(json!({"error":"Forbidden","code":"forbidden"}))).into_response();
@@ -614,11 +581,7 @@ async fn status(State(agent): State<Agent>, headers: HeaderMap, Query(query): Qu
     (StatusCode::OK, Json(reply))
 }
 
-/// Accepts a new connection only while fewer than this many are open, so that a local
-/// program cannot use up Verenu's file descriptors.
 const MAX_CONNECTIONS: usize = 64;
-/// Closes a silent connection, so that idle ones cannot use up the limit for good. Longer
-/// than the slowest answer, which is a 60 second `/v1/invoke`.
 const IDLE_LIMIT: Duration = Duration::from_secs(90);
 
 struct LimitedListener {
@@ -656,7 +619,6 @@ struct LimitedStream {
 }
 
 impl LimitedStream {
-    /// Restarts the idle limit after progress, and fails the connection once it runs out.
     fn check_idle<T>(&mut self, cx: &mut std::task::Context<'_>, progress: Poll<std::io::Result<T>>) -> Poll<std::io::Result<T>> {
         if progress.is_ready() {
             let deadline = tokio::time::Instant::now() + self.idle_limit;
@@ -868,7 +830,6 @@ where
     })
 }
 
-/// An app approved for dictation gets nothing else, not even commands without a permission.
 fn is_dictation_only(scopes: &[String]) -> bool {
     matches!(scopes, [scope] if scope == DICTATION)
 }
@@ -910,8 +871,6 @@ async fn invoke(
             Json(json!({"error": "Agent API busy; retry after the current request"})),
         );
     };
-    // Keep the permit inside the spawned task: timeout or client disconnect must
-    // not allow another request to overlap a still-running blocking mutation.
     let app = agent.app.clone();
     let is_write = required.iter().any(|scope| matches!(*scope, "settings_write" | "context_write" | "library_write" | "credentials" | "integrations"));
     let changes_contexts = required.contains(&"context_write");
@@ -939,8 +898,6 @@ async fn invoke(
     });
     match tokio::time::timeout(Duration::from_secs(60), task).await {
         Ok(Ok(Ok(value))) => (StatusCode::OK, Json(json!({"version": 1, "result": value}))),
-        // Native errors can contain user input. Returned only to the explicitly
-        // authorized local caller, never written to ordinary transport logs.
         Ok(Ok(Err(error))) => (StatusCode::BAD_REQUEST, Json(json!({"error": error}))),
         Ok(Err(_)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Agent request failed"}))),
         Err(_) => (
@@ -1028,8 +985,6 @@ pub(crate) const WRITABLE_SETTINGS: &[&str] = &[
     store::SYNC_PAUSE_MEDIA,
 ];
 
-// One registry generates argument discovery and dispatch. Calling the existing
-// native handlers preserves validation, database transactions and runtime effects.
 macro_rules! native_commands {
     ($mode:ident, $app:ident, $request:ident, $( $name:ident { $( $field:ident : $ty:ty ),* $(,)? } ),* $(,)?) => {
         native_commands!(@$mode, $app, $request, $( $name { $( $field : $ty ),* } ),*)
@@ -1258,7 +1213,6 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value, String> {
             let result = commands::connect_t3(app.clone(), args.pairing_link)
                 .await
                 .map_err(|_| "Could not connect T3".to_string())?;
-            // The pairing is saved either way. A failed refresh is reported in the status.
             let result = commands::pull_t3_skills(app.clone(), Some(true)).await.unwrap_or(result);
             serde_json::to_value(result).map_err(|_| "Could not encode T3 status".to_string())
         }
@@ -1520,7 +1474,6 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let number = listener.into_raw_fd();
-        // A program that calls in between is answered by the next copy.
         let waiting = std::net::TcpStream::connect(address).unwrap();
         let next = entrance(address.port(), Some(number)).unwrap();
         assert_eq!(next.accept().unwrap().1, waiting.local_addr().unwrap());
@@ -1676,12 +1629,10 @@ mod tests {
     #[test]
     fn the_proof_needs_the_secret_from_the_descriptor() {
         let identity = Identity { instance: "mine".into(), secret: "0b".repeat(32) };
-        // HMAC-SHA256 with the secret's text as the key.
         assert_eq!(identity.proof("0123456789abcdef").unwrap(), "7c49e617ef33038b3887bbe02d5d6ce32e671f6418a5c1db29af81a1998ef9db");
         for bad in ["", "0123456789abcde", "0123456789ABCDEF", "0123456789abcdeg", &"a".repeat(65)] {
             assert!(identity.proof(bad).is_none(), "{bad}");
         }
-        // A server hands out proofs of any nonce, so none of them may work as a client's proof.
         let token = "c".repeat(64);
         assert!(identity.proves_access(&token, &native_host::client_proof(&identity.secret, &token)));
         for wrong in [String::new(), identity.proof(&token).unwrap(), native_host::client_proof(&identity.secret, &"d".repeat(64)), native_host::client_proof("mine", &token)] {
@@ -1724,7 +1675,6 @@ mod tests {
         let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
         let (mut stream, _) = limited.accept().await;
         let mut byte = [0; 1];
-        // Activity restarts the limit.
         for _ in 0..3 {
             tokio::time::sleep(Duration::from_millis(150)).await;
             tokio::io::AsyncWriteExt::write_all(&mut client, b"x").await.unwrap();

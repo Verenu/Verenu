@@ -29,7 +29,6 @@ export interface StageStat {
   avgMs: number;
   p95Ms: number;
   maxMs: number;
-  /** Share of the summed average stage time, 0-1. */
   share: number;
 }
 
@@ -290,7 +289,6 @@ export function formatFailures(snapshot: DiagnosticsSnapshot): string {
 
 export interface ReportSummary { verdict: string; problems: readonly { title: string; count: number; error: string; lastSeen: number; current: boolean }[] }
 
-/** Compact plain text meant to be pasted straight into an agent. Metadata only. */
 export function buildReport(snapshot: DiagnosticsSnapshot, frontend: readonly FrontendIpcMetric[], findings: readonly Finding[], summary: ReportSummary, now = Date.now()): string {
   const out: string[] = [`# Verenu diagnostics ${new Date(now).toISOString()}`];
 

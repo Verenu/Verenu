@@ -21,7 +21,6 @@
   let typed = $state('');
   $effect(() => {
     if (!open) typed = '';
-    // Someone may have switched it on in System Settings since the page opened.
     else if (step === 'cleanup' && untrack(() => page.appleCleanup)) void refreshAppleIntelligence();
   });
 
@@ -29,7 +28,6 @@
   const on = $derived(page.isOn(step));
   const picked = $derived(page.isPicked(step));
   const main = $derived(page.chain(step)[0]);
-  /** What really does the step, which is not the chosen model while that one is down or the fastest one starts. */
   const now = $derived(page.now(step));
   const owner = $derived(splitModelId(main)?.provider ?? 'groq');
   const backups = $derived(page.backups(step));
@@ -60,7 +58,6 @@
     open = false;
   }
 
-  /** Up and down go from model to model. Right reaches the Backup button of a model, left goes back. */
   function onkeydown(event: KeyboardEvent) {
     const at = event.target as HTMLElement;
     const row = at.closest('.model-row');

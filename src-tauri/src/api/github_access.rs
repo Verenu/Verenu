@@ -11,16 +11,11 @@ use reqwest::{header::HeaderMap, Response, StatusCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Site {
-    /// Pages, feeds, and release files.
     Web,
-    /// Only for the public commit search, when the contribution calendar cannot be read.
     Api,
 }
 
 impl Site {
-    /// Where to send requests. Dev sessions and tests never reach the real GitHub, because
-    /// every page they open would use up the hour of the whole network. `VERENU_DEV_GITHUB`
-    /// names a stand-in on this computer, or `live` for the real one.
     pub fn address(self) -> anyhow::Result<String> {
         let real = self.real();
         if cfg!(test) { return stand_in(None, real); }
@@ -43,14 +38,10 @@ fn stand_in(chosen: Option<&str>, real: &str) -> anyhow::Result<String> {
     }
 }
 
-/// Whether requests may leave at all.
 pub(crate) fn is_reachable() -> bool { Site::Web.address().is_ok() }
 
-/// Whether Verenu may ask without anybody pressing a button. Builds for development do not,
-/// because they start many times a day.
 pub(crate) fn may_ask_unprompted() -> bool { is_reachable() && !(cfg!(debug_assertions) && Site::Web.is_real()) }
 
-/// GitHub refuses requests from this network for a while.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limited { until: Option<SystemTime> }
 
@@ -70,8 +61,6 @@ impl std::fmt::Display for Limited {
     }
 }
 
-/// Automatic requests wait until this is over. Somebody who presses a button may be on another
-/// network by now, so that always asks.
 static WAIT: Mutex<Option<SystemTime>> = Mutex::new(None);
 
 pub(crate) fn must_wait() -> Option<Limited> {
@@ -79,7 +68,6 @@ pub(crate) fn must_wait() -> Option<Limited> {
     (until > SystemTime::now()).then_some(Limited { until: Some(until) })
 }
 
-/// Tells whether GitHub refused this request because there were too many, and remembers it.
 pub(crate) fn refused(response: &Response) -> Option<Limited> {
     let limited = read_limit(response.status(), response.headers(), SystemTime::now())?;
     // Without a time, GitHub asks for at least a minute.
@@ -90,13 +78,11 @@ pub(crate) fn refused(response: &Response) -> Option<Limited> {
 }
 
 fn read_limit(status: StatusCode, headers: &HeaderMap, now: SystemTime) -> Option<Limited> {
-    /// GitHub starts a new hour after an hour. More than a day is no answer.
     const LONGEST: u64 = 24 * 3600;
     let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::trim);
     let number = |name: &str| text(name).and_then(|value| value.parse::<u64>().ok());
     let used_up = number("x-ratelimit-remaining") == Some(0);
     let wait = number("retry-after").or_else(|| {
-        // GitHub's own clock, because this one may be wrong.
         let clock = text("date").and_then(|date| chrono::DateTime::parse_from_rfc2822(date).ok()).and_then(|date| u64::try_from(date.timestamp()).ok());
         let clock = clock.or_else(|| Some(now.duration_since(UNIX_EPOCH).ok()?.as_secs()))?;
         number("x-ratelimit-reset").filter(|_| used_up)?.checked_sub(clock)
@@ -118,7 +104,6 @@ mod tests {
         let now = SystemTime::now();
         let read = |status: u16, pairs: &[(&'static str, &str)]| read_limit(StatusCode::from_u16(status).unwrap(), &headers(pairs), now).map(|limited| limited.to_string());
         let says = |end: &str| Some(format!("Your network has asked GitHub too often. Try again in {end}"));
-        // The API: the hour of this network is used up. This computer's clock does not matter.
         let api = [("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1798762272"), ("date", "Thu, 31 Dec 2026 23:31:12 GMT")];
         assert_eq!(read(403, &api), says("40 minutes."));
         assert_eq!(read(429, &api), says("40 minutes."));
@@ -127,7 +112,6 @@ mod tests {
         assert_eq!(read(429, &[("retry-after", "7300")]), says("about 3 hours."));
         assert_eq!(read(429, &[]), says("a few minutes."));
         assert_eq!(read(429, &[("retry-after", "999999999")]), says("a few minutes."));
-        // Refused for another reason, or not at all.
         assert_eq!(read(403, &[("x-ratelimit-remaining", "12")]), None);
         assert_eq!(read(200, &[("x-ratelimit-remaining", "0")]), None);
         assert_eq!(read(404, &api), None);

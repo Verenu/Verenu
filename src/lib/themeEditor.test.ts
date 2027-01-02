@@ -267,7 +267,6 @@ describe('applyLook', () => {
   const accents = () => ipc.invoke.mock.calls
     .filter(([cmd]) => cmd === 'save_model_settings_if_unchanged').map(([, args]) => args.values.accent_color);
 
-  /** Storage that answers from what was saved, so a look shown early does not look stored. */
   function storage(onSave: () => Promise<void> = async () => {}) {
     const stored: Record<string, unknown> = { appearance_mode: 'light', accent_color: null, custom_theme: null, custom_themes: [] };
     ipc.invoke.mockImplementation(async (cmd: string, args: { key: string; values?: Record<string, unknown> }) => {

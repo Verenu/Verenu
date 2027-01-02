@@ -6,7 +6,6 @@
   import { invoke } from '../../tauri';
   import Dialog from '../Dialog.svelte';
 
-  /** Closed without an answer. The request stays on the Sync page. */
   const later = new SvelteSet<string>();
   let busy = $state(false);
   let error = $state('');

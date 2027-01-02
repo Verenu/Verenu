@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// Share compiled third-party crates between worktrees on this machine.
-//
-// Each worktree has its own Cargo target directory, so every new one used to
-// compile the same ~750 dependencies again. This keeps finished dependency
-// units in one store and clones them into a new target directory with
-// copy-on-write, which takes no extra disk until a file changes. Cargo still
-// checks each unit's own fingerprint and rebuilds anything that does not match.
-//
-// This needs the build layout that keeps each unit in its own directory, which
-// Cargo 1.100 uses by default and 1.99 does not. Older Cargo builds as before.
-//
-//   npm run cargo:seed            fill an empty target directory from the store
-//   npm run cargo:seed -- --save  add this worktree's finished units to the store
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,7 +30,6 @@ function finished(unit) {
   } catch { return false; }
 }
 
-/** Finished third-party units as `crate/hash`, for Cargo's per-unit build layout. */
 export function dependencyUnits(build) {
   return entries(build).filter((crate) => !localCrates.has(crate) && !crate.startsWith('.')).flatMap((crate) =>
     entries(path.join(build, crate))
@@ -56,7 +42,6 @@ export function storeKey(rustc, lockfile) {
   return `${short(rustc)}-${short(lockfile)}`;
 }
 
-/** Prefer the exact lockfile; otherwise most units of a recent one still match. */
 export function chooseStore(stores, key) {
   if (stores.some((store) => store.name === key)) return key;
   const compiler = `${key.split('-')[0]}-`;
@@ -91,7 +76,6 @@ function replacePaths(directory, from, to) {
   }
 }
 
-/** False when a build script recorded a target path other than the expected one. */
 function relocatable(unit) {
   try { return fs.readFileSync(path.join(unit, 'run', 'root-output'), 'utf8').startsWith(`${placeholder}/`); }
   catch (error) { if (error.code === 'ENOENT') return true; throw error; }
@@ -113,7 +97,6 @@ export function save({ target, base, key }) {
     if (missing.length) replacePaths(staging, target, placeholder);
     for (const [crate, units] of byCrate) {
       fs.mkdirSync(path.join(store, crate), { recursive: true });
-      // A unit appears in the store complete or not at all.
       for (const unit of units.filter((name) => relocatable(path.join(staging, name)))) {
         fs.renameSync(path.join(staging, unit), path.join(store, unit));
         saved++;
@@ -129,7 +112,6 @@ export function save({ target, base, key }) {
 
 export function restore({ target, base, key }) {
   const build = path.join(target, 'debug', 'build');
-  // Never mix into a target directory that Cargo has already filled.
   if (entries(build).length) return 0;
   const chosen = chooseStore(listStores(base), key);
   if (!chosen) return 0;
@@ -145,7 +127,6 @@ export function restore({ target, base, key }) {
   return dependencyUnits(build).length;
 }
 
-/** Run in the background so a session never waits on saving, only on restoring. */
 export function runCargoSeed(mode) {
   const argv = [fileURLToPath(import.meta.url), ...(mode === 'save' ? ['--save'] : [])];
   if (mode === 'restore') spawnSync(process.execPath, argv, { stdio: 'inherit' });
@@ -183,7 +164,6 @@ function main(args) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  // Seeding only saves time, so a failure must never break an install or build.
   try { const message = main(process.argv.slice(2)); if (message) console.log(message); }
   catch (error) { console.warn(`Cargo seed: skipped (${String(error.stderr || error.message).trim().split('\n')[0]})`); }
 }

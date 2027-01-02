@@ -395,7 +395,6 @@ fn a_device_only_tells_addresses_that_others_can_reach() {
     assert!(told("wlan0", "192.168.0.187", false));
     assert!(told("tailscale0", "100.99.57.54", true));
     assert!(told("utun4", "100.99.57.54", true));
-    // Phone networks use the same range as Tailscale, and nobody can reach a phone there.
     assert!(!told("rmnet_data2", "100.99.57.54", false));
     assert!(!told("pdp_ip0", "100.99.57.54", true));
     assert!(!told("docker0", "172.17.0.1", false));
@@ -435,7 +434,6 @@ fn new_routes_push_out_the_oldest() {
     for index in 1..=20 { super::manager::add_routes(&mut saved, &[route(index)], true); }
     assert_eq!(saved.len(), 12);
     assert_eq!(last(&saved), route(20).to_string());
-    // Told again, a known one counts as new. One that was only tried does not.
     super::manager::add_routes(&mut saved, &[route(15)], false);
     assert_eq!(last(&saved), route(20).to_string());
     super::manager::add_routes(&mut saved, &[route(15), route(16)], true);
@@ -1541,7 +1539,6 @@ fn a_suggested_group_gives_way_to_one_made_by_hand() {
     assert_eq!(instructions(&a), [Some("By hand.".to_string())]);
     assert_eq!(instructions(&b), [Some("By hand.".to_string())]);
 
-    // Without such a clash it syncs like any group, and so does taking it back.
     let c = test_db(&uuid("cccc"));
     let d = test_db(&uuid("dddd"));
     let id = suggest(&c);
@@ -1745,7 +1742,6 @@ async fn session_exchanges_large_metadata_between_compression_capable_peers() {
     assert_eq!(host_b.settings.lock().unwrap().get(key), Some(&value));
 }
 
-/// A version from before the lasting link has the same limit as every other one.
 #[tokio::test(start_paused = true)]
 async fn an_older_version_that_sends_too_much_waits_and_loses_nothing() {
     let a = test_db(&uuid("aaaa"));
@@ -1825,7 +1821,6 @@ async fn a_device_paired_during_setup_takes_the_settings_of_the_other_one() {
     host_a.settings.lock().expect("s").insert("default_tone".into(), json!("formal"));
     host_b.settings.lock().expect("s").insert("default_tone".into(), json!("casual"));
     {
-        // Setup on the new device answered last, long after the other one.
         let conn = a.lock().expect("lock");
         sync_store::set_setting_stamp(&conn, "default_tone", 1_000, &uuid("settled")).expect("stamp");
         host_a.stamps.lock().expect("s").insert("default_tone".into(), (1_000, uuid("settled")));

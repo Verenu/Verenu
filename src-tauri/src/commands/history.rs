@@ -9,12 +9,10 @@ pub async fn get_dictation_log(app: AppHandle, id: i64) -> Result<Option<serde_j
 pub async fn delete_history_entry(app: AppHandle, id: i64) -> Result<(), String> {
     run_db(&app, "delete_history_entry", move |db| {
         let uuid = db::transcription_uuid(db, id)?;
-        // The archive goes first: if it fails, the entry stays visible and can be deleted again.
         if let Some(uuid) = &uuid {
             archive::delete_history_copy(&archive::root(), uuid)?;
         }
         db::delete_history_entry(db, id)?;
-        // The copy from before an update still holds the entry.
         #[cfg(desktop)]
         crate::data::db_upgrade::prune(&crate::app_db_path(), 0);
         Ok(())
@@ -113,11 +111,9 @@ pub async fn get_history_apps(app: AppHandle) -> Result<Vec<String>, String> {
 pub struct GroupSuggestionUsage {
     #[serde(flatten)]
     usage: db::GroupSuggestionUsage,
-    /// Home waits with an offer until nobody is speaking.
     dictating: bool,
 }
 
-/// Only read on this device, to offer context groups on Home.
 #[tauri::command]
 pub async fn get_group_suggestion_usage(app: AppHandle) -> Result<GroupSuggestionUsage, String> {
     let usage = run_db(&app, "get_group_suggestion_usage", db::query_group_suggestion_usage).await?;

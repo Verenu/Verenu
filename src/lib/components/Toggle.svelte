@@ -11,7 +11,6 @@
     onchange: (value: boolean) => void;
     label?: string;
     disabled?: boolean;
-    /** Looks and reads as disabled, but still takes a tap so the caller can open the accept flow. */
     gated?: boolean;
     error?: boolean;
   } = $props();
@@ -80,7 +79,6 @@
     justify-content: center;
   }
 
-  /* A second disc under the thumb. It leans the way the switch will go, and catches up after the thumb has moved. */
   .toggle-thumb::before {
     content: '';
     position: absolute;

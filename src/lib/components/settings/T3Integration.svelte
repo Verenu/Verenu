@@ -33,7 +33,6 @@
   const error = $derived(t3State.error || connection?.error || '');
   const updating = $derived(t3State.loading && !t3State.connecting);
 
-  /** What is wrong with the pairing in use, whether or not there is room to explain it. */
   const issue = $derived.by((): (IntegrationProblem & { short: string; tone: 'warn' | 'bad' }) | null => {
     const retry = { label: 'Try again', disabled: t3State.loading, onclick: pullNow };
     const repair = { label: 'Pair again', disabled: t3State.loading, onclick: openForm };
@@ -42,12 +41,10 @@
     if (expired) return { short: 'Pairing expired', tone: 'warn', text: `T3 Code pairings end after a while.${saved} Pair again to get new ones.`, action: repair };
     if (error) return { short: 'Could not update', tone: skillCount ? 'warn' : 'bad', text: `${error}${saved}`, action: retry };
     if (!skillCount) return { short: 'No skills yet', tone: 'warn', text: 'T3 Code did not share any skills. Turn on skills in T3 Code, then try again.', action: retry };
-    // Terms over T3 Code's limit are only a fact, so they stay in the details.
     if (!connection.scopes?.includes('settings:write')) return { short: 'Dictionary not shared', tone: 'warn', text: dictionary?.text ?? '', action: repair };
     if (connection.dictionary?.error) return { short: 'Dictionary not shared', tone: 'warn', text: connection.dictionary.error, action: retry };
     return null;
   });
-  // The form explains itself, and an update may be about to fix it.
   const problem = $derived(updating || editing ? null : issue);
   const status = $derived.by((): IntegrationState | null => {
     if (isAndroid) return { tone: 'off', text: 'Pair from Verenu on Windows, macOS, or Linux' };
@@ -81,7 +78,6 @@
   function closeForm() {
     editing = false;
     draft = '';
-    // A new link that did not work says nothing about the pairing already in use.
     t3State.error = '';
     void tick().then(() => (document.getElementById('t3-integration-menu') ?? document.getElementById('t3-setup'))?.focus());
   }
@@ -95,7 +91,6 @@
     confirmDisconnect = null;
   }
 
-  /** T3 Code normally answers at once. After this long, say what to check instead of only waiting. */
   const SLOW_MS = 6_000;
   let slow = $state(false);
   let cancelled = false;
@@ -106,7 +101,6 @@
     const timer = setTimeout(() => (slow = true), SLOW_MS);
     const ok = await connectT3(draft);
     clearTimeout(timer);
-    // The link stays in view while it is in use. It works once, so a failed one is of no more use.
     draft = '';
     if (ok || cancelled) closeForm();
     if (ok) pullNow();

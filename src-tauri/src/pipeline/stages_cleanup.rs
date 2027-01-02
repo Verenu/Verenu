@@ -11,15 +11,8 @@ fn cleanup_soft_timeout_error(provider: &str, model: &str, timeout_secs: u64) ->
     )
 }
 
-/// Longest dictation, in bytes, whose cleaned reply a model writing 100 tokens
-/// a second can finish within one fast attempt. That is about 235 English words
-/// or 430 Chinese characters.
 const CLEANUP_FAST_ATTEMPT_MAX_BYTES: usize = 1300;
 
-/// Seconds per attempt, and attempts per cloud model. A long reply cannot be
-/// written in the usual 3 seconds, and repeating it would time out again, so it
-/// gets one longer attempt instead of two short ones. Light and Medium spend
-/// the same total time either way. Merges of two transcripts can take longer.
 fn cloud_attempt_budget(intensity: &str, primary: &str, alternate: Option<&str>) -> (u64, u8) {
     let fast = (CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS, CLEANUP_FAST_ATTEMPTS);
     match (intensity, alternate) {
@@ -145,7 +138,6 @@ async fn run_local_cleanup_request(
         )
         .await;
     if !already_warm {
-        // Also covers a model that could not be loaded.
         super::pill_model_ready(app);
     }
     result
@@ -505,7 +497,6 @@ async fn run_cleanup_provider_chain(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// The error is the message the user has already been shown.
 pub(super) async fn run_cleanup_and_snippets(
     app: &AppHandle,
     raw: &str,
@@ -719,7 +710,6 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
     );
 
     if let Some(telemetry) = telemetry {
-        // Everything needed to rebuild this prompt with a different template.
         telemetry.archive(|draft| draft.set("prompt_inputs", serde_json::json!({
             "text": expanded,
             "alternate": alternate.map(|candidate| candidate.text.as_str()),

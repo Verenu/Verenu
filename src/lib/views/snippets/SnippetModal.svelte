@@ -148,7 +148,6 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key !== 'Enter' || e.isComposing || saving) return;
-    // Enter alone saves from a one-line field, and starts a new line in the bigger ones.
     if (e.ctrlKey || e.metaKey || e.target instanceof HTMLInputElement) { e.preventDefault(); void saveModal(); }
   }
 

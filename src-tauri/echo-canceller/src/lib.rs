@@ -1,46 +1,23 @@
-//! Removes speaker audio from a microphone recording.
-//!
-//! A partitioned frequency-domain Kalman filter learns the path from the
-//! speakers to the microphone and subtracts what it predicts. It only subtracts,
-//! so it does not mute the person talking over the echo.
-//!
-//! An untrained filter lets the first second or so of echo through. When the
-//! speakers become audible before a filter exists, the microphone audio is held
-//! in memory while enough of it arrives to train on, and is then cleaned with the
-//! trained filter from its first sample. With quiet speakers nothing is held.
-//!
-//! A busy computer loses short pieces of either stream, which moves the echo by
-//! that much. The trained filter still fits once it is shifted, so the canceller
-//! stays half a second behind and looks ahead for such jumps.
-//!
-//! The output always has as many samples as the input.
-
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use std::sync::Arc;
 
 pub const REFERENCE_CHANNELS: usize = 2;
-/// Covers about 128 ms of echo path.
 const PARTITIONS: usize = 12;
 const TRAINING_PASSES: usize = 4;
 const TRAINING_SECONDS: f64 = 3.0;
-/// How far ahead of its output the canceller looks for a jump in the echo's delay.
 const LOOKAHEAD_SECONDS: f64 = 0.5;
 const HOP_SECONDS: f64 = 0.25;
 /// How much earlier or later than the wall clock suggests the echo may arrive.
 /// Bluetooth speakers play well after the reference is captured.
 const MIN_DELAY_SECONDS: f64 = -0.2;
 const MAX_DELAY_SECONDS: f64 = 0.6;
-/// The found echo is placed this far into the filter, leaving room for a nearer speaker.
 const LEAD_SECONDS: f64 = 0.015;
-/// How long microphone audio waits for a late reference before going without it.
 const REFERENCE_PATIENCE_SECONDS: f64 = 0.5;
 const REFERENCE_GAP_SECONDS: f64 = 0.06;
 const RETRAIN_INTERVAL_SECONDS: f64 = 1.0;
 const AUDIBLE_PEAK: f32 = 1e-4;
-/// Smaller changes in the echo's delay are left to the filter.
 const JUMP_SAMPLES: i64 = 8;
-/// Correlation peak over its average needed to believe an echo was found.
 const DELAY_CONFIDENCE: f32 = 9.0;
 
 #[derive(Clone)]
@@ -70,7 +47,6 @@ impl Transform {
         self.forward.process_with_scratch(buffer, &mut self.scratch);
     }
 
-    /// Inverse of a real signal's spectrum, of which only the first half is read.
     fn inverse_real(&mut self, buffer: &mut [Complex32]) {
         let half = self.size / 2;
         buffer[0].im = 0.0;
@@ -118,7 +94,6 @@ impl KalmanFilter {
             newest: 0,
             reference: vec![Complex32::default(); taps],
             weights: vec![Complex32::default(); taps],
-            // Later reflections are expected to be weaker.
             uncertainty: (0..taps)
                 .map(|tap| 0.02 * (-0.35 * ((tap / bins) % PARTITIONS) as f32).exp() + 1e-5)
                 .collect(),
@@ -131,7 +106,6 @@ impl KalmanFilter {
         }
     }
 
-    /// `reference` holds one interleaved block.
     fn push_reference(&mut self, reference: &[f32]) {
         let block = self.block;
         self.newest = (self.newest + PARTITIONS - 1) % PARTITIONS;
@@ -159,7 +133,6 @@ impl KalmanFilter {
         })
     }
 
-    // Plain slices and scalar arithmetic: an unoptimized build has to keep up too.
     fn step(&mut self, reference: &[f32], microphone: &[f32], output: &mut [f32]) {
         self.predict(reference, microphone, output);
         self.learn(output);
@@ -211,7 +184,6 @@ impl KalmanFilter {
             let update = &mut self.buffer[..bins];
             for bin in 0..bins {
                 let (x, e, w) = (reference[bin], error[bin], weights[bin]);
-                // Half the frame is zeros, so half the expected error power is seen.
                 let gain = uncertainty[bin] / (0.5 * expected[bin] + error_power[bin] + 1e-7);
                 update[bin].re = (x.re * e.re + x.im * e.im) * gain;
                 update[bin].im = (x.re * e.im - x.im * e.re) * gain;
@@ -221,7 +193,6 @@ impl KalmanFilter {
                     + (1.0 - Self::PERSISTENCE) * (w.re * w.re + w.im * w.im)
                     + 1e-10;
             }
-            // Keep the update a causal impulse response one block long.
             self.transform.inverse_real(&mut self.buffer);
             self.buffer[block..].fill(Complex32::default());
             self.transform.forward(&mut self.buffer);
@@ -234,21 +205,17 @@ impl KalmanFilter {
     }
 }
 
-/// A stream's samples, indexed from its first one, and when that one was captured.
 struct Track {
     channels: usize,
     rate: f64,
     first: i64,
     samples: Vec<f32>,
-    /// The earliest any chunk's arrival allows. Late chunks do not move it.
     started: Option<f64>,
     lag: Option<Lag>,
 }
 
-/// A stream running later than its own start allows.
 #[derive(Clone, Copy)]
 struct Lag {
-    /// The first sample that came late.
     from: i64,
     since: f64,
     least: f64,
@@ -276,8 +243,6 @@ impl Track {
         self.started = Some(self.started.map_or(started, |known| known.min(started)));
     }
 
-    /// Puts silence where samples never arrived, for example while the output
-    /// changed. One late burst is not a gap.
     fn close_gap(&mut self, pushed: usize, arrival: f64) {
         let Some(started) = self.started else {
             return;
@@ -307,14 +272,12 @@ impl Track {
 
     fn discard_before(&mut self, index: i64) {
         let frames = (index - self.first).clamp(0, self.end() - self.first);
-        // Moving the rest on every block would cost more than the memory saved.
         if frames as f64 > self.rate {
             self.samples.drain(..frames as usize * self.channels);
             self.first += frames;
         }
     }
 
-    /// Samples outside the track read as silence.
     fn copy(&self, from: i64, output: &mut [f32]) {
         output.fill(0.0);
         let frames = (output.len() / self.channels) as i64;
@@ -341,8 +304,6 @@ impl Track {
 #[derive(Clone)]
 struct EchoPath {
     filter: KalmanFilter,
-    /// Reference index minus microphone index of the strongest echo, and the
-    /// same for the start of the filter, which is a little earlier.
     echo: i64,
     shift: i64,
 }
@@ -355,12 +316,9 @@ pub struct EchoCanceller {
     reference: Track,
     reference_ended: bool,
     next: i64,
-    /// Where the audio waiting for a first filter begins.
     hold: Option<i64>,
     path: Option<EchoPath>,
-    /// The path is right up to here.
     aligned: i64,
-    /// Where the echo jumps next, and the delay it jumps to.
     jump: Option<(i64, i64)>,
     next_retrain: i64,
     input_power: f32,
@@ -373,7 +331,6 @@ pub struct EchoCanceller {
 impl EchoCanceller {
     pub fn new(sample_rate: u32) -> Self {
         let rate = f64::from(sample_rate);
-        // About 11 ms at every rate, so the filter covers the same echo path.
         let block = ((512.0 * rate / 48_000.0) as usize)
             .next_power_of_two()
             .max(64);
@@ -473,7 +430,6 @@ impl EchoCanceller {
         self.next += frames;
     }
 
-    /// Whether speaker audio could be heard in these microphone samples.
     fn echo_possible(&self, from: i64, to: i64) -> bool {
         self.wall_clock_shift().is_some_and(|shift| {
             self.reference.audible(
@@ -503,7 +459,6 @@ impl EchoCanceller {
     fn train(&mut self, finishing: bool, output: &mut Vec<f32>) -> bool {
         let Some(start) = self.hold else { return false };
         let end = self.microphone.end();
-        // The newest reference may still be on its way.
         let settled = if finishing {
             end
         } else {
@@ -523,7 +478,6 @@ impl EchoCanceller {
         } else if finishing {
             self.pass(i64::MAX, output);
         } else {
-            // No echo was found, as with headphones. Give up on the oldest audio only.
             self.pass(self.frames(LOOKAHEAD_SECONDS), output);
             if self.echo_possible(self.next, end) {
                 self.hold = Some(self.next);
@@ -532,7 +486,6 @@ impl EchoCanceller {
         true
     }
 
-    /// Trains a filter on the part of this audio where the echo keeps one delay.
     fn learn_path(&mut self, from: i64, to: i64) -> Option<EchoPath> {
         let window = self.frames(LOOKAHEAD_SECONDS);
         let hop = self.frames(HOP_SECONDS);
@@ -588,7 +541,6 @@ impl EchoCanceller {
                 expected = Some(at + block);
             }
         }
-        // Removing an echo always lowers the power.
         (after < before).then_some(path)
     }
 
@@ -597,7 +549,6 @@ impl EchoCanceller {
         self.microphone.copy(at, &mut self.microphone_block);
     }
 
-    /// Loads what the speakers played just before `from`, which is still echoing then.
     fn listen_from(&mut self, path: &mut EchoPath, from: i64) {
         for past in (1..=PARTITIONS as i64).rev() {
             self.reference.copy(
@@ -637,7 +588,6 @@ impl EchoCanceller {
         self.input_power += 0.02 * (input - self.input_power);
         self.output_power += 0.02 * (cleaned - self.output_power);
         if self.output_power > 2.0 * self.input_power + 1e-9 || !self.output_power.is_finite() {
-            // The filter is adding sound. Start over from the untouched recording.
             log::warn!("audio: the echo filter diverged and is being retrained");
             self.path = None;
             (self.input_power, self.output_power) = (0.0, 0.0);
@@ -659,8 +609,6 @@ impl EchoCanceller {
         }
     }
 
-    /// Checks the coming audio for a jump in the echo's delay. Returns whether
-    /// there is enough audio to tell.
     fn align(&mut self, finishing: bool) -> bool {
         let Some((echo, shift)) = self.path.as_ref().map(|path| (path.echo, path.shift)) else {
             return true;
@@ -680,8 +628,6 @@ impl EchoCanceller {
             }
         }
         self.aligned = self.next + hop;
-        // A window tells what most of it holds. The second one shows a jump
-        // that is too late in the first. Short last windows reach back.
         let mut changed = false;
         let mut tried = echo;
         for start in [self.next, self.next + hop] {
@@ -703,7 +649,6 @@ impl EchoCanceller {
             if (heard - echo).abs() > JUMP_SAMPLES {
                 changed = true;
             } else if let Some(path) = self.path.as_mut() {
-                // Clocks drift apart slowly, which the filter has followed by itself.
                 path.echo = heard;
                 return true;
             }
@@ -714,7 +659,6 @@ impl EchoCanceller {
         true
     }
 
-    /// Where before `to` the trained filter begins to fit better when moved by `distance`.
     fn find_jump(&mut self, distance: i64, to: i64) -> Option<i64> {
         let mut stay = self.path.clone()?;
         let mut go = stay.clone();
@@ -748,8 +692,6 @@ impl EchoCanceller {
         for (at, more, apart) in blocks.into_iter().rev() {
             gain += more;
             difference += apart;
-            // The gain is about the difference if the echo did move, and as much
-            // below zero if it did not, whatever the person is saying.
             if gain > most && gain > 0.5 * difference {
                 most = gain;
                 best = Some(at);
@@ -758,7 +700,6 @@ impl EchoCanceller {
         best
     }
 
-    /// Follows an echo that changed altogether, as when the output changes.
     fn retrain(&mut self, to: i64) {
         self.next_retrain = self.next + self.frames(RETRAIN_INTERVAL_SECONDS);
         let from = self.next - self.frames(1.5);
@@ -768,7 +709,6 @@ impl EchoCanceller {
         let Some(mut path) = self.learn_path(from, to) else {
             return;
         };
-        // Speech can resemble what is playing, so the new path has to prove itself.
         let block = self.block as i64;
         let Some(mut current) = self.path.clone() else {
             return;
@@ -795,10 +735,7 @@ impl EchoCanceller {
         }
     }
 
-    /// The reference index minus the microphone index of the strongest echo, by
-    /// phase-only cross-correlation, or `None` when no echo stands out.
     fn find_echo(&mut self, from: i64, to: i64) -> Option<i64> {
-        // Lost samples add up, so the clock is only good for finding the first echo.
         let middle = self.frames((MIN_DELAY_SECONDS + MAX_DELAY_SECONDS) / 2.0);
         let shift = match &self.path {
             Some(path) => path.echo + middle,

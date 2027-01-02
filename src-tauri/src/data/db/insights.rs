@@ -24,7 +24,6 @@ pub struct Insights {
     pub providers: Vec<InsightsProviderUsage>,
     pub cleanup: InsightsCleanup,
     pub words: InsightsWords,
-    /// Words per context group in the range. Empty when the request is scoped to one context.
     #[serde(default)]
     pub contexts: Vec<InsightsContextUsage>,
     #[serde(flatten)]
@@ -90,8 +89,6 @@ pub struct InsightsCleanup {
     pub snippet_expansions: i64,
     pub activity_incomplete: bool,
     pub activity_tracked_dictations: i64,
-    /// Dictations in the range whose text is still saved. `raw_words`, `clean_words`,
-    /// and `edits_applied` cover only these; compare with `total_transcriptions`.
     #[serde(default)]
     pub text_dictations: i64,
 }
@@ -207,8 +204,6 @@ pub fn query_insights(db: &Db, days: i64, context_id: Option<i64>) -> Result<Ins
     })
 }
 
-/// Counts saved dictations that the daily totals also count, so the two compare directly.
-/// Rows held from a backup restore are excluded from the totals and so are excluded here.
 fn query_text_dictations(conn: &Connection, range: &DateRange, context_id: Option<i64>) -> Result<i64> {
     conn.query_row(
         "SELECT COUNT(*) FROM transcriptions
@@ -613,10 +608,8 @@ fn query_cleanup_activity(conn: &Connection, range: &DateRange, context_id: Opti
     ).map_err(Into::into)
 }
 
-/// Text rows read per lock.
 const METRICS_BATCH: i64 = 500;
 
-/// Reads raw and cleaned text in rowid order, taking the lock only to fetch each batch.
 struct TextBatches {
     start: String,
     end: String,
@@ -662,8 +655,6 @@ impl TextBatches {
     }
 }
 
-/// Counts words over saved text. Tokenizing thousands of dictations takes far longer than reading
-/// them, so it runs between batches with the lock free. Every page shares that one connection.
 fn query_text_metrics(
     db: &Db,
     range: &DateRange,
@@ -673,7 +664,6 @@ fn query_text_metrics(
     let mut index = WordIndex::default();
     let mut raw_ids = Vec::new();
     let mut clean_ids = Vec::new();
-    // Uses in clean text by word id. Words found only in raw text stay at zero.
     let mut counts: Vec<i64> = Vec::new();
     let mut longest_id = None;
     let mut longest_len = 0;
@@ -740,17 +730,14 @@ fn query_text_metrics(
     ))
 }
 
-/// Numbers each distinct normalized word so repeats compare as integers, not strings.
 #[derive(Default)]
 struct WordIndex {
     ids: HashMap<String, usize>,
-    /// Characters per word id, or zero for short words and stopwords, which word stats skip.
     lengths: Vec<usize>,
     buffer: String,
 }
 
 impl WordIndex {
-    /// Replaces `out` with the id of every word in `text` that has a letter or digit.
     fn read_words(&mut self, text: &str, out: &mut Vec<usize>) {
         out.clear();
         for token in text.split_whitespace() {
@@ -1009,7 +996,6 @@ mod tests {
         assert_eq!(all.cleanup.text_dictations, all.totals.total_transcriptions);
         assert_eq!(all.cleanup.text_dictations, 4);
 
-        // A row held from a backup restore must not stand in for a counted dictation.
         {
             let conn = lock_conn(&db).expect("lock");
             conn.execute(
@@ -1415,7 +1401,6 @@ mod tests {
         let db = test_db();
         for (raw, clean) in [
             ("", ""),
-            // "mountains" is raw-only here, so its later clean use must not win the length tie.
             ("!!! mountains extraordinarily um", "... —"),
             ("İSTANBUL straße", "İstanbul, Straße! the ab"),
             ("ΟΔΟΣ οδός ΟΔΟΣ", "ΟΔΟΣ οδοσ mountains"),

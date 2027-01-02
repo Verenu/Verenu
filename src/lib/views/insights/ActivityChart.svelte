@@ -18,18 +18,14 @@
   }: {
     daily: InsightsDay[];
     metric: ChartMetric;
-    /** Share of the spoken words that made it into the text, for time saved. */
     kept?: number;
     github?: GithubSnapshot | null;
-    /** "the last 30 days" */
     rangeText: string;
-    /** Bars across the whole width with only the top value named, for a phone. */
     plain?: boolean;
     onactive?: (index: number | null) => void;
   } = $props();
 
   const HEIGHT = $derived(plain ? 210 : 232);
-  /** Room for the label over the tallest bar, below the figures above the chart. */
   const TOP = $derived(plain ? 4 : 36);
   const STRIP = 34;
   const TITLES: Record<ChartMetric, string> = { words: 'Words per', saved: 'Time saved per', pace: 'Pace per' };
@@ -52,14 +48,12 @@
   const ticksOf = ({ min, max }: { min: number; max: number }) => [max, (max + min) / 2, ...(min > 0 ? [min] : [])];
   const ticks = $derived(ticksOf(scale));
 
-  /** Mean of what the bars show. Pace is weighted by time, so short days do not skew it. */
   const mean = $derived.by(() => {
     if (metric !== 'pace') return known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : 0;
     const measured = daily.filter((day) => day.words > 0 && day.speaking_ms > 0);
     const ms = measured.reduce((sum, day) => sum + day.speaking_ms, 0);
     return ms > 0 ? measured.reduce((sum, day) => sum + day.words, 0) / (ms / 60_000) : 0;
   });
-  /** The day, week, or month with the most stands out, as in the smaller charts. */
   const top = $derived(Math.max(0, ...known));
   const showMean = $derived(known.filter((value) => value > 0).length >= 3 && mean > 0);
 
@@ -72,7 +66,6 @@
     const { value: short, suffix } = fmtCompact(value);
     return `${short.replace(/\.0$/, '')}${suffix}`;
   }
-  // Wide enough for the labels of all three figures, so the bars stay put when the figure changes.
   const gutter = $derived(plain ? 0 : Math.max(52, ...(['words', 'saved', 'pace'] as const).flatMap((figure) => {
     const its = scaleOf(figure, valuesOf(figure).filter(isKnown));
     return ticksOf(its).map((tick) => axisText(tick, figure, its.max).length * 6.6 + 12);
@@ -100,7 +93,6 @@
     return github ? activityDescription(bucket.activity, github) : '';
   }
 
-  /** A line that breaks where nothing was measured, instead of sloping across the gap. */
   function pacePath(x: (i: number) => number): string {
     let path = '';
     values.forEach((value, i) => {
@@ -148,7 +140,6 @@
         {#if band >= 7}
           {#each values as value, i}{#if value !== null}<circle class="pace-dot" class:on={active === i} cx={x(i)} cy={y(value)} r={active === i ? 4.5 : 3} />{/if}{/each}
         {:else}
-          <!-- Without a neighbor there is no line to draw, so the measurement needs a dot of its own. -->
           {#each values as value, i}{#if value !== null && (values[i - 1] ?? null) === null && (values[i + 1] ?? null) === null}<circle class="pace-dot" cx={x(i)} cy={y(value)} r="4" />{/if}{/each}
           {#if active !== null && values[active] !== null}<circle class="pace-dot on" cx={x(active)} cy={y(values[active] ?? 0)} r="4.5" />{/if}
         {/if}
@@ -177,7 +168,6 @@
     {/snippet}
     {#snippet tooltip(i)}
       {@const said = metric === 'words' && buckets[i].transcriptions > 0 ? `${fmtNumber(buckets[i].transcriptions)} ${buckets[i].transcriptions === 1 ? 'dictation' : 'dictations'}` : ''}
-      <!-- Two lines at most, so it fits over the tallest bar. -->
       <strong>{valueLabel(values[i])}{#if github}<small>{bucketName(buckets[i])}</small>{/if}</strong>
       <div>{[github ? '' : bucketName(buckets[i]), said, describeActivity(buckets[i])].filter(Boolean).join(' · ')}</div>
     {/snippet}

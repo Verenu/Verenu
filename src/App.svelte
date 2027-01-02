@@ -173,7 +173,6 @@
   });
 
   let keyboardOpen = $state(false);
-  // Popups are moved out of `.app`, so the root element says which layout is on.
   $effect.pre(() => {
     phone.on = compactNav;
     phone.wide = compactNav && viewport.widthClass === 'medium';
@@ -223,7 +222,6 @@
     if (appStore.isOnline) offlineDismissed = false;
   });
 
-  /** The first Tab stop. The target is focusable only while it is needed, so clicks never move focus to it. */
   function skipToContent() {
     const target = appStore.settingsOpen ? document.querySelector<HTMLElement>('.settings-body') : contentEl;
     if (!target) return;
@@ -232,7 +230,6 @@
     target.focus({ preventScroll: true });
   }
 
-  /** A page further down the rail comes up from below, and one further up comes down from above. */
   let pageFrom = $state(1);
   let shownPage: string = pageNavigation.current;
   $effect.pre(() => {
@@ -242,7 +239,6 @@
     shownPage = next;
     arriving = true;
   });
-  /** Only while a page arrives. A menu or dialog that opens on it later has its own entrance. */
   let arriving = $state(true);
   $effect(() => {
     if (!arriving) return;
@@ -252,7 +248,6 @@
 
   const PAGE_TEARDOWN_MS = 260;
 
-  /** Holds the hidden page back so taking it apart never lands in the first frames of the next one. */
   function deferTeardown(_node: Element) {
     return { duration: PAGE_TEARDOWN_MS };
   }
@@ -261,7 +256,6 @@
     const active = pageNavigation.current;
     if (!contentEl) return;
     for (const wrapper of contentEl.querySelectorAll<HTMLElement>('.page-wrapper')) {
-      // Going back before teardown revives the same wrapper, so derive its state here.
       const leaving = wrapper.dataset.page !== active;
       wrapper.inert = leaving;
       wrapper.hidden = leaving;
@@ -296,12 +290,10 @@
   });
 
   $effect(() => {
-    // Setup may end on a small speech model. Fetch the better one it chose.
     if (appStore.setupComplete && appStore.isOnline && !localSttStore.state.is_downloading) void resumeSpeechUpgrade();
   });
   let wasOffline = false;
   $effect(() => {
-    // The same for the cleanup model.
     if (!appStore.isOnline) { wasOffline = true; return; }
     const reconnected = wasOffline;
     wasOffline = false;
@@ -452,7 +444,6 @@
     window.addEventListener('unhandledrejection', onUnhandledRejection);
 
     if ((isWindows || isLinuxDesktop) && isTauriRuntime()) {
-      // A reopened window may get its title bar while the page starts, so listen before asking.
       listeners.track(listen<NativeTitleBarMetrics>('verenu:native-titlebar-metrics', (event) => applyNativeTitleBarMetrics(event.payload)))
         .catch((error) => console.error('Failed to listen for native title bar metrics:', error))
         .then(() => invoke<NativeTitleBarMetrics>('get_native_titlebar_metrics'))
@@ -534,7 +525,6 @@
       catch (error) { console.error('Failed to start sync listeners:', error); }
 
       await listeners.track(listen<string>('verenu:error', (ev) => {
-        // Setup shows what went wrong with its test right where it happened.
         if (!setupTest.active) showErrorToast(ev.payload ?? '');
       }));
       await hearWhatWaited();
@@ -715,7 +705,6 @@
       <DeferredView view={setup} />
     </div>
   {/if}
-  <!-- Home stays hidden until the setup chunk arrives, so a new user never sees it flash past. -->
   {#if compactNav}
     <PhoneShell blocked={appStore.setupComplete === false || consentPrompt || deletionPending} />
   {:else}
@@ -852,7 +841,6 @@
   }
 
   .app.app-windows {
-    /* The height is 0 below the standard Windows title bar. */
     --page-pad-y: max(20px, calc(var(--native-titlebar-height, 32px) + 10px));
   }
 
@@ -862,14 +850,12 @@
     --native-chrome-below-clearance: max(0px, calc(var(--native-titlebar-height, 36px) - var(--page-pad-y) + 8px));
   }
 
-  /* The traffic lights lie over the top of the sidebar, and what starts there moves down by this much. */
   .app.app-macos {
     --native-titlebar-height: 28px;
     --native-caption-right-inset: 0px;
     --traffic-lights: 22px;
   }
   .app.app-macos .skip-link { left: 84px; }
-  /* Over Settings too. The sidebar comes later on the same layer, and its own top drags the window. */
   .app.app-macos .native-drag-region { z-index: 61; left: 0; }
 
   :global(.app.app-linux .native-chrome-corner--inline) {
@@ -886,11 +872,9 @@
     top: 0;
     left: var(--sidebar-w);
     right: var(--native-caption-right-inset, 44px);
-    /* No taller than the page's top margin, so it never covers a control in the page head. */
     height: min(var(--native-titlebar-height, 36px), var(--page-pad-y));
   }
 
-  /* Above Settings, setup and consent, so the window can always be closed. */
   .window-controls-layer {
     position: absolute;
     top: 0;
@@ -960,7 +944,6 @@
     background: transparent;
     overflow-y: auto;
     overflow-x: hidden;
-    /* Keeps what the keyboard reaches out from under the fades. */
     scroll-padding-block: 34px;
     scrollbar-gutter: stable;
     position: relative;
@@ -985,7 +968,6 @@
     font-size: 12px;
   }
 
-  /* Settings covers the page. Going either way, the page that is left is gone at once and the new one settles in, so two never show together. */
   .content { animation: page-back var(--ui-duration-base) var(--ui-ease-out); }
 
   .content.content-behind {
@@ -1004,7 +986,6 @@
     padding-right: 14px;
     animation: page-settle var(--ui-duration-base) var(--ui-ease-out);
   }
-  /* The parts of a page follow each other in, so the eye lands on the title and is led down. */
   .page-wrapper.arriving > :global(* > :nth-child(-n + 6)) { animation: part-settle 300ms var(--ui-ease-out) backwards; }
   .page-wrapper.arriving > :global(* > :nth-child(2)) { animation-delay: 30ms; }
   .page-wrapper.arriving > :global(* > :nth-child(3)) { animation-delay: 55ms; }
@@ -1027,11 +1008,8 @@
   .skip-link:not(:focus) { opacity: 0; pointer-events: none; }
   .content:focus { outline: 0; }
 
-  /* The leaving page is gone from the first frame. */
-  /* !important: the phone layout sets a display of its own, and two pages must never show at once. */
   .page-wrapper:global(:is([hidden], [inert])) { display: none !important; }
 
-  /* The first frame already shows the new page. Starting from nothing would flash an empty window. */
   @keyframes page-settle {
     from { opacity: 0.5; }
   }
@@ -1048,7 +1026,6 @@
     .page-wrapper > :global(* > *) { animation: none !important; }
   }
 
-  /* One place for everything the app says on its own: bottom center of the page. */
   .notices {
     position: absolute;
     z-index: 140;

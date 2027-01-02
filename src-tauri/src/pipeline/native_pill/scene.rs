@@ -1,5 +1,3 @@
-//! Turns one moment of the engine into a picture. It paints what `draw` in
-//! `src/lib/pill/engine.ts` and the markup and styles of `PillApp.svelte` show.
 use super::engine::{row_at, Engine, ANGLE, BUTTON, CX, CY, FACE, FLIP, GLOW, HALF, INK, ROWS, SHOWN, STALE, THICK, VEIL, WORD, WORDS, X, Y};
 use super::glyphs::{bent, STROKES};
 use super::icons::{self, boxed};
@@ -13,15 +11,12 @@ const SIDE: f64 = 24.0;
 const HOVER_MS: f64 = 140.0;
 const PRESS_MS: f64 = 90.0;
 const PRESSED: f64 = 0.93;
-/// A button grows a little as it appears.
 const GROWS: f64 = 0.12;
 
-/// How large an icon is, the box it is drawn in, and how thick its lines are there.
 const PLAIN: [f64; 3] = [15.0, 24.0, 2.2];
 const MAIN: [f64; 3] = [13.0, 24.0, 2.5];
 const SMALL: [f64; 3] = [16.0, 16.0, 1.75];
 
-/// One value that eases to the next, like a CSS transition.
 #[derive(Clone, Copy, Debug, Default)]
 struct Ease {
     from: f64,
@@ -60,7 +55,6 @@ fn ease(x: f64) -> f64 {
     curve((low + high) / 2.0, 0.1, 1.0)
 }
 
-/// What the pointer does to the buttons.
 #[derive(Default)]
 pub(super) struct Touch {
     over: Option<usize>,
@@ -79,7 +73,6 @@ impl Touch {
         }
     }
 
-    /// The pointer is at this point of the canvas, or not on the pill. Returns whether that changes anything.
     pub(super) fn point(&mut self, now: f64, engine: &Engine, at: Option<[f64; 2]>) -> bool {
         let over = at.and_then(|at| button_at(engine, at)).map(|button| button as usize);
         let changed = self.over != over;
@@ -93,7 +86,6 @@ impl Touch {
         self.aim(now, engine.is_reduced());
     }
 
-    /// The button that was pressed, if it is let go over the same one.
     pub(super) fn release(&mut self, now: f64, engine: &Engine) -> Option<Button> {
         let down = self.down.take();
         self.aim(now, engine.is_reduced());
@@ -105,14 +97,12 @@ impl Touch {
     }
 }
 
-/// Where the inside of the capsule is on the canvas, before it is tilted.
 fn inside(engine: &Engine) -> [f64; 2] {
     let pose = engine.pose();
     let [x, y] = engine.offset();
     [pose.sx + x, pose.sy + y]
 }
 
-/// The capsule can still be turning to a new edge.
 fn tilted(engine: &Engine) -> Place {
     let pose = engine.pose();
     if pose.angle == 0.0 {
@@ -126,10 +116,8 @@ fn capsule(engine: &Engine) -> Round {
     Round { x: pose.x, y: pose.y, w: pose.w, h: pose.h, r: RADIUS.min(pose.w / 2.0).min(pose.h / 2.0) }
 }
 
-/// Where a button is on the canvas now, as x, y, width and height.
 pub(super) fn button_box(engine: &Engine, button: Button) -> [f64; 4] {
     if button == Button::Unmute {
-        // The whole capsule is this button.
         let Round { x, y, w, h, .. } = capsule(engine);
         let [cx, cy] = tilted(engine).map([x + w / 2.0, y + h / 2.0]);
         return [cx - w / 2.0, cy - h / 2.0, w, h];
@@ -142,7 +130,6 @@ pub(super) fn button_box(engine: &Engine, button: Button) -> [f64; 4] {
 }
 
 fn button_at(engine: &Engine, [x, y]: [f64; 2]) -> Option<Button> {
-    // The last one is on top.
     BUTTONS.into_iter().rev().filter(|button| engine.enabled[*button as usize]).find(|button| {
         let [left, top, w, h] = button_box(engine, *button);
         x >= left && x < left + w && y >= top && y < top + h
@@ -161,8 +148,6 @@ pub(super) struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    /// Paints the pill, and returns the part of the canvas that changed.
-    /// `ratio` is how many pixels the canvas has for one unit.
     pub(super) fn paint(&self, canvas: &mut Canvas, writer: &mut Writer, ratio: f64) -> Area {
         writer.set_ratio(ratio);
         let before = canvas.clear();
@@ -191,7 +176,6 @@ impl Scene<'_> {
         canvas.clip(place, shape);
         let pose = engine.pose();
         let [ox, oy] = engine.offset();
-        // The mark stays inside the body while the body catches up with it.
         let within = |center: f64, start: f64, size: f64| {
             let inset = (size / 2.0).min(16.0);
             center.min(start + size - inset).max(start + inset)
@@ -209,7 +193,6 @@ impl Scene<'_> {
             let (x, y, angle) = (p[X + i], p[Y + i], p[ANGLE + i]);
             let mut stroke = |lines: &[[[f64; 2]; 2]], glow, alpha| {
                 let lines: Vec<_> = lines.iter().map(|line| line.map(|[x, y]| [cx + x, cy + y])).collect();
-                // Mixed with the body instead of see-through, so touching ends never show.
                 canvas.strokes(place, &lines, p[THICK + i].max(0.5), Paint { color: mix(look.body, ink, glow), alpha });
             };
             if engine.circle > 0.0 {
@@ -272,7 +255,6 @@ impl Scene<'_> {
         }
         let Look { body, ink, danger, warning, hover, .. } = *self.look;
         let grows = if self.engine.is_reduced() { 0.0 } else { GROWS };
-        // Icons stay level while the pill turns to another edge.
         let (cx, cy) = (x + SIDE / 2.0, y + SIDE / 2.0);
         let level = inner.then(Place::around(cx, cy, -self.engine.pose().angle, 1.0 - grows * (1.0 - alpha)));
         let pressed = level.then(Place::around(cx, cy, 0.0, 1.0 - (1.0 - PRESSED) * self.touch.press[i].at(self.now)));
@@ -303,7 +285,6 @@ impl Scene<'_> {
             canvas.fill(pressed, Round::circle(cx, cy, 11.0), Paint { color: mix(ink, body, 0.14 * over), alpha: face });
         }
         let (path, shape, paint) = match button {
-            // Its icon is the speaker, which the strokes draw.
             Button::Unmute => return,
             Button::Confirm => (icons::CHECK, SMALL, Paint::solid(body)),
             Button::Dismiss | Button::Cancel => (icons::CROSS, SMALL, Paint { color: ink, alpha: QUIET }),
@@ -313,7 +294,6 @@ impl Scene<'_> {
             Button::Copy | Button::Sign => (icons::COPY, MAIN, Paint::solid(body)),
         };
         let turn = if button == Button::More { p[FLIP] * PI } else { 0.0 };
-        // On a filled button the icon has the color behind the button, like the letters of a sign.
         let paint = if quiet { paint.faded(face) } else { paint };
         icon(canvas, pressed.then(Place::around(cx, cy, turn, 1.0)), path, shape, paint);
     }

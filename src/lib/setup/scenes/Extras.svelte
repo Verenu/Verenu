@@ -7,7 +7,6 @@
   import { formatIpcError } from '../../errors';
   import { listenForSyncCompletion } from '../../syncStore.svelte';
 
-  /** Two things a computer can do that nobody would look for. Phones have neither. `sends` is for when dictation works. */
   let { sends = true }: { sends?: boolean } = $props();
   let phrase = $state(DEFAULT_SEND_PHRASE);
   let on = $state(false);
@@ -20,10 +19,9 @@
       if (mine !== reads) return;
       phrase = saved.send_phrase || DEFAULT_SEND_PHRASE;
       on = saved.send_phrase_enabled === true;
-    }).catch(() => { /* The defaults are what a new user has. */ });
+    }).catch(() => { });
   }
 
-  // Both can change in Settings, or on a device that was just paired.
   $effect(() => {
     void appStore.settingsOpen;
     read();
@@ -38,7 +36,7 @@
     try {
       await saveSetting('send_phrase_enabled', true);
       on = true;
-      read(); // what was asked before this is out of date
+      read();
     } catch (err) {
       error = formatIpcError(err, 'Could not turn this on');
     }

@@ -66,30 +66,22 @@ function matchesStored(stored: Awaited<ReturnType<typeof readStoredLook>>, look:
 }
 
 let saving: Promise<boolean> | null = null;
-/** The newest look asked for. Looks clicked past while a save runs are never written. */
 let wanted: AppearanceSnapshot | null = null;
 let shownVersion = 0;
 
-/**
- * Show a look right away, then store it. Resolves to false when it could not be stored, with the last stored
- * look back on screen. An outside change made meanwhile wins.
- */
 export function applyLook(look: AppearanceSnapshot, from: AppearanceSnapshot = snapshotAppearance()): Promise<boolean> {
-  // Without a theme, black and white are the standard look, which turns over between light and dark.
   const themed = resolvePalette(look.mode, appStore.omarchyTheme, look.customTheme) !== null;
   const next = { ...look, accent: (themed ? isAdaptiveDefaultAccent : isPlainInk)(look.accent) ? null : look.accent };
   shownVersion = ++appStore.appearanceChangeVersion;
   wanted = next;
   if (!saving) {
     appStore.appearanceSaving = true;
-    // Starts reading storage before the new look is shown below.
     saving = saveWanted(from);
   }
   showLook(next);
   return saving;
 }
 
-/** Resolves once no look is being stored, so an editor can start from what is saved. */
 export async function appearanceSettled(): Promise<void> {
   await saving;
 }
@@ -122,7 +114,6 @@ async function saveWanted(from: AppearanceSnapshot): Promise<boolean> {
     refreshFromStorage();
     return false;
   } finally {
-    // In the same step as the last check of `wanted`, so a look asked for next starts its own save.
     saving = null;
     wanted = null;
     appStore.appearanceSaving = false;

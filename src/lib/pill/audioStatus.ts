@@ -1,4 +1,3 @@
-/** Decides what the pill says about the microphone, without flickering. */
 export type AudioStatus = 'starting' | 'healthy' | 'weak' | 'unheard' | 'muted';
 
 const START_GRACE_MS = 800;

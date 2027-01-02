@@ -568,8 +568,6 @@ static bool of_try_text_marker_range(
     return true;
 }
 
-/// Whether the field is a search box is read last and only while there is time. The caller waits 120 ms for the whole
-/// probe, and the text around the caret matters more.
 static void of_read_search_signals(
     AXUIElementRef element,
     CFAbsoluteTime started,

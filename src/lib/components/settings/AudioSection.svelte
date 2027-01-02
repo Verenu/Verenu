@@ -200,7 +200,6 @@
   let micMuteButtonError = $state(false);
   const gainAdvice = $derived(micGainAdvice(micGain, noiseReduction));
 
-  // A folded row must not hide something that needs attention.
   $effect(() => {
     if ((echoCancellation && echoProblem) || (reuseEnabled && reuseStatus.state === 'error') || realtimeSetupError) moreOpen = true;
   });
@@ -294,13 +293,11 @@
 
   const isLinuxDesktop = isLinux && !isAndroid;
   const soundSupport = { canLower: isLinuxDesktop, canPause: isWindows || isLinuxDesktop };
-  // Linux stores muting as volume 0. Everywhere else it is its own switch.
   const soundVolume = $derived(isLinuxDesktop ? savedDuckTarget : muteAudio ? 0 : 100);
   const soundChoice = $derived(otherSoundChoice({ volume: soundVolume, pauses: pauseMediaDuringDictation }, soundSupport));
 
   const pauseHelp = `Any app that answers ${isWindows ? 'the Windows media controls' : 'Linux media controls (MPRIS)'}, such as most browsers and music players.`;
 
-  /** What is really saved. Clicks can come faster than saving, so writes take turns and each one saves the newest choice. */
   let savedSound: { volume: number; pauses: boolean } | null = null;
   let soundSaves = Promise.resolve();
   let soundVersion = 0;
@@ -336,7 +333,6 @@
         }
       } catch (err) {
         console.error('Saving the sound choice failed:', err);
-        // A newer choice is waiting its turn and is what gets saved next.
         if (version !== soundVersion) return;
         showOtherSound(savedSound!);
         duckSettingError = true;
@@ -576,7 +572,6 @@
     vertical-align: 1px;
   }
   .reuse-progress { grid-column: 1 / -1; margin-top: -12px; width: 100%; }
-  /* Four choices need the whole row before the name beside them runs out of room. */
   @container settings-panel (max-width: 540px) {
     .setting-row.wraps.wraps { grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .wraps > :global(.segmented) { justify-self: start; }

@@ -99,7 +99,6 @@ impl HandsfreeConversionGuard {
     }
 }
 
-/// Returns false if nothing is being recorded.
 fn cancel_recording(app: &tauri::AppHandle, state: &SharedState) -> bool {
     let Some((session, mic_id, prepend_audio, context)) = pipeline::take_recording_for_cancel(state) else {
         return false;
@@ -190,7 +189,6 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
         let mut handsfree_stop_guard = HandsfreeStopGuard::default();
         let mut handsfree_conversion_guard = HandsfreeConversionGuard::default();
         while let Some(event) = hotkey_rx.recv().await {
-            // Anything but the release of a lone tap means the shortcut did more.
             if !matches!(event, HotkeyEvent::Cancel) {
                 pipeline::forget_tap();
             }
@@ -214,9 +212,7 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                 HotkeyEvent::Press => {
                     pipeline::clear_handless_hold_marker(&state_hk);
 
-                    // An earlier dictation that is still being worked on continues meanwhile.
                     if let Ok(behind) = pipeline::reserve_next(&state_hk) {
-                        // Only a tap out of nowhere needs the hint.
                         if !behind {
                             pipeline::expect_tap();
                         }
@@ -293,7 +289,6 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                             }
                             start_recording_session(&app_hk, &state_hk, "handsfree", true);
                             crate::core::hotkey::set_handless_active(true);
-                            // The start can fail, or setup can cancel it when the test is left.
                             pipeline::clear_handless_if_idle(&state_hk);
                             if carried.is_some()
                                 && lock_app_state(&state_hk)
@@ -352,7 +347,6 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                     crate::core::hotkey::set_handless_active(false);
                     crate::media::sound::cancel_pending_start();
 
-                    // This Escape is for the app, not for a dictation the user cancelled before.
                     let app_session = lock_app_state(&state_hk).and_then(|st| st.current_app().cloned());
                     if let Some(session) = app_session {
                         crate::app_dictation::cancel(&app_hk, &session, crate::app_dictation::CancelReason::ByUser);

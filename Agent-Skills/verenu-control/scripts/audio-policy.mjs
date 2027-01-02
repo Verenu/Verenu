@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// PipeWire's supported PulseAudio compatibility API supplies the active port.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';

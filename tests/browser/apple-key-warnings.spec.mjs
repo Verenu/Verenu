@@ -10,7 +10,6 @@ test('Apple availability refresh stays reachable with device-appropriate picker 
   const availability = await session.invoke('get_apple_intelligence_availability');
   const supported = ['available', 'intelligence-disabled', 'model-not-ready'].includes(availability.state);
   page.on('request', request => { if (asksAvailability(request)) availabilityRequests++; });
-  // A reload can cancel one, so a failed request also counts as answered.
   for (const event of ['requestfinished', 'requestfailed']) page.on(event, request => { if (asksAvailability(request)) availabilityAnswers++; });
   await session.save({ advanced_model_ui: true });
   await page.reload();
@@ -24,7 +23,6 @@ test('Apple availability refresh stays reachable with device-appropriate picker 
   }
   const refresh = page.getByRole('button', { name: 'Refresh models', exact: true });
   await expect(refresh).toBeEnabled();
-  // The picker checks once as it opens, and a refresh during that check joins it.
   await expect.poll(() => availabilityRequests - availabilityAnswers).toBe(0);
   const before = availabilityRequests;
   await refresh.click();

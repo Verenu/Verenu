@@ -21,7 +21,6 @@ test('Audio settings say when echo cancellation is not running', async ({ page, 
 
   await toggle.click();
   await expect(row.getByRole('note')).toHaveText(problem);
-  // The real backend has nothing to report, or that this computer lacks the tool.
   expect(reported.length).toBeGreaterThan(0);
   for (const { ok, value } of reported) {
     expect(ok).toBe(true);

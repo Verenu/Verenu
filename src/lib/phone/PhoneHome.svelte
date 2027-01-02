@@ -85,12 +85,10 @@
   const today = Tween.of(() => wordsToday, { duration: () => (reducedMotionEnabled() ? 0 : 520), easing: quartOut });
   const nothingYet = $derived(!loading && !historyError && recents.length === 0 && !failedEntry && !cancelledEntry);
 
-  // ---- Opening one ----
   let list = $state<HTMLElement | null>(null);
   let openId = $state<number | null>(null);
   $effect(() => { if (openId !== null && !recents.some((entry) => entry.id === openId)) openId = null; });
 
-  /** The others step back only while the open one is on screen, so the rest of the list stays readable. */
   let reading = $state(false);
   $effect(() => {
     reading = openId !== null;
@@ -105,7 +103,6 @@
     haptic('light');
     await flip(list, '.entry, .day-head', () => { openId = openId === id ? null : id; });
     if (openId !== id) return;
-    // Its buttons may have opened under the dock.
     const node = list?.querySelector<HTMLElement>(`[data-entry="${id}"]`);
     const scroller = node?.closest<HTMLElement>('.page');
     if (!node || !scroller) return;
@@ -122,7 +119,6 @@
     if (!shareText(entry.clean_text)) onCopy(entry);
   }
 
-  // ---- More ----
   let more = $state.raw<Entry | null>(null);
   let armed = $state(false);
   function openMore(entry: Entry) { armed = false; more = entry; }
@@ -139,7 +135,6 @@
     void flip(list, '.entry, .day-head', () => {}).then(() => onDelete(entry));
   }
 
-  // ---- Search ----
   let searching = $state(false);
   let query = $state('');
   let results = $state.raw<Entry[]>([]);
@@ -183,7 +178,6 @@
     loadingResults = true;
     try {
       const found = await search(searched, newer[newer.length - 1].id);
-      // Another search may have replaced the list meanwhile.
       if (results !== newer) return;
       results = [...newer, ...found];
       hasOlderResults = found.length === SEARCH_LIMIT;
@@ -193,7 +187,6 @@
     } finally { loadingResults = false; }
   }
 
-  // ---- App filter ----
   let filtering = $state(false);
   async function pickApp(app: string | null) {
     haptic('tick');

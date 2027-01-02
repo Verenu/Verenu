@@ -1,7 +1,6 @@
 <script lang="ts">
   import Icon from '../../Icon.svelte';
 
-  /** The inside of the "What syncs" dialog. `plain` is the phone, with its own sizes and names. */
   let { plain = false }: { plain?: boolean } = $props();
 
   const shared = $derived([plain ? 'Groups, words, and snippets' : 'Contexts, vocabulary, and snippets', 'Dictation history and totals', 'Sub-app rules', 'Language, cleanup, and default tone']);

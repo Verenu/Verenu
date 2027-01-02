@@ -36,10 +36,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     companion object {
         private const val IME_SETTLE_MS = 40L
         private const val CONTEXT_CHARS = 200
-        /** A throw lands where the pill would be after this many seconds at the speed it was let go. */
         private const val THROW_S = 0.14f
         private const val SINK_MS = 160L
-        /** How long the pill shows that the sound is back. */
         private const val HEARD_MS = 800L
         private const val SNOOZE_MS = 15L * 60_000L
         private const val FIELD_LOOKUP_MS = 100L
@@ -93,10 +91,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         const val INSERT_WAIT_FOR_FIELD_MS = 6_000L
         const val INSERT_GIVE_UP_MS = 12_000L
 
-        /** The service that is running in this process, if the user turned it on. */
         @Volatile private var running: VerenuAccessibilityService? = null
 
-        /** How long the pill stays hidden after it was dropped on the hide area. */
         fun hiddenForMs(): Long =
             ((running?.snoozedUntilMs ?: 0L) - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
 
@@ -104,7 +100,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             running?.let { service -> service.mainHandler.post { service.endSnooze() } }
         }
 
-        /** Where the pill is on the screen, for the app's own pages to keep clear of it. Null while it is hidden. */
         internal fun pillOnScreen(): Box? {
             val service = running ?: return null
             val view = service.overlay?.takeIf { it.isAttachedToWindow } ?: return null
@@ -113,7 +108,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
         private const val NO_ANSWER = "Verenu did not answer. Try again."
 
-        /** What the app says went wrong. [fallback] is for when it says nothing, which is never the network. */
         internal fun failureReason(reported: String?, fallback: String): String =
             reported?.trim()?.ifEmpty { null } ?: fallback
 
@@ -170,14 +164,10 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     @Volatile private var lastInsertionAckAttemptMs = 0L
     @Volatile private var errorShownAtMs = 0L
 
-    /** Who keeps this phone silent, as the app last said. On the main thread. */
     private var mutedBy: String? = null
-    /** The sound was turned back on just now. */
     private var heard = false
-    /** When the app answered that. A state read before then still names the device. */
     @Volatile private var unmuteAnsweredAtMs = 0L
 
-    /** When the app answered the last retry. A state read before that knows nothing about it. */
     @Volatile private var retryAnsweredAtMs = 0L
     @Volatile private var backendRecording = false
     @Volatile private var lastBackendLaunchMs = 0L
@@ -185,7 +175,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private var hideArea: VerenuHideArea? = null
     private lateinit var notices: VerenuPillNotices
 
-    /** Where the pill rests, and where it is on its way there. */
     private var spot: Spot? = null
     private val motion = VerenuPillMotion(::applyWindow)
     private var fieldBounds: Box? = null
@@ -221,7 +210,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     @Volatile private var appearanceMode = "system"
     @Volatile private var backendWasUp = false
 
-    /** The next thing on the screen can be the lock screen, where no name belongs. */
     @Volatile private var screenOff = false
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -274,7 +262,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             unregisterReceiver(retryReceiver)
             unregisterReceiver(screenReceiver)
         } catch (_: IllegalArgumentException) {
-            // It never connected.
         }
         mainHandler.removeCallbacks(imeVisibilityCheck)
         mainHandler.removeCallbacks(endError)
@@ -370,10 +357,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private var keyboardStood = false
     private var keyboardLeaving = false
 
-    /**
-     * The pill leaves as the keyboard starts to slide away. The window itself goes
-     * much later, and until then the pill would float over the app on its own.
-     */
     private fun noteKeyboardLeaving() {
         if (!overlayAttached) return
         val stands = imeBoundsPx() != null && !imeIsSliding()
@@ -620,7 +603,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private fun shouldShowOverlay(): Boolean = when {
         SystemClock.elapsedRealtime() < snoozedUntilMs -> false
         isDictationActive() || overlayState == VerenuOverlayView.State.ERROR -> true
-        // Never take the pill out from under a finger that is moving it.
         dragging -> true
         canDictate() -> true
         else -> mutedAlone()
@@ -628,16 +610,13 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     private fun canDictate() = keyboardVisible && !keyboardLeaving && hasEditableFocus && (online || !hidePillOffline)
 
-    /** Another device keeps this one silent, and there is nothing here to dictate into. */
     private fun mutedAlone() = mutedBy != null && !deviceLocked && !screenOff && !canDictate() &&
         overlayState == VerenuOverlayView.State.IDLE && !holdRelease.startInFlight
 
-    /** Shows who keeps this phone silent, or that nobody does any more. */
     private fun showMutedBy(who: String?) {
         if (who == mutedBy) return
         val alone = mutedAlone()
         mutedBy = who
-        // It leaves as it is, instead of turning into a microphone on the way out.
         if (alone && !shouldShowOverlay()) hideOverlay() else refreshOverlayVisibility()
     }
 
@@ -656,7 +635,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             try {
                 bridge.unmute(uptimeMs)
             } finally {
-                // If it did not work, the next state names the device again.
                 unmuteAnsweredAtMs = SystemClock.elapsedRealtime()
             }
         }
@@ -766,7 +744,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private fun isDocked(): Boolean =
         (isDictationActive() || mutedAlone()) && !(keyboardVisible && hasEditableFocus && imeTopPx() != null)
 
-    /** Where the pill belongs right now. */
     private fun restingSpot(): Spot {
         val density = resources.displayMetrics.density
         val gap = 8 * density
@@ -776,13 +753,11 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         val size = if (coverSizePx > 0) coverSizePx.toFloat() else VerenuOverlayView.SIZE_DP * density
         val safe = safeArea()
         if (mutedAlone()) {
-            // There is no field to be at, so it waits where the pill waits without a keyboard.
             besideField = false
             belowField = false
             val home = if (VerenuPillPlacement.followsKeyboard(pillPosition)) pillDockPosition else pillPosition
             return screenSpot(home, aboveKeyboard(safe, gap))
         }
-        // It stays with the field when the keyboard closes during a dictation.
         val beside = if (pillPosition == VerenuPillPlacement.FIELD) besideField(size, gap, safe, keyboard) else null
         besideField = beside != null
         belowField = beside?.alignY == 0f
@@ -802,7 +777,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    /** A keyboard can be up without a field to dictate into, as for a password. Its keys stay free. */
     private fun aboveKeyboard(safe: Box, gap: Float): Box {
         val top = imeTopPx() ?: return safe
         return safe.copy(bottom = minOf(safe.bottom, (top - gap).toInt()).coerceAtLeast(safe.top))
@@ -827,7 +801,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     private fun android.graphics.Rect.toBox() = Box(left, top, right, bottom)
 
-    /** The screen without the status bar, the navigation bar and a margin. */
     private fun safeArea(): Box {
         val margin = (8 * resources.displayMetrics.density).toInt()
         var left = 0
@@ -1010,7 +983,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             android.content.res.Configuration.UI_MODE_NIGHT_YES
     }
 
-    /** Moves the resting place. The capsule keeps its spot on the screen while its alignment changes. */
     private fun moveTo(next: Spot, how: VerenuFeel) {
         val view = overlay ?: return
         val from = spot
@@ -1192,13 +1164,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    /** The overlay on its way off the screen. */
     private var leavingOverlay: VerenuOverlayView? = null
 
-    /**
-     * [sink] is for a pill dropped on the hide area, which goes down into it. [atOnce] is for a
-     * screen that must not show it for another moment, so it does not move away.
-     */
     private fun hideOverlay(sink: Boolean = false, atOnce: Boolean = false) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post { hideOverlay(sink, atOnce) }
@@ -1238,7 +1205,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             overlayState
         }
 
-    /** [done] shows the check for a moment on the way back to idle. */
     private fun setOverlayState(next: VerenuOverlayView.State, done: Boolean = false) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post { setOverlayState(next, done) }
@@ -1257,7 +1223,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         refreshOverlayVisibility()
     }
 
-    /** The pill only shows that something went wrong. A notification says what, and both leave together. */
     private fun showOverlayError(
         message: String,
         action: ErrorAction = ErrorAction.RETRY_TRANSCRIPTION,
@@ -1276,7 +1241,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private val endError = Runnable {
         if (overlayState != VerenuOverlayView.State.ERROR) return@Runnable
         setOverlayState(
-            // A stop or cancel that failed leaves the recording running.
             if (backendRecording) VerenuOverlayView.State.RECORDING else VerenuOverlayView.State.IDLE,
         )
     }
@@ -1375,11 +1339,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             return
         }
         hideArea?.hide()
-        // Carrying the pill while talking is not a request to move it, and neither
-        // is letting go after the keyboard it belonged to has closed.
         if (!cancelled && !talkingByHold && shouldShowOverlay()) {
             val at = capsule(view)
-            // A throw never reaches the part of the screen that hides the pill.
             val throwY = minOf(speedY * THROW_S, maxOf(0, hideTop - at.bottom).toFloat())
             VerenuPillPlacement.dropFor(dragFrom, at, dropContext(), speedX * THROW_S, throwY)?.let(::adoptDrop)
         }
@@ -1461,7 +1422,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             return
         }
         cancelRequestInFlight = true
-        // Going back to the microphone says enough, so there is no "cancelled" notice.
         overlay?.updateState(VerenuOverlayView.State.IDLE)
         handler.post {
             val resp = try {
@@ -1515,7 +1475,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             return
         }
         retryAnsweredAtMs = Long.MAX_VALUE
-        // At once, so a second tap cannot ask for another retry.
         setOverlayState(VerenuOverlayView.State.TRANSCRIBING)
         handler.post {
             val resp = try {
@@ -1877,13 +1836,11 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             backendWasUp = up
             val who = snapshot?.mutedBy?.takeIf { VerenuAudioMute.holds(this) }
             mainHandler.post {
-                // The answer can take seconds, and the phone can have been locked meanwhile.
                 syncDeviceLockState()
                 screenOff = getSystemService(PowerManager::class.java)?.isInteractive == false
                 if (!heard && askedAtMs > unmuteAnsweredAtMs) {
                     showMutedBy(who)
                 }
-                // It has no keyboard to follow, so nothing else puts it in its place.
                 if (mutedAlone()) refreshOverlayVisibility()
             }
             if (snapshot != null) {

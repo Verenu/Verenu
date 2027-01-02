@@ -1,6 +1,5 @@
 import { test, expect, androidPhone, keyProviders, openModels, phoneBack } from './fixtures.mjs';
 
-/** On a phone each task opens a picker over the page. */
 test.use(androidPhone);
 
 for (const [index, task] of ['transcription', 'cleanup'].entries()) {
@@ -69,7 +68,6 @@ for (const [index, task] of ['transcription', 'cleanup'].entries()) {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await dialog.waitFor({ state: 'detached' });
     await openPromptly();
-    // On a phone the picker opens at the provider in use, which is not the one being refreshed.
     await rail.getByRole('button', { name: 'All', exact: true }).click();
     await expect(dialog.getByRole('status')).toContainText('You can still choose a model');
     const search = dialog.getByRole('searchbox', { name: 'Search models' });

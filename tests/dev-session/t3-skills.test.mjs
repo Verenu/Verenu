@@ -50,8 +50,6 @@ test('provided audio captures shared T3 skills without workspace selection only 
     assert.equal(generated.status, 'passed', 'Synthetic audio generation failed');
     session = await startOwnedSession({ id: `t3-audio-${randomUUID()}`, directory, fixtures, synthetic: false });
     const { base, invoke, request } = connect(session.access);
-    // Custom providers and non-local models are consent-gated. This session is
-    // not seeded by the runner, so accept the current versions locally first.
     const consent = await invoke('get_consent_state');
     await invoke('accept_legal', { termsVersion: consent.termsVersion, privacyVersion: consent.privacyVersion });
     const id = 'custom:12345678-1234-1234-8234-123456789014';
@@ -102,7 +100,6 @@ test('provided audio captures shared T3 skills without workspace selection only 
         assert.ok(!dialogText.includes('Create and improve skills.'));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (viewport.width <= 560) {
-          // A narrow desktop window. Phones, where dialogs are bottom sheets, are a different layout.
           const box = await dialog.boundingBox();
           assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the dialog fits the window width');
           assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, 'the dialog fits the window height');
@@ -186,7 +183,6 @@ test('provided audio captures shared T3 skills without workspace selection only 
       assert.equal(requests.at(-1).evidence, expected);
       assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
     }
-    /** Dictates into T3 Code and checks that history and the finished event hold what came back. */
     const dictate = async (process = 'com.t3tools.T3Code') => {
       const before = new Set((await invoke('get_recent')).map(row => row.id));
       const cursor = (await (await request('/events?after=0')).json()).cursor;

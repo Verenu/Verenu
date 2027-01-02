@@ -33,7 +33,6 @@
   async function refresh() {
     try {
       const next = await invoke<UpdateSnapshot>('update_status');
-      // The steps only move forward, also when the database revisits one.
       step = next.stage === 'done' ? STEPS.length : Math.max(step, currentStep(next.progress));
       status = next;
     } catch (error) {
@@ -60,7 +59,7 @@
       await navigator.clipboard.writeText(report);
       copied = true;
       setTimeout(() => { copied = false; }, 2000);
-    } catch { /* The text can still be selected. */ }
+    } catch { }
   }
 
   function sendReport() {

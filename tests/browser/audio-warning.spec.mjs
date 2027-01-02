@@ -16,7 +16,6 @@ async function expectFullWidthAdvice(page) {
     await Promise.all(panel.getAnimations({ subtree: true })
       .map(animation => animation.finished.catch(() => {})));
   });
-  // One reading, so a layout change between two cannot look like a misalignment.
   const { content, bounds } = await advice.evaluate(element => {
     const box = node => { const { x, width } = node.getBoundingClientRect(); return { x, width }; };
     const outer = element.closest('[data-setting-target="audio-gain"]');
@@ -98,7 +97,6 @@ test('a delayed gain save preserves a newer agent change', async ({ page, sessio
 });
 
 test('high-gain advice fills the Audio content width for both noise reduction states', async ({ page, session }, testInfo) => {
-  // Browser sessions run a desktop Rust worker, including the phone viewport.
   const initialGain = (await session.setting('mic_gain')) ?? defaultMicGain(false);
   await openAudio(page);
   const gain = page.getByRole('slider', { name: 'Microphone gain', exact: true });

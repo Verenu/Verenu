@@ -130,9 +130,6 @@ fn contains_term(haystack: &str, haystack_tokens: &[String], needle: &str) -> bo
     haystack.contains(&needle)
 }
 
-/// Count a canonical spelling or one of its corrections as activity. This is
-/// deliberately broader than mechanical replacement: correctly recognized
-/// words and corrections resolved by the cleanup model still count.
 pub fn vocabulary_used_ids(entries: &[db::DictionaryEntry], texts: &[&str]) -> Vec<i64> {
     let sources: Vec<_> = texts.iter().map(|text| (text.to_lowercase(), tokenize_lower_alnum(text))).collect();
     entries.iter().filter(|entry| sources.iter().any(|(lower, tokens)| {

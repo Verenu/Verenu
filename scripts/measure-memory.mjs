@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-/**
- * Measures what a release build of Verenu costs in memory, the same way on
- * Linux, Windows and macOS: a private profile, a mock provider, and four states
- * of the whole process tree. Read docs/MEMORY.md before comparing numbers.
- */
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -59,7 +54,6 @@ const counts = Object.fromEntries(['runs', 'open-ms', 'tray-ms', 'idle-ms', 'dic
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK_TEXT = 'This sentence comes from the mock provider.';
 
-/** Speaks just enough of the OpenAI format for transcription and cleanup. */
 async function startProvider() {
   const seen = { transcriptions: 0, cleanups: 0 };
   const server = createServer((request, response) => {
@@ -80,14 +74,12 @@ async function startProvider() {
   return { seen, port: server.address().port, close: () => server.close() };
 }
 
-/** Reads the versions from the source, so the mock provider is allowed to answer. */
 const legal = (name) => new RegExp(`const ${name}: &str = "([^"]+)"`).exec(readFileSync(path.join(here, '../src-tauri/src/legal_consent.rs'), 'utf8'))[1];
 
 function settingsFor(port) {
   const provider = 'custom:00000000-0000-4000-8000-000000000001';
   return {
     setup_complete: true, analytics_enabled: false,
-    // Only for this made-up profile. It has no install ID and service checks are off, so no acceptance is ever sent.
     legal_accepted_terms_version: legal('TERMS_VERSION'), legal_accepted_privacy_version: legal('PRIVACY_VERSION'),
     verenu_service_checks_enabled: false,
     model_details_online: false, sync_enabled: false, autostart_enabled: false, beta_updates_enabled: false,
@@ -146,7 +138,6 @@ async function until(what, limit, check, every = 15) {
   }
 }
 
-/** The local dictation API, reached the way any other app reaches it. */
 function client(data) {
   const { port, secret } = JSON.parse(readFileSync(path.join(data, 'agent-session.json'), 'utf8'));
   const base = `http://127.0.0.1:${port}`;
@@ -196,16 +187,13 @@ async function launch(app, data, env, log) {
   return { child, begun, alive };
 }
 
-/** From then on, its number can belong to another process. */
 function ended(child) { return child.exitCode !== null || child.signalCode !== null; }
 
 async function quit(tools, running) {
-  // Windows remembers from this whose processes they are.
   if (!ended(running.child)) await tools.processes(running.child.pid).catch(() => {});
   tools.quit(running.child);
   await until('Verenu to quit', 15000, () => ended(running.child), 50).catch(() => running.child.kill('SIGKILL'));
   await sleep(500);
-  // Helpers that a crash left behind. macOS ends them itself.
   await tools.endRest?.();
 }
 
@@ -224,7 +212,6 @@ function environment(home) {
   return { ...process.env, ...tools.environment(home), VERENU_APP_DATA_DIR_OVERRIDE: data, VERENU_MEMORY_MARK: mark };
 }
 
-/** Lets each app make its own database once, then fills it with history. */
 async function prepare(app, index) {
   const home = path.join(work, `profile-${index}`);
   const data = path.join(home, 'data');
@@ -244,7 +231,6 @@ async function prepare(app, index) {
 }
 
 async function sample(root) {
-  // Three looks a second apart, so one short burst does not decide the number.
   const looks = [];
   for (let i = 0; i < 3; i++) {
     if (i) await sleep(1000);
@@ -313,7 +299,6 @@ try {
   const templates = [];
   for (const [index, { app }] of report.apps.entries()) templates.push(await prepare(app, index));
   for (let run = 0; run < counts.runs; run++) {
-    // Every other round starts with the other app, so a slow drift hits both.
     const order = report.apps.map((_, index) => index);
     if (run % 2) order.reverse();
     for (const index of order) {

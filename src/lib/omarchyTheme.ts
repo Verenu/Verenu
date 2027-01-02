@@ -37,7 +37,6 @@ const STATUS_SOURCES = {
 
 const MIN_STATUS_CHROMA = 48;
 const STATUS_WASH = 0.12;
-/** Same values as theme.css, used when a palette has no vivid color of its own for a status. */
 const STOCK_STATUS = {
   light: { danger: '#b91c1c', success: '#3f7d47', warning: '#a85a08' },
   dark: { danger: '#ff8f80', success: '#a7d39b', warning: '#f2aa63' },
@@ -91,7 +90,6 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
   const elevated = own(c.lighter_background, (value, page) => value > page) ?? (dark ? mixHex(bg, '#ffffff', 0.045) : mixHex(bg, '#ffffff', 0.7));
   const surfaces = [bg, sidebar, elevated];
 
-  // Omarchy text is neutral. A typed text color is kept for body text, and only moves if a role would be unreadable.
   const text = theme.customText ? fg : dark ? '#f4f4f4' : '#141414';
   const ink = readableOn(text, surfaces, COMFORTABLE, edge);
   const toneBase = theme.customText ? bg : dark ? '#000000' : '#ffffff';
@@ -100,10 +98,8 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
   const mute = tone(0.6, READABLE);
   const faint = tone(0.46, VISIBLE);
   const mix = (amount: number) => mixHex(bg, ink, amount);
-  // Rows are drawn on the page and on the sidebar. In a light theme the darker of the two decides, or one would hide them.
   const under = !dark && relativeLuminance(sidebar) < relativeLuminance(bg) ? sidebar : bg;
   const control = (amount: number) => mixHex(under, ink, amount);
-  // Lines are drawn on the page and on cards. Mix them from whichever is closer to the text, or one would hide them.
   const card = mixHex(bg, elevated, 0.6);
   const distance = (color: string) => Math.abs(relativeLuminance(color) - relativeLuminance(ink));
   const line = (amount: number) => mixHex(distance(card) < distance(bg) ? card : bg, ink, amount);
@@ -186,7 +182,6 @@ export function resolvePalette(
   return null;
 }
 
-/** A palette's own accent. A custom theme without one uses its text color, made readable like the text itself. */
 function paletteAccent(palette: OmarchyTheme): string | null {
   const accent = normalizeAccentColor(palette.colors.accent)?.toLowerCase();
   if (accent) return accent;

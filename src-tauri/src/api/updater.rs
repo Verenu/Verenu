@@ -17,7 +17,6 @@ struct GhRelease {
     assets: Vec<GhAsset>,
 }
 
-/// What a release changed, short enough for a small card.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ReleaseHighlights {
     items: Vec<String>,
@@ -28,7 +27,6 @@ pub struct ReleaseHighlights {
 struct GhAsset {
     name: String,
     browser_download_url: String,
-    /// From the release's own `SHA256SUMS.txt`.
     sha256: String,
 }
 
@@ -85,7 +83,6 @@ pub enum UpdateChannel {
 
 const RELEASE_REPO: &str = "Verenu/Verenu";
 
-/// What people read when a request failed. A limit has its own text.
 fn in_words(error: anyhow::Error) -> anyhow::Error {
     match error.downcast_ref::<reqwest::Error>() {
         Some(request) => anyhow::anyhow!(request_error_message(request)),
@@ -164,23 +161,18 @@ pub fn is_authorized_release_asset_url(url: &str) -> bool {
     !is_suspicious(tag) && !is_suspicious(asset)
 }
 
-/// The newest release of a channel, whatever it can be installed on, and what this device can
-/// get from it.
 #[derive(Debug)]
 pub struct Look {
     pub newest: Option<String>,
     pub update: Option<UpdateInfo>,
 }
 
-/// Looks for something newer than this version.
 pub async fn check(channel: UpdateChannel) -> anyhow::Result<Look> { look(channel, true).await }
 
 pub async fn latest_installable(channel: UpdateChannel) -> anyhow::Result<Option<UpdateInfo>> {
     Ok(look(channel, false).await?.update)
 }
 
-/// Whether the stable channel has a build for this device. Desktop always does.
-/// Android starts with nightly builds only, so it asks GitHub.
 pub async fn stable_available() -> anyhow::Result<bool> {
     let target = tokio::task::spawn_blocking(current_update_target).await?;
     if !is_android(target) {
@@ -273,8 +265,6 @@ struct Source { base: String, folder: Option<PathBuf> }
 const FEED_PAGES: usize = 3;
 const MOST_CHECKSUMS: usize = 128 * 1024;
 
-/// The files of a release, by the address of its checksums. Files can be added to a release later,
-/// so this only saves asking twice in a row. Installing always reads them again.
 type Known = BTreeMap<String, (Instant, Vec<GhAsset>)>;
 static RELEASES: Mutex<Known> = Mutex::new(BTreeMap::new());
 const KNOWN_FOR: Duration = Duration::from_secs(3600);
@@ -284,13 +274,9 @@ impl Source {
         Ok(Self { base: format!("{}/{RELEASE_REPO}", Site::Web.address()?), folder: Some(crate::app_data_dir().join("lists")) })
     }
 
-    /// The best release for this device among those that are `wanted` by version. `fresh` reads
-    /// the checksums again.
     async fn find(&self, channel: UpdateChannel, target: UpdateTarget, wanted: &(dyn Fn(&str) -> bool + Sync), fresh: bool) -> anyhow::Result<Found> {
         if channel == UpdateChannel::Beta { return self.beta(target, wanted, fresh).await; }
         if !is_android(target) { return self.stable(target, wanted, fresh).await; }
-        // Keeps Android on beta until the first stable APK is published. From then on,
-        // installed builds follow the user's choice without needing an update first.
         let stable = self.stable(target, &|_| true, fresh).await?;
         if stable.offer.is_some() { Ok(stable) } else { self.beta(target, wanted, fresh).await }
     }
@@ -316,7 +302,6 @@ impl Source {
             let mut up_to_date = false;
             for (version, entry) in versions {
                 if !wanted(&version) { found.saw(version); up_to_date = true; continue; }
-                // The files may be of an earlier version than the tag says, never of a later one.
                 if found.offered().is_some_and(|offered| compare_versions(&offered, &version).is_ge()) { break; }
                 if let Some(release) = self.release(&entry.tag, Some(&entry.title), fresh).await? { found.add(&release, UpdateChannel::Beta, target); }
             }
@@ -346,8 +331,6 @@ impl Source {
         page.text().and_then(read_feed).ok_or_else(|| anyhow::anyhow!(UNREADABLE_UPDATE_DATA))
     }
 
-    /// A release with the files that its `SHA256SUMS.txt` lists. `None` without that file, so a
-    /// release that cannot be checked is never offered.
     async fn release(&self, tag: &str, title: Option<&str>, fresh: bool) -> anyhow::Result<Option<GhRelease>> {
         let url = format!("{}/releases/download/{tag}/SHA256SUMS.txt", self.base);
         let known = RELEASES.lock().unwrap_or_else(PoisonError::into_inner).get(&url)
@@ -365,14 +348,12 @@ impl Source {
         Ok(Some(GhRelease { tag_name: tag.into(), name: title.map(str::to_owned), prerelease, assets }))
     }
 
-    /// The first changes of the release that `current` came with.
     async fn highlights(&self, current: &str) -> anyhow::Result<Option<ReleaseHighlights>> {
         let mut after = None;
         for _ in 0..FEED_PAGES {
             let entries = self.feed(after.as_deref()).await?;
             for entry in &entries {
                 let Some(version) = release_version(&entry.tag) else { continue };
-                // A tag may leave out the end of the version, such as `v0.21.0` for 0.21.0-beta.1.
                 let is_current = same_version(&version, current) || !version.contains('-') && normalize_version(&version) == normalize_version(current)
                     && self.release(&entry.tag, Some(&entry.title), false).await?.is_some_and(|release| release.assets.iter().filter_map(|asset| installer_version(&asset.name)).any(|version| same_version(&version, current)));
                 if is_current {
@@ -385,7 +366,6 @@ impl Source {
     }
 }
 
-/// The tag at the end of a release's address. Only plain ones, because it becomes part of others.
 fn tag_in(url: &str) -> Option<String> {
     let tag = url.split_once("/releases/tag/")?.1;
     let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+');
@@ -406,7 +386,6 @@ fn read_feed(xml: &str) -> Option<Vec<Entry>> {
     }).collect())
 }
 
-/// Release notes as the lines that `highlights` reads.
 fn notes_as_text(html: &str) -> String {
     use scraper::{Html, Node, Selector};
     let document = Html::parse_fragment(html);
@@ -415,7 +394,6 @@ fn notes_as_text(html: &str) -> String {
         let text = element.text().collect::<String>();
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ").replace('’', "'");
         if element.value().name() == "h2" { return format!("## {text}\n"); }
-        // A line that starts in bold has a headline.
         let first = element.children().find(|child| !matches!(child.value(), Node::Text(text) if text.trim().is_empty()));
         let headline = first.and_then(scraper::ElementRef::wrap).filter(|first| first.value().name() == "strong").map(|first| first.text().collect::<String>());
         match headline.as_deref().map(str::trim).and_then(|headline| Some((headline, text.strip_prefix(headline)?))) {
@@ -438,7 +416,6 @@ async fn checksums(url: &str) -> anyhow::Result<Option<String>> {
     String::from_utf8(bytes).map(Some).map_err(|_| anyhow::anyhow!(UNREADABLE_UPDATE_DATA))
 }
 
-/// The files with exactly one valid checksum, at their official address.
 fn listed_assets(tag: &str, sums: &str) -> Vec<GhAsset> {
     sums.lines().filter_map(|line| {
         let name = line.split_once(char::is_whitespace)?.1.trim_start();
@@ -449,7 +426,6 @@ fn listed_assets(tag: &str, sums: &str) -> Vec<GhAsset> {
     }).collect()
 }
 
-/// Whether a release may hold something newer than `current`, going by its tag. Its files decide.
 pub(crate) fn may_be_newer(version: &str, current: &str) -> bool {
     let (Some(version), Some(current)) = (read_version(version), read_version(current)) else { return false };
     version.core > current.core
@@ -464,14 +440,11 @@ pub(crate) fn may_be_newer(version: &str, current: &str) -> bool {
 #[cfg(target_os = "linux")]
 pub use resolve_verified_download as resolve_linux_download;
 
-/// The file name and checksum of an offered update, read from GitHub again right before it is
-/// installed.
 pub async fn resolve_verified_download(
     url: &str,
     channel: UpdateChannel,
 ) -> anyhow::Result<(String, String)> {
     let target = tokio::task::spawn_blocking(current_update_target).await?;
-    // The files themselves are always at their official address, also with a stand-in for GitHub.
     anyhow::ensure!(Site::Web.is_real(), "Updates cannot be installed in test sessions.");
     let _consent = crate::legal_consent::network_permit().await?;
     in_time(async { verified(&Source::open()?, url, channel, target).await }).await
@@ -643,14 +616,11 @@ fn normalize_version(tag: &str) -> String {
 
 const HIGHLIGHTS: usize = 4;
 
-/// The first changes of the running version's own release.
 pub async fn current_highlights() -> anyhow::Result<Option<ReleaseHighlights>> {
     let _consent = crate::legal_consent::network_permit().await?;
     in_time(async { Source::open()?.highlights(&current_package_version()).await }).await
 }
 
-/// Reads both kinds of notes: headed lists such as "**Voice commands** - Added…"
-/// and nightly commit lists such as "f060bd85 Make setup shorter (#701)".
 fn highlights(body: &str) -> Vec<String> {
     let start = body.to_lowercase().find("## what's new").unwrap_or(0);
     body[start..]
@@ -676,7 +646,6 @@ fn highlights(body: &str) -> Vec<String> {
         .collect()
 }
 
-/// An older release could not read what this version has saved.
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub(crate) fn is_older_release(candidate: &str, current: &str) -> bool {
     match (parse_version(&normalize_version(candidate)), parse_version(&normalize_version(current))) {
@@ -685,7 +654,6 @@ pub(crate) fn is_older_release(candidate: &str, current: &str) -> bool {
     }
 }
 
-/// `true` for two spellings of one version, such as `v0.21.0` and `0.21.0`.
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub(crate) fn same_version(left: &str, right: &str) -> bool {
     full_version(left) == full_version(right)
@@ -802,8 +770,6 @@ fn find_asset_with_suffix<'a>(assets: &'a [GhAsset], suffix: &str) -> Option<&'a
 mod tests {
     use super::*;
 
-    /// A GitHub on this computer. A release is its tag, its title, and the names of its files.
-    /// One without files is a tag that was never released.
     type Releases = Vec<(String, String, Vec<String>)>;
 
     async fn github(latest: Option<&str>, releases: Releases) -> (Source, impl Fn() -> Vec<String>) {
@@ -816,7 +782,6 @@ mod tests {
             format!("<?xml version=\"1.0\"?><feed><link rel=\"alternate\" href=\"https://github.com/Verenu/Verenu/releases\"/><title>Releases</title>{entries}</feed>")
         };
         let (url, heads) = server(move |head| {
-            // The test server turns what it was asked into small letters.
             let path = head.split_whitespace().nth(1).unwrap().strip_prefix("/file").unwrap();
             let ok = |body: String| answer("200 OK", "", body.len(), body.as_bytes());
             if path == "/releases/latest" {
@@ -870,7 +835,6 @@ mod tests {
         let (source, asked) = github(None, releases).await;
         let current = "0.21.0-nightly.20261101";
         let (newest, update) = offer(&source, UpdateChannel::Beta, UpdateTarget::LinuxAppImage, current).await;
-        // The tag without a release does not count.
         assert_eq!((newest.as_deref(), update.as_deref()), (Some("0.21.0-nightly.20261230"), Some("Verenu_0.21.0-nightly.20261229_amd64.AppImage")));
         assert_eq!(asked().len(), 4);
         let (_, update) = offer(&source, UpdateChannel::Beta, UpdateTarget::AndroidArm64, current).await;
@@ -881,7 +845,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_release_counts_by_the_version_of_its_files() {
-        // As v0.21.0 was: its tag looks stable, its title and its files say beta.
         let beta = ("v0.21.0".to_owned(), "Verenu 0.21.0-beta".to_owned(), vec!["Verenu_0.21.0-beta.1_amd64.AppImage".to_owned()]);
         let (source, _) = github(Some("v0.21.0"), vec![beta, nightly(20261231, &[APPIMAGE])]).await;
         assert_eq!(offer(&source, UpdateChannel::Stable, UpdateTarget::LinuxAppImage, "0.20.0").await.1, None);

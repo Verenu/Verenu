@@ -1,4 +1,3 @@
-/** What each system needs for `measure-memory.mjs`: which processes count, what they cost, and how to work the window. */
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -22,7 +21,6 @@ export function parseStat(text) {
   return { name: text.slice(text.indexOf('(') + 1, end), state: fields[0], parent: Number(fields[1]) };
 }
 
-/** Every process below `root`, and any that left the tree but still carries the mark of this run. */
 export function familyOf(root, all) {
   const family = new Set([root]);
   for (let grown = true; grown;) {
@@ -99,19 +97,16 @@ function linux(mark) {
     },
     reopen: again,
     quit: (child) => child.kill('SIGTERM'),
-    // Listed now, not before the quit, so a number that another process has by then is never used.
     endRest() {
       for (const { pid, marked } of list()) { if (marked) { try { process.kill(pid, 'SIGKILL'); } catch {} } }
     },
   };
 }
 
-/** A second launch hands over to the running one, which then shows its window. */
 function again(app, env, cwd) {
   spawn(app, [], { env, cwd, stdio: 'ignore', detached: true }).unref();
 }
 
-/** A helper that stays open, because starting one for each question is slower than what it times. */
 function helper(command, args) {
   const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'] });
   const waiting = [];
@@ -137,8 +132,6 @@ async function windows(folder, work) {
     processes: (root) => ask('processes', root),
     mainShown: (root) => ask('shown', root),
     closeMain: (root) => ask('close', root),
-    // No `reopen`: a second launch ends this one and starts over.
-    // Not a clean exit. There is no console to interrupt, and closing the window only hides it.
     quit: (child) => child.kill(),
     endRest: () => ask('end'),
     dispose: stop,
