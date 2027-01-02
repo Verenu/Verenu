@@ -689,7 +689,7 @@ async fn write_into_start(
     quiet: &super::Quiet<'_>,
 ) -> anyhow::Result<InjectionOutcome> {
     use start_menu::Start;
-    let _injection_guard = super::injection_lock().lock().await;
+    let _injection_guard = super::INJECTION_LOCK.lock().await;
     anyhow::ensure!(StartKeyboard.front().is_some(), "Start closed before the text was written");
     let mut probe = crate::core::context_probe::read_injection_context_probe().await;
     probe.search = crate::core::search_field::Evidence::Kind;

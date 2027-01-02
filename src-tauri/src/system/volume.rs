@@ -1137,6 +1137,23 @@ mod linux_tests {
     use std::cell::{Cell, RefCell};
 
     #[test]
+    #[ignore = "mutes the real default sink"]
+    fn live_default_sink_is_muted_and_restored() {
+        let muted = || {
+            let out = std::process::Command::new("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().expect("wpctl");
+            assert!(out.status.success(), "no default sink");
+            String::from_utf8_lossy(&out.stdout).contains("[MUTED]")
+        };
+        assert!(!muted(), "turn the default sink on first");
+        let outcome = super::mute();
+        let silent = muted();
+        super::unmute();
+        assert_eq!(outcome, MuteOutcome::Muted);
+        assert!(silent, "mute() returned but the sink is not muted");
+        assert!(!muted(), "unmute() did not restore");
+    }
+
+    #[test]
     fn an_output_that_is_turned_all_the_way_down_is_silent_already() {
         use super::linux::says_turned_up;
         assert!(says_turned_up("Volume: 0.40 [MUTED]\n"));

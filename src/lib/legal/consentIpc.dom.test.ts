@@ -20,6 +20,7 @@ let serverVersions = { terms: TERMS_VERSION, privacy: PRIVACY_VERSION };
 let acceptRejects: string | null = null;
 let acceptReturns: ConsentStatus | null = null;
 let deleteMode: 'pending' | 'error' = 'pending';
+let saveRejects = false;
 const INSTALL_ID = 'a1b2c3d4-install';
 
 function st(status: ConsentStatus, over: Partial<ConsentState> = {}): ConsentState {
@@ -48,7 +49,7 @@ function rust(initial: ConsentStatus) {
       case 'delete_my_data':
         return deleteMode === 'error' ? Promise.reject('Data deletion is not available yet') : (current = st('deletion_pending'));
       case 'get_all_settings': return { analytics_enabled: true, verenu_service_checks_enabled: true };
-      case 'save_setting': return null;
+      case 'save_setting': return saveRejects ? Promise.reject('disk full') : null;
       default: return null;
     }
   }, { shouldMockEvents: true });
@@ -62,7 +63,7 @@ beforeEach(() => {
     return { cancel() {}, effect: null as unknown, set onfinish(fn: () => void) { queueMicrotask(fn); } } as unknown as Animation;
   };
   localStorage.clear();
-  calls = []; acceptRejects = null; acceptReturns = null; deleteMode = 'pending';
+  calls = []; acceptRejects = null; acceptReturns = null; deleteMode = 'pending'; saveRejects = false;
   serverVersions = { terms: TERMS_VERSION, privacy: PRIVACY_VERSION };
   resetConsentStoreForTests();
 });
@@ -152,6 +153,21 @@ describe('re-enabling after Skip requires Accept', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Accept and continue' }));
     await waitFor(() => expect(savedAnalytics()).toBe(true));
     expect(ran('accept_legal')).toHaveLength(1);
+  });
+
+  it('shows the saved value again when saving after Accept fails', async () => {
+    rust('skipped');
+    saveRejects = true;
+    render(ConsentFlowDialog);
+    render(PrivacySection);
+    await loadConsent();
+    const toggle = await screen.findByRole('switch', { name: 'Share usage analytics' });
+    await fireEvent.click(toggle);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
+    await waitFor(() => expect(savedAnalytics()).toBe(true));
+    await waitFor(() => expect(consentStore.state?.status).toBe('accepted'));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
   });
 
   it('keeps the feature off and sends nothing when the dialog is dismissed', async () => {

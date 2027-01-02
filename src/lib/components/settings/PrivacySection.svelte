@@ -118,7 +118,18 @@
 
   let analyticsError = $state(false);
 
-  const handleAnalytics = booleanSettingHandler('analytics_enabled', (value) => analyticsEnabled = value, () => analyticsError = true);
+  async function handleAnalytics(value: boolean) {
+    const previous = analyticsEnabled;
+    analyticsEnabled = value;
+    try {
+      await saveSetting('analytics_enabled', value);
+    } catch (err) {
+      analyticsEnabled = previous;
+      analyticsError = true;
+      console.error('save analytics_enabled failed:', err);
+    }
+  }
+
   const handleModelDetails = booleanSettingHandler('model_details_online', (value) => modelDetailsOnline = value, () => modelDetailsError = true);
   const handleLocalModelDownloads = booleanSettingHandler('local_model_downloads_enabled', (value) => localModelDownloads = value, () => localModelDownloadsError = true);
 
