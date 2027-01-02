@@ -98,8 +98,23 @@ struct CodeAnswer { device_code: Option<Secret>, user_code: Option<String>, veri
 
 #[derive(serde::Deserialize)]
 struct TokenAnswer {
-    access_token: Option<Secret>, refresh_token: Option<Secret>, token_type: Option<String>, scope: Option<String>, expires_in: Option<i64>, refresh_token_expires_in: Option<i64>,
-    error: Option<String>, interval: Option<u64>,
+    access_token: Option<Secret>, refresh_token: Option<Secret>,
+    #[serde(default, deserialize_with = "if_it_fits")]
+    token_type: Option<String>,
+    #[serde(default, deserialize_with = "if_it_fits")]
+    scope: Option<String>,
+    #[serde(default, deserialize_with = "if_it_fits")]
+    expires_in: Option<i64>,
+    #[serde(default, deserialize_with = "if_it_fits")]
+    refresh_token_expires_in: Option<i64>,
+    #[serde(default, deserialize_with = "if_it_fits")]
+    interval: Option<u64>,
+    error: Option<String>,
+}
+
+/// Something of another kind counts as missing. The tokens next to it still have to be canceled.
+fn if_it_fits<'de, D: serde::Deserializer<'de>, T: DeserializeOwned>(deserializer: D) -> Result<Option<T>, D::Error> {
+    <serde_json::Value as serde::Deserialize>::deserialize(deserializer).map(|value| serde_json::from_value(value).ok())
 }
 
 impl TokenAnswer {

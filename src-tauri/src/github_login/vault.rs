@@ -273,22 +273,14 @@ pub(super) mod system {
 #[cfg(target_os = "macos")]
 pub(super) mod system {
     use super::{Secret, Store, StoreProblem};
-    use security_framework::{base::Error, os::macos::keychain::SecKeychain, passwords::{delete_generic_password, get_generic_password, set_generic_password}};
+    use crate::data::keychain::quietly;
+    use security_framework::{base::Error, passwords::{delete_generic_password, get_generic_password, set_generic_password}};
 
     pub(crate) struct SystemStore;
 
     const SERVICE: &str = "com.verenu.app";
     /// errSecItemNotFound
     const NOT_FOUND: i32 = -25300;
-
-    /// Without this, a locked Keychain opens a dialog and waits for the password. It counts for the
-    /// whole process, so it only lasts as long as the one call.
-    fn quietly<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _one = ONE.lock().unwrap_or_else(|error| error.into_inner());
-        let _quiet = SecKeychain::disable_user_interaction()?;
-        work()
-    }
 
     fn problem(error: Error) -> StoreProblem {
         match error.code() {

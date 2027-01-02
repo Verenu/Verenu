@@ -467,30 +467,26 @@ fn read_settings_file(path: &Path) -> Result<Map<String, Value>, String> {
 /// The file without the saved GitHub counts. Those can be private, and a sign-out has to remove
 /// them, but it never looks into a backup.
 fn without_counts(raw: &str) -> String {
-    let start = format!("  \"{GITHUB_COMMIT_CACHE}\":");
-    let mut inside = false;
-    raw.split_inclusive('\n').filter(|line| {
-        if line.starts_with(&start) {
-            inside = line.trim_end().ends_with('{');
-            return false;
-        }
-        let keep = !inside;
-        if line.starts_with("  }") { inside = false; }
-        keep
-    }).collect()
+    let key = format!("\"{GITHUB_COMMIT_CACHE}\"");
+    let (mut kept, mut rest) = (String::new(), raw);
+    while let Some(start) = rest.find(&key) {
+        kept.push_str(&rest[..start]);
+        rest = &rest[start + key.len()..];
+        let mut depth = 0_usize;
+        // The counts have no text with braces. If they never end, everything after them goes too.
+        let end = rest.char_indices().find_map(|(at, letter)| {
+            match letter { '{' => depth += 1, '}' => depth = depth.saturating_sub(1), _ => {} }
+            (depth == 0 && matches!(letter, '}' | ',')).then(|| at + usize::from(letter == '}' && at > 0))
+        });
+        rest = &rest[end.unwrap_or(rest.len())..];
+    }
+    kept + rest
 }
 
 fn backup_corrupt_settings(path: &Path, raw: &str) {
     let backup_path = path.with_extension("json.bak");
     let _ = std::fs::remove_file(&backup_path);
-    if let Err(e) = std::fs::rename(path, &backup_path) {
-        log::warn!("Failed to back up corrupt settings.json: {e}");
-        return;
-    }
-    let kept = without_counts(raw);
-    if kept != raw {
-        if let Err(e) = std::fs::write(&backup_path, kept) { log::warn!("Failed to remove GitHub counts from the settings backup: {e}"); }
-    }
+    if let Err(e) = std::fs::write(&backup_path, without_counts(raw)).and_then(|()| std::fs::remove_file(path)) { log::warn!("Failed to back up corrupt settings.json: {e}"); }
 }
 
 fn write_settings_file(path: &Path, values: &Map<String, Value>) -> Result<(), String> {

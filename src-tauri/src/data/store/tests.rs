@@ -264,12 +264,18 @@ fn a_backup_of_corrupt_settings_has_no_github_counts() {
     settings.insert("z_last".into(), json!({ "also": "kept" }));
     write_settings_file(&path, &settings).unwrap();
     let whole = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, whole.trim_end().trim_end_matches('}')).unwrap();
-
-    assert!(read_settings_file(&path).unwrap().is_empty());
     let backup = path.with_extension("json.bak");
-    let kept = std::fs::read_to_string(&backup).unwrap();
-    assert!(!kept.contains("79193") && kept.contains("a_first") && kept.contains("z_last") && kept.contains("also"), "{kept}");
+    // As Verenu writes it, and as somebody else may have saved it.
+    for text in [whole.clone(), whole.replace("  ", "    "), whole.replace(['\n', ' '], "")] {
+        std::fs::write(&path, text.trim_end().strip_suffix('}').unwrap()).unwrap();
+        assert!(read_settings_file(&path).unwrap().is_empty() && !path.exists());
+        let kept = std::fs::read_to_string(&backup).unwrap();
+        assert!(!kept.contains("79193") && !kept.contains("2026-01-01"), "{kept}");
+        assert!(kept.contains("a_first") && kept.contains("z_last") && kept.contains("also"), "{kept}");
+    }
+    // It ends in the middle of the counts.
+    assert_eq!(without_counts(&whole[..whole.find("79193").unwrap() + 2]).trim_end(), "{\n  \"a_first\": \"kept\",");
+    assert_eq!(without_counts(r#"{"github_commit_cache":null,"b":1"#), r#"{,"b":1"#);
     let _ = std::fs::remove_file(&backup);
 }
 

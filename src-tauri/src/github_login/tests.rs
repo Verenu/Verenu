@@ -323,6 +323,16 @@ async fn a_code_expires_and_a_lost_connection_does_not_end_the_wait() {
     let started = tokio::time::Instant::now();
     assert!(device.fail().await.contains("has expired"));
     assert!(started.elapsed() < Duration::from_secs(5), "the code is gone once it does not work");
+    // Also while GitHub takes its time with the last question, and even if it says yes in the end.
+    let device = Device::new().await;
+    device.github.answer_next("/login/device/code", 200, json!({ "device_code": "abc", "user_code": USER_CODE, "verification_uri": DEVICE_PAGE, "expires_in": 12, "interval": 5 }));
+    { let mut github = device.github.lock(); (github.approved, github.slow) = (true, Some(("/login/oauth/access_token", Duration::from_millis(1500)))); }
+    let started = tokio::time::Instant::now();
+    assert!(device.fail().await.contains("has expired") && device.desk.state().code.is_none());
+    assert!(started.elapsed() < Duration::from_millis(1400));
+    device.until(|device| !device.desk.is_busy()).await;
+    device.assert_signed_out();
+    assert!(device.github.lock().made == 1 && device.github.lock().is_all_dead());
     let device = Device::new().await;
     device.github.answer_next("/login/device/code", 200, json!({ "device_code": "abc", "user_code": USER_CODE, "verification_uri": DEVICE_PAGE, "expires_in": 900, "interval": 70 }));
     device.github.answer_next("/login/oauth/access_token", 502, json!({}));
@@ -380,6 +390,9 @@ async fn a_login_that_is_not_what_was_asked_for_is_thrown_away() {
         (json!({ "refresh_token_expires_in": null }), "never expires", 2),
         (json!({ "refresh_token_expires_in": 0 }), "never expires", 2),
         (json!({ "refresh_token_expires_in": 315_360_000 }), "never expires", 2),
+        (json!({ "refresh_token_expires_in": "15897600" }), "never expires", 2),
+        (json!({ "expires_in": 28800.5 }), "never expires", 2),
+        (json!({ "scope": ["read:user"] }), "read your profile information", 2),
         (json!({ "token_type": "mac" }), "does not understand", 2),
     ] {
         let device = Device::new().await;
@@ -457,6 +470,7 @@ async fn a_crash_between_renewing_and_saving_ends_the_sign_in() {
     // Nobody here knows the new pair, so only GitHub's page can end it.
     assert!(!next.github.lock().is_all_dead() && next.desk.state().notice.unwrap().manage);
     assert_eq!(next.settings.get(store::GITHUB_USERNAME), Some(json!("Octo-Fixture")), "the public calendar goes on");
+    assert_eq!(next.desk.leave(false).await, Err(NOT_CANCELED.into()), "and nobody deletes their data without hearing it");
 }
 
 #[tokio::test]
@@ -586,25 +600,37 @@ async fn a_token_does_not_follow_a_redirect() {
 #[tokio::test]
 async fn deleting_everything_says_whether_the_login_is_canceled() {
     let device = Device::new().await;
-    assert!(device.desk.leave().await, "nobody ever signed in");
+    device.desk.leave(false).await.expect("nobody ever signed in");
     assert!(device.github.lock().asked.is_empty());
     device.sign_in().await;
     assert!(may_have_login(device.settings.get(store::GITHUB_SIGN_IN).as_ref()));
-    assert!(device.desk.leave().await);
+    device.desk.leave(false).await.unwrap();
     device.assert_signed_out();
     assert!(device.github.lock().is_all_dead());
     assert!(!may_have_login(device.settings.get(store::GITHUB_SIGN_IN).as_ref()) && !may_have_login(None));
 
     device.sign_in().await;
     device.github.lock().revoke_status = 503;
-    assert!(!device.desk.leave().await, "GitHub did not confirm it");
+    assert_eq!(device.desk.leave(false).await, Err(NOT_CANCELED.into()), "GitHub did not confirm it");
     device.assert_signed_out();
-    assert!(!device.desk.leave().await, "nor did it since");
+    assert_eq!(device.desk.leave(false).await, Err(NOT_CANCELED.into()), "nor did it since");
+    device.desk.leave(true).await.unwrap();
 
     let device = Device::new().await;
     device.sign_in().await;
     device.store.lock().broken = Some(StoreProblem::Locked);
-    assert!(!device.desk.leave().await, "the login is still here");
+    // The deletion would only wait for the store afterwards.
+    for anyway in [false, true] { assert_eq!(device.desk.leave(anyway).await, Err(STILL_HERE.into())); }
+    device.store.lock().broken = None;
+    device.desk.leave(false).await.unwrap();
+
+    // Nothing says that there is a login, and the store cannot tell.
+    let device = Device::new().await;
+    device.store.lock().broken = Some(StoreProblem::Hidden);
+    assert_eq!(device.desk.leave(false).await, Err(NOT_CANCELED.into()));
+    device.desk.leave(true).await.unwrap();
+    device.store.lock().broken = Some(StoreProblem::Missing);
+    device.desk.leave(false).await.expect("a device without a store never had one");
 }
 
 #[test]
@@ -635,8 +661,18 @@ async fn a_login_the_settings_do_not_know_is_canceled_before_it_is_replaced() {
     let device = Device::new().await;
     device.sign_in().await;
     device.settings.save_value(store::GITHUB_SIGN_IN, Value::Null).unwrap();
-    assert!(device.desk.leave().await);
+    device.desk.leave(false).await.unwrap();
     assert!(device.is_empty() && device.github.lock().is_all_dead());
+
+    // If nobody could be told that it may be alive, it stays.
+    let device = Device::new().await;
+    device.sign_in().await;
+    device.settings.save_value(store::GITHUB_SIGN_IN, Value::Null).unwrap();
+    device.github.lock().revoke_status = 503;
+    std::fs::create_dir(device.settings.data_directory().unwrap().join("settings.json.tmp")).unwrap();
+    let asked = device.github.lock().asked.len();
+    assert!(device.desk.start().await.unwrap_err().contains("save its settings"));
+    assert!(device.kept().is_some() && device.github.lock().asked.len() == asked);
 }
 
 #[tokio::test]
@@ -700,6 +736,34 @@ async fn a_login_that_may_be_alive_is_mentioned_until_somebody_has_read_it() {
     device.sign_in().await;
     device.until(|device| !device.desk.is_busy()).await;
     assert!(device.desk.state().signed_in && device.notice().contains("did not confirm"), "{}", device.notice());
+}
+
+#[tokio::test]
+async fn a_message_that_came_since_is_not_dismissed() {
+    let device = Device::new().await;
+    device.settings.save_value(store::GITHUB_SIGN_IN, json!({ "reason": "earlier_login", "revoked": false })).unwrap();
+    device.sign_in().await;
+    let read = Mark::read(&device.settings);
+    device.desk.sign_out().await.unwrap();
+    device.desk.dismiss(read).unwrap();
+    device.assert_signed_out();
+    assert!(device.notice().contains("You signed out"), "{}", device.notice());
+}
+
+#[tokio::test]
+async fn a_late_answer_does_not_touch_a_login_that_took_over_its_old_name() {
+    let device = Device::new().await;
+    device.sign_in().await;
+    { let mut github = device.github.lock(); (github.slow, github.account.1) = (Some(("/graphql", Duration::from_millis(600))), "Octo-Renamed"); }
+    let (desk, asked) = (device.desk.clone(), device.github.asked("/graphql"));
+    let late = tokio::spawn(async move { desk.counts().await });
+    device.until(|device| device.github.asked("/graphql") > asked).await;
+    device.desk.sign_out().await.unwrap();
+    { let mut github = device.github.lock(); (github.slow, github.account) = (None, (99, "Octo-Fixture")); }
+    device.sign_in().await;
+    assert!(!late.is_finished(), "the first answer comes after the second sign-in");
+    assert!(late.await.unwrap().is_err());
+    assert_eq!(device.desk.state().login.as_deref(), Some("Octo-Fixture"));
 }
 
 #[tokio::test]

@@ -284,7 +284,7 @@ pub(crate) async fn delete_my_data(app: AppHandle, leave_github_login: Option<bo
         // person has to hear it now, because nothing is left to tell them afterwards.
         use tauri::Manager;
         if let Some(desk) = app.try_state::<std::sync::Arc<crate::github_login::Desk>>() {
-            if !desk.leave().await && leave_github_login != Some(true) { return Err("github_login_not_canceled".into()); }
+            desk.leave(leave_github_login == Some(true)).await?;
         }
     }
     let _sync_guard = SYNC_LOCK.lock().await;

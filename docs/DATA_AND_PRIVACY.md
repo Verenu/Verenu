@@ -430,7 +430,8 @@ here or on a paired device. Your username stays when you sign out.
 
 **Delete my data** signs you out first. If GitHub does not confirm that the login
 is canceled, Verenu tells you and links to GitHub's page before it deletes
-anything, and you can go on anyway. Quitting waits up to 10 seconds for a login
+anything, and you can go on anyway. If the login cannot be removed from the
+password store, nothing is deleted until you unlock the store. Quitting waits up to 10 seconds for a login
 that GitHub is sending at that moment.
 
 **What Verenu cannot cancel.** If Verenu crashes, is ended by the system, or loses
