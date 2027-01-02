@@ -115,11 +115,9 @@ fn front_tab(conn: &Connection, pid: u32, title: &str, deadline: Instant) -> Opt
         return None;
     };
     let shells: Vec<_> = shells.into_iter().map(|(window, _)| window).collect();
-    std::thread::scope(|scope| {
-        let shell = scope.spawn(|| clear_shell(conn, &shells, deadline));
-        let is_page = page_title(conn, page).as_deref() == Some(title);
-        shell.join().ok().flatten().filter(|_| is_page).map(|shell| (shell.clone(), page.clone()))
-    })
+    // First the window in front, so that a page that went to the background is not asked.
+    let shell = clear_shell(conn, &shells, deadline)?;
+    (page_title(conn, page).as_deref() == Some(title)).then(|| (shell.clone(), page.clone()))
 }
 
 /// Reads no address before it is clear which tab is in front.
@@ -257,6 +255,7 @@ mod tests {
         let app = open(vec![shell("Inbox")], vec![tab("Inbox - Ardia", "Inbox", "mail.example.com/")]);
         assert_eq!(site(&app, "Inbox"), None);
         assert_eq!(app.furthest_text_read(), 0);
+        assert_eq!(app.looks(), 1, "the state of the window, and nothing about the page");
     }
 
     #[test]

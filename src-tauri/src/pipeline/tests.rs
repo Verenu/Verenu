@@ -1647,4 +1647,7 @@ fn a_late_site_counts_only_before_its_deadline() {
     assert!(LateSite::start(Duration::from_secs(20), || None).answer().is_none(), "no site does not wait");
     let slow = move || { std::thread::sleep(Duration::from_millis(300)); found() };
     assert!(LateSite::start(Duration::from_millis(20), slow).answer().is_none());
+    let collected_late = LateSite::start(Duration::from_millis(20), slow);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(collected_late.answer().is_none(), "an answer that came too late");
 }

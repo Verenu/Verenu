@@ -130,7 +130,7 @@ impl LateSite {
     ) -> Self {
         let (sender, answer) = std::sync::mpsc::channel();
         let deadline = std::time::Instant::now() + limit;
-        std::thread::spawn(move || find().map(|context| sender.send(context)));
+        std::thread::spawn(move || find().filter(|_| std::time::Instant::now() < deadline).map(|context| sender.send(context)));
         Self { answer, deadline }
     }
 
@@ -179,9 +179,8 @@ pub(super) fn emit_context_for_window(
     target: &WindowTarget,
 ) -> Option<crate::core::context::ResolvedContextIdentity> {
     let context = resolve_context_for_window(app, target)?;
-    if !tells_site_late(target) {
-        crate::pipeline::pill::queue_pill_context(&context.label);
-    }
+    // Without a name until the site is known, and without the one of the last dictation.
+    crate::pipeline::pill::queue_pill_context(if tells_site_late(target) { "" } else { &context.label });
     Some(context)
 }
 

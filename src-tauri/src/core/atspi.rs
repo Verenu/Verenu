@@ -38,6 +38,8 @@ const WALK_BUDGET: usize = 600;
 const ADDRESS_BAR_DEADLINE: Duration = Duration::from_millis(250);
 const ADDRESS_BAR_TIMEOUT: Duration = Duration::from_millis(350);
 static ADDRESS_BAR_BUSY: AtomicBool = AtomicBool::new(false);
+/// Of its own, so that a hung Ardia does not block the read in another browser.
+static ARDIA_BUSY: AtomicBool = AtomicBool::new(false);
 pub const LOCAL_TEXT_CHARS: i32 = 2048;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -512,7 +514,7 @@ pub fn read_ardia_address_for_window(pid: u32, title: &str) -> Option<String> {
     if pid == 0 {
         return None;
     }
-    bounded_address_read(&ADDRESS_BAR_BUSY, ADDRESS_BAR_TIMEOUT, {
+    bounded_address_read(&ARDIA_BUSY, ADDRESS_BAR_TIMEOUT, {
         let title = title.to_owned();
         let deadline = std::time::Instant::now() + ADDRESS_BAR_DEADLINE;
         move || with_connection(|conn| ardia::read_site(conn, pid, &title, deadline))
