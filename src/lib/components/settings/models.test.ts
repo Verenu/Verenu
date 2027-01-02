@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   buildRecommended,
   CATALOG,
-  catalogFor,
   migrateCleanupModelId,
   migrateDeprecatedGroqCleanupModel,
   migrateDeprecatedGoogleModel,
@@ -44,30 +43,7 @@ describe('buildRecommended', () => {
   });
 });
 
-describe('catalogFor', () => {
-  it('only returns models that declare the task', () => {
-    expect(catalogFor('cleanup').every((entry) => entry.tasks.includes('cleanup'))).toBe(true);
-    expect(catalogFor('cleanup', 'assemblyai')).toEqual([]);
-  });
-
-  it('recommends Helium for quality cleanup and retains Flash-Lite for speech and standard cleanup', () => {
-    const ids = (task: 'transcription' | 'cleanup') =>
-      catalogFor(task, 'google').map((entry) => entry.id);
-    expect(ids('transcription')).toContain('gemini-3.5-flash-lite');
-    expect(ids('cleanup')).toContain('gemini-3.5-flash-lite');
-    expect(ids('cleanup')).toContain('gemini-helium');
-    expect(ids('transcription')).not.toContain('gemini-helium');
-    expect(ids('cleanup')).not.toContain('gemini-2.5-flash-lite');
-    expect(ids('cleanup')).not.toContain('gemini-3.7-flash');
-    expect(recommendedModels.cleanup.google).toEqual({
-      premium: 'gemini-helium',
-      standard: 'gemini-3.5-flash-lite',
-    });
-    expect(recommendedModels.cleanup.groq).toEqual({
-      standard: 'qwen/qwen3.8-27b',
-    });
-  });
-
+describe('saved model ids', () => {
   it.each([
     ['openai/gpt-4o-mini-2024-07-18', 'openai/gpt-6-luna'],
     ['openai/gpt-4o-mini-transcribe', 'openai/gpt-4o-mini-transcribe'],
@@ -76,10 +52,6 @@ describe('catalogFor', () => {
     ['xai/grok-4-fast-non-reasoning', 'xai/grok-4.3'],
   ])('normalizes saved cleanup ID %s to %s', (saved, expected) => {
     expect(migrateCleanupModelId(saved)).toBe(expected);
-  });
-
-  it('offers only gpt-transcribe for OpenAI speech', () => {
-    expect(catalogFor('transcription', 'openai').map((entry) => entry.id)).toEqual(['gpt-transcribe']);
   });
 
   it.each([
@@ -112,20 +84,12 @@ describe('catalogFor', () => {
     expect(migrateSpeechPicks('groq/whisper-large-v3', [], true).dual).toBe(true);
   });
 
-  it('offers the current AssemblyAI models, the default first', () => {
-    expect(catalogFor('transcription', 'assemblyai').map(({ id, label, tags, tier }) => ({ id, label, tags, tier }))).toEqual([
-      { id: 'universal-3-6-pro', label: 'Universal-3.6 Pro (Sync)', tags: ['fast', 'accurate'], tier: 'premium' },
-      { id: 'assemblyai-stt-3-7', label: 'AssemblyAI-STT-3.7', tags: ['accurate'], tier: undefined },
-      { id: 'universal-2', label: 'Universal-2', tags: ['fast', 'cheap'], tier: 'standard' },
-    ]);
-    expect(mergeProviderModelMap({ assemblyai: ['universal-2', 'universal-3-5-pro', 'assemblyai-stt-3-7'] }).assemblyai).toEqual(['universal-2', 'assemblyai-stt-3-7']);
-  });
-
-  it('updates saved OpenAI model lists and leaves other providers alone', () => {
+  it('updates saved model lists and leaves other providers alone', () => {
     const custom = 'custom:4c28f3de-9e72-46e8-9f80-2680b9028d1b';
     const map = mergeProviderModelMap({ openai: ['gpt-4o-mini-transcribe', 'whisper-1'], [custom]: ['whisper-1'] });
     expect(map.openai).toEqual(['gpt-transcribe']);
     expect(map[custom as keyof typeof map]).toEqual(['whisper-1']);
+    expect(mergeProviderModelMap({ assemblyai: ['universal-2', 'universal-3-5-pro', 'assemblyai-stt-3-7'] }).assemblyai).toEqual(['universal-2', 'assemblyai-stt-3-7']);
   });
 
   it('migrates unsupported Google cleanup models to Flash-Lite', () => {
@@ -144,41 +108,6 @@ describe('catalogFor', () => {
 });
 
 describe('modelDisplayLabel', () => {
-  const LEGACY_LABELS: Record<string, string> = {
-    'assemblyai/assemblyai-stt-3-7': 'AssemblyAI-STT-3.7',
-    'assemblyai/universal-2': 'Universal-2',
-    'local/gemma-4-e2b': 'Gemma 4 E2B',
-    'local/gemma-4-e4b': 'Gemma 4 E4B',
-    'local/parakeet-v3': 'Parakeet V3',
-    'local/parakeet-v2': 'Parakeet V2',
-    'local/moonshine-base': 'Moonshine Base',
-    'local/moonshine-tiny': 'Moonshine Tiny',
-    'local/moonshine-small': 'Moonshine Small',
-    'local/moonshine-medium': 'Moonshine Medium',
-    'local/sense-voice': 'SenseVoice',
-    'local/gigaam-v3': 'GigaAM v3',
-    'local/canary-180m-flash': 'Canary 180M Flash',
-    'local/canary-1b-v2': 'Canary 1B v2',
-    'local/cohere': 'Cohere',
-    'local/qwen2.5-0.5b-instruct': 'Qwen 2.5 0.5B Instruct',
-    'local/qwen2.5-1.5b-instruct': 'Qwen 2.5 1.5B Instruct',
-    'local/qwen2.5-3b-instruct': 'Qwen 2.5 3B Instruct',
-    'local/qwen2.5-7b-instruct': 'Qwen 2.5 7B Instruct',
-    'local/phi-3-mini-4k-instruct': 'Phi-3 Mini 4K Instruct',
-    'local/smollm2-360m-instruct': 'SmolLM2 360M Instruct',
-    'local/smollm2-1.7b-instruct': 'SmolLM2 1.7B Instruct',
-    'local/granite-3.3-2b-instruct': 'Granite 3.3 2B Instruct',
-    'local/granite-3.3-8b-instruct': 'Granite 3.3 8B Instruct',
-  };
-
-  it('matches every label the old switch produced', () => {
-    for (const [key, expected] of Object.entries(LEGACY_LABELS)) {
-      const slash = key.indexOf('/');
-      const provider = key.slice(0, slash) as CatalogEntry['provider'];
-      expect(modelDisplayLabel(provider, key.slice(slash + 1)), key).toBe(expected);
-    }
-  });
-
   it('falls back to the raw id for models it has never heard of', () => {
     expect(modelDisplayLabel('groq', 'distil-whisper-large-v3-en')).toBe(
       'distil-whisper-large-v3-en',

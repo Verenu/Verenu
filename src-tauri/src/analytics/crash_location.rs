@@ -1,22 +1,13 @@
-//! Where a crash happened, as a source file in this repository and a line.
-//!
-//! Compilers record absolute paths for code outside the repository, and those
-//! hold user names. Only a path that is plainly one of our own sources is kept,
-//! and it is checked again when the report is built.
-
 use serde::Deserialize;
 use std::collections::HashMap;
 
-/// Emitted into the interface bundle by `scripts/crash-map.mjs`.
 pub(crate) const CRASH_MAP_FILE: &str = "crash-map.json";
 const MAX_FRAMES: usize = 32;
 const MAX_PATH_LENGTH: usize = 160;
 
-/// A crash position that is safe to send.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CrashLocation {
     Source { file: String, line: u32 },
-    /// The crash was in a dependency or the standard library.
     OutsideRepo,
     Unknown,
 }
@@ -37,8 +28,6 @@ impl CrashLocation {
         }
     }
 
-    /// The file and line to send. A path that is not a repository source is
-    /// replaced, however it got here.
     pub(super) fn parts(&self) -> (&str, u32) {
         match self {
             Self::Source { file, line } if is_repo_source(file) => (file, *line),
@@ -48,7 +37,6 @@ impl CrashLocation {
     }
 }
 
-/// Whether `path` is a source file of this repository, relative to its root.
 fn is_repo_source(path: &str) -> bool {
     let (rest, extensions): (_, &[&str]) = if let Some(rest) = path.strip_prefix("src-tauri/src/").or_else(|| path.strip_prefix("src-tauri/vendor/")) {
         (rest, &[".rs"])
@@ -74,7 +62,6 @@ pub struct BundlePosition {
     column: u32,
 }
 
-/// Which source file and line each position in the built interface came from.
 #[derive(Deserialize)]
 pub(crate) struct CrashMap {
     files: Vec<String>,
@@ -86,8 +73,6 @@ impl CrashMap {
         serde_json::from_slice(bytes).ok()
     }
 
-    /// The first frame that is Verenu source. Nothing from `frames` is copied
-    /// into the result; the file name comes from the map.
     pub(crate) fn locate(&self, frames: &[BundlePosition]) -> CrashLocation {
         let mut known = false;
         for frame in frames.iter().take(MAX_FRAMES) {
@@ -112,7 +97,6 @@ impl CrashMap {
             if (line, column) > target {
                 break;
             }
-            // A built line without a mapping of its own has no known source.
             found = (line == target.0).then_some((file, source));
         }
         let (file, source) = found?;

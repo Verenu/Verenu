@@ -4,7 +4,6 @@
   import type { LivingMark } from './mark';
   import Writer from './Writer.svelte';
 
-  /** One rambling sentence, written again by the bars each time a choice changes how Verenu writes. */
   let { mark, flow, onwriting, onwritten }: { mark: LivingMark; flow: SetupFlow; onwriting: () => void; onwritten: () => void } = $props();
   const sample = $derived(writingStylePreview(flow.cleanupLevel, flow.tone));
   $effect.pre(() => { void sample.after; onwriting(); });

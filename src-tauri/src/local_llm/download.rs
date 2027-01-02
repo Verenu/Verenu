@@ -3,12 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tokio::io::AsyncWriteExt;
 
-pub use crate::api::model_download::ModelEvent as LocalLlmModelEventPayload;
 use crate::api::fetch::{self, Download};
-use crate::api::model_download::{self, ensure_not_cancelled, while_wanted};
+use crate::api::model_download::{self, emit_model_event, ensure_not_cancelled, remove_path, while_wanted};
 
 fn emit_progress(app: &AppHandle, model_id: &str, downloaded_bytes: u64, total_bytes: Option<u64>) {
     model_download::emit_download_progress(
@@ -30,31 +29,8 @@ fn partial_file_path(
         .join(format!("{}.partial", artifact.filename))
 }
 
-fn final_file_path(
-    root: &Path,
-    manifest: &LocalLlmModelManifest,
-    artifact: &LocalLlmArtifact,
-) -> PathBuf {
-    manifest.final_path(root).join(artifact.filename)
-}
-
 pub(super) fn sha256_hex(path: &Path) -> anyhow::Result<String> {
     model_download::sha256_with_progress(path, &AtomicBool::new(false), |_| {})
-}
-
-fn sha256_hex_with_progress(
-    app: &AppHandle,
-    model_id: &str,
-    path: &Path,
-    cancel: &AtomicBool,
-) -> anyhow::Result<String> {
-    model_download::verify_sha256(
-        app,
-        "local-llm-model-verification-progress",
-        model_id,
-        path,
-        cancel,
-    )
 }
 
 fn verify_artifact_checksum(
@@ -64,23 +40,16 @@ fn verify_artifact_checksum(
     partial_path: &Path,
     cancel: &AtomicBool,
 ) -> anyhow::Result<()> {
-    let Some(expected) = artifact.sha256 else {
-        return Ok(());
-    };
     log::info!(
         "local-llm: verification begin id={} file={}",
         manifest.id,
         artifact.filename
     );
-    let _ = app.emit(
-        "local-llm-model-verification-started",
-        LocalLlmModelEventPayload {
-            model_id: manifest.id.to_string(),
-            error: None,
-        },
-    );
+    emit_model_event(app, "local-llm-model-verification-started", manifest.id, None);
     let started_at = Instant::now();
-    let actual = sha256_hex_with_progress(app, manifest.id, partial_path, cancel)?;
+    let expected = artifact.sha256;
+    let event = "local-llm-model-verification-progress";
+    let actual = model_download::verify_sha256(app, event, manifest.id, partial_path, cancel)?;
     if actual != expected {
         log::error!(
             "local-llm: checksum mismatch id={} file={} expected={} actual={}",
@@ -101,13 +70,7 @@ fn verify_artifact_checksum(
         artifact.filename,
         started_at.elapsed().as_millis()
     );
-    let _ = app.emit(
-        "local-llm-model-verification-completed",
-        LocalLlmModelEventPayload {
-            model_id: manifest.id.to_string(),
-            error: None,
-        },
-    );
+    emit_model_event(app, "local-llm-model-verification-completed", manifest.id, None);
     Ok(())
 }
 
@@ -242,11 +205,7 @@ fn install_downloaded_model(manifest: &LocalLlmModelManifest, root: &Path) -> an
     let partial_dir = manifest.partial_download_path(root);
     let backup_path = root.join(format!(".{}-backup-{}", manifest.id, std::process::id()));
     if backup_path.exists() {
-        if backup_path.is_dir() {
-            std::fs::remove_dir_all(&backup_path)?;
-        } else {
-            std::fs::remove_file(&backup_path)?;
-        }
+        remove_path(&backup_path)?;
     }
     let had_existing = final_dir.exists();
     if had_existing {
@@ -257,7 +216,7 @@ fn install_downloaded_model(manifest: &LocalLlmModelManifest, root: &Path) -> an
         std::fs::create_dir_all(&final_dir)?;
         for artifact in manifest.artifacts {
             let partial_path = partial_file_path(root, manifest, artifact);
-            let final_path = final_file_path(root, manifest, artifact);
+            let final_path = final_dir.join(artifact.filename);
             if let Some(parent) = final_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -275,11 +234,7 @@ fn install_downloaded_model(manifest: &LocalLlmModelManifest, root: &Path) -> an
     }
 
     if had_existing {
-        if backup_path.is_dir() {
-            std::fs::remove_dir_all(&backup_path)?;
-        } else {
-            std::fs::remove_file(&backup_path)?;
-        }
+        remove_path(&backup_path)?;
     }
     let _ = std::fs::remove_dir_all(partial_dir);
     Ok(())

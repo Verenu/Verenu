@@ -1,11 +1,3 @@
-/*
- * The phone layout: an Android phone, or a foldable up to 840dp wide. App.svelte marks the root element
- * with data-phone. Popups are moved to the body, so nothing here can hang off `.app`.
- *
- * Text and space carry the structure. There are no cards and no outlines: a filled shape means "press me",
- * and a thin line only separates groups.
- */
-
 :root[data-phone='true'] {
   --s1: var(--bg-elev);
   --s2: var(--line);
@@ -19,9 +11,7 @@
   --shadow-card: none;
   --shadow-control: none;
   --phone-pad: 20px;
-  /* Room for the dock below the last line of a page. */
   --phone-end: calc(160px + max(12px, var(--android-safe-bottom, 0px)));
-  /* Space the dictation pill needs beside the last row of a sheet while the keyboard is open. */
   --pill-right: 0px;
   --pill-left: 0px;
   --pill-lift: 0px;
@@ -47,8 +37,6 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-
-/* ---------- Pages ---------- */
 
 .ph-page { padding: 0 var(--phone-pad) var(--phone-end); color: var(--ink); font-size: 16px; line-height: 1.45; }
 .ph-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; position: sticky; z-index: 2; top: 0; background: var(--paper); }
@@ -87,8 +75,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 
 :root[data-phone='true'][data-android] .insights.ph-page { width: 100%; padding: 0 var(--phone-pad) var(--phone-end); }
 
-/* ---------- Dock ---------- */
-
 .dock-btn { display: inline-flex; align-items: center; gap: 10px; min-width: 48px; height: 48px; margin: 0; padding: 0 16px; border: 0; border-radius: 16px; background: var(--dock-fill); color: var(--ink); font: inherit; font-size: 15px; font-weight: 500; white-space: nowrap; transition: transform 140ms var(--ui-ease-out), opacity 140ms; }
 .dock-btn.grow { flex: 1 1 0; min-width: 0; }
 .dock-btn.square { flex: none; justify-content: center; width: 48px; padding: 0; }
@@ -100,17 +86,13 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] .segmented .segmented-thumb { top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / var(--count)); border-radius: 10px; background: var(--ink); box-shadow: none; transition: transform 280ms cubic-bezier(0.3, 1.3, 0.6, 1), background-color 200ms; }
 :root[data-phone='true'] .segmented-option { min-height: 48px; padding: 0 4px; color: var(--ink-mute); font-size: 15px; }
 :root[data-phone='true'][data-android] .segmented .segmented-option.active { color: var(--paper); font-weight: 600; }
-/* A value that comes from Everywhere is shown, but quieter than one chosen here. */
 :root[data-phone='true'][data-android] .ph-choice.inherited .segmented .segmented-thumb { background: var(--s3); }
 :root[data-phone='true'][data-android] .ph-choice.inherited .segmented .segmented-option.active { color: var(--ink); }
 :root[data-phone='true'] .segmented-option:active { transform: scale(0.94); }
 :root[data-phone='true'] .dock-seg .segmented { padding: 0; border-radius: 16px; background: var(--dock-fill); }
 :root[data-phone='true'][data-android] .dock-seg .segmented .segmented-thumb { top: 0; bottom: 0; left: 0; width: calc(100% / var(--count)); border-radius: 16px; }
 
-/* ---------- Choices in a sheet ---------- */
-
 .ph-options { display: grid; }
-.ph-options-head { margin: 20px 0 4px; color: var(--ink-mute); font-size: 14px; font-weight: 500; }
 .ph-option { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; margin: 0; padding: 8px 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 17px; font-weight: 500; text-align: left; transition: opacity 140ms; }
 .ph-option > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ph-option small { display: block; margin-top: 2px; color: var(--ink-mute); font-size: 14px; font-weight: 400; line-height: 1.4; }
@@ -125,8 +107,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 .ph-field input::placeholder, .ph-textarea::placeholder { color: var(--ink-mute); opacity: 1; }
 .ph-clear { display: grid; place-items: center; width: 44px; height: 48px; padding: 0; border: 0; background: none; color: var(--ink-mute); }
 :root[data-phone='true'] .ph-textarea { display: block; width: 100%; min-height: 150px; padding: 14px 16px; border: 0; border-radius: 14px; background: var(--s2); box-shadow: none; color: var(--ink); caret-color: var(--voice); font: inherit; font-size: 17px; line-height: 1.5; resize: none; }
-
-/* ---------- Sheets ---------- */
 
 :root[data-phone='true'][data-android] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card) {
   position: fixed;
@@ -151,31 +131,26 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 }
 :root[data-phone='true'] { --sheet: var(--bg-elev); }
 :root[data-phone='true'][data-keyboard='open'] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card) { max-height: calc(100dvh - 44px); padding-bottom: 4px; }
-/* Covers the gap a spring leaves below the sheet. */
 :root[data-phone='true'] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card)::after { content: ''; position: absolute; inset: 100% 0 auto; display: block; height: 80px; background: inherit; }
 :root[data-phone='true'][data-android] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card)::before { content: ''; display: block; flex: none; align-self: center; width: 40px; height: 4px; margin: 10px auto 6px; border-radius: 9px; background: var(--s3); }
 :root[data-phone='true'][data-android] :is(.sheet-tall, .picker-card, .prompt-modal-card) { height: calc(100dvh - 72px); }
 :root[data-phone='true'][data-android][data-keyboard='open'] :is(.sheet-tall, .picker-card, .prompt-modal-card) { height: calc(100dvh - 44px); }
 
-:root[data-phone='true'] :is(.ui-modal-head, .modal-header, .context-modal .ui-modal-head) { flex: none; align-items: baseline; padding: 6px 20px 10px; border: 0; touch-action: none; }
+:root[data-phone='true'] :is(.ui-modal-head, .context-modal .ui-modal-head) { flex: none; align-items: baseline; padding: 6px 20px 10px; border: 0; touch-action: none; }
 :root[data-phone='true'] :is(.ui-modal-title, .modal-title, .context-modal .ui-modal-title) { font-size: 22px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; overflow-wrap: anywhere; }
 :root[data-phone='true'] .dialog-desc { margin-top: 2px; text-wrap: pretty; color: var(--ink-mute); font-size: 14px; }
-/* The handle, the dimmed page and the back gesture all close a sheet. The button stays for screen readers. A step back stays visible. */
-:root[data-phone='true'] :is(.ui-modal-head, .modal-header) > .icon-btn:not(.dialog-back),
-:root[data-phone='true'] :is(.prompt-modal-close, .picker-close, .dlog-close) { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
-:root[data-phone='true'] :is(.ui-modal-body, .modal-body, .dialog-body) { flex: 1 1 auto; min-height: 0; padding: 0 20px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
-:root[data-phone='true'] :is(.ui-modal-body, .modal-body)::-webkit-scrollbar { display: none; }
+:root[data-phone='true'] .ui-modal-head > .icon-btn:not(.dialog-back),
+:root[data-phone='true'] :is(.prompt-modal-close, .picker-close) { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+:root[data-phone='true'] :is(.ui-modal-body, .dialog-body) { flex: 1 1 auto; min-height: 0; padding: 0 20px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+:root[data-phone='true'] .ui-modal-body::-webkit-scrollbar { display: none; }
 :root[data-phone='true'] :is(.ui-modal-copy) { font-size: 16px; line-height: 1.5; }
 
 :root[data-phone='true'][data-android] :is(.ui-modal-foot, .modal-footer) { flex: none; padding: 10px calc(12px + var(--pill-right)) calc(4px + var(--pill-lift)) calc(12px + var(--pill-left)); border: 0; background: none; }
-:root[data-phone='true'] :is(.ui-modal-actions, .footer-actions, .pair-actions) { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
-:root[data-phone='true'] :is(.ui-modal-actions, .footer-actions, .pair-actions) > button { flex: 1 1 0; min-width: 0; min-height: 52px; padding-inline: 12px; border-radius: 14px; font-size: 16px; font-weight: 600; }
+:root[data-phone='true'] .ui-modal-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+:root[data-phone='true'] .ui-modal-actions > button { flex: 1 1 0; min-width: 0; min-height: 52px; padding-inline: 12px; border-radius: 14px; font-size: 16px; font-weight: 600; }
 
-/* The keyboard leaves little room, so the title and what it says share a line. */
 :root[data-phone='true'][data-keyboard='open'] .sheet-tall .dialog-head > div { display: flex; flex: 1; align-items: baseline; justify-content: space-between; gap: 12px; }
 :root[data-phone='true'][data-keyboard='open'] .sheet-tall .dialog-head { padding: 2px 20px 8px; }
-
-/* ---------- Shared controls ---------- */
 
 :root[data-phone='true'] :is(.btn-ghost, .btn-primary, .btn-danger, .btn-quiet) { min-height: 48px; padding-inline: 16px; border: 0; border-radius: 12px; box-shadow: none; font-size: 15px; font-weight: 600; transition: transform 140ms var(--ui-ease-out), opacity 140ms; }
 :root[data-phone='true'] .btn-ghost { background: var(--s2); color: var(--ink); }
@@ -193,7 +168,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'] .toggle .toggle-thumb { left: 4px; width: 24px; height: 24px; box-shadow: none; }
 :root[data-phone='true'] .toggle.on .toggle-thumb { background: var(--paper); transform: translate3d(20px, -50%, 0); }
 :root[data-phone='true'] .toggle.error { background: var(--danger); }
-/* The switch is 32 tall and takes a finger 48 tall. */
 :root[data-phone='true'] .toggle::after { content: ''; position: absolute; inset: -8px 0; }
 
 :root[data-phone='true'] .ui-dropdown-trigger { min-height: 48px; border: 0; border-radius: 12px; background: none; box-shadow: none; padding: 0; color: var(--ink-mute); font-size: 15px; font-weight: 500; }
@@ -204,14 +178,10 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'] .icon-btn { width: 48px; height: 48px; color: var(--ink-mute); }
 :root[data-phone='true'] .icon-btn:active { background: var(--s2); }
 
-/* ---------- Tabs, callouts and notices ---------- */
-
 :root[data-phone='true'] .callout { padding: 14px 16px; border: 0; border-radius: 16px; font-size: 15px; --callout-line-height: 21px; --callout-control: 48px; }
 :root[data-phone='true'] .callout-info { background: var(--s1); }
 :root[data-phone='true'] .callout-dismiss { width: 48px; height: 48px; margin-right: -12px; }
 :root[data-phone='true'] .notice { border: 0; border-radius: 16px; background: var(--s2); }
-
-/* ---------- Settings pages ---------- */
 
 :root[data-phone='true'] .settings-body { display: block; overflow: visible; }
 :root[data-phone='true'] .settings-body .panel { height: auto; padding: 0; overflow: visible; }
@@ -237,7 +207,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] .slider-input::-webkit-slider-thumb { width: 26px; height: 26px; border: 0; background: var(--ink); }
 :root[data-phone='true'][data-android] .settings-body .update-controls > button { width: 100%; }
 
-/* Services: a logo, a name and a word about it. Opening the row shows everything it can do. */
 :root[data-phone='true'][data-android] .settings-body .services { overflow: visible; }
 :root[data-phone='true'][data-android] .settings-body .service::before { content: none; }
 :root[data-phone='true'][data-android] .settings-body .service .head { grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 14px; min-height: 68px; padding: 10px 0; }
@@ -259,7 +228,7 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] .settings-body .more-row .btn-quiet { padding: 0; color: var(--ink); }
 :root[data-phone='true'][data-android] .settings-body :is(.size, .task-tile) { padding: 14px 0; border: 0; border-radius: 0; background: none; }
 :root[data-phone='true'][data-android] .settings-body :is(.size-name, .task-tile .label) { font-size: 16px; }
-:root[data-phone='true'][data-android] .settings-body :is(.size-desc, .size-facts, .using, .test-result, .task-tile .desc, .fallback-chip-item, .fineprint, .after, .route-detail) { font-size: 14px; }
+:root[data-phone='true'][data-android] .settings-body :is(.size-desc, .size-facts, .using, .test-result, .task-tile .desc, .fallback-chip-item, .fineprint, .after) { font-size: 14px; }
 :root[data-phone='true'][data-android] .settings-body .tile-actions { gap: 0 16px; padding-left: 40px; }
 :root[data-phone='true'][data-android] .settings-body .tile-actions > button { padding: 0; background: none; color: var(--ink); }
 :root[data-phone='true'][data-android] .settings-body .tile-actions > .btn-ghost { order: -1; }
@@ -303,7 +272,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 .ph-info { margin: 0; padding-bottom: 12px; font-size: 17px; line-height: 1.5; text-wrap: pretty; }
 :root[data-phone='true'][data-android] [aria-modal] .segmented { background: var(--s2); }
 
-/* Pairing and connecting devices. */
 :root[data-phone='true'][data-android] [aria-modal] .tips { padding-left: 20px; font-size: 16px; }
 :root[data-phone='true'][data-android] [aria-modal] .tips li { padding: 5px 0; }
 :root[data-phone='true'][data-android] [aria-modal] .tailscale { padding: 0 0 4px; }
@@ -319,7 +287,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] [aria-modal] .digit { border-radius: 14px; background: var(--s2); }
 :root[data-phone='true'][data-android] [aria-modal] .code:not(.invalid) .digit:not(.current) { border-color: transparent; }
 
-/* What happened to one dictation. */
 :root[data-phone='true'][data-android] .dlog-dialog .dlog-body { gap: 16px; max-height: none; }
 :root[data-phone='true'][data-android] .dlog-dialog .dlog-headline { font-size: 17px; }
 :root[data-phone='true'][data-android] .dlog-dialog :is(.dlog-row, .dlog-row:first-child) { padding: 10px 0; border: 0; font-size: 16px; }
@@ -327,8 +294,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] .dlog-dialog .dlog-note { font-size: 14px; }
 :root[data-phone='true'][data-android] .dlog-dialog .dlog-stage { padding: 12px 14px; border: 0; border-radius: 14px; background: var(--s2); }
 :root[data-phone='true'][data-android] .dlog-dialog :is(.dlog-stage-head, .dlog-stage-status, .dlog-stage-time, .dlog-stage-meta, .dlog-dev-title) { font-size: 14px; }
-
-/* ---------- Editing a group ---------- */
 
 :root[data-phone='true'][data-android] :is(.snippet-modal-card, .modal-card) label { font-size: 14px; }
 :root[data-phone='true'][data-android] .context-modal :is(.part-title, .field-title, .field label) { color: var(--ink-mute); font-size: 14px; }
@@ -343,8 +308,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] .icon-editor .icon-choice { height: 48px; border: 0; border-radius: 14px; }
 :root[data-phone='true'][data-android] .icon-editor .icon-choice.is-selected { background: var(--s2); color: var(--ink); }
 :root[data-phone='true'][data-android] .icon-editor .icon-choice > svg { width: 20px; height: 20px; }
-
-/* ---------- Choosing a model ---------- */
 
 :root[data-phone='true'][data-android] .picker-wrap { z-index: 90; }
 :root[data-phone='true'][data-android] .picker-backdrop { display: block; }
@@ -371,8 +334,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] .picker-card .custom-input { height: 52px; padding: 0 16px; border-radius: 14px; background: var(--s2); }
 :root[data-phone='true'][data-android] .picker-card .picker-search-row { order: 6; height: 52px; margin: 8px calc(12px + var(--pill-right)) var(--pill-lift) calc(12px + var(--pill-left)); padding: 0 16px; border-radius: 14px; background: var(--s2); }
 
-/* ---------- Editing a prompt ---------- */
-
 :root[data-phone='true'][data-android] .prompt-modal-card .prompt-head { display: contents; }
 :root[data-phone='true'][data-android] .prompt-modal-card .prompt-head-info { display: block; order: 1; padding: 6px 20px 10px; }
 :root[data-phone='true'][data-android] .prompt-modal-card .prompt-head-provider { display: block; font-size: 22px; font-weight: 600; letter-spacing: -0.015em; white-space: normal; }
@@ -388,8 +349,6 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'][data-android] .prompt-modal-card .prompt-btn { background: var(--ink); color: var(--paper); }
 :root[data-phone='true'][data-android] .prompt-modal-card .prompt-btn-ghost { min-height: 48px; border: 0; border-radius: 14px; background: var(--s2); color: var(--ink); font-size: 16px; }
 :root[data-phone='true'][data-android][data-keyboard='open'] .prompt-modal-card :is(.prompt-head-model, .prompt-tags-row, .prompt-scope) { display: none; }
-
-/* ---------- Group pages ---------- */
 
 :root[data-phone='true'][data-android] .writes.phone .line { min-height: 56px; margin-top: 16px; }
 :root[data-phone='true'][data-android] .writes.phone .ph-section + .ph-empty { padding-top: 0; }
@@ -420,12 +379,9 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 :root[data-phone='true'] .library .library-search .clear { right: 2px; width: 48px; height: 48px; }
 :root[data-phone='true'] .tabs { border: 0; }
 
-/* The keyboard has its own way to finish, so the list gets this row. */
 :root[data-phone='true'][data-android][data-keyboard='open'] .add-targets-dialog .ui-modal-foot { display: none; }
-/* A form lines its button up with its fields. A list keeps the dock's margin. */
 :root[data-phone='true'][data-android] :is(.ui-modal-card:not(.sheet-tall), .modal-card, .snippet-modal-card) :is(.ui-modal-foot, .modal-footer) { padding-left: calc(20px + var(--pill-left)); padding-right: calc(20px + var(--pill-right)); }
 
-/* Setup notice on Home: a plain filled block, like the rest of the page. */
 :root[data-phone='true'][data-android] .readiness-notice .next-step {
   border: 0;
   border-radius: 20px;
@@ -434,22 +390,17 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 }
 :root[data-phone='true'][data-android] .readiness-notice .next-icon { background: var(--paper-3, var(--paper)); }
 
-/* What is wrong with dictation, above the settings it concerns. */
 :root[data-phone='true'][data-android] .settings-body .problem[role='alert'],
 :root[data-phone='true'][data-android] .settings-body section.problem { margin: 10px 0 28px; padding: 18px; border: 0; border-radius: 20px; background: var(--paper-2); }
 :root[data-phone='true'][data-android] .settings-body section.problem :is(.title, .detail) { font-size: 15px; }
 :root[data-phone='true'][data-android] .settings-body section.problem .buttons { flex: 1 1 100%; flex-wrap: nowrap; margin-top: 4px; }
 :root[data-phone='true'][data-android] .settings-body section.problem .buttons > button { flex: 1 1 0; min-width: 0; min-height: 48px; padding-inline: 8px; }
 
-/* Ten colors in two even rows. */
 :root[data-phone='true'][data-android] .look-row .all { display: grid; grid-template-columns: repeat(5, 40px); justify-content: space-between; gap: 14px 0; width: 100%; max-width: 330px; }
 :root[data-phone='true'][data-android] .look-row :is(.swatch, .custom) { width: 40px; height: 40px; }
 :root[data-phone='true'][data-android] .icon-editor .swatch-row:not(.swatch-line *) { display: grid; grid-template-columns: repeat(5, 40px); justify-content: space-between; gap: 12px 0; max-width: 330px; }
 :root[data-phone='true'][data-android] .icon-editor .swatch-row:not(.swatch-line *) .swatch { width: 40px; height: 40px; }
 
-/* ---------- Soft edges ---------- */
-
-/* Text fades out where it scrolls under something, and only while there is more that way. */
 @property --edge-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --edge-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @keyframes edge-top { from { --edge-top: 0px; } to { --edge-top: 28px; } }
@@ -465,14 +416,13 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 @supports (animation-timeline: scroll()) {
   :root[data-phone='true'] .stack > .page::before,
   :root[data-phone='true'] .ph-head::after { animation: edge-show linear both; animation-timeline: scroll(nearest); animation-range: 0 28px; }
-  :root[data-phone='true'] :is(.ui-modal-body, .modal-body, .dialog-body, .picker-list) {
+  :root[data-phone='true'] :is(.ui-modal-body, .dialog-body, .picker-list) {
     mask-image: linear-gradient(transparent, #000 var(--edge-top), #000 calc(100% - var(--edge-end)), transparent);
     animation: edge-top linear both, edge-end linear both;
     animation-timeline: scroll(self), scroll(self);
     animation-range: 0 28px, calc(100% - 28px) 100%;
   }
 }
-/* An older WebView cannot tell which day is stuck, so there every day title gets the fade once the list has moved. */
 @supports (animation-timeline: scroll()) and (not (container-type: scroll-state)) {
   :root[data-phone='true'] .day-head::after { animation: edge-show linear both; animation-timeline: scroll(nearest); animation-range: 0 28px; }
 }

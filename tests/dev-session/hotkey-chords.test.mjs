@@ -1,24 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { access, invoke, request } from './helpers/session.mjs';
 
-const accessFile = process.env.VERENU_SESSION_ACCESS_FILE;
-if (!accessFile) throw new Error('Set VERENU_SESSION_ACCESS_FILE to a real dev session access.json.');
-const access = JSON.parse(await fs.readFile(accessFile, 'utf8'));
-const session = await (await fetch(new URL('/__verenu_dev/session', access.localAccessUrl), {
-  headers: { Authorization: `Bearer ${access.token}` },
-})).json();
-
-async function invoke(command, args = {}) {
-  const response = await fetch(new URL('/__verenu_dev/invoke', access.localAccessUrl), {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command, args }),
-  });
-  assert.equal(response.status, 200, `${command} failed`);
-  return response.json();
-}
+const session = await (await request('/session')).json();
 
 test('hotkey capture saves the whole held chord on release and keeps rejected bindings', { timeout: 90_000 }, async () => {
   const original = await invoke('get_setting', { key: 'hotkey' });

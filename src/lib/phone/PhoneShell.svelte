@@ -12,18 +12,16 @@
   import PhoneStack from './PhoneStack.svelte';
   import { spring, type Spring } from './spring';
 
-  let { blocked = false }: { /** Setup or a consent screen is on top. */ blocked?: boolean } = $props();
+  let { blocked = false }: { blocked?: boolean } = $props();
 
   const groups = lazyComponent(() => import('./PhoneGroups.svelte'));
   const PAGER = { k: 300, c: 33 };
-  /** The outer edges belong to the system's back gesture. */
-  const EDGE = 26;
+  const SYSTEM_BACK_GESTURE_EDGE = 26;
   const NO_SWIPE = 'input, textarea, [role="slider"], [role="radiogroup"], [data-no-swipe], .plot';
 
   const setup = $derived(appStore.setupComplete === false);
   const tabs = $derived(phoneTabs(appStore.legacyFeaturesEnabled));
   const current = $derived(currentTab());
-  /** Pages stay mounted once seen, so their place and their scroll position are kept. */
   const mounted = new SvelteSet<PhoneTab>(['home', untrack(currentTab)]);
 
   let view = $state<HTMLElement | null>(null);
@@ -31,7 +29,6 @@
 
   let shown: PhoneTab = untrack(currentTab);
   let motion: Spring | null = null;
-  /** Set when a finger already moved the pages part of the way. */
   let handover: { from: number; velocity: number } | null = null;
 
   function clear() {
@@ -72,14 +69,13 @@
     });
   });
 
-  // ---- Swiping between tabs ----
   type Swipe = { id: number; x: number; y: number; on: boolean; dir: 1 | -1 | 0; q: number; lastX: number; lastAt: number; speed: number };
   let swipe: Swipe | null = null;
 
   function onpointerdown(event: PointerEvent) {
     if (event.pointerType !== 'touch' || !event.isPrimary || blocked || setup) return;
     const target = event.target as Element;
-    if (event.clientX < EDGE || event.clientX > innerWidth - EDGE || currentSlot()?.open || target.closest(NO_SWIPE)) return;
+    if (event.clientX < SYSTEM_BACK_GESTURE_EDGE || event.clientX > innerWidth - SYSTEM_BACK_GESTURE_EDGE || currentSlot()?.open || target.closest(NO_SWIPE)) return;
     swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, on: false, dir: 0, q: 0, lastX: event.clientX, lastAt: event.timeStamp, speed: 0 };
   }
 
@@ -137,7 +133,6 @@
   $effect(foldStyleIntoGroups);
 
   onMount(() => {
-    // The other tabs are built while nothing else is going on, so the first visit to each one is instant.
     const idle = (work: () => void, wait: number) => setTimeout(() => ('requestIdleCallback' in window ? requestIdleCallback(work, { timeout: 2000 }) : work()), wait);
     const timers = phoneTabs().filter((tab) => tab.id !== 'home').map((tab, i) => idle(() => { if (appStore.setupComplete) mounted.add(tab.id); }, 900 + i * 450));
     return () => { timers.forEach(clearTimeout); clear(); resetPhone(); };
@@ -151,7 +146,6 @@
 }} />
 
 <div class="phone" class:setup>
-  <!-- Swiping is a shortcut. The dock does the same for a keyboard or a screen reader. -->
   <div bind:this={view} class="panes" role="presentation" {onpointerdown} {onpointermove} {onpointerup} onpointercancel={onpointerup}>
     {#each tabs as tab (tab.id)}
       {@const active = tab.id === current}
@@ -180,7 +174,6 @@
   .pane { position: absolute; inset: 0; visibility: hidden; background: var(--paper); }
   .pane.active, .pane:global(.moving) { visibility: visible; }
   .pane:global(.moving) { will-change: transform; }
-  /* Text runs out under the dock instead of being cut by it. */
   .ground { position: absolute; right: 0; bottom: 0; left: 0; z-index: 60; height: calc(max(12px, var(--safe-bottom)) + 164px); background: linear-gradient(transparent, var(--paper) 44px); pointer-events: none; transition: transform 300ms var(--ui-ease-out); }
   .ground.slim { transform: translate3d(0, 64px, 0); }
   :global([data-keyboard='open']) .ground { display: none; }

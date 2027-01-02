@@ -9,7 +9,6 @@
   };
 </script>
 
-<!-- Page content scrolls under this corner, so it needs an opaque backing. -->
 <div class="window-controls" role="group" aria-label="Window">
   {#if minimize}
     <button type="button" aria-label="Minimize" onclick={() => run('minimize')}><Icon name="minus" /></button>
@@ -32,7 +31,6 @@
     height: var(--native-titlebar-height, 36px);
     padding: 0 6px;
   }
-  /* Solid behind the buttons, fading out inside its own box so it never cuts into the page below. */
   .window-controls::before {
     content: '';
     position: absolute;
@@ -46,7 +44,6 @@
     pointer-events: none;
     transition: opacity 160ms var(--ui-ease-out);
   }
-  /* A dialog dims the page but not these buttons, so the backing would glow in the corner. */
   :global(body:has(> .ui-modal-backdrop)) .window-controls::before { opacity: 0; }
   button {
     display: grid;

@@ -13,24 +13,17 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_millis(16);
-/// Often enough while the pointer is nowhere near.
 const FAR_POLL: Duration = Duration::from_millis(48);
 const NEAR: f64 = 160.0;
-/// Opens slightly early so a fast click never lands before the window does.
 const REACH: f64 = 4.0;
-/// How far the pointer has to get away before it has left. More than `REACH`,
-/// so a pointer resting on the edge cannot make the pill open and close.
 const LEAVE: f64 = 12.0;
 
-/// About half a second.
 const PATIENCE: u32 = 12;
 
 static WATCHING: AtomicBool = AtomicBool::new(false);
-/// Whether the window accepts the pointer. Locked while it is being switched.
 static OPEN: Mutex<bool> = Mutex::new(false);
 static PASTING: AtomicBool = AtomicBool::new(false);
 
-/// How far a point is outside the capsule. 0 is on it.
 fn distance(rect: [i32; 4], x: f64, y: f64) -> f64 {
     let [left, top, width, height] = rect.map(f64::from);
     let dx = (left - x).max(x - left - width).max(0.0);
@@ -38,21 +31,14 @@ fn distance(rect: [i32; 4], x: f64, y: f64) -> f64 {
     dx.max(dy)
 }
 
-/// Decides whether the pointer is on the pill.
 #[derive(Default)]
 struct Hover {
     on: bool,
     last: Option<(f64, f64)>,
-    /// How many looks in a row did not find the pointer.
     lost: u32,
 }
 
 impl Hover {
-    /// A pill that appears or grows under a resting pointer was not pointed at,
-    /// so only a pointer that moves can arrive.
-    ///
-    /// While the window is being placed again, nobody can say where the pointer is
-    /// on it. That does not mean it left.
     fn update(&mut self, rect: Option<[i32; 4]>, pointer: Option<(f64, f64)>) -> bool {
         self.lost = if pointer.is_some() { 0 } else { self.lost + 1 };
         if self.lost > 0 && self.lost < PATIENCE && rect.is_some() {
@@ -74,7 +60,6 @@ impl Hover {
     }
 }
 
-/// Follows the pointer until the pill leaves the screen.
 pub(super) fn watch(mut pill: PillWindow) {
     if !platform::can_follow() || WATCHING.swap(true, Ordering::SeqCst) {
         return;
@@ -85,7 +70,6 @@ pub(super) fn watch(mut pill: PillWindow) {
         let mut seen = departures();
         pill.hover(false);
         while is_on_screen() {
-            // The page can take over from a native pill that got no window.
             if let Some(now) = PillWindow::find(pill.app()) {
                 if now.page().is_some() != pill.page().is_some() {
                     hover = Hover::default();
@@ -96,7 +80,6 @@ pub(super) fn watch(mut pill: PillWindow) {
             }
             let pointer = platform::pointer_on_canvas(&pill);
             let rect = capsule_rect();
-            // The page forgot the pointer when the pill left, even if it is back already.
             if departures() != seen {
                 seen = departures();
                 hover.on = false;
@@ -114,27 +97,22 @@ pub(super) fn watch(mut pill: PillWindow) {
         }
         close(&pill);
         WATCHING.store(false, Ordering::SeqCst);
-        // The pill may have come back after the last check.
         if !is_on_screen() || WATCHING.swap(true, Ordering::SeqCst) {
             break;
         }
     });
 }
 
-/// Returns whether the window is open now.
 fn switch(pill: &PillWindow, over: bool) -> bool {
     let Ok(mut open) = OPEN.lock() else { return false };
-    // Read under the lock, so a state that just closed the pill stays closed.
     let wanted = over && clickable_rect().is_some() && !PASTING.load(Ordering::SeqCst);
     if *open != wanted {
         *open = wanted;
-        // A pill that closes under the pointer, like for a paste, leaves it alone.
         platform::set_open(pill, wanted, wanted || !over);
     }
     wanted
 }
 
-/// Gives every click back to the window underneath.
 pub(super) fn close(pill: &PillWindow) {
     let Ok(mut open) = OPEN.lock() else { return };
     if std::mem::take(&mut *open) {
@@ -142,7 +120,6 @@ pub(super) fn close(pill: &PillWindow) {
     }
 }
 
-/// Keeps a click on the pill from taking the keyboard while keys are being sent.
 pub(super) fn close_for_paste(pill: Option<PillWindow>) {
     PASTING.store(true, Ordering::SeqCst);
     if let Some(pill) = pill {
@@ -165,9 +142,7 @@ mod platform {
     use super::PillWindow;
 
     static WINDOW: Mutex<Option<(String, [i32; 2])>> = Mutex::new(None);
-    /// The window that had the keyboard before the pill appeared or could be clicked.
     static TYPING_IN: Mutex<Option<String>> = Mutex::new(None);
-    /// Where the pointer was just before the pill appeared.
     static POINTER_BEFORE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
     fn on_hyprland() -> bool {
@@ -191,7 +166,6 @@ mod platform {
         }
     }
 
-    /// Call before showing the pill, so the window that appears counts as new.
     pub(in crate::pipeline) fn forget_window() {
         if on_hyprland() {
             remember_typing(None);
@@ -204,9 +178,6 @@ mod platform {
         }
     }
 
-    /// Records where the compositor put the pill. A window seen for the first
-    /// time is closed to the pointer, which also clears any user rule. That can
-    /// be a later placement pass when the window was slow to appear.
     pub(in crate::pipeline) fn note_window(address: &str, position: [i32; 2]) {
         let known = WINDOW.lock().is_ok_and(|mut window| {
             let previous = window.replace((address.to_string(), position));
@@ -259,7 +230,6 @@ mod platform {
         Some((x - f64::from(left), y - f64::from(top)))
     }
 
-    /// Elsewhere the GTK input region already limits clicks to the capsule.
     pub(super) fn set_open(_pill: &PillWindow, open: bool, look_again: bool) {
         let Some((address, _)) = window().filter(|_| on_hyprland()) else { return };
         if open {
@@ -281,7 +251,6 @@ mod platform {
     }
 }
 
-/// The pointer on the pill's canvas, from the window system's own coordinates.
 fn native_pointer(pill: &PillWindow) -> Option<(f64, f64)> {
     let scale = pill.scale_factor().ok()?.max(0.1);
     let origin = pill.outer_position().ok()?.to_logical::<f64>(scale);
@@ -312,9 +281,6 @@ mod platform {
     }
 
     pub(super) fn set_open(pill: &PillWindow, open: bool, _look_again: bool) {
-        // The caller holds `OPEN`, which the main thread may be waiting for, and
-        // window calls from here can wait for the main thread. So only that thread
-        // makes them. It uses the newest wish, because its own calls skip the queue.
         WANTED.store(open, Ordering::SeqCst);
         let target = pill.clone();
         pill.app().run_on_main_thread(move || {
@@ -323,7 +289,6 @@ mod platform {
         .ok();
     }
 
-    /// The window is created so that it can never take the keyboard.
     pub(super) fn keep_focus() {}
 }
 
@@ -351,7 +316,6 @@ mod tests {
             assert!(!hover.update(Some(SMALL), Some((200.0, 168.0))));
         }
         assert!(hover.update(Some(SMALL), Some((201.0, 168.0))));
-        // It stays once it is there, even if it rests.
         assert!(hover.update(Some(CARD), Some((201.0, 168.0))));
     }
 
@@ -365,7 +329,6 @@ mod tests {
             assert!(hover.update(Some(CARD), Some((200.0, y))));
         }
         assert!(!hover.update(Some(CARD), Some((200.0, 110.0 - LEAVE - 1.0))));
-        // The smaller capsule is further away than the card's edge was.
         assert!(!hover.update(Some(SMALL), Some((200.0, 110.0))));
     }
 
@@ -375,7 +338,6 @@ mod tests {
         hover.update(Some(SMALL), Some((0.0, 0.0)));
         assert!(hover.update(Some(SMALL), Some((200.0, 168.0))));
         assert!(!hover.update(None, Some((200.0, 168.0))));
-        // Not knowing for a moment changes nothing. Not knowing for long does.
         hover.update(Some(SMALL), Some((201.0, 168.0)));
         assert!(hover.update(Some(SMALL), Some((202.0, 168.0))));
         assert!(hover.update(Some(SMALL), None));

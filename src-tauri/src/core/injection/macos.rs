@@ -28,7 +28,6 @@ impl chunks::PasteBackend for ChunkBackend<'_> {
             let v_down = CGEvent::new_keyboard_event(source.clone(), 9, true).ok()?;
             let v_up = CGEvent::new_keyboard_event(source.clone(), 9, false).ok()?;
             let up = CGEvent::new_keyboard_event(source, 55, false).ok()?;
-            crate::core::hotkey::begin_synthetic_paste_suppression(400);
             for event in [down, v_down, v_up] {
                 event.set_flags(CGEventFlags::CGEventFlagCommand);
                 event.post(CGEventTapLocation::HID);
@@ -92,7 +91,7 @@ pub(super) async fn inject_text(
     const VK_ANSI_V: CGKeyCode = 9;
     let target_hwnd = target.id;
 
-    let _injection_guard = super::injection_lock().lock().await;
+    let _injection_guard = super::INJECTION_LOCK.lock().await;
 
     let was_focused = crate::system::mac_app::frontmost_pid() == Some((target_hwnd & 0xFFFF_FFFF) as i32);
     if target_hwnd != 0 {
@@ -161,7 +160,6 @@ pub(super) async fn inject_text(
     let posted = tokio::task::spawn_blocking(move || -> Option<()> {
         use std::{thread::sleep, time::Duration as Std};
         let src = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
-        crate::core::hotkey::begin_synthetic_paste_suppression(400);
         let cmd_down = CGEvent::new_keyboard_event(src.clone(), VK_COMMAND, true).ok()?;
         cmd_down.set_flags(CGEventFlags::CGEventFlagCommand);
         cmd_down.post(CGEventTapLocation::HID);

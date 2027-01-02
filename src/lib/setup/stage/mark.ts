@@ -1,31 +1,19 @@
 import { reducedMotionEnabled } from '../../motion';
 
-/**
- * The living mark: five bars that are never replaced, only given a new pose.
- * Every property is a spring, so a new pose takes over from wherever the bars are, at the speed they are moving.
- *
- * Each bar is two long rounded shapes, one clipping the other. Sliding them against each other changes the length
- * and keeps both ends perfectly round, using transforms alone.
- */
 export type Pose = {
-  /** mark: the logo. ready: the logo, taking a few breaths and then resting. fill: hollow logo filling with ink. listen: follows `level`. think: a small ripple. rest: five dots. caret: all five as one text cursor. */
   kind: 'mark' | 'ready' | 'fill' | 'listen' | 'think' | 'rest' | 'caret';
-  /** Height of the tallest bar at full size. */
   h?: number;
   cx?: number;
-  /** Stand inside this element (or at its edge, for a caret) instead of on the floor. */
   el?: Element | null;
   edge?: 'start' | 'end';
-  /** Travel as one piece instead of one bar after the other. */
   whole?: boolean;
 };
 
-const SHAPE = [70, 140, 208, 120, 62].map((v) => v / 208); // from verenu-mark.svg
+const SHAPE = [70, 140, 208, 120, 62].map((v) => v / 208);
 const BAR = 38 / 208;
 const PITCH = 54 / 208;
-const BASE = 40; // drawn width of a bar before scaling
+const BAR_WIDTH = 40;
 const LONG = 900;
-/** After this the logo holds still, so a waiting screen costs nothing. */
 const BREATH_MS = 9000;
 
 class Spring {
@@ -55,7 +43,6 @@ export class LivingMark {
   private sampled = 0;
   private started = false;
   private posedAt = 0;
-  /** Each bar takes up a new pose a moment after its neighbour, so a change travels through the mark. */
   private waits = new Array(5).fill(0) as number[];
   private knocks: { bar: number; at: number; power: number }[] = [];
   private root?: HTMLElement;
@@ -81,9 +68,7 @@ export class LivingMark {
     else if (this.reduced && jumped) { this.aim(0); this.snap(); this.root?.animate({ opacity: [0.2, 1] }, 200); }
     this.wake();
   }
-  /** Knock one bar, as a word does when it lands. */
   kick(i: number, power = 900) { if (!this.reduced) this.bars[i].h.v += power; this.wake(); }
-  /** A ripple from the first bar to the last, for something that just went right. */
   wave(strength = 1) {
     if (this.reduced) return;
     const power = strength * (this.pose.h ?? 100) * 7;
@@ -123,12 +108,11 @@ export class LivingMark {
       else if (kind === 'rest') b.h.to = b.w.to;
       else if (kind === 'think') b.h.to = b.w.to * (1 + 1.1 * Math.max(0, Math.sin(t * 7 - i * 0.8)));
       else {
-        // The newest sound is in the middle and travels outwards.
         const loud = this.heard[Math.abs(side) * 2 + (side > 0 ? 1 : 0)];
         const tall = (0.45 + 0.55 * SHAPE[i]) * h * 1.2;
         b.h.to = b.w.to + (tall - b.w.to) * Math.min(1, loud);
       }
-      if (el && kind !== 'mark') b.up.to = this.spot.up + (h - b.h.to) / 2; // in the pill the bars stay centred
+      if (el && kind !== 'mark') b.up.to = this.spot.up + (h - b.h.to) / 2;
     });
   }
 
@@ -144,7 +128,6 @@ export class LivingMark {
     const live = kind === 'listen' || kind === 'think';
     this.knocks = this.knocks.filter((knock) => {
       if (now < knock.at) return true;
-      // Taller and a little thinner, then back, like something soft.
       this.bars[knock.bar].h.v += knock.power;
       this.bars[knock.bar].w.v -= knock.power * 0.06;
       return false;
@@ -156,8 +139,6 @@ export class LivingMark {
       const d = dt / steps;
       this.floor.step(150, 1, d);
       this.bars.forEach((b, i) => {
-        // The middle leads and the outside follows, so the group moves like one soft thing.
-        // As a cursor, or crossing the window, they stay one piece.
         const whole = kind === 'caret' || this.pose.whole;
         const lead = whole ? 1 : 1.15 - Math.abs(i - 2) * 0.17 - i * 0.02;
         const k = (kind === 'caret' ? 520 : whole ? 120 : 150) * lead;
@@ -177,7 +158,7 @@ export class LivingMark {
       const el = this.root!.children[i] as HTMLElement;
       const w = Math.max(1, b.w.x);
       const h = Math.max(w, b.h.x);
-      const s = w / BASE;
+      const s = w / BAR_WIDTH;
       const local = h / s;
       el.style.transform = `translate3d(${b.x.x - w / 2}px,${this.floor.x - b.up.x - LONG * s}px,0) scale(${s})`;
       (el.children[1] as HTMLElement).style.opacity = b.ink.x < 0.005 ? '0' : '1';

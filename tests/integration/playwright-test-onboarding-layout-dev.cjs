@@ -1,6 +1,5 @@
 'use strict';
 
-// Every setup screen keeps its buttons and links inside the window.
 const { chromium, expect } = require('playwright/test');
 const { TARGET_URL, seedDevState } = require('./_dev-helpers.cjs');
 
@@ -50,7 +49,6 @@ const WINDOWS = [
       await setup.getByRole('button', { name: 'Finish later' }).click();
       await check('done');
 
-      // The first choices may scroll, but the way on stays in view and no control covers its label.
       await seedDevState(page, {
         settings: { setup_complete: false, force_setup_on_launch: true, verenu_service_checks_enabled: false, __provider_connected: { groq: true }, transcription_provider: 'groq', transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b', setup_progress: { version: 2, step: 5, provider: 'groq' } },
         consent: 'skipped',

@@ -34,7 +34,6 @@
     dismissLabel?: string;
     compact?: boolean;
     role?: HTMLAttributes<HTMLDivElement>['role'];
-    /** Trusted inline SVG that replaces the severity icon, such as a provider logo. */
     iconHtml?: string | null;
     children?: Snippet;
     class?: string;
@@ -157,7 +156,6 @@
   .callout-message :global(p) { margin: 0; }
   .callout-message :global(p + p) { margin-top: 4px; }
 
-  /* Center the first text line on the first row of controls. */
   .callout-has-actions .callout-icon,
   .callout-has-actions .callout-body {
     padding-top: calc((var(--callout-control) - var(--callout-line-height)) / 2);

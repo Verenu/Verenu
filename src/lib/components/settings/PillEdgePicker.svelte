@@ -13,7 +13,6 @@
   let group: HTMLElement | null = $state(null);
   let version = 0;
 
-  /* The mark moves with the pill's own springs, so the two make the same trip. */
   const LONG = 34;
   const SHORT = 12;
   const INSET = 8;
@@ -27,7 +26,6 @@
   let frame = 0;
   let placed = false;
 
-  /** The middle of the mark, which takes up less or more room along an axis as it turns. */
   const middle = (at: number, room: number, share: number) => {
     const size = SHORT + Math.abs(share) * (LONG - SHORT);
     return INSET + at * (room - INSET * 2 - size) + size / 2;
@@ -53,7 +51,6 @@
     };
     frame = requestAnimationFrame(step);
   }
-  // The first position is not a choice, so nothing flies while the page opens.
   let ready = $state(false);
   $effect(() => {
     if (!ready) placed = false;
@@ -70,7 +67,6 @@
     }
   }
 
-  // The backend moves the pill as soon as it has saved, also in the middle of a dictation.
   async function choose(next: PillEdge) {
     if (next === edge || !supported) return;
     const previous = edge;
@@ -106,7 +102,6 @@
   });
 </script>
 
-<!-- Arrow keys go to the edge they point at, so the diagram works like it looks. -->
 <div class="picker" class:unsupported={!supported} data-setting-target="appearance-pill-edge">
   <div bind:this={group} bind:clientWidth={width} bind:clientHeight={height} class="screen" role="radiogroup" aria-label="Pill position" tabindex="-1" {onkeydown}>
     <span class="window" aria-hidden="true"><i></i><b></b><b></b><b class="short"></b></span>

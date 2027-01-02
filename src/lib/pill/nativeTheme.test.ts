@@ -6,14 +6,8 @@ import { CUSTOM_THEME_PRESETS, normalizeCustomTheme } from '../customTheme';
 import { applyOmarchyPalette, effectiveAccent, resolvePalette, type OmarchyTheme } from '../omarchyTheme';
 import { voiceTone } from './voiceTone';
 
-/**
- * The native pill works its colors out by itself. This writes down what the page
- * makes of the same settings, and `native_pill/theme.rs` has to agree.
- * `UPDATE_PILL_GOLDEN=1 npm run test:unit -- nativeTheme` rewrites it.
- */
 const GOLDEN = fileURLToPath(new URL('../../../src-tauri/src/pipeline/native_pill/theme.golden.json', import.meta.url));
 
-/** What `theme.css` gives a page without a palette. */
 function stock(theme: 'light' | 'dark') {
   const css = readFileSync(fileURLToPath(new URL('../../theme.css', import.meta.url)), 'utf8');
   const block = (selector: string) => {

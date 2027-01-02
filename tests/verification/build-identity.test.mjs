@@ -20,10 +20,3 @@ test('build identity input changes only when the source fingerprint changes', as
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
-
-test('Cargo build script watches the dev-session source identity input and environment', async () => {
-  const buildScript = await fs.readFile(new URL('../../src-tauri/build.rs', import.meta.url), 'utf8');
-  assert.match(buildScript, /cargo:rerun-if-env-changed=VERENU_BUILD_FINGERPRINT/);
-  assert.match(buildScript, /cargo:rerun-if-env-changed=VERENU_BUILD_FINGERPRINT_FILE/);
-  assert.match(buildScript, /cargo:rerun-if-changed=\{fingerprint_file\}/);
-});

@@ -1,18 +1,14 @@
-// Three devices for `sync-bench.mjs`: a laptop and a phone that are both paired with a PC and
-// get linked through it. Each two have a cable of their own, so it shows what goes directly.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const ARRIVED = 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)';
-/** The total that Home shows. A build from before `all_time_counts` adds up the counter of each device. */
 const TOTALS = ['SELECT total_words FROM all_time_counts',
   'SELECT COALESCE((SELECT total_words FROM lifetime_stats WHERE id=1),0)+COALESCE((SELECT SUM(total_words) FROM combined_device_counters),0)'];
 const COUNTS = `SELECT COUNT(*)||' dictations, '||COUNT(DISTINCT uuid)||' different, '||SUM(words)||' words, ' FROM transcriptions`;
 const total = async (device) => await device.query(TOTALS[0]) ?? await device.query(TOTALS[1]);
 
-/** Adds the third device and its two cables. Only addresses like Tailscale's, and no discovery. */
 export async function join(lab, { Device, ADDRESSES, args, sleep, sh }, sizes, binaries) {
   const seed = Number(args.seed ?? 1);
   if (!lab.third) {
@@ -34,7 +30,6 @@ export async function join(lab, { Device, ADDRESSES, args, sleep, sh }, sizes, b
   lab.shape('delay 20ms');
   lab.root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'verenu-sync-bench-'));
   lab.pair = [0, 1, 2].map((index) => new Device(index, lab.enter[index]));
-  // One after the other: the toolkit does not always start three times at once.
   for (const [index, device] of lab.pair.entries()) await device.start(binaries[index], lab.text, path.join(lab.root, String(index)), seed);
   const [laptop, pc, phone] = lab.pair;
   await pc.send('seed', { contexts: 8, terms: 300, dictations: sizes });
@@ -63,12 +58,10 @@ function tools(lab, { sleep }, scenario) {
   const state = async (device, other) => (await about(device, other))?.state;
   const peer = async (device, other) => (await device.send('status')).peers.find((found) => found.uuid === other.uuid);
   const becomes = (device, other, wanted, limit) => until(async () => await state(device, other) === wanted, limit);
-  /** Paired, and each has seen the other's key on a direct connection. */
   const linked = (one, two, limit) => until(async () => {
     const found = await Promise.all([peer(one, two), peer(two, one)]);
     return found.every((device) => device && !device.introduced_by && device.state === 'synced');
   }, limit);
-  /** Bytes on all three cables, and those on the direct one. */
   const bytes = () => {
     const [laptop, pc, phone] = lab.pair;
     const direct = laptop.sent('direct').bytes + phone.sent('direct').bytes;
@@ -81,7 +74,6 @@ function tools(lab, { sleep }, scenario) {
     const started = since;
     while (Date.now() - since < quiet && Date.now() - started < limit) { await sleep(100); const now = bytes().all; if (now !== last) { last = now; since = Date.now(); } }
   };
-  /** The dictations and their words, and the total. */
   const counts = () => Promise.all(lab.pair.map(async (device) => `${await device.query(COUNTS)}${await total(device)} in total`));
   const arrives = async (from, to) => {
     const { at, uuid } = await from.send('dictate');
@@ -96,7 +88,6 @@ function tools(lab, { sleep }, scenario) {
   return { record, until, about, state, peer, becomes, linked, bytes, since, silence, counts, arrives, unlink, same };
 }
 
-/** The whole way with a big history on all three. */
 export async function through(lab, kit) {
   const [laptop, pc, phone] = await join(lab, kit, kit.history, [0, 1, 2].map(() => lab.binaries[0]));
   const { record, about, becomes, linked, bytes, since, silence, counts, arrives, peer, unlink, same } = tools(lab, kit, 'through');
@@ -143,7 +134,6 @@ export async function through(lab, kit) {
   record('end', await lab.converge(30_000) && await same(counts()), { counts: (await counts())[0] });
 }
 
-/** What can happen on the way. */
 export async function introduce(lab, kit) {
   const [laptop, pc, phone] = await join(lab, kit, 300, [0, 1, 2].map(() => lab.binaries[0]));
   const { record, about, state, peer, until, becomes, linked, bytes, since, silence, arrives, unlink } = tools(lab, kit, 'introduce');
@@ -170,7 +160,6 @@ export async function introduce(lab, kit) {
   ms = await becomes(laptop, phone, 'declined');
   record('the phone says no', ms !== null && !await peer(laptop, phone) && !await peer(phone, laptop) && (await about(phone, laptop))?.quiet === true, { ms });
 
-  // Nobody is there at the same time as the others.
   await phone.stop();
   await pc.stop();
   await laptop.send('link', uuid(phone));
@@ -197,7 +186,6 @@ export async function introduce(lab, kit) {
   await lab.converge(30_000);
   await separate('removed again');
 
-  // The pc knows both, and the two cannot reach each other.
   const direct = (loss) => [0, 2].forEach((index) => lab.inside(index, `tc qdisc replace dev direct root netem ${loss}`));
   direct('loss 100%');
   await laptop.send('link', uuid(phone));
@@ -226,7 +214,6 @@ export async function introduce(lab, kit) {
   record('end', true);
 }
 
-/** One of the three has an older build. The others are not offered what cannot work. */
 export async function mixed(lab, kit) {
   const old = Number(kit.args.old ?? 1);
   const devices = await join(lab, kit, 60, [0, 1, 2].map((index) => lab.binaries[index === old ? 1 : 0]));
@@ -243,8 +230,6 @@ export async function mixed(lab, kit) {
   record(`device ${old} is older, and everything still syncs`, !ms.includes(null) && await lab.converge(20_000), { ms });
 }
 
-/** The total on Home: a number that was too high, deletes, cleaned up history, a backup, and an
-    older build. Starts with `--other`, an older build, on all three when there is one. */
 export async function words(lab, kit) {
   const old = lab.binaries[1] === lab.binaries[0] ? null : lab.binaries[1];
   const devices = await join(lab, kit, Math.min(kit.history, 300), [0, 1, 2].map(() => old ?? lab.binaries[0]));
@@ -253,11 +238,9 @@ export async function words(lab, kit) {
   const others = (device) => devices.filter((other) => other !== device);
   const totals = () => Promise.all(devices.map(total));
   const all = (wanted, limit = 60_000) => until(async () => (await totals()).every((found) => found === wanted), limit);
-  /** Whether the day's words are those of the day's dictations, on each device. */
   const today = () => Promise.all(devices.map((device) => device.query(`SELECT COALESCE((SELECT total_words FROM transcription_daily_stats WHERE day=date('now','localtime')),0)
     - (SELECT COALESCE(SUM(words),0) FROM transcriptions WHERE date(created_at,'localtime')=date('now','localtime'))`)));
   const check = async (step, wanted, more = {}) => { const ms = await all(wanted); await record(step, ms !== null, { ms, wanted, totals: await totals(), ...more }); };
-  // Seeding leaves one backdated dictation in today's words, on every build.
   const seeded = await today();
   const record = async (step, ok, more = {}) => {
     const right = (await today()).every((words, index) => words === seeded[index]);
@@ -268,12 +251,10 @@ export async function words(lab, kit) {
     for (const [index, cable] of [[0, 'direct'], [2, 'direct'], [1, 'other'], [2, 'other']]) lab.inside(index, `tc qdisc replace dev ${cable} root netem ${up ? 'delay 20ms' : 'loss 100%'}`);
   };
   const update = async (device) => { await device.stop(); device.starting[0] = lab.binaries[0]; await device.again(); };
-  /** What some dictations add to the total. */
   const added = async (device, uuids) => await device.query(`SELECT SUM(COALESCE(spoken_words, words)) FROM transcriptions WHERE uuid IN (${uuids.map((uuid) => `'${uuid}'`).join()})`);
   const dictate = async (device, count) => { const uuids = []; for (let index = 0; index < count; index++) uuids.push((await device.send('dictate')).uuid); return uuids; };
   const here = async (uuids, limit = 60_000) => until(async () => (await Promise.all(devices.map((device) => device.query(`SELECT COUNT(*) FROM transcriptions WHERE uuid IN (${uuids.map((uuid) => `'${uuid}'`).join()})`)))).every((count) => count === uuids.length), limit);
   const remove = (device, uuids) => uuids.reduce((before, uuid) => before.then(() => device.send('delete', { uuid })), Promise.resolve());
-  /** The bytes of one dictation and of deleting it, on all three cables. */
   const cost = async (name) => {
     const spent = { dictation: [], delete: [] };
     for (const from of [...devices, ...devices]) {
@@ -292,7 +273,6 @@ export async function words(lab, kit) {
     await record(`bytes, ${name}`, true, spent);
   };
 
-  // A dictation was counted with too many words. The others have that number when the app repairs it.
   await here(await dictate(laptop, 2));
   await here(await dictate(phone, 2));
   const right = await total(pc);
@@ -313,7 +293,6 @@ export async function words(lab, kit) {
     const wrong = await totals();
     const newest = await pc.query('SELECT MAX(id) FROM transcriptions');
     await record('older builds: the pc repairs its number and the others keep the old one', wrong[0] === wrong[2] && wrong[0] - wrong[1] === 600, { totals: wrong });
-    // One at a time, as it goes in a home. `--old` stays behind the longest.
     const last = devices[Number(kit.args.old ?? 0)];
     const names = new Map([[laptop, 'laptop'], [pc, 'pc'], [phone, 'phone']]);
     const early = [pc, phone, laptop].filter((device) => device !== last);
@@ -350,7 +329,6 @@ export async function words(lab, kit) {
 
   line(false);
   await kit.sleep(1000);
-  // Each deletes one of its own and one from another device, and all delete the same one.
   const gone = [[made[0][0], made[1][0], made[2][3]], [made[1][1], made[2][0], made[2][3]], [made[2][1], made[0][1], made[2][3]]];
   const own = [];
   for (const [index, device] of devices.entries()) {
@@ -375,13 +353,11 @@ export async function words(lab, kit) {
   await silence();
   now += await added(pc, next);
   await check('the phone cleans up its history', now, { phone: [kept, left], others: await Promise.all([laptop, pc].map((device) => device.query('SELECT COUNT(*) FROM transcriptions'))) });
-  // A dictation whose text only the other two still have.
   const [aged] = await Promise.all([pc.query("SELECT uuid FROM transcriptions WHERE created_at < datetime('now','-12 days') ORDER BY id LIMIT 1")]);
   now -= await added(pc, [aged]);
   await remove(pc, [aged]);
   await check('one of those is deleted on the pc', now);
 
-  // The backup of an earlier version, with the number that was too high.
   const again = structuredClone(backup);
   const numbers = JSON.stringify(again);
   const older = JSON.parse(numbers, (key, value) => key === 'epoch' || key === 'deleted_words' ? undefined : value);
@@ -396,7 +372,6 @@ export async function words(lab, kit) {
   await check('the same backup again, and a restart of all three', now);
 }
 
-/** The words of dictations in a backup, each counted once. */
 function words_of(backup, uuids) {
   const rows = new Map(backup.history.transcriptions.map((row) => [row.uuid, row.spoken_words ?? row.words]));
   return [...new Set(uuids)].reduce((sum, uuid) => sum + rows.get(uuid), 0);

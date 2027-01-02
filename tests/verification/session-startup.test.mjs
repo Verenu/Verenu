@@ -55,7 +55,6 @@ test('session folders are writable only by their owner under any umask', { skip:
       process.umask(umask);
       const stateRoot = path.join(parent, `umask-${umask.toString(8)}`);
       const directory = path.join(stateRoot, 'session');
-      // A folder left by an earlier session is corrected too.
       await fs.mkdir(path.join(directory, 'data'), { recursive: true });
       for (const session of [directory, path.join(stateRoot, 'new-session')]) {
         await createSessionDirectories(stateRoot, session);
@@ -85,21 +84,6 @@ test('cargo directory diagnostics report existence without exposing paths', asyn
   } finally {
     await fs.rm(target, { recursive: true, force: true });
   }
-});
-
-test('backend identity mismatch can include repo-relative digests without source contents', () => {
-  const runner = { commit: 'runner-commit', fingerprint: 'a'.repeat(64), worktree: 'D:\\a\\Verenu\\Verenu' };
-  const sourceChanges = {
-    count: 1,
-    files: [{ path: 'src/generated.rs', before: null, after: { state: 'present', mode: '33188', type: 'file', sha256: 'c'.repeat(64) } }],
-    truncated: false,
-  };
-  const mismatch = sessionIdentityMismatch(runner, {
-    ...runner, fingerprint: 'b'.repeat(64),
-  }, sourceChanges);
-  assert.deepEqual(mismatch.sourceChanges, sourceChanges);
-  assert.equal(JSON.stringify(mismatch).includes('D:\\a\\'), false);
-  assert.equal(JSON.stringify(mismatch).includes('source contents'), false);
 });
 
 test('startup diagnostics expose safe child exit details without log contents', () => {

@@ -1,28 +1,20 @@
-//! What the operating system knows about a connection. Reading it sends nothing.
-
 use std::time::Duration;
 
 use socket2::Socket;
 
-/// A connection as its TCP stack sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Path {
-    /// Time from sending a packet to its confirmation.
     pub round_trip: Duration,
-    /// Bytes the other device has not confirmed.
     pub waiting: u64,
-    /// Changes whenever anything arrives from the other device.
     pub heard: u64,
 }
 
-/// `None` where the system does not say.
 pub fn look(socket: &Socket) -> Option<Path> { system::look(socket) }
 
 /// Keeps the pauses between repeated attempts to send short. They normally double up to
 /// two minutes, so a connection could stay silent long after the signal is back.
 pub fn retry_within(socket: &Socket, longest: Duration) { system::retry_within(socket, longest); }
 
-/// Whether [`retry_within`] works here.
 pub fn retries_fast() -> bool { cfg!(any(target_os = "linux", target_os = "android")) && system::RETRIES_FAST.load(std::sync::atomic::Ordering::Relaxed) }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -141,7 +133,6 @@ mod tests {
         let before = look(&socket).expect("the system describes connections");
         near.set_nonblocking(true).unwrap();
         let settle = || { let mut last = look(&socket).unwrap(); loop { std::thread::sleep(Duration::from_millis(40)); let now = look(&socket).unwrap(); if (now.waiting, now.heard) == (last.waiting, last.heard) { return now; } last = now; } };
-        // Until the other side takes no more in without reading. Its buffer grows for a while.
         let (mut sent, mut stuck) = (0, before);
         for _ in 0..200 {
             while let Ok(more) = near.write(&[7; 65536]) { sent += more; }

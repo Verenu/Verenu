@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use zbus::{OwnedObjectPath, OwnedVariant};
@@ -14,7 +14,6 @@ use blocking::Connection;
 
 const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT_PATH: &str = "/org/a11y/atspi/accessible/root";
-/// Rare and cheap: apps check it only when a window becomes active.
 const KEEPALIVE_EVENT: &str = "window:activate";
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const TEXT: &str = "org.a11y.atspi.Text";
@@ -46,6 +45,12 @@ struct ObjRef {
     path: OwnedObjectPath,
 }
 
+impl From<(String, OwnedObjectPath)> for ObjRef {
+    fn from((bus, path): (String, OwnedObjectPath)) -> Self {
+        Self { bus, path }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FocusedText {
     pub text: String,
@@ -63,6 +68,7 @@ pub enum FocusProbe {
 }
 
 static ENABLED_REQUESTED: AtomicBool = AtomicBool::new(false);
+static CONNECTION: Mutex<Option<Connection>> = Mutex::new(None);
 
 /// Ask toolkits to expose their accessibility trees. Chromium, Electron and Qt
 /// read this flag when they start, so already-running apps pick it up after a
@@ -92,11 +98,6 @@ pub fn ensure_accessibility_enabled() {
             log::debug!("atspi: could not enable toolkit accessibility: {err}");
         }
     });
-}
-
-fn connection_slot() -> &'static Mutex<Option<Connection>> {
-    static SLOT: OnceLock<Mutex<Option<Connection>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
 }
 
 fn connect() -> zbus::Result<Connection> {
@@ -142,7 +143,7 @@ fn with_connection<T: Send>(f: impl FnOnce(&Connection) -> Option<T> + Send) -> 
 
 fn with_connection_on_this_thread<T>(f: impl FnOnce(&Connection) -> Option<T>) -> Option<T> {
     ensure_accessibility_enabled();
-    let mut slot = connection_slot().lock().ok()?;
+    let mut slot = CONNECTION.lock().ok()?;
     if slot.as_ref().is_some_and(|conn| conn.is_closed()) {
         *slot = None;
     }
@@ -200,7 +201,7 @@ fn children(conn: &Connection, obj: &ObjRef) -> Vec<ObjRef> {
     call::<_, Vec<(String, OwnedObjectPath)>>(conn, obj, ACCESSIBLE, "GetChildren", &())
         .unwrap_or_default()
         .into_iter()
-        .map(|(bus, path)| ObjRef { bus, path })
+        .map(ObjRef::from)
         .collect()
 }
 
@@ -232,11 +233,8 @@ fn app_roots_for_pid(conn: &Connection, pid: u32) -> Vec<ObjRef> {
         .collect()
 }
 
-/// Where the keyboard goes in an app, as far as the app tells.
 enum Focus {
-    /// Not necessarily something that can be edited.
     On(ObjRef),
-    /// Several fields claim it, and nothing says which one is right. A guess could read the text of another window.
     Unclear,
     Nowhere,
 }
@@ -258,11 +256,10 @@ fn focused_via_collection(conn: &Connection, scope: &ObjRef) -> Option<ObjRef> {
     );
     call::<_, Vec<(String, OwnedObjectPath)>>(conn, scope, COLLECTION, "GetMatches", &(rule, 1u32, 1i32, true))?
         .into_iter()
-        .map(|(bus, path)| ObjRef { bus, path })
+        .map(ObjRef::from)
         .find(|obj| states(conn, obj).is_some_and(|s| has(s, STATE_FOCUSED) && has(s, STATE_EDITABLE)))
 }
 
-/// Searches one window. `visited` counts towards a budget for all windows of the app.
 fn focused_via_walk(conn: &Connection, frame: &ObjRef, visited: &mut usize) -> Option<ObjRef> {
     let mut stack: Vec<(ObjRef, bool)> = vec![(frame.clone(), false)];
     // Chromium also marks the focused web document as FOCUSED; keep looking
@@ -346,8 +343,14 @@ fn focused_object(conn: &Connection, pid: u32) -> Focus {
     }
 }
 
-fn read_text(conn: &Connection, obj: &ObjRef, pid: u32, radius: i32) -> FocusProbe {
-    read_text_at_depth(conn, obj, pid, radius, 0)
+fn embedded_at(conn: &Connection, obj: &ObjRef, offset: i32) -> Option<ObjRef> {
+    const HYPERTEXT: &str = "org.a11y.atspi.Hypertext";
+    let index: i32 = call(conn, obj, HYPERTEXT, "GetLinkIndex", &(offset,))?;
+    if index < 0 {
+        return None;
+    }
+    let link = ObjRef::from(call::<_, (String, OwnedObjectPath)>(conn, obj, HYPERTEXT, "GetLink", &(index,))?);
+    call::<_, (String, OwnedObjectPath)>(conn, &link, "org.a11y.atspi.Hyperlink", "GetObject", &(0i32,)).map(ObjRef::from)
 }
 
 fn read_text_at_depth(conn: &Connection, obj: &ObjRef, pid: u32, radius: i32, depth: usize) -> FocusProbe {
@@ -407,17 +410,7 @@ fn read_text_at_depth(conn: &Connection, obj: &ObjRef, pid: u32, radius: i32, de
     };
     let anchor = caret.min(count - 1);
     if selection.is_none() && text.chars().nth((anchor - start) as usize) == Some('\u{fffc}') {
-        let embedded = (|| {
-            let index: i32 = call(conn, obj, "org.a11y.atspi.Hypertext", "GetLinkIndex", &(anchor,))?;
-            if index < 0 { return None; }
-            let (bus, path): (String, OwnedObjectPath) =
-                call(conn, obj, "org.a11y.atspi.Hypertext", "GetLink", &(index,))?;
-            let link = ObjRef { bus, path };
-            let (bus, path): (String, OwnedObjectPath) =
-                call(conn, &link, "org.a11y.atspi.Hyperlink", "GetObject", &(0i32,))?;
-            Some(ObjRef { bus, path })
-        })();
-        if let Some(embedded) = embedded {
+        if let Some(embedded) = embedded_at(conn, obj, anchor) {
             if let FocusProbe::Text(mut focused) = read_text_at_depth(conn, &embedded, pid, radius, depth + 1) {
                 focused.starts_at_field_start &= anchor == 0;
                 focused.ends_at_field_end &= anchor == count - 1;
@@ -444,7 +437,7 @@ pub fn read_focused(pid: u32, radius: i32) -> FocusProbe {
     }
     with_connection(|conn| {
         let read = || match focused_object(conn, pid) {
-            Focus::On(obj) => read_text(conn, &obj, pid, radius),
+            Focus::On(obj) => read_text_at_depth(conn, &obj, pid, radius, 0),
             Focus::Unclear | Focus::Nowhere => FocusProbe::Unavailable,
         };
         let probe = read();
@@ -455,11 +448,6 @@ pub fn read_focused(pid: u32, radius: i32) -> FocusProbe {
         Some(read())
     })
     .unwrap_or(FocusProbe::Unavailable)
-}
-
-#[cfg(test)]
-fn read_address_bar(pid: u32) -> Option<String> {
-    read_address_bar_for_window(pid, "")
 }
 
 fn address_bar_identifier(attributes: &HashMap<String, String>) -> bool {
@@ -481,10 +469,15 @@ fn is_browser_chrome(conn: &Connection, obj: &ObjRef, frame: &ObjRef) -> bool {
         let role = call::<_, u32>(conn, &current, ACCESSIBLE, "GetRole", &());
         if matches!(role, Some(ROLE_DOCUMENT_WEB | ROLE_DOCUMENT_FRAME)) { return false; }
         toolbar |= role == Some(ROLE_TOOL_BAR);
-        let Some((bus, path)) = get_property::<(String, OwnedObjectPath)>(conn, &current, ACCESSIBLE, "Parent") else { return false; };
-        current = ObjRef { bus, path };
+        let Some(parent) = get_property::<(String, OwnedObjectPath)>(conn, &current, ACCESSIBLE, "Parent") else { return false; };
+        current = parent.into();
     }
     false
+}
+
+fn address_text(conn: &Connection, obj: &ObjRef) -> Option<String> {
+    let count = get_property::<i32>(conn, obj, TEXT, "CharacterCount").filter(|count| (1..=2048).contains(count))?;
+    call(conn, obj, TEXT, "GetText", &(0i32, count))
 }
 
 fn address_bar_via_collection(conn: &Connection, frame: &ObjRef) -> Option<Option<String>> {
@@ -496,15 +489,9 @@ fn address_bar_via_collection(conn: &Connection, frame: &ObjRef) -> Option<Optio
     );
     let matches: Vec<(String, OwnedObjectPath)> =
         call(conn, frame, COLLECTION, "GetMatches", &(rule, 1u32, 8i32, true))?;
-    for (bus, path) in matches {
-        let obj = ObjRef { bus, path };
-        if !is_browser_chrome(conn, &obj, frame) { continue; }
-        let text = get_property::<i32>(conn, &obj, TEXT, "CharacterCount")
-            .filter(|count| (1..=2048).contains(count))
-            .and_then(|count| call::<_, String>(conn, &obj, TEXT, "GetText", &(0i32, count)));
-        return Some(text);
-    }
-    None
+    matches.into_iter().map(ObjRef::from)
+        .find(|obj| is_browser_chrome(conn, obj, frame))
+        .map(|obj| address_text(conn, &obj))
 }
 
 pub fn read_address_bar_for_window(pid: u32, title: &str) -> Option<String> {
@@ -572,9 +559,7 @@ fn read_address_bar_inner(pid: u32, title: &str) -> Option<String> {
                     let attrs = call::<_, HashMap<String, String>>(conn, &obj, ACCESSIBLE, "GetAttributes", &()).unwrap_or_default();
                     let exact = address_bar_identifier(&attrs);
                     if !exact && !in_toolbar { continue; }
-                    let text = get_property::<i32>(conn, &obj, TEXT, "CharacterCount")
-                        .filter(|count| (1..=2048).contains(count))
-                        .and_then(|count| call::<_, String>(conn, &obj, TEXT, "GetText", &(0i32, count)));
+                    let text = address_text(conn, &obj);
                     if exact { return text; }
                     if let Some(text) = text {
                         if crate::core::browser_probe::extract_domain(&text).is_some() {
@@ -620,7 +605,7 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
         runtime.block_on(async {
             tokio::spawn(async {
-                let _ = read_address_bar(std::process::id());
+                let _ = read_address_bar_for_window(std::process::id(), "");
                 let _ = read_focused(std::process::id(), 16);
             })
             .await
@@ -682,39 +667,6 @@ mod tests {
         let encoded = output.lines().find_map(|line| line.strip_prefix("VERENU_FIXTURE_DISCOVERED:"))?;
         let (bus, path): (String, String) = serde_json::from_str(encoded).expect("decode owned fixture identity");
         Some(ObjRef { bus, path: OwnedObjectPath::try_from(path).expect("fixture object path") })
-    }
-
-    #[test]
-    fn formatting_fixture_readiness_waits_and_times_out() {
-        let mut attempts = 0;
-        assert_eq!(wait_for_fixture(Duration::from_secs(1), |_| {
-            attempts += 1;
-            (attempts == 3).then_some(42)
-        }), Some(42));
-        let started = std::time::Instant::now();
-        assert!(wait_for_fixture::<()>(Duration::from_millis(100), |_| None).is_none());
-        assert!(started.elapsed() < Duration::from_secs(1));
-    }
-
-    #[test]
-    fn formatting_fixture_readiness_rejects_late_success() {
-        assert!(wait_for_fixture::<u32>(Duration::ZERO, |_| {
-            panic!("expired deadline must not start discovery");
-        }).is_none());
-        assert_eq!(wait_for_fixture(Duration::from_millis(10), |_| {
-            std::thread::sleep(Duration::from_millis(100));
-            Some(42)
-        }), None);
-    }
-
-    #[test]
-    fn formatting_fixture_readiness_cancels_and_reaps_blocked_discovery() {
-        let mut child = DiscoveryChild(std::process::Command::new("sleep")
-            .arg("60").spawn().unwrap());
-        let started = std::time::Instant::now();
-        assert!(!wait_for_discovery_child(&mut child, started + Duration::from_millis(20)).unwrap());
-        assert!(child.0.try_wait().unwrap().is_some(), "blocked discovery must be reaped");
-        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

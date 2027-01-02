@@ -30,7 +30,6 @@ const sections = ['Models', 'Privacy', 'Microphone & sound', 'About', 'General']
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   try {
-    // Compile the lazy settings modules in Vite before timing a fresh browser context.
     const warmup = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     try {
       await seedDevState(warmup, { settings: { setup_complete: true, legacy_features_enabled: true } });
@@ -51,8 +50,6 @@ const sections = ['Models', 'Privacy', 'Microphone & sound', 'About', 'General']
     const settingsStart = performance.now();
     await page.locator('.nav-item:has-text("Settings")').click({ timeout: TIMEOUT });
     await page.locator('.settings-page').waitFor({ state: 'visible', timeout: TIMEOUT });
-    // Count the entrance animation under Settings opening, not section changes.
-    // The trial waits for actionability without activating the section.
     await page.locator('.settings-nav-item', { hasText: sections[0] }).click({ trial: true, timeout: TIMEOUT });
     const settingsOpen = performance.now() - settingsStart;
     const sectionTimes = [];

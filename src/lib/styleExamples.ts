@@ -1,6 +1,5 @@
 import type { CleanupIntensity, ToneId } from './settings';
 
-/** One spoken sentence, shown everywhere a cleanup level or tone is chosen so the choices compare at a glance. */
 export const SPOKEN_EXAMPLE = "so um i was thinking like we should probably leave a bit earlier you know cause there's gonna be traffic i think";
 
 export type AiCleanup = Extract<CleanupIntensity, 'light' | 'medium' | 'high'>;
@@ -12,7 +11,6 @@ export const CLEANUP_LEVELS: { id: Exclude<CleanupIntensity, 'rules'>; name: str
   { id: 'high', name: 'Strong', desc: 'Rewrites it short and direct.' },
 ];
 
-/** From loosest to strictest, so the list reads as a scale like the cleanup levels do. */
 export const TONES: { id: ToneId; name: string; desc: string }[] = [
   { id: 'very_casual', name: 'Very casual', desc: 'Mostly lowercase, light punctuation.' },
   { id: 'casual', name: 'Casual', desc: 'Contractions, normal punctuation.' },
@@ -40,10 +38,8 @@ const WRITTEN: Record<AiCleanup, Record<ToneId, string>> = {
 const isAi = (cleanup: string): cleanup is AiCleanup => cleanup in WRITTEN;
 const isTone = (tone: string): tone is ToneId => tone in WRITTEN.light;
 
-/** Tone and instructions are only read by AI cleanup, not by Off or the older Basic rules. */
 export const usesTone = isAi;
 
-/** How the spoken example comes out. Basic ("rules") has no tone, so it reads like Light. */
 export function writtenExample(cleanup: string, tone: string): string {
   if (cleanup === 'none') return SPOKEN_EXAMPLE;
   if (!isAi(cleanup)) return WRITTEN.light.casual;

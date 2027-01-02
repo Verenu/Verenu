@@ -1,22 +1,13 @@
-//! What the `diagnostics` permission may show of a log message.
-//!
-//! A formatted message can hold anything its arguments held: an error that quotes a
-//! provider's answer, a window title, dictated text. So nothing is searched for and
-//! removed. The message is rebuilt from the format string in Verenu's own source, and
-//! an argument is shown only if its name and its shape are both listed here.
-
 use super::diagnostics::{LogLevel, Origin, StructuredLogEntry};
 use serde::Serialize;
 
 const HIDDEN: &str = "…";
 
-/// Arguments that name a fixed state, or a provider or model the user selected.
 const NAMES: &[&str] = &[
     "provider", "model", "result", "kind", "language", "case_decision", "context_state",
     "probe_source", "selection_state", "finish_reason", "stop_reason", "source",
 ];
 
-/// Arguments that count or measure something.
 const MEASURES: &[&str] = &[
     "gen", "generation", "id", "index", "attempt", "status", "words", "chars", "lines", "count",
     "samples", "clips", "entries", "level", "progress", "duration", "rms", "words_per_sec",
@@ -27,13 +18,10 @@ const MEASURE_SUFFIXES: &[&str] = &[
 ];
 
 pub struct PublicMessage {
-    /// The format string with every argument hidden. Stable across occurrences.
     pub template: String,
     pub text: String,
 }
 
-/// `None` when no log call in `file` could have produced `message`, which includes
-/// every message from a dependency.
 pub fn message(file: Option<&str>, message: &str) -> Option<PublicMessage> {
     verenu_log_templates::in_file(file?)
         .iter()
@@ -47,7 +35,6 @@ pub struct PublicLog {
     timestamp_ms: u64,
     level: LogLevel,
     subsystem: String,
-    /// Source file and line of the log call.
     source: Option<String>,
     message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,7 +62,6 @@ pub struct PublicFailure {
     pub category: &'static str,
     pub source: Option<String>,
     pub cause: Option<String>,
-    /// Built from fixed text only: a hash of the real cause would let a reader confirm a guess.
     pub fingerprint: String,
 }
 
@@ -91,7 +77,6 @@ pub fn failure(origin: Origin, subsystem: &str, operation: Option<&str>, cause: 
     }
 }
 
-/// Splits a format string into its literal parts; an argument sits between two parts.
 fn literal_parts(template: &str) -> Vec<String> {
     let mut parts = vec![String::new()];
     let mut chars = template.chars().peekable();
@@ -117,12 +102,9 @@ fn render(template: &str, message: &str) -> Option<(usize, PublicMessage)> {
     if length == 0 {
         return None;
     }
-    // Stored messages are trimmed, and cut at a fixed length.
     let cut = message.chars().count() >= super::diagnostics::MAX_MESSAGE_CHARS;
     let mut rest = message.strip_prefix(parts[0].trim_end())?.trim_start();
     let mut text = parts[0].clone();
-    // Once an argument holds free text, the text itself could contain the next literal
-    // part, so nothing after it can be matched to an argument with certainty.
     let mut aligned = true;
     for (index, pair) in parts.windows(2).enumerate() {
         let (before, after) = (pair[0].as_str(), pair[1].as_str());
@@ -159,7 +141,6 @@ fn may_show(before: &str, value: &str) -> bool {
             && value.parse::<f64>().is_ok())
 }
 
-/// The shape of a provider id, a model id or a fixed state name.
 pub fn is_identifier(value: &str) -> bool {
     (1..=96).contains(&value.len())
         && value.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.:/@+".contains(&c))

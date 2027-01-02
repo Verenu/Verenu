@@ -4,7 +4,7 @@ pub mod browser_probe;
 pub mod context;
 pub mod context_probe;
 pub mod hotkey;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(target_os = "linux")]
 pub mod hyprland;
 pub mod injection;
 pub mod input_activity;

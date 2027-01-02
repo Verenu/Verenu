@@ -48,17 +48,11 @@ class VerenuDictationService : Service() {
                 // Android and leaves Rust recording. Keep the action quick and
                 // finish the service only after the backend has acknowledged.
                 runBackendCommand(startId) { VerenuBridge(this@VerenuDictationService).stopRecording() }
-                return START_NOT_STICKY
             }
-            ACTION_CANCEL -> {
-                runBackendCommand(startId) { VerenuBridge(this@VerenuDictationService).cancelRecording() }
-                return START_NOT_STICKY
-            }
-            else -> {
-                startAsMicrophoneService(startId)
-                return START_NOT_STICKY
-            }
+            ACTION_CANCEL -> runBackendCommand(startId) { VerenuBridge(this@VerenuDictationService).cancelRecording() }
+            else -> startAsMicrophoneService(startId)
         }
+        return START_NOT_STICKY
     }
 
     private fun runBackendCommand(startId: Int, command: () -> JSONObject?) {
@@ -84,7 +78,6 @@ class VerenuDictationService : Service() {
     }
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < 26) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
         try {
             manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
@@ -108,8 +101,7 @@ class VerenuDictationService : Service() {
 
     private fun actionIntent(action: String, requestCode: Int): PendingIntent {
         val intent = Intent(this, VerenuDictationService::class.java).setAction(action)
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getService(this, requestCode, intent, flags)
     }
 

@@ -1,5 +1,4 @@
 <script lang="ts">
-  /** Compact leaves the versions to the tooltips, for the row in Settings. */
   let { compact = false }: { compact?: boolean } = $props();
 
   import { privacyUrl, termsUrl } from './consent';

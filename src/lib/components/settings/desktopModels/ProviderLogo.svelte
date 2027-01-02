@@ -8,7 +8,6 @@
   import { providerDisplayLabel } from '../models';
   import ProviderTile from '../ProviderTile.svelte';
 
-  /** The logo of a provider. `local` is this computer. */
   let { id, size = 28 }: { id: ProviderId; size?: number } = $props();
 
   const own = $derived(customProvider(id));

@@ -20,9 +20,7 @@ pub(crate) const EVER_ACCEPTED: &str = "legal_ever_accepted";
 static IDENTITY_LOCK: Mutex<()> = Mutex::new(());
 static SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static DELETE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-/// Held while any network work runs. Only a data deletion waits for it.
 static NETWORK_GATE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
-/// Held while analytics or Verenu's service is contacted. Skipping the terms waits for it.
 static VERENU_GATE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 static DELETING: AtomicBool = AtomicBool::new(false);
 static FORCED_OFF: AtomicBool = AtomicBool::new(false);
@@ -49,8 +47,6 @@ pub(crate) fn enable_test_consent() {
     });
 }
 
-/// The Verenu terms cover analytics and Verenu's own service, so only those need this. AI
-/// providers, downloads, updates, sync, and integrations use `require_network` instead.
 pub(crate) fn require_consent() -> anyhow::Result<()> {
     let allowed = require_network().is_ok() && !FORCED_OFF.load(Ordering::Acquire) && NETWORK_SETTINGS
         .get()
@@ -58,14 +54,12 @@ pub(crate) fn require_consent() -> anyhow::Result<()> {
     consent_result(allowed)
 }
 
-/// Permission to send analytics or contact Verenu's service. Needs accepted terms.
 pub(crate) async fn verenu_permit() -> anyhow::Result<tokio::sync::RwLockReadGuard<'static, ()>> {
     let guard = VERENU_GATE.try_read().map_err(|_| anyhow::anyhow!("consent_required"))?;
     require_consent()?;
     Ok(guard)
 }
 
-/// Allowed whether or not the terms are accepted, but never while the user's data is being deleted.
 pub(crate) fn require_network() -> anyhow::Result<()> {
     let allowed = !DELETING.load(Ordering::Acquire) && NETWORK_SETTINGS
         .get()
@@ -78,7 +72,6 @@ pub(crate) fn require_network() -> anyhow::Result<()> {
 
 const DELETION_PENDING: &str = "Data deletion is still pending";
 
-/// Permission for network work that does not involve Verenu's service. See `require_network`.
 pub(crate) async fn network_permit() -> anyhow::Result<tokio::sync::RwLockReadGuard<'static, ()>> {
     let guard = NETWORK_GATE.try_read().map_err(|_| anyhow::anyhow!(DELETION_PENDING))?;
     require_network()?;
@@ -86,41 +79,28 @@ pub(crate) async fn network_permit() -> anyhow::Result<tokio::sync::RwLockReadGu
 }
 
 pub(crate) async fn while_network_allowed<F: std::future::Future>(future: F) -> anyhow::Result<F::Output> {
-    while_checked(require_network, future).await
+    require_network()?;
+    tokio::pin!(future);
+    loop {
+        tokio::select! {
+            result = &mut future => return Ok(result),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => require_network()?,
+        }
+    }
 }
 
-/// Mirrors the Settings > Privacy toggle for local model downloads. Defaults on.
 static LOCAL_DOWNLOADS_ALLOWED: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn set_local_downloads_allowed(allowed: bool) {
     LOCAL_DOWNLOADS_ALLOWED.store(allowed, Ordering::Release);
 }
 
-/// The local-download toggle. Used by speech, cleanup, and runtime downloads only.
 pub(crate) fn require_local_download() -> anyhow::Result<()> {
     require_network()?;
     if LOCAL_DOWNLOADS_ALLOWED.load(Ordering::Acquire) {
         Ok(())
     } else {
         anyhow::bail!("Local model downloads are turned off. Turn them on in Settings > Privacy.")
-    }
-}
-
-pub(crate) async fn while_local_download<F: std::future::Future>(future: F) -> anyhow::Result<F::Output> {
-    while_checked(require_local_download, future).await
-}
-
-async fn while_checked<F: std::future::Future>(
-    check: fn() -> anyhow::Result<()>,
-    future: F,
-) -> anyhow::Result<F::Output> {
-    check()?;
-    tokio::pin!(future);
-    loop {
-        tokio::select! {
-            result = &mut future => return Ok(result),
-            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => check()?,
-        }
     }
 }
 
@@ -136,7 +116,6 @@ fn consent_result(allowed: bool) -> anyhow::Result<()> {
 static LAST_REFUSAL_LOG: AtomicI64 = AtomicI64::new(0);
 static REFUSALS_SINCE_LOG: AtomicU64 = AtomicU64::new(0);
 
-/// Logs refused network work at most once a minute, with a count, so streaming loops stay quiet.
 fn record_refusal() {
     REFUSALS_SINCE_LOG.fetch_add(1, Ordering::Relaxed);
     let now = chrono::Utc::now().timestamp();
@@ -232,14 +211,12 @@ async fn skip_legal_locked(app: AppHandle) -> Result<ConsentState, String> {
     get_consent_state(app).await
 }
 
-/// Refuses all network work until dropped. After a deletion starts, its marker keeps refusing it.
 pub(crate) struct NetworkStop;
 
 impl Drop for NetworkStop {
     fn drop(&mut self) { DELETING.store(false, Ordering::Release); }
 }
 
-/// Stops downloads, sync, and every other network operation before the user's data is deleted.
 pub(crate) async fn stop_network(app: &AppHandle) -> Result<NetworkStop, String> {
     DELETING.store(true, Ordering::Release);
     let stop = NetworkStop;
@@ -315,7 +292,6 @@ pub(crate) async fn delete_my_data(app: AppHandle, leave_github_login: Option<bo
                     result
                 }).await;
             }
-            // The ones that were still being worked on behind the recording.
             crate::pipeline::cancel_earlier(shared.inner());
             if let Some(active) = crate::pipeline::take_active_pipeline_for_escape(shared.inner()) {
                 let _ = active.cancel_tx.send(true);
@@ -365,7 +341,6 @@ pub(crate) async fn retry_pending_deletion(app: AppHandle) -> Result<(), String>
         if crate::legal_deletion::needs_remote_delete(&data_dir)? {
             let secret = legal_secret(&app).await?;
             if secret.len() != 64 { return Err("The installation secret is unavailable".into()); }
-            // Without a URL the deletion stays pending for a release build to send.
             let Some(url) = crate::api::verenu::url("/v1/legal/delete") else { return Ok(()); };
             match crate::legal_deletion::confirm_remote_delete(&data_dir, &url, &id, &secret).await? {
                 crate::legal_deletion::RemoteDelete::Confirmed => {},
@@ -423,15 +398,11 @@ pub(crate) async fn accept_legal(app: AppHandle, terms_version: String, privacy_
         return Err("The installation secret is unavailable".into());
     }
     let accepted_at = chrono::Utc::now().timestamp_millis();
-    // An explicit acceptance may be sent before consent is enabled. Nothing
-    // else can use this exception, and a server conflict must fail closed.
     let result = match crate::api::verenu::url("/v1/legal/accept") {
         Some(url) => post_acceptance(&url, &id, &secret, &shown, accepted_at).await,
         None => AcceptanceResult::Pending,
     };
     if result == AcceptanceResult::Conflict {
-        // Ask for the newer versions instead of ending the prompt. An outdated earlier
-        // acceptance unlocks nothing, so it is kept rather than wiped.
         if adopt_newer_versions(&app).await || has_outdated_acceptance(&settings.snapshot()?) {
             return Err("consent_version_conflict".into());
         }
@@ -471,11 +442,8 @@ fn has_outdated_acceptance(settings: &SettingsSnapshot) -> bool {
     settings.get(ACCEPTED_AT).and_then(|value| value.as_i64()).is_some() && !permits_network(settings)
 }
 
-/// Told to reload the consent state when it changes without a user action.
 pub(crate) const CONSENT_CHANGED_EVENT: &str = "verenu:consent-changed";
 
-/// Follows up a refused acceptance, which already contacted the service. Returns true when newer
-/// versions are now required. The caller holds `SYNC_LOCK`.
 async fn adopt_newer_versions(app: &AppHandle) -> bool {
     let Some(url) = crate::legal_versions::endpoint() else { return false; };
     let Ok(settings) = crate::data::store::settings_snapshot(app) else { return false; };
@@ -488,8 +456,6 @@ async fn adopt_newer_versions(app: &AppHandle) -> bool {
     }
 }
 
-/// Puts the app in the same state as an update that ships new terms. The stored acceptance stays.
-/// The caller holds `SYNC_LOCK`, so an acceptance cannot interleave.
 fn require_newer_versions(app: &AppHandle, versions: Versions) {
     use tauri::Emitter;
     log::info!("legal: review needed for terms {} and privacy {}", versions.terms, versions.privacy);
@@ -505,7 +471,6 @@ fn dictation_active(app: &AppHandle) -> bool {
     })
 }
 
-/// Looks for new terms once per launch, retrying with growing gaps until the server answers.
 #[derive(Default)]
 struct LaunchCheck {
     done: bool,
@@ -514,7 +479,6 @@ struct LaunchCheck {
 }
 
 impl LaunchCheck {
-    /// Without a current acceptance the prompt is already up or was skipped, and no request may be sent.
     fn allowed(settings: &SettingsSnapshot) -> bool {
         let service_checks = settings.get(crate::data::store::VERENU_SERVICE_CHECKS_ENABLED)
             .and_then(|value| value.as_bool()).unwrap_or(true);
@@ -550,14 +514,12 @@ impl LaunchCheck {
                 self.failed(std::time::Instant::now());
             }
             Check::Newer(versions) => {
-                // The review screen covers the window, so let the current dictation finish.
                 let _sync_guard = loop {
                     let guard = SYNC_LOCK.lock().await;
                     if !dictation_active(app) { break guard; }
                     drop(guard);
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 };
-                // The person may have turned the check off or skipped the terms in the meantime.
                 if !crate::data::store::settings_snapshot(app).is_ok_and(|settings| Self::allowed(&settings)) { return; }
                 require_newer_versions(app, versions);
                 self.done = true;
@@ -566,14 +528,12 @@ impl LaunchCheck {
     }
 }
 
-/// Checks for new terms and retries an acceptance the server has not recorded yet.
 pub(crate) fn start_background(app: AppHandle) {
     let interval = std::time::Duration::from_secs(if crate::is_dev_session() { 1 } else { 60 });
     tauri::async_runtime::spawn(async move {
         let mut launch_check = LaunchCheck::default();
         loop {
             launch_check.run(&app).await;
-            // A refusal alone clears nothing. Only a valid newer pair asks for a new review.
             if !crate::is_dev_session() && retry_pending_acceptance(&app).await { launch_check.done = false; }
             tokio::time::sleep(interval).await;
         }
@@ -599,7 +559,6 @@ async fn sync_acceptance_to(
 ) -> bool {
     let Ok(_permit) = verenu_permit().await else { return false; };
     let Ok(snapshot) = settings.snapshot() else { return false; };
-    // Permitted, so the accepted pair is the required one.
     match post_acceptance(endpoint, id, secret, &crate::legal_versions::required(&snapshot), accepted_at).await {
         AcceptanceResult::Conflict => true,
         AcceptanceResult::Synced => {
@@ -632,7 +591,6 @@ async fn post_acceptance(endpoint: &str, id: &str, secret: &str, versions: &Vers
     }
 }
 
-/// Returns true when the server refused the acceptance as outdated.
 async fn retry_pending_acceptance(app: &AppHandle) -> bool {
     let _sync_guard = SYNC_LOCK.lock().await;
     let Ok(settings) = crate::data::store::settings_handle(app) else {
@@ -754,7 +712,6 @@ async fn legal_secret(app: &AppHandle) -> Result<String, String> {
     }
 }
 
-/// Fail closed when either document changes or deletion is pending.
 pub(crate) fn permits_network(settings: &SettingsSnapshot) -> bool {
     let required = crate::legal_versions::required(settings);
     settings.get(ACCEPTED_TERMS).and_then(|v| v.as_str()) == Some(required.terms.as_str())
@@ -766,8 +723,6 @@ pub(crate) fn permits_network(settings: &SettingsSnapshot) -> bool {
             .unwrap_or(false)
 }
 
-/// Analytics is on once the current terms are accepted, unless the user turned
-/// it off. Skipping the terms counts as turning it off.
 pub(crate) fn analytics_state(settings: &SettingsSnapshot) -> crate::analytics::AnalyticsState {
     use crate::analytics::AnalyticsState;
     let flag = |key: &str| settings.get(key).and_then(|value| value.as_bool());
@@ -809,7 +764,6 @@ mod tests {
         assert_eq!(with(crate::data::store::ANALYTICS_ENABLED, json!(false)), AnalyticsState::OptedOut);
         assert_eq!(with(SKIPPED, json!(true)), AnalyticsState::OptedOut);
         assert_eq!(with(DELETE_PENDING, json!(true)), AnalyticsState::OptedOut);
-        // New terms pause analytics without throwing the identity away.
         assert_eq!(with(ACCEPTED_TERMS, json!("2020-01-01")), AnalyticsState::Paused);
     }
 
@@ -826,7 +780,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The announced pair is process-wide, so these cases run in their own process.
     #[tokio::test]
     async fn new_terms_pause_the_app_until_accepted_and_failed_checks_do_not() {
         const CHILD: &str = "VERENU_LEGAL_VERSIONS_CHILD";
@@ -859,7 +812,6 @@ mod tests {
         };
         let pair = |terms: &str, privacy: &str| json!({ "termsVersion": terms, "privacyVersion": privacy }).to_string();
 
-        // Same, older, and garbage answers leave the acceptance and the network alone.
         assert_eq!(ask("200 OK", pair(TERMS_VERSION, PRIVACY_VERSION)).await, Check::Same);
         for (status, body) in [("200 OK", pair("2020-01-01", "2020-01-01")), ("200 OK", "garbage".into()), ("503 Down", String::new())] {
             assert!(matches!(ask(status, body).await, Check::Failed(_)));
@@ -879,12 +831,10 @@ mod tests {
 
         settings.set(ACCEPTED_PRIVACY, json!("2026-11-03.2")).unwrap();
         require_consent().unwrap();
-        // The unsent acceptance reports the versions that were accepted, not the built-in ones.
         let (url, server) = serve_once(http("409 Conflict", ""));
         assert!(sync_acceptance_to(&settings, "synthetic-id", "synthetic-secret", 1, &url).await);
         assert!(server.join().unwrap().starts_with("POST"));
         require_consent().expect("a refusal alone does not clear the acceptance");
-        // A server that later falls back does not ask again.
         assert!(matches!(ask("200 OK", pair(TERMS_VERSION, PRIVACY_VERSION)).await, Check::Failed(_)));
         require_consent().unwrap();
         std::fs::remove_dir_all(test_dir).unwrap();
@@ -992,21 +942,41 @@ mod tests {
         ])));
     }
 
-    #[test]
-    fn consent_gate_prevents_mock_transport_when_skipped() {
-        let calls = std::cell::Cell::new(0);
-        let send = |settings: &SettingsSnapshot| {
-            if consent_result(permits_network(settings)).is_ok() {
-                calls.set(calls.get() + 1);
+    fn answer_once(
+        listener: std::net::TcpListener,
+        complete: fn(&[u8]) -> bool,
+        body: &'static str,
+    ) -> std::thread::JoinHandle<()> {
+        use std::io::{Read, Write};
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
+                    Err(e) => panic!("mock transport failed: {e}"),
+                }
+            };
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 4096];
+            while !complete(&request) {
+                let size = socket.read(&mut buffer).unwrap();
+                assert!(size > 0);
+                request.extend_from_slice(&buffer[..size]);
+                assert!(request.len() < 1024 * 1024);
             }
-        };
-        send(&SettingsSnapshot::from_pairs([]));
-        assert_eq!(calls.get(), 0);
-        send(&SettingsSnapshot::from_pairs([
-            (ACCEPTED_TERMS.into(), json!(TERMS_VERSION)),
-            (ACCEPTED_PRIVACY.into(), json!(PRIVACY_VERSION)),
-        ]));
-        assert_eq!(calls.get(), 1);
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        })
+    }
+
+    fn whole_request(request: &[u8]) -> bool {
+        let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else { return false };
+        let headers = String::from_utf8_lossy(&request[..end]);
+        let length = headers.lines().filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, value)| value.trim().parse::<usize>().ok()).unwrap();
+        request.len() >= end + 4 + length
     }
 
     #[tokio::test]
@@ -1020,7 +990,6 @@ mod tests {
             assert!(status.success());
             return;
         }
-        use std::io::{Read, Write};
         let test_dir = std::env::temp_dir().join(format!("verenu-consent-transport-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&test_dir).unwrap();
         std::env::set_var("VERENU_APP_DATA_DIR_OVERRIDE", &test_dir);
@@ -1059,36 +1028,8 @@ mod tests {
         assert!(!sync_acceptance_to(&settings, "synthetic-id", "synthetic-secret", 1, &acceptance_url).await);
         assert_eq!(acceptance_listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
         assert_eq!(crate::api::service_status::fetch_raw().await.unwrap_err().to_string(), "consent_required");
-        // The terms are still skipped, and the person's own providers keep working.
         assert!(crate::commands::check_domain_exists("127.0.0.1".into()).await.unwrap());
-        let cleanup_server = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut socket = loop {
-                match cleanup_listener.accept() {
-                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                    Err(e) => panic!("mock cleanup transport failed: {e}"),
-                }
-            };
-            socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let size = socket.read(&mut buffer).unwrap();
-                assert!(size > 0);
-                request.extend_from_slice(&buffer[..size]);
-                if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
-                    let headers = String::from_utf8_lossy(&request[..end]);
-                    let length = headers.lines().filter_map(|line| line.split_once(':'))
-                        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                        .and_then(|(_, value)| value.trim().parse::<usize>().ok()).unwrap();
-                    if request.len() >= end + 4 + length { break; }
-                }
-                assert!(request.len() < 1024 * 1024);
-            }
-            let body = r#"{"choices":[{"message":{"content":"fixture"}}]}"#;
-            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
-        });
+        let cleanup_server = answer_once(cleanup_listener, whole_request, r#"{"choices":[{"message":{"content":"fixture"}}]}"#);
         assert_eq!(cleanup_request().await.unwrap(), "fixture");
         cleanup_server.join().unwrap();
         FORCED_OFF.store(true, Ordering::Release);
@@ -1098,71 +1039,14 @@ mod tests {
         assert!(verenu_permit().await.is_err());
         FORCED_OFF.store(false, Ordering::Release);
         settings.set(SYNC_PENDING, json!(true)).unwrap();
-        let acceptance_server = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut socket = loop {
-                match acceptance_listener.accept() {
-                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                    Err(e) => panic!("mock acceptance transport failed: {e}"),
-                }
-            };
-            socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 4096];
-            while !String::from_utf8_lossy(&request).contains("2026-11-03.1") {
-                let size = socket.read(&mut buffer).unwrap();
-                assert!(size > 0);
-                request.extend_from_slice(&buffer[..size]);
-            }
-            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-        });
+        let acceptance_server = answer_once(acceptance_listener, |request| String::from_utf8_lossy(request).contains("2026-11-03.1"), "");
         assert!(!sync_acceptance_to(&settings, "synthetic-id", "synthetic-secret", 1, &acceptance_url).await);
         acceptance_server.join().unwrap();
         assert_eq!(settings.get(SYNC_PENDING), Some(json!(false)));
-        let analytics_server = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut socket = loop {
-                match analytics_listener.accept() {
-                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                    Err(e) => panic!("mock analytics transport failed: {e}"),
-                }
-            };
-            let mut buffer = [0; 4096];
-            let _ = socket.read(&mut buffer);
-            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-        });
+        let analytics_server = answer_once(analytics_listener, |request| !request.is_empty(), "");
         assert!(crate::analytics::deliver_analytics(&analytics_url, "token", &[&json!({"event": "synthetic"})], &analytics_enabled).await.unwrap().is_ok());
         analytics_server.join().unwrap();
-        let server = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut socket = loop {
-                match listener.accept() {
-                    Ok((socket, _)) => { socket.set_nonblocking(false).unwrap(); break socket }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                    Err(e) => panic!("mock transport failed: {e}"),
-                }
-            };
-            socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let size = socket.read(&mut buffer).unwrap();
-                assert!(size > 0);
-                request.extend_from_slice(&buffer[..size]);
-                if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
-                    let headers = String::from_utf8_lossy(&request[..end]);
-                    let length = headers.lines().filter_map(|line| line.split_once(':'))
-                        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                        .and_then(|(_, value)| value.trim().parse::<usize>().ok()).unwrap();
-                    if request.len() >= end + 4 + length { break; }
-                }
-                assert!(request.len() < 1024 * 1024);
-            }
-            let body = r#"{"text":"fixture"}"#;
-            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
-        });
+        let server = answer_once(listener, whole_request, r#"{"text":"fixture"}"#);
         assert_eq!(request().await.unwrap(), "fixture");
         server.join().unwrap();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();

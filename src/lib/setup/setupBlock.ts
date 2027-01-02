@@ -1,10 +1,8 @@
 import type { TryItReadiness } from './tryItReadiness';
 
-/** `needs-engine`: nothing has been chosen yet to turn speech into text. */
 export type SetupReadiness = TryItReadiness | { kind: 'needs-engine' };
 export type CorePermission = 'microphone' | 'accessibility';
 
-/** Fixed categories. The backend turns anything else into `unknown`. */
 export type SetupBlockReason =
   | 'no_key'
   | 'invalid_key'
@@ -24,7 +22,6 @@ export type SetupBlockInput = {
   saveFailed: boolean;
   keySaveFailed: boolean;
   missingPermission: CorePermission | null;
-  /** The desktop gave Verenu no dictation shortcut. */
   shortcutUnavailable: boolean;
   readiness: SetupReadiness;
 };
@@ -42,7 +39,6 @@ const readinessReasons: Record<SetupReadiness['kind'], SetupBlockReason | null> 
   'download-failed': 'model_download_failed',
 };
 
-/** What stops the user on this setup step, or null when they can go on. */
 export function setupBlockReason(input: SetupBlockInput): SetupBlockReason | null {
   if (input.saveFailed) return 'settings_not_saved';
   switch (input.step) {
@@ -59,10 +55,6 @@ export function setupBlockReason(input: SetupBlockInput): SetupBlockReason | nul
   }
 }
 
-/**
- * How long the cause must last before it counts. Everyone arrives at the
- * permission step without permissions, so that one gets time to be granted.
- */
 export function setupBlockDelayMs(step: string | null): number {
   return step === 'permissions' ? 30_000 : 1_000;
 }

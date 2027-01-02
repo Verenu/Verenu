@@ -6,9 +6,7 @@
     points: { at: number; value: number }[];
     format: (value: number) => string;
     label: string;
-    /** Fixed ceiling (e.g. 100 for percent). Defaults to the series peak. */
     ceiling?: number;
-    /** 'min' zooms the scale to the series range so drift is visible. */
     baseline?: 'zero' | 'min';
     height?: number;
   }

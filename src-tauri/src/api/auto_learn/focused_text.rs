@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use super::*;
 
 pub(super) struct MonitorText {
@@ -18,22 +19,12 @@ impl MonitorIdentity {
     pub fn matches(&self, other: &Self) -> bool {
         #[cfg(windows)]
         {
-            FOCUSED_TEXT_STATE.with(|cell| {
-                let mut state = cell.borrow_mut();
-                if state.com.is_none() {
-                    state.com = Some(ComGuard::init());
-                }
-                let reader = state.reader.get_or_insert_with(FocusedTextReader::new);
-                let Some(reader) = reader.as_ref() else {
-                    return false;
-                };
-                unsafe {
-                    reader
-                        .automation
-                        .CompareElements(&self.element, &other.element)
-                        .is_ok_and(|same| same.as_bool())
-                }
-            })
+            with_reader(|reader| unsafe {
+                reader
+                    .automation
+                    .CompareElements(&self.element, &other.element)
+                    .is_ok_and(|same| same.as_bool())
+            }) == Some(true)
         }
         #[cfg(target_os = "macos")]
         {
@@ -63,40 +54,31 @@ impl Drop for MonitorIdentity {
 
 #[cfg(windows)]
 pub(super) fn read_monitor_text(injected_text: &str, baseline: bool) -> Option<MonitorText> {
-    FOCUSED_TEXT_STATE.with(|cell| {
-        let mut state = cell.borrow_mut();
-        if state.com.is_none() {
-            state.com = Some(ComGuard::init());
+    with_reader(|reader| unsafe {
+        let element = reader.automation.GetFocusedElement().ok()?;
+        if element.CurrentIsPassword().ok()?.as_bool() {
+            return None;
         }
-        let reader = state
-            .reader
-            .get_or_insert_with(FocusedTextReader::new)
-            .as_ref()?;
-        unsafe {
-            let element = reader.automation.GetFocusedElement().ok()?;
-            if element.CurrentIsPassword().ok()?.as_bool() {
-                return None;
-            }
-            let text = if baseline {
-                reader.read_near_injected_text(injected_text)?
-            } else {
-                reader.read_near_caret(injected_text)?
-            };
-            let after = reader.automation.GetFocusedElement().ok()?;
-            if !reader
-                .automation
-                .CompareElements(&element, &after)
-                .ok()?
-                .as_bool()
-            {
-                return None;
-            }
-            Some(MonitorText {
-                text,
-                identity: MonitorIdentity { element },
-            })
+        let text = if baseline {
+            reader.read_near_injected_text(injected_text)?
+        } else {
+            reader.read_near_caret(injected_text)?
+        };
+        let after = reader.automation.GetFocusedElement().ok()?;
+        if !reader
+            .automation
+            .CompareElements(&element, &after)
+            .ok()?
+            .as_bool()
+        {
+            return None;
         }
+        Some(MonitorText {
+            text,
+            identity: MonitorIdentity { element },
+        })
     })
+    .flatten()
 }
 
 #[cfg(target_os = "linux")]
@@ -134,20 +116,8 @@ impl EventModeHookGuard {
 #[cfg(windows)]
 impl Drop for EventModeHookGuard {
     fn drop(&mut self) {
-        loop {
-            let current = ACTIVE_EVENT_MODE_MONITORS.load(Ordering::SeqCst);
-            if current == 0 {
-                return;
-            }
-            if ACTIVE_EVENT_MODE_MONITORS
-                .compare_exchange(current, current - 1, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
-                if current == 1 {
-                    request_value_change_hook_shutdown();
-                }
-                return;
-            }
+        if ACTIVE_EVENT_MODE_MONITORS.fetch_sub(1, Ordering::SeqCst) == 1 {
+            request_value_change_hook_shutdown();
         }
     }
 }
@@ -179,20 +149,24 @@ thread_local! {
 }
 
 #[cfg(windows)]
+fn with_reader<T>(read: impl FnOnce(&FocusedTextReader) -> T) -> Option<T> {
+    FOCUSED_TEXT_STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        if state.com.is_none() {
+            state.com = Some(ComGuard::init());
+        }
+        let reader = state.reader.get_or_insert_with(FocusedTextReader::new);
+        reader.as_ref().map(read)
+    })
+}
+
+#[cfg(windows)]
 struct FocusedTextReader {
     automation: windows::Win32::UI::Accessibility::IUIAutomation,
 }
 
 #[cfg(windows)]
 const LOCAL_TEXT_CONTEXT_CHARS: i32 = 2048;
-
-#[cfg_attr(not(windows), allow(dead_code))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FocusedTextProbe {
-    Text(String),
-    NonTextFocus,
-    Unavailable,
-}
 
 #[cfg(windows)]
 pub(super) fn control_type_label(control_type: i32) -> String {
@@ -212,7 +186,7 @@ pub(super) fn control_type_label(control_type: i32) -> String {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 pub(super) fn is_effectively_empty_text(text: &str) -> bool {
     text.chars().all(|ch| {
         ch.is_whitespace()
@@ -400,7 +374,6 @@ impl FocusedTextReader {
         local.GetText(-1).ok().map(|text| text.to_string())
     }
 
-    #[allow(dead_code)]
     unsafe fn read_local_range_at_end(
         range: &windows::Win32::UI::Accessibility::IUIAutomationTextRange,
         extra_chars: i32,
@@ -474,7 +447,6 @@ impl FocusedTextReader {
         }
     }
 
-    #[allow(dead_code)]
     fn read_near_caret(&self, injected_text: &str) -> Option<String> {
         use windows::Win32::UI::Accessibility::{
             IUIAutomationTextPattern, IUIAutomationTextPattern2, IUIAutomationValuePattern,
@@ -526,57 +498,39 @@ impl FocusedTextReader {
         }
     }
 
-    fn read_probe(&self) -> FocusedTextProbe {
+    fn read_text(&self) -> Option<String> {
         use windows::Win32::UI::Accessibility::{
             IUIAutomationTextPattern, IUIAutomationValuePattern, UIA_TextPatternId,
             UIA_ValuePatternId,
         };
 
         unsafe {
-            let element = match self.automation.GetFocusedElement() {
-                Ok(element) => element,
-                Err(_) => return FocusedTextProbe::Unavailable,
-            };
-            let mut saw_text_pattern = false;
-            let mut accessible_empty: Option<String> = None;
-
+            let element = self.automation.GetFocusedElement().ok()?;
+            let mut empty = None;
             if let Ok(pattern) =
                 element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
             {
-                saw_text_pattern = true;
-                if let Ok(val) = pattern.CurrentValue() {
-                    let s = val.to_string();
-                    if !is_effectively_empty_text(&s) {
-                        return FocusedTextProbe::Text(s);
-                    }
-                    accessible_empty = Some(s);
+                let text = pattern.CurrentValue().map(|value| value.to_string()).unwrap_or_default();
+                if !is_effectively_empty_text(&text) {
+                    return Some(text);
                 }
+                empty = Some(text);
             }
-
             if let Ok(pattern) =
                 element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
             {
-                saw_text_pattern = true;
-                if let Ok(doc_range) = pattern.DocumentRange() {
-                    if let Ok(val) = doc_range.GetText(-1) {
-                        let s = val.to_string();
-                        if !is_effectively_empty_text(&s) {
-                            return FocusedTextProbe::Text(s);
+                match pattern.DocumentRange().and_then(|range| range.GetText(-1)) {
+                    Ok(text) => {
+                        let text = text.to_string();
+                        if !is_effectively_empty_text(&text) {
+                            return Some(text);
                         }
-                        accessible_empty = Some(s);
+                        empty = Some(text);
                     }
+                    Err(_) => empty = empty.or(Some(String::new())),
                 }
             }
-
-            if let Some(s) = accessible_empty {
-                return FocusedTextProbe::Text(s);
-            }
-
-            if saw_text_pattern {
-                FocusedTextProbe::Text(String::new())
-            } else {
-                FocusedTextProbe::NonTextFocus
-            }
+            empty
         }
     }
 
@@ -693,8 +647,6 @@ impl FocusedTextReader {
 
             if let Some(pattern) = &text_pattern2 {
                 let mut is_active = windows::core::BOOL::default();
-                // Also ask for the caret when a plain caret was found but the
-                // text around it could not be read.
                 if !range_seen || (range_collapsed && context_edges.is_none()) {
                     if let Ok(range) = pattern.GetCaretRange(&mut is_active) {
                         if is_active.as_bool() {
@@ -790,13 +742,11 @@ impl FocusedTextReader {
                 selection_state,
                 control_identity_hash,
                 target_id,
-                // Last, so that it never delays what is read above.
                 search: self.search_evidence(&element, &automation_id, &class_name),
             }
         }
     }
 
-    /// Whether the app calls this field a search box. Only reads what the field is called, not what is in it.
     unsafe fn search_evidence(
         &self,
         element: &windows::Win32::UI::Accessibility::IUIAutomationElement,
@@ -833,7 +783,6 @@ impl FocusedTextReader {
         if let Some(evidence) = look(&signals) {
             return evidence;
         }
-        // Only web pages mark their search area.
         if !matches!(text(element.CurrentFrameworkId()).as_str(), "Chrome" | "Gecko") {
             return inside_search_area(false);
         }
@@ -855,7 +804,6 @@ impl FocusedTextReader {
     }
 }
 
-/// Tells two elements apart that look alike, such as two fields of one web page.
 #[cfg(windows)]
 fn runtime_id(element: &windows::Win32::UI::Accessibility::IUIAutomationElement) -> String {
     use windows::Win32::System::Ole::{
@@ -881,45 +829,15 @@ fn runtime_id(element: &windows::Win32::UI::Accessibility::IUIAutomationElement)
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-#[cfg(windows)]
-pub fn read_focused_text_probe() -> FocusedTextProbe {
-    FOCUSED_TEXT_STATE.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        if guard.com.is_none() {
-            guard.com = Some(ComGuard::init());
-        }
-        let reader = guard.reader.get_or_insert_with(FocusedTextReader::new);
-        match reader.as_ref() {
-            Some(reader) => reader.read_probe(),
-            None => FocusedTextProbe::Unavailable,
-        }
-    })
-}
-
 #[cfg(windows)]
 pub fn read_focused_text() -> Option<String> {
-    match read_focused_text_probe() {
-        FocusedTextProbe::Text(text) => Some(text),
-        FocusedTextProbe::NonTextFocus | FocusedTextProbe::Unavailable => None,
-    }
+    with_reader(FocusedTextReader::read_text).flatten()
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 #[cfg(windows)]
 pub fn read_injection_context_probe() -> InjectionContextProbe {
-    FOCUSED_TEXT_STATE.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        if guard.com.is_none() {
-            guard.com = Some(ComGuard::init());
-        }
-        let reader = guard.reader.get_or_insert_with(FocusedTextReader::new);
-        match reader.as_ref() {
-            Some(reader) => reader.read_injection_context_probe(),
-            None => {
-                InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "unavailable")
-            }
-        }
+    with_reader(FocusedTextReader::read_injection_context_probe).unwrap_or_else(|| {
+        InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "unavailable")
     })
 }
 
@@ -1110,48 +1028,6 @@ fn linux_focused_text(injected_text: &str) -> Option<crate::core::atspi::Focused
     }
 }
 
-#[allow(dead_code)]
-#[cfg(target_os = "linux")]
-pub fn read_focused_text_probe() -> FocusedTextProbe {
-    match crate::core::atspi::read_active(crate::core::atspi::LOCAL_TEXT_CHARS) {
-        crate::core::atspi::FocusProbe::Text(text) => FocusedTextProbe::Text(text.text),
-        crate::core::atspi::FocusProbe::NonTextFocus => FocusedTextProbe::NonTextFocus,
-        crate::core::atspi::FocusProbe::Unavailable => FocusedTextProbe::Unavailable,
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[allow(dead_code)]
-pub fn read_focused_text() -> Option<String> {
-    linux_focused_text("").map(|focused| focused.text)
-}
-
-#[allow(dead_code)]
-#[cfg(target_os = "linux")]
-pub fn read_injection_context_probe() -> InjectionContextProbe {
-    match crate::core::hyprland::active_window() {
-        Some(window) => crate::core::context_probe::read_linux_injection_context_probe(window.pid),
-        None => InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "unavailable"),
-    }
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub fn read_focused_text_probe() -> FocusedTextProbe {
-    FocusedTextProbe::Unavailable
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub fn read_focused_text() -> Option<String> {
-    None
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-#[cfg(not(any(windows, target_os = "linux")))]
-pub fn read_injection_context_probe() -> InjectionContextProbe {
-    InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "unavailable")
-}
-
 #[cfg(target_os = "macos")]
 fn macos_focused_text(injected_text: &str) -> Option<MonitorText> {
     use std::ffi::c_char;
@@ -1192,16 +1068,4 @@ fn macos_focused_text(injected_text: &str) -> Option<MonitorText> {
         text: String::from_utf8(buffer).ok()?,
         identity,
     })
-}
-
-#[cfg(target_os = "macos")]
-#[allow(dead_code)]
-pub fn read_focused_text_probe() -> FocusedTextProbe {
-    read_focused_text().map_or(FocusedTextProbe::Unavailable, FocusedTextProbe::Text)
-}
-
-#[cfg(target_os = "macos")]
-#[allow(dead_code)]
-pub fn read_focused_text() -> Option<String> {
-    macos_focused_text("").map(|focused| focused.text)
 }

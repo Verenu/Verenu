@@ -225,40 +225,24 @@ pub fn map_code_to_vk(code: &str) -> u32 {
         "PageDown" => 34,
         c if c.starts_with("Key") && c.len() == 4 => c.as_bytes()[3] as u32,
         c if c.starts_with("Digit") && c.len() == 6 => c.as_bytes()[5] as u32,
-        c if c.starts_with("F") && c.len() > 1 => {
-            if let Ok(n) = c[1..].parse::<u32>() {
-                if (1..=12).contains(&n) {
-                    111 + n
-                } else {
-                    0
-                }
-            } else {
-                0
-            }
-        }
-        c if c.starts_with("Numpad") && c.len() == 7 => {
-            let b = c.as_bytes()[6];
-            if b.is_ascii_digit() {
-                96 + (b - b'0') as u32
-            } else {
-                0
-            }
-        }
-        "NumpadMultiply" => 106,
-        "NumpadAdd" => 107,
-        "NumpadSubtract" => 109,
-        "NumpadDecimal" => 110,
-        "NumpadDivide" => 111,
+        c if c.starts_with('F') => c[1..].parse::<u32>().ok().filter(|n| (1..=12).contains(n)).map_or(0, |n| 111 + n),
         _ => 0,
     }
 }
 
-static PRESS_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
-static RELEASE_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
-static HANDLESS_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
-static CANCEL_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+type Callback = std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>;
 
-/// Injected keys are ignored: Verenu sends its own while the shortcut is held.
+fn fire(callback: &Callback) {
+    if let Some(callback) = callback.get() {
+        callback();
+    }
+}
+
+static PRESS_CB: Callback = Callback::new();
+static RELEASE_CB: Callback = Callback::new();
+static HANDLESS_CB: Callback = Callback::new();
+static CANCEL_CB: Callback = Callback::new();
+
 fn is_other_key_in_chord(is_down: bool, is_injected: bool, is_chord_key: bool, chord_down: bool) -> bool {
     is_down && !is_injected && !is_chord_key && chord_down
 }
@@ -268,12 +252,12 @@ static CAPS_LOCK_ON: AtomicBool = AtomicBool::new(false);
 static HANDLESS_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ESCAPE_CANCELLED: AtomicBool = AtomicBool::new(false);
 static ESCAPE_KEY_DOWN: AtomicBool = AtomicBool::new(false);
-static ESCAPE_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+static ESCAPE_CB: Callback = Callback::new();
 
 static COPY_LAST_KEY_DOWN: AtomicBool = AtomicBool::new(false);
-static COPY_LAST_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+static COPY_LAST_CB: Callback = Callback::new();
 
-static SUB_APP_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+static SUB_APP_CB: Callback = Callback::new();
 static SUB_APP_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 static SUB_APP_VK: AtomicU32 = AtomicU32::new(0x53);
 static SUB_APP_MODS: AtomicU32 = AtomicU32::new(1 | 2 | 4);
@@ -340,10 +324,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         }
 
         if FORCE_KEY_RELEASE_REQUESTED.swap(false, Ordering::SeqCst) {
-            CHORD_MACHINE.with(|m| {
-                let mut machine = m.borrow_mut();
-                machine.clear_physical_keys();
-            });
+            CHORD_MACHINE.with(|m| m.borrow_mut().clear_physical_keys());
         }
 
         if is_other_key_in_chord(is_down, is_injected, chord_key.is_some(), CHORD_MACHINE.with(|m| m.borrow().chord_down)) {
@@ -396,25 +377,11 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             match action {
                 Some(ChordAction::FirePress) => {
                     super::CHORD_USED_OTHER_KEY.store(false, Ordering::Relaxed);
-                    if let Some(cb) = PRESS_CB.get() {
-                        cb();
-                    }
+                    fire(&PRESS_CB);
                 }
-                Some(ChordAction::FireRelease) => {
-                    if let Some(cb) = RELEASE_CB.get() {
-                        cb();
-                    }
-                }
-                Some(ChordAction::FireCancel) => {
-                    if let Some(cb) = CANCEL_CB.get() {
-                        cb();
-                    }
-                }
-                Some(ChordAction::FireHandless) => {
-                    if let Some(cb) = HANDLESS_CB.get() {
-                        cb();
-                    }
-                }
+                Some(ChordAction::FireRelease) => fire(&RELEASE_CB),
+                Some(ChordAction::FireCancel) => fire(&CANCEL_CB),
+                Some(ChordAction::FireHandless) => fire(&HANDLESS_CB),
                 None => {}
             }
 
@@ -427,9 +394,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             let edge = if is_down { KeyEdge::Down } else { KeyEdge::Up };
             let outcome = CHORD_MACHINE.with(|m| m.borrow_mut().on_space_event(edge));
             if outcome.action == Some(ChordAction::FireHandless) {
-                if let Some(cb) = HANDLESS_CB.get() {
-                    cb();
-                }
+                fire(&HANDLESS_CB);
             }
             if outcome.disposition == KeyDisposition::Suppress {
                 return LRESULT(1);
@@ -447,9 +412,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                     ESCAPE_CANCELLED.store(true, Ordering::SeqCst);
                 }
                 ESCAPE_KEY_DOWN.store(true, Ordering::SeqCst);
-                if let Some(cb) = ESCAPE_CB.get() {
-                    cb();
-                }
+                fire(&ESCAPE_CB);
                 return LRESULT(1);
             }
             if is_up && ESCAPE_KEY_DOWN.swap(false, Ordering::SeqCst) {
@@ -458,7 +421,6 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         }
 
         if vk == VK_C {
-            // Read keys directly: `modifier_held` cannot tell right Alt from left.
             if is_down && super::copy_last_chord_held(|key| unsafe { GetAsyncKeyState(key as i32) } < 0) {
                 // Only intercept (swallow) the chord when there's a callback
                 // to act on it — otherwise the user's Ctrl+Alt+C would be
@@ -468,9 +430,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 // first physical keydown while still intercepting the repeats.
                 if COPY_LAST_CB.get().is_some() {
                     if !COPY_LAST_KEY_DOWN.swap(true, Ordering::SeqCst) {
-                        if let Some(cb) = COPY_LAST_CB.get() {
-                            cb();
-                        }
+                        fire(&COPY_LAST_CB);
                     }
                     return LRESULT(1);
                 }
@@ -493,9 +453,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             };
             if is_down && chord && SUB_APP_CB.get().is_some() {
                 if !SUB_APP_KEY_DOWN.swap(true, Ordering::SeqCst) {
-                    if let Some(cb) = SUB_APP_CB.get() {
-                        cb();
-                    }
+                    fire(&SUB_APP_CB);
                 }
                 return LRESULT(1);
             }

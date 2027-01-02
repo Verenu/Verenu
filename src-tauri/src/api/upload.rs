@@ -1,8 +1,3 @@
-//! A recording on its way to a transcription service.
-//!
-//! It travels as FLAC, which holds exactly the same samples as WAV in about half the
-//! bytes. A slow upload is allowed to finish as long as it keeps moving.
-
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::pin::Pin;
@@ -17,15 +12,10 @@ use reqwest::multipart;
 
 use super::{ProviderId, Target};
 
-/// No single upload runs longer than this.
 const LONGEST: Duration = Duration::from_secs(180);
-/// The request limit is only a safety net. `in_time` decides earlier.
 pub(super) const REQUEST_LIMIT: Duration = Duration::from_secs(300);
-/// How long an upload runs before its speed says anything.
 const JUDGE_AFTER: Duration = Duration::from_secs(10);
 const CHUNK: usize = 4 * 1024;
-/// The system may hold this much that it has not sent yet, and a weak signal carries this
-/// many bytes a second.
 const HELD: u64 = 128 * 1024;
 const WEAK_SIGNAL: u64 = 1500;
 
@@ -68,7 +58,6 @@ impl Audio {
     }
 }
 
-/// Models that answered FLAC with an error and then accepted WAV.
 static ONLY_WAV: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 #[cfg(lean_tray)]
@@ -96,7 +85,6 @@ fn takes_flac(target: &Target, model: &str) -> bool {
     documented && !ONLY_WAV.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|models| models.contains(&known_as(target, model)))
 }
 
-/// Sends a recording in its smallest form. A service that refuses the file gets it as WAV.
 pub(super) async fn deliver<F: std::future::Future<Output = Result<String>>>(
     wav: Bytes,
     target: &Target,
@@ -127,7 +115,6 @@ async fn pack(wav: Bytes, target: &Target, model: &str) -> Audio {
 fn flac(wav: &[u8]) -> Option<Vec<u8>> {
     use flacenc::component::BitRepr;
     use flacenc::error::Verify;
-    /// 72 ms of speech. Longer blocks are a little bigger.
     const BLOCK: usize = 1152;
     let mut reader = hound::WavReader::new(wav).ok()?;
     let spec = reader.spec();
@@ -144,7 +131,6 @@ fn flac(wav: &[u8]) -> Option<Vec<u8>> {
     Some(sink.into_inner())
 }
 
-/// The error of a service that took the upload and could not read the file afterwards.
 #[derive(Debug)]
 pub(super) struct UnreadableFile(pub String);
 
@@ -154,7 +140,6 @@ impl std::fmt::Display for UnreadableFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) }
 }
 
-/// Whether the service may have refused the file itself, not the key, model or amount.
 fn refused_file(error: &anyhow::Error) -> bool {
     error.is::<UnreadableFile>() || error.chain().filter_map(|cause| cause.downcast_ref::<reqwest::Error>()).filter_map(reqwest::Error::status)
         .any(|status| matches!(status.as_u16(), 400 | 415 | 422))
@@ -162,7 +147,6 @@ fn refused_file(error: &anyhow::Error) -> bool {
 
 tokio::task_local! { static PROGRESS: Arc<Progress>; }
 
-/// How far the current upload is. Times are milliseconds since `start`.
 struct Progress { start: Instant, began: AtomicU64, moved: AtomicU64, taken: AtomicU64, total: AtomicU64 }
 
 impl Progress {
@@ -189,14 +173,11 @@ impl Progress {
         let (taken, total, spent) = (read(&self.taken), read(&self.total), now.saturating_sub(read(&self.began)));
         let held = if weak_signal { total.min(HELD) * 1000 / WEAK_SIGNAL } else { 0 };
         if now.saturating_sub(read(&self.moved)) >= limit.as_millis() as u64 + held { return true; }
-        // The system takes some bytes ahead of sending them, so this guess is on the short side.
         taken < total && spent >= JUDGE_AFTER.as_millis() as u64
             && u128::from(spent) * u128::from(total) > LONGEST.as_millis() * u128::from(taken.max(1))
     }
 }
 
-/// Runs a transcription request. It ends early when nothing has moved for `limit`, or when the
-/// upload is so slow that another model should get its turn.
 pub(crate) async fn in_time(limit: Duration, request: impl std::future::Future<Output = Result<String>>) -> Result<String> {
     let progress = Arc::new(Progress::new());
     let watched = progress.clone();
@@ -210,14 +191,12 @@ pub(crate) async fn in_time(limit: Duration, request: impl std::future::Future<O
     }
 }
 
-/// A request body that notes when some of it was sent.
 pub(super) fn body(bytes: Bytes) -> reqwest::Body {
     let Ok(progress) = PROGRESS.try_with(Arc::clone) else { return bytes.into() };
     progress.begin(bytes.len() as u64);
     reqwest::Body::wrap(Watched { left: bytes, progress })
 }
 
-/// Builds a JSON request with a recording inside.
 pub(super) fn json_request<T: serde::Serialize>(
     request: reqwest::RequestBuilder,
     content: &T,
@@ -250,7 +229,6 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
-    /// Something like a voice: a changing pitch with overtones, pauses and a little hiss.
     fn voice(seconds: usize) -> Vec<f32> {
         let mut hiss = 1u32;
         (0..seconds * 16_000).map(|index| {
@@ -322,14 +300,12 @@ mod tests {
             assert_eq!(tries.load(Ordering::SeqCst), expected);
         }
 
-        // AssemblyAI refuses a file only after it has taken it.
         let heard = deliver(recording.clone(), &Target::Builtin(ProviderId::AssemblyAi), "picky-model", |audio| async move {
             if audio.format == Format::Flac { return Err(UnreadableFile("Transcoding failed.".into()).into()); }
             Ok("heard".to_string())
         }).await;
         assert_eq!(heard.unwrap(), "heard");
 
-        // A wrong key or a busy service is no reason to send the recording again.
         for status in ["401 Unauthorized", "429 Too Many Requests", "503 Service Unavailable"] {
             tries.store(0, Ordering::SeqCst);
             let result = deliver(recording.clone(), &target, "other-model", |_| {

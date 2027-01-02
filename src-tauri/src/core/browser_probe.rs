@@ -15,13 +15,8 @@ pub fn extract_domain(raw: &str) -> Option<String> {
         return None;
     }
     url.host_str()?;
-    let authority = (if has_scheme {
-        trimmed
-            .split_once("://")
-            .map_or(trimmed, |(_, remainder)| remainder)
-    } else {
-        trimmed
-    })
+    let authority = trimmed.split_once("://").filter(|_| has_scheme)
+        .map_or(trimmed, |(_, remainder)| remainder)
         .split(['/', '?', '#']).next()?;
     let host = authority.split('@').next_back()?.split(':').next()?.trim_end_matches('.');
     if host.contains(char::is_whitespace) || !(host.contains('.') || host.eq_ignore_ascii_case("localhost")) || host.split('.').any(str::is_empty) {
@@ -79,7 +74,7 @@ mod win {
         if hwnd.0.is_null() {
             return None;
         }
-        let root = unsafe { automation.ElementFromHandle(HWND(hwnd.0)).ok()? };
+        let root = unsafe { automation.ElementFromHandle(hwnd).ok()? };
         let walker: IUIAutomationTreeWalker = unsafe { automation.ControlViewWalker().ok()? };
 
         let mut budget = Budget {
@@ -152,35 +147,15 @@ mod win {
     }
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
-    pub fn read_address_bar_text(_window_id: usize) -> Option<String> {
-        None
-    }
-}
-
-#[cfg(target_os = "macos")]
-use mac::read_address_bar_text as platform_read_address_bar_text;
 #[cfg(windows)]
 use win::read_address_bar_text as platform_read_address_bar_text;
 #[cfg(target_os = "android")]
 fn platform_read_address_bar_text(_window_id: usize) -> Option<String> {
     crate::android::bridge::dictation_domain()
 }
-#[cfg(not(any(
-    windows,
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-)))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 fn platform_read_address_bar_text(_window_id: usize) -> Option<String> {
     None
-}
-
-#[cfg(not(target_os = "linux"))]
-fn read_browser_domain_for_window(window_id: usize) -> Option<String> {
-    let raw = platform_read_address_bar_text(window_id)?;
-    extract_domain(&raw)
 }
 
 pub fn read_browser_domain_for_target(target: &crate::core::window_geometry::WindowTarget) -> Option<String> {
@@ -194,7 +169,7 @@ pub fn read_browser_domain_for_target(target: &crate::core::window_geometry::Win
         still_focused().then(|| extract_domain(&raw)).flatten()
     }
     #[cfg(not(target_os = "linux"))]
-    read_browser_domain_for_window(target.id)
+    extract_domain(&platform_read_address_bar_text(target.id)?)
 }
 
 #[cfg(test)]
@@ -202,39 +177,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extracts_domain_from_full_url() {
-        assert_eq!(
-            extract_domain("https://user@mail.google.com:443/mail/u/0?tab=rm#inbox"),
-            Some("mail.google.com".to_string())
-        );
-    }
-
-    #[test]
-    fn ignores_scheme_delimiters_in_path_and_query() {
-        assert_eq!(
-            extract_domain("https://example.com/redirect?to=https://other.com"),
-            Some("example.com".to_string())
-        );
-        assert_eq!(
-            extract_domain("https://example.com/search?q=https://something"),
-            Some("example.com".to_string())
-        );
-        assert_eq!(
-            extract_domain("example.com/redirect?to=https://other.com"),
-            Some("example.com".to_string())
-        );
-        assert_eq!(
-            extract_domain("example.com?url=http://foo.bar"),
-            Some("example.com".to_string())
-        );
-    }
-
-    #[test]
-    fn extracts_domain_from_bare_host() {
-        assert_eq!(
-            extract_domain("Example.com"),
-            Some("example.com".to_string())
-        );
+    fn extracts_the_host_without_user_port_path_or_query() {
+        for (raw, domain) in [
+            ("https://user@mail.google.com:443/mail/u/0?tab=rm#inbox", "mail.google.com"),
+            ("Example.com", "example.com"),
+            ("https://example.com/redirect?to=https://other.com", "example.com"),
+            ("https://example.com/search?q=https://something", "example.com"),
+            ("example.com/redirect?to=https://other.com", "example.com"),
+            ("example.com?url=http://foo.bar", "example.com"),
+            ("localhost:5173/editor", "localhost"),
+            ("127.0.0.1:5173", "127.0.0.1"),
+            ("https://Example.com./a path", "example.com"),
+            ("https://BÜCHER.de/read", "bücher.de"),
+        ] {
+            assert_eq!(extract_domain(raw).as_deref(), Some(domain), "{raw}");
+        }
     }
 
     #[test]
@@ -245,13 +202,5 @@ mod tests {
         assert_eq!(extract_domain("chrome://example.com"), None);
         assert_eq!(extract_domain("example..com"), None);
         assert_eq!(extract_domain("javascript://example.com"), None);
-    }
-
-    #[test]
-    fn extracts_local_sites_and_ignores_path_whitespace_and_trailing_dot() {
-        assert_eq!(extract_domain("localhost:5173/editor"), Some("localhost".into()));
-        assert_eq!(extract_domain("127.0.0.1:5173"), Some("127.0.0.1".into()));
-        assert_eq!(extract_domain("https://Example.com./a path"), Some("example.com".into()));
-        assert_eq!(extract_domain("https://BÜCHER.de/read"), Some("bücher.de".into()));
     }
 }

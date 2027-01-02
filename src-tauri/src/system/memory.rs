@@ -17,7 +17,6 @@ pub fn limit_allocator_arenas() -> bool {
     unsafe { libc::mallopt(libc::M_ARENA_MAX, ALLOCATOR_ARENAS) == 1 }
 }
 
-/// Reclaim native memory while dictation is idle.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub struct IdleMemoryReclaimer {
     db: crate::DbHandle,
@@ -44,7 +43,6 @@ impl IdleMemoryReclaimer {
             if release_cache {
                 reclaim_idle_database_cache(&db);
             }
-            // Return freed database, audio, provider, and model pages to the OS.
             unsafe { libc::malloc_trim(0) };
         })
         .await;
@@ -428,18 +426,10 @@ mod pressure_tests {
     }
 
     #[test]
-    fn nvidia_smi_csv_parses_used_and_total() {
-        let parsed = parse_nvidia_smi_memory_csv("0, 512, 8192\n");
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].index, 0);
-        assert_eq!(parsed[0].used_mb, 512);
-        assert_eq!(parsed[0].total_mb, 8192);
-    }
-
-    #[test]
     fn nvidia_smi_csv_parses_multiple_gpus() {
         let parsed = parse_nvidia_smi_memory_csv("0, 512, 8192\n1, 7900, 8192\n");
         assert_eq!(parsed.len(), 2);
+        assert_eq!((parsed[0].index, parsed[0].used_mb, parsed[0].total_mb), (0, 512, 8192));
         assert_eq!(parsed[1].index, 1);
         assert_eq!(parsed[1].used_mb, 7900);
     }
@@ -452,32 +442,24 @@ mod pressure_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn vm_stat_parses_intel_page_size() {
-        let sample = "Mach Virtual Memory Statistics: (page size of 4096 bytes)\n\
-            Pages free:                              100000.\n\
-            Pages active:                             50000.\n";
-        assert_eq!(parse_vm_stat_free_bytes(sample), Some(100_000 * 4096));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn vm_stat_parses_apple_silicon_page_size() {
-        let sample = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n\
-            Pages free:                               20000.\n";
-        assert_eq!(parse_vm_stat_free_bytes(sample), Some(20_000 * 16384));
+    fn vm_stat_uses_the_reported_page_size() {
+        for page_size in [4096, 16384] {
+            let sample = format!("Mach Virtual Memory Statistics: (page size of {page_size} bytes)\n\
+                Pages free:                              100000.\n\
+                Pages active:                             50000.\n");
+            assert_eq!(parse_vm_stat_free_bytes(&sample), Some(100_000 * page_size));
+        }
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_measure_reads_this_process_rss() {
-        assert!(measure() > 0);
+        assert!(measure_private_mb() > 0);
         assert!(system_memory_status().is_some());
     }
 }
 
-/// Returns the total resident private memory used by this process and all
-/// WebView2 child processes (in MB), matching Task Manager's "Memory" column.
-pub fn measure() -> u64 {
+pub fn measure_private_mb() -> u64 {
     #[cfg(target_os = "linux")]
     {
         crate::system::linux_proc::process_tree_memory_bytes(std::process::id())
@@ -494,7 +476,6 @@ pub fn measure() -> u64 {
     0
 }
 
-/// What `measure` adds up: this process first, then its descendants, in bytes.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn process_sizes() -> Vec<(u32, u64)> {
     #[cfg(target_os = "macos")]

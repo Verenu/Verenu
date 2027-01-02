@@ -1,11 +1,7 @@
-import { test, expect } from './fixtures.mjs';
-import fs from 'node:fs/promises';
+import { test, expect, openDatabase, openSettings, sessionDirectory as directory } from './fixtures.mjs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 
-const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
 const RAW = 'um send the synthetic invoice Tuesday no sorry Wednesday';
-// Entry and menu transitions last under 300 ms; wait so evidence shows the settled UI.
 async function settledScreenshot(page, file) {
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await page.waitForTimeout(700);
@@ -14,17 +10,13 @@ async function settledScreenshot(page, file) {
 const CLEAN = 'Send the synthetic invoice Tuesday, no, sorry, Wednesday.';
 
 test('a history entry can be flagged, corrected, found by type, and removed', async ({ page, session }) => {
-  const manifest = JSON.parse(await fs.readFile(path.join(directory, 'session.json'), 'utf8'));
-  expect(manifest.syntheticSeed, 'Only seed an owned public fixture database').toBe(true);
   const project = test.info().project.name;
-  const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   db.prepare('INSERT INTO transcriptions(uuid, raw_text, clean_text, words, api_used) VALUES(?,?,?,?,?)').run(`benchmark-${project}`, RAW, CLEAN, 8, 'synthetic/speech/transcription');
   try {
     await session.invoke('import_history_to_dictation_archive');
     await page.reload();
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.about"]').click();
+    await openSettings(page, 'about');
     const version = page.locator('button.version-tap');
     await expect(version).toBeVisible();
     for (let tap = 0; tap < 10; tap += 1) await version.click();

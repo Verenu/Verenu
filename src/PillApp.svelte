@@ -9,7 +9,6 @@
   import { icons } from './lib/icons';
   import { BUTTONS, type ButtonName } from './lib/pill/layout';
 
-  /** The working glyphs are named for this many dictations, then they speak for themselves. */
   const EXPLAINED_RUNS = 10;
   const RUNS_KEY = 'verenu:pill-runs';
 
@@ -104,8 +103,6 @@
     void document.fonts?.ready.then(() => { if (mounted) engine.remeasure(); });
     void document.fonts?.load('500 12px "Inter Variable"').then(() => { if (mounted) engine.remeasure(); }).catch(() => {});
 
-    // The native side follows the pointer wherever the window system lets it, and
-    // then it is the only judge. Two would disagree at the edge.
     let nativePointer = false;
     const point = (on: boolean) => {
       pill.classList.toggle('near', on);
@@ -242,20 +239,16 @@
     will-change: transform, opacity;
   }
   .control:disabled { pointer-events: none; }
-  /* The capsule cuts this off, so all of it takes the click. */
   .unmute::before { content: ''; position: absolute; inset: -400px; }
-  /* Icons stay level while the pill rotates to another edge. */
   .face, .signs { rotate: var(--level, 0rad); }
   .face {
     display: flex; align-items: center; justify-content: center; height: 24px; border-radius: 12px;
     transition: background-color var(--ui-duration-fast, 140ms) ease, transform var(--ui-duration-press, 90ms) ease;
   }
   .cancel .face, .dismiss .face { color: var(--pill-muted-strong); }
-  /* The one button that moves things on is filled: finish, retry, undo, copy. */
   .main .face { width: 22px; height: 22px; margin: 1px; background: var(--pill-fg); color: var(--pill-bg); }
   .pill:global(.near) .control:hover .face { background: var(--pill-hover); }
   .pill:global(.near) .main:hover .face { background: color-mix(in srgb, var(--pill-fg) 86%, var(--pill-bg)); }
-  /* What is wrong with the microphone, in the place of the check until the pointer arrives. */
   .confirm .face { opacity: calc(1 - var(--face, 0)); }
   .signs { position: absolute; inset: 0; display: grid; place-items: center; }
   .confirm .signs { opacity: var(--face, 0); transform: scale(calc(0.7 + 0.3 * var(--face, 0))); }

@@ -4,26 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class VerenuBrowserDomainTest {
-    private fun host(raw: String) = VerenuAccessibilityService.hostFromAddressText(raw)
-
-    @Test fun reducesFullUrlsToTheHost() {
-        assertEquals("example.com", host("https://www.example.com/path?q=1#top"))
-        assertEquals("mail.google.com", host("https://mail.google.com/mail/u/0/"))
-    }
-
-    @Test fun acceptsTheBareHostChromeShowsWhenNotEditing() {
-        assertEquals("github.com", host("github.com"))
-        assertEquals("example.com", host("  Example.com "))
-    }
-
-    @Test fun dropsPortsAndCredentials() {
-        assertEquals("localhost.test", host("http://user:pw@localhost.test:8080/x"))
-    }
-
-    @Test fun ignoresSearchQueriesAndPlaceholders() {
-        assertEquals("", host("best pizza near me"))
-        assertEquals("", host("Search or type URL"))
-        assertEquals("", host(""))
-        assertEquals("", host("localhost"))
+    @Test fun onlyAddressesGiveAHost() {
+        for ((raw, host) in listOf(
+            "https://www.example.com/path?q=1#top" to "example.com",
+            "https://mail.google.com/mail/u/0/" to "mail.google.com",
+            "github.com" to "github.com",
+            "  Example.com " to "example.com",
+            "http://user:pw@localhost.test:8080/x" to "localhost.test",
+            "best pizza near me" to "",
+            "Search or type URL" to "",
+            "" to "",
+            "localhost" to "",
+        )) assertEquals(raw, host, VerenuAccessibilityService.hostFromAddressText(raw))
     }
 }

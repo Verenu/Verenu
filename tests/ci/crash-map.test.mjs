@@ -8,7 +8,6 @@ import { buildCrashMap } from '../../scripts/crash-map.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 
-/** The same walk as `CrashMap::source_at` in crash_location.rs. */
 function sourceAt(map, chunk, line, column) {
   const at = [0, 0, 0, 0];
   let found = null;
@@ -26,7 +25,6 @@ function sourceAt(map, chunk, line, column) {
 
 test('paths outside src are not kept in the crash map', () => {
   const sources = ['node_modules/svelte/a.js', '/home/sample/src/b.ts', 'C:/Users/sample/src/c.ts', 'src/../../sample/d.ts', 'src/lib/e.ts'];
-  // One segment for each source, all on generated line 1.
   const map = buildCrashMap([['assets/x.js', { sources, mappings: 'AAAA,CCAA,CCAA,CCAA,CCAA' }]]);
   assert.deepEqual(map.files, ['', 'src/lib/e.ts']);
   assert.equal(sourceAt(map, 'x.js', 1, 2).file, '');
@@ -34,7 +32,6 @@ test('paths outside src are not kept in the crash map', () => {
 });
 
 test('each built line keeps its own mapping', () => {
-  // The same source line on built lines 1 and 3, and nothing on line 2.
   const map = buildCrashMap([['assets/x.js', { sources: ['src/lib/e.ts'], mappings: 'AAAA;;AAAA' }]]);
   assert.deepEqual(sourceAt(map, 'x.js', 1, 1), { file: 'src/lib/e.ts', line: 1 });
   assert.equal(sourceAt(map, 'x.js', 2, 1), null);
@@ -52,7 +49,6 @@ test('the built interface ships a crash map that finds real source lines, and no
     assert.ok(map.files.length > 100);
     assert.deepEqual(Object.keys(map), ['files', 'chunks']);
 
-    // A string that is in exactly one source line must map back to that line.
     const marker = 'Could not save your key on this device';
     const source = readFileSync(join(root, 'src/lib/setup/setupFlow.svelte.ts'), 'utf8').split(/\r?\n/);
     const wanted = source.findIndex((line) => line.includes(marker)) + 1;

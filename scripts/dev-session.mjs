@@ -71,7 +71,6 @@ async function start() {
   if (!Number.isFinite(startupTimeout) || startupTimeout <= 0) throw new Error('--startup-timeout must be a positive number of seconds');
   const seedDirectory = option('--seed-dir', null);
   const prebuilt = process.env.VERENU_DEV_PREBUILT_BINARY;
-  // Native-test permissions are resolved at compile time.
   if (prebuilt && args.includes('--native-test')) throw new Error('--native-test cannot use VERENU_DEV_PREBUILT_BINARY');
   const syntheticSeed = args.includes('--synthetic-seed');
   if (syntheticSeed && (seedDirectory || args.includes('--private-history'))) throw new Error('--synthetic-seed cannot copy installed data');

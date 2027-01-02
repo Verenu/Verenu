@@ -25,13 +25,21 @@ const TAP_MAX_HOLD_MS: u64 = 250;
 
 static KEYS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-static PRESS_CB: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static RELEASE_CB: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static HANDLESS_CB: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static CANCEL_CB: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static ESCAPE_CB: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static COPY_LAST_CB: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static SUB_APP_CB: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+type Callback = OnceLock<Box<dyn Fn() + Send + Sync>>;
+
+fn fire(callback: &Callback) {
+    if let Some(callback) = callback.get() {
+        callback();
+    }
+}
+
+static PRESS_CB: Callback = Callback::new();
+static RELEASE_CB: Callback = Callback::new();
+static HANDLESS_CB: Callback = Callback::new();
+static CANCEL_CB: Callback = Callback::new();
+static ESCAPE_CB: Callback = Callback::new();
+static COPY_LAST_CB: Callback = Callback::new();
+static SUB_APP_CB: Callback = Callback::new();
 
 static CHORD_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HANDLESS_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -73,14 +81,6 @@ fn now_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn is_win_key_down() -> bool {
-    false
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn force_release_win_key() {}
-
 pub fn update_keys(ids: &[u32]) -> Result<(), String> {
     super::with_capture_transition_lock(|| {
     let _guard = MAIN_HOTKEY_LOCK.lock().map_err(|_| "Shortcut state unavailable")?;
@@ -106,8 +106,6 @@ pub fn set_handless_active(v: bool) {
     HANDLESS_ACTIVE.store(v, Ordering::SeqCst);
     refresh_escape_listening();
 }
-
-pub fn begin_synthetic_paste_suppression(_duration_ms: u64) {}
 
 pub fn caps_lock_is_on() -> bool {
     const COMBINED_SESSION_STATE: i32 = 0;
@@ -162,177 +160,34 @@ fn probe_hotkey_availability(
 
 pub fn map_code_to_vk(code: &str) -> u32 {
     match code {
-        "" => 0,
         "ControlLeft" | "ControlRight" => ID_CONTROL,
         "ShiftLeft" | "ShiftRight" => ID_SHIFT,
         "AltLeft" | "AltRight" => ID_ALT,
         "MetaLeft" | "MetaRight" => ID_COMMAND,
         "Fn" => ID_FN,
         "CapsLock" => ID_CAPS,
-        other => js_code_to_mac_keycode(other)
-            .map(|kc| REGULAR_BASE + kc)
-            .unwrap_or(0),
+        other => KEYCODES.iter().find(|(name, _)| *name == other).map_or(0, |(_, kc)| REGULAR_BASE + kc),
     }
 }
 
-fn js_code_to_mac_keycode(code: &str) -> Option<u32> {
-    let kc = match code {
-        "KeyA" => 0,
-        "KeyS" => 1,
-        "KeyD" => 2,
-        "KeyF" => 3,
-        "KeyH" => 4,
-        "KeyG" => 5,
-        "KeyZ" => 6,
-        "KeyX" => 7,
-        "KeyC" => 8,
-        "KeyV" => 9,
-        "KeyB" => 11,
-        "KeyQ" => 12,
-        "KeyW" => 13,
-        "KeyE" => 14,
-        "KeyR" => 15,
-        "KeyY" => 16,
-        "KeyT" => 17,
-        "KeyO" => 31,
-        "KeyU" => 32,
-        "KeyI" => 34,
-        "KeyP" => 35,
-        "KeyL" => 37,
-        "KeyJ" => 38,
-        "KeyK" => 40,
-        "KeyN" => 45,
-        "KeyM" => 46,
-        "Digit1" => 18,
-        "Digit2" => 19,
-        "Digit3" => 20,
-        "Digit4" => 21,
-        "Digit5" => 23,
-        "Digit6" => 22,
-        "Digit7" => 26,
-        "Digit8" => 28,
-        "Digit9" => 25,
-        "Digit0" => 29,
-        "Space" => 49,
-        "Escape" => 53,
-        "Backspace" => 51,
-        "Delete" => 117,
-        "Enter" => 36,
-        "Tab" => 48,
-        "Home" => 115,
-        "End" => 119,
-        "PageUp" => 116,
-        "PageDown" => 121,
-        "Backquote" => 50,
-        "Minus" => 27,
-        "Equal" => 24,
-        "BracketLeft" => 33,
-        "BracketRight" => 30,
-        "Backslash" => 42,
-        "Semicolon" => 41,
-        "Quote" => 39,
-        "Comma" => 43,
-        "Period" => 47,
-        "Slash" => 44,
-        "ArrowLeft" => 123,
-        "ArrowRight" => 124,
-        "ArrowDown" => 125,
-        "ArrowUp" => 126,
-        "F1" => 122,
-        "F2" => 120,
-        "F3" => 99,
-        "F4" => 118,
-        "F5" => 96,
-        "F6" => 97,
-        "F7" => 98,
-        "F8" => 100,
-        "F9" => 101,
-        "F10" => 109,
-        "F11" => 103,
-        "F12" => 111,
-        _ => return None,
-    };
-    Some(kc)
-}
+const KEYCODES: &[(&str, u32)] = &[
+    ("KeyA", 0), ("KeyS", 1), ("KeyD", 2), ("KeyF", 3), ("KeyH", 4), ("KeyG", 5), ("KeyZ", 6),
+    ("KeyX", 7), ("KeyC", 8), ("KeyV", 9), ("KeyB", 11), ("KeyQ", 12), ("KeyW", 13), ("KeyE", 14),
+    ("KeyR", 15), ("KeyY", 16), ("KeyT", 17), ("KeyO", 31), ("KeyU", 32), ("KeyI", 34),
+    ("KeyP", 35), ("KeyL", 37), ("KeyJ", 38), ("KeyK", 40), ("KeyN", 45), ("KeyM", 46),
+    ("Digit1", 18), ("Digit2", 19), ("Digit3", 20), ("Digit4", 21), ("Digit5", 23), ("Digit6", 22),
+    ("Digit7", 26), ("Digit8", 28), ("Digit9", 25), ("Digit0", 29), ("Space", 49), ("Escape", 53),
+    ("Backspace", 51), ("Delete", 117), ("Enter", 36), ("Tab", 48), ("Home", 115), ("End", 119),
+    ("PageUp", 116), ("PageDown", 121), ("Backquote", 50), ("Minus", 27), ("Equal", 24),
+    ("BracketLeft", 33), ("BracketRight", 30), ("Backslash", 42), ("Semicolon", 41), ("Quote", 39),
+    ("Comma", 43), ("Period", 47), ("Slash", 44), ("ArrowLeft", 123), ("ArrowRight", 124),
+    ("ArrowDown", 125), ("ArrowUp", 126), ("F1", 122), ("F2", 120), ("F3", 99), ("F4", 118),
+    ("F5", 96), ("F6", 97), ("F7", 98), ("F8", 100), ("F9", 101), ("F10", 109), ("F11", 103),
+    ("F12", 111),
+];
 
 fn mac_keycode_to_code(kc: u32) -> Option<Code> {
-    let code = match kc {
-        0 => Code::KeyA,
-        1 => Code::KeyS,
-        2 => Code::KeyD,
-        3 => Code::KeyF,
-        4 => Code::KeyH,
-        5 => Code::KeyG,
-        6 => Code::KeyZ,
-        7 => Code::KeyX,
-        8 => Code::KeyC,
-        9 => Code::KeyV,
-        11 => Code::KeyB,
-        12 => Code::KeyQ,
-        13 => Code::KeyW,
-        14 => Code::KeyE,
-        15 => Code::KeyR,
-        16 => Code::KeyY,
-        17 => Code::KeyT,
-        31 => Code::KeyO,
-        32 => Code::KeyU,
-        34 => Code::KeyI,
-        35 => Code::KeyP,
-        37 => Code::KeyL,
-        38 => Code::KeyJ,
-        40 => Code::KeyK,
-        45 => Code::KeyN,
-        46 => Code::KeyM,
-        18 => Code::Digit1,
-        19 => Code::Digit2,
-        20 => Code::Digit3,
-        21 => Code::Digit4,
-        23 => Code::Digit5,
-        22 => Code::Digit6,
-        26 => Code::Digit7,
-        28 => Code::Digit8,
-        25 => Code::Digit9,
-        29 => Code::Digit0,
-        49 => Code::Space,
-        53 => Code::Escape,
-        51 => Code::Backspace,
-        117 => Code::Delete,
-        36 => Code::Enter,
-        48 => Code::Tab,
-        115 => Code::Home,
-        119 => Code::End,
-        116 => Code::PageUp,
-        121 => Code::PageDown,
-        50 => Code::Backquote,
-        27 => Code::Minus,
-        24 => Code::Equal,
-        33 => Code::BracketLeft,
-        30 => Code::BracketRight,
-        42 => Code::Backslash,
-        41 => Code::Semicolon,
-        39 => Code::Quote,
-        43 => Code::Comma,
-        47 => Code::Period,
-        44 => Code::Slash,
-        123 => Code::ArrowLeft,
-        124 => Code::ArrowRight,
-        125 => Code::ArrowDown,
-        126 => Code::ArrowUp,
-        122 => Code::F1,
-        120 => Code::F2,
-        99 => Code::F3,
-        118 => Code::F4,
-        96 => Code::F5,
-        97 => Code::F6,
-        98 => Code::F7,
-        100 => Code::F8,
-        101 => Code::F9,
-        109 => Code::F10,
-        103 => Code::F11,
-        111 => Code::F12,
-        _ => return None,
-    };
-    Some(code)
+    KEYCODES.iter().find(|(_, keycode)| *keycode == kc)?.0.parse().ok()
 }
 
 fn modifier_id_to_mods(id: u32) -> Option<Modifiers> {
@@ -343,11 +198,6 @@ fn modifier_id_to_mods(id: u32) -> Option<Modifiers> {
         ID_COMMAND => Some(Modifiers::META),
         _ => None,
     }
-}
-
-#[cfg(test)]
-fn build_hotkey(k1: u32, k2: u32) -> Option<HotKey> {
-    build_hotkey_from(&[k1, k2])
 }
 
 fn build_hotkey_from(ids: &[u32]) -> Option<HotKey> {
@@ -569,9 +419,7 @@ fn handle_hotkey_event(ev: GlobalHotKeyEvent) {
     }
     if COPY_LAST_HOTKEY.get().is_some_and(|h| h.id() == ev.id) {
         if matches!(ev.state, HotKeyState::Pressed) {
-            if let Some(cb) = COPY_LAST_CB.get() {
-                cb();
-            }
+            fire(&COPY_LAST_CB);
         }
         return;
     }
@@ -582,9 +430,7 @@ fn handle_hotkey_event(ev: GlobalHotKeyEvent) {
         .is_some_and(|h| h.id() == ev.id)
     {
         if matches!(ev.state, HotKeyState::Pressed) {
-            if let Some(cb) = SUB_APP_CB.get() {
-                cb();
-            }
+            fire(&SUB_APP_CB);
         }
         return;
     }
@@ -606,9 +452,7 @@ fn on_main_pressed() {
     if HANDLESS_PENDING.swap(false, Ordering::SeqCst)
         && now.saturating_sub(HANDLESS_PENDING_MS.load(Ordering::SeqCst)) <= HANDSFREE_DOUBLE_TAP_MS
     {
-        if let Some(cb) = HANDLESS_CB.get() {
-            cb();
-        }
+        fire(&HANDLESS_CB);
         return;
     }
 
@@ -616,9 +460,7 @@ fn on_main_pressed() {
     CHORD_DOWN_MS.store(now, Ordering::SeqCst);
     ESCAPE_CANCELLED.store(false, Ordering::SeqCst);
     refresh_escape_listening();
-    if let Some(cb) = PRESS_CB.get() {
-        cb();
-    }
+    fire(&PRESS_CB);
 }
 
 fn on_main_released() {
@@ -633,11 +475,9 @@ fn on_main_released() {
     } else if held_ms < TAP_MAX_HOLD_MS {
         HANDLESS_PENDING.store(true, Ordering::SeqCst);
         HANDLESS_PENDING_MS.store(now, Ordering::SeqCst);
-        if let Some(cb) = CANCEL_CB.get() {
-            cb();
-        }
-    } else if let Some(cb) = RELEASE_CB.get() {
-        cb();
+        fire(&CANCEL_CB);
+    } else {
+        fire(&RELEASE_CB);
     }
 }
 
@@ -645,9 +485,7 @@ fn on_escape_pressed() {
     if CHORD_ACTIVE.load(Ordering::SeqCst) {
         ESCAPE_CANCELLED.store(true, Ordering::SeqCst);
     }
-    if let Some(cb) = ESCAPE_CB.get() {
-        cb();
-    }
+    fire(&ESCAPE_CB);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -737,7 +575,7 @@ mod tests {
     }
 
     fn hk(code1: &str, code2: &str) -> Option<HotKey> {
-        build_hotkey(map_code_to_vk(code1), map_code_to_vk(code2))
+        build_hotkey_from(&[map_code_to_vk(code1), map_code_to_vk(code2)])
     }
 
     #[test]

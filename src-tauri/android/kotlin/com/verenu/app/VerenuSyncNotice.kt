@@ -8,12 +8,10 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
-/** Says once that a sync has started that is much bigger than normal. */
 internal object VerenuSyncNotice {
   private const val CHANNEL_ID = "verenu_sync"
   private const val NOTIFICATION_ID = 4303
 
-  /** Never asks for the permission. Without it, nothing is shown. */
   private fun allowed(context: Context): Boolean {
     val manager = NotificationManagerCompat.from(context)
     return manager.areNotificationsEnabled() &&

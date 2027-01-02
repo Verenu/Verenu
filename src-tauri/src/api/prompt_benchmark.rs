@@ -1,5 +1,3 @@
-//! Sends benchmark jobs through the app's own cleanup code. `scripts/prompt-benchmark.mjs`
-//! pipes in the jobs and scores the answers. It is the only intended caller.
 use super::{cleanup, cleanup_capture, live_regression_tests::credential_for, prompts, Target};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -29,7 +27,6 @@ struct Job {
 }
 
 impl Job {
-    /// Saved style instructions wrap whichever template is being tested, as in the app.
     fn template(&self) -> Option<String> {
         match &self.style {
             Some(style) if style.cleanup.is_some() || style.tone.is_some() => Some(prompts::with_style_instructions(
@@ -86,7 +83,6 @@ async fn answer(job: &Job, key: &str) -> Value {
 #[tokio::test]
 #[ignore = "sends benchmark cases to the chosen providers and may incur API cost"]
 async fn prompt_benchmark_runner() {
-    // The script asks before anything private is sent, and the test process has no app settings to read.
     crate::legal_consent::enable_test_consent();
     let jobs: Vec<Job> = serde_json::from_reader(std::io::stdin().lock()).expect("scripts/prompt-benchmark.mjs pipes in the jobs");
     let mut keys = HashMap::new();
@@ -96,11 +92,9 @@ async fn prompt_benchmark_runner() {
         keys.entry(provider.clone()).or_insert_with(|| credential_for(&provider));
         by_model.entry(job.model.clone()).or_default().push(job);
     }
-    // One request at a time per model, so requests do not slow each other down.
     let runs = by_model.into_values().map(|jobs| {
         let keys = keys.clone();
         tokio::spawn(async move {
-            // The same quota serves the user's own dictations, so stop once waiting does not help.
             let mut quota_spent = false;
             for job in jobs {
                 let key = &keys[job.model.split('/').next().unwrap_or_default()];
@@ -110,7 +104,6 @@ async fn prompt_benchmark_runner() {
                     answer(&job, key).await
                 };
                 quota_spent |= line["error"].as_str().is_some_and(|error| error.starts_with("QUOTA_EXCEEDED:"));
-                // Through a pipe, not a file, so held-back answers are never written to disk.
                 println!("VERENU_BENCHMARK_ANSWER={line}");
             }
         })

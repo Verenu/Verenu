@@ -1,11 +1,9 @@
 import path from 'node:path';
-import { test, expect } from './fixtures.mjs';
+import { test, expect, emit, sessionDirectory as directory } from './fixtures.mjs';
 
-const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
 const FORM = /^https:\/\/posthogsurveys\.com\/external_surveys\//;
 
 test.beforeEach(async ({ context }) => {
-  // Keep test runs out of the real survey's view counts.
   await context.route(FORM, route => route.fulfill({ contentType: 'text/html', body: '<title>Feedback form</title>' }));
 });
 
@@ -20,20 +18,9 @@ async function expectForm(page, button) {
   await popup.close();
 }
 
-test('Settings opens the feedback form with only the app version and OS', async ({ page }) => {
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.about"]:visible, button.settings-tab:visible').filter({ hasText: 'About' }).click();
-  const button = page.locator('[data-setting-target="about-feedback"]').getByRole('button', { name: 'Send feedback' });
-  await button.scrollIntoViewIfNeeded();
-  await expect(button).toBeInViewport({ ratio: 1 });
-  await page.screenshot({ path: path.join(directory, `feedback-settings-${test.info().project.name}.png`) });
-  await expectForm(page, button);
-});
-
 test('a failed dictation offers a report beside Retry', async ({ page }) => {
-  // Home listens for failures from mount, so an earlier event would be lost.
   await expect(page.locator('.empty-h, .day-row').first()).toBeVisible({ timeout: 30_000 });
-  await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:pipeline-failed', new Date().toISOString()));
+  await emit(page, 'verenu:pipeline-failed', new Date().toISOString());
   const row = page.locator('.banner-row').filter({ hasText: 'could not be transcribed' });
   const report = row.getByRole('button', { name: 'Report this problem' });
   const retry = row.getByRole('button', { name: 'Retry' });

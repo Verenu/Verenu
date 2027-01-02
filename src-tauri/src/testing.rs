@@ -93,7 +93,6 @@ pub fn injection_capture_enabled() -> bool {
     is_enabled() || lock_harness().capture_injections
 }
 
-/// Sends on-device cleanup to a stand-in for the local model server.
 pub fn set_local_cleanup_endpoint(endpoint: String) {
     lock_harness().local_cleanup_endpoint = Some(endpoint);
 }
@@ -157,22 +156,14 @@ pub fn resolve_provider_fixture(
         .unwrap_or_else(|| format!("fixture {task} failure for {provider}/{model}"));
 
     let error = match error_kind {
-        "quota" => crate::api::quota_bail(model),
         "auth_invalid" => crate::api::auth_401_error(
             provider_label(provider),
             model,
             "fixture-request",
             crate::api::AuthErrorCategory::InvalidOrRevokedKey,
         ),
-        "auth_scope" => crate::api::auth_401_error(
-            provider_label(provider),
-            model,
-            "fixture-request",
-            crate::api::AuthErrorCategory::ScopeOrAccountRestriction,
-        ),
         "timeout" => anyhow::anyhow!("fixture timeout: {error_message}"),
         "status_503" => anyhow::anyhow!("provider failure status=503: {error_message}"),
-        "status_429" => anyhow::anyhow!("provider failure status=429: {error_message}"),
         _ => anyhow::anyhow!("{error_message}"),
     };
 

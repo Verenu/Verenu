@@ -1,8 +1,3 @@
-//! What happened to each dictation in this process, without any of its text.
-//!
-//! Every field is a number, a flag, a fixed label from Verenu's source, or an id the
-//! user selected in settings. Failed and discarded dictations never reach history, so
-//! this is the only place an agent can see them.
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -18,7 +13,6 @@ static RECORDS: Mutex<VecDeque<DictationRecord>> = Mutex::new(VecDeque::new());
 pub struct DictationRecord {
     pub started_at_ms: u64,
     pub total_ms: u64,
-    /// `delivered`, `discarded`, `failed`, `cancelled` or `not_started`.
     #[serde(deserialize_with = "fixed_word::one")]
     pub outcome: fixed_word::Word,
     pub failure: Option<Failure>,
@@ -27,7 +21,6 @@ pub struct DictationRecord {
     pub history_id: Option<i64>,
     pub audio_ms: Option<u64>,
     pub words: Option<i64>,
-    /// `completed`, `cached`, `skipped` or `failed`.
     #[serde(deserialize_with = "fixed_word::maybe")]
     pub cleanup: Option<fixed_word::Word>,
     pub stages: Vec<StageTiming>,
@@ -55,7 +48,6 @@ pub struct StageTiming {
     #[serde(deserialize_with = "fixed_word::one")]
     pub stage: fixed_word::Word,
     pub duration_ms: u64,
-    /// `provider/model`, for a stage that called one.
     pub model: Option<String>,
 }
 
@@ -67,11 +59,9 @@ pub struct ProviderProblem {
     pub model: String,
     #[serde(deserialize_with = "fixed_word::one")]
     pub category: fixed_word::Word,
-    /// False when Verenu passed the provider over without calling it.
     pub called: bool,
 }
 
-/// The settings that were in force after the Context was applied.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct AppliedSettings {
     pub transcription_model: String,
@@ -103,7 +93,6 @@ pub fn push(record: DictationRecord) {
     records.push_back(record);
 }
 
-/// Newest first.
 pub fn recent() -> Vec<DictationRecord> {
     let records = RECORDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     records.iter().rev().cloned().collect()
@@ -113,7 +102,6 @@ pub fn clear() {
     RECORDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
 }
 
-/// A model, provider, language or tone id. Anything else becomes `custom`.
 pub fn id(value: &str) -> String {
     if super::public_log::is_identifier(value) { value.to_owned() } else { "custom".to_owned() }
 }

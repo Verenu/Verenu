@@ -1,22 +1,15 @@
-//! One pill: what it shows, how that moves, and what it asks for in return. It has
-//! no window and no clock of its own, so a test can play a whole dictation through it.
 use super::card::MAX_ROWS;
 use super::controller::{Command, Controller, Host, Model, State, Update, View};
 use super::engine::{Engine, Rest, Ruler, Said, Tones};
 use super::layout::Button;
 
-/// The working marks are named for this many dictations, then they speak for themselves.
 const EXPLAINED_RUNS: u32 = 10;
-/// How long each kind of model takes to load before the first measurement.
 const TYPICAL_LOAD_MS: [f64; 2] = [2500.0, 5000.0];
-/// Shorter waits are the end of a load that began while the user was speaking.
 const LOAD_MS: std::ops::RangeInclusive<f64> = 300.0..=60_000.0;
 
-/// What the pill remembers between two starts of Verenu.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct Memory {
-    /// Dictations so far, up to the number that are explained.
     pub(super) runs: u32,
     pub(super) all_steps: bool,
     pub(super) load_ms: [Option<f64>; 2],
@@ -26,9 +19,7 @@ pub(super) struct Memory {
 pub(super) enum Effect {
     Rest(Rest),
     Command(Command),
-    /// Nothing is on screen any more.
     Hidden,
-    /// `Pill::memory` changed.
     Remember,
 }
 
@@ -36,13 +27,11 @@ struct Stage {
     engine: Engine,
     memory: Memory,
     shown: State,
-    /// What a screen reader calls the pill.
     label: String,
     out: Vec<Effect>,
 }
 
 impl Stage {
-    /// Passes on what the engine reports. Returns whether the pill left for another edge.
     fn drain(&mut self) -> bool {
         let mut left = false;
         for said in self.engine.take_said() {
@@ -118,7 +107,6 @@ impl Pill {
         }
     }
 
-    /// Shows the empty pill for the first time.
     pub(super) fn start(&mut self, now: f64) {
         self.stage.change(now, &self.controller.view);
     }
@@ -135,12 +123,10 @@ impl Pill {
         &self.stage.label
     }
 
-    /// Whether the card lists every step now.
     pub(super) fn shows_all(&self) -> bool {
         self.controller.view.all
     }
 
-    /// The pipeline state that the pill's replies belong to.
     pub(super) fn backend_state(&self) -> &str {
         &self.controller.backend_state
     }
@@ -149,7 +135,6 @@ impl Pill {
         std::mem::take(&mut self.stage.out)
     }
 
-    /// The engine can also find out on its own that the pill has to leave.
     fn settle(&mut self, now: f64) {
         if self.stage.drain() {
             self.controller.flew_away(now);
@@ -160,7 +145,6 @@ impl Pill {
         self.controller.receive(now, &mut self.stage, update);
     }
 
-    /// The microphone's loudness, one value per 10 ms, and whether a voice is in it.
     pub(super) fn hear(&mut self, now: f64, levels: &[f32], voice: Option<bool>, raw: f32) {
         self.stage.engine.hear(levels, voice);
         self.settle(now);
@@ -211,14 +195,11 @@ impl Pill {
         self.settle(now);
     }
 
-    /// When `run_timers` has something to do next.
     pub(super) fn next_timer(&self) -> Option<f64> {
         [self.controller.next_timer(), self.stage.engine.next_timer()].into_iter().flatten().reduce(f64::min)
     }
 
-    /// Runs everything that is due by `now`, in order.
     pub(super) fn run_timers(&mut self, now: f64) {
-        // Bounded, so a mistake here can only make the pill late and never freeze Verenu.
         for _ in 0..64 {
             let Some(due) = self.next_timer().filter(|due| *due <= now) else { return };
             if self.controller.next_timer() == Some(due) {

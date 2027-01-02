@@ -10,8 +10,6 @@
   const ALLOW_DELAY_MS = 1000;
   type ShownRequest = AccessRequest & { opened: number };
 
-  // Never edited while shown. Each opening gets its own number, so a dialog
-  // that is still closing cannot answer the request that replaced it.
   let shown = $state.raw<ShownRequest | null>(null);
   let opened = 0;
   let allowReady = $state(false);
@@ -24,13 +22,11 @@
     if (isBrowserDevSession() || busy) return;
     let next: AccessRequest | null = null;
     try { next = await invoke<AccessRequest | null>('agent_pending_request'); }
-    catch { /* No desktop backend, so nothing can be waiting. */ }
+    catch { }
     if (busy) return;
     if (shown) {
-      // Any difference closes the dialog. The next check opens a new one.
       if (!next || !sameRequest(shown, next)) {
         close();
-        // A hidden window has no timer to make that next check.
         if (next && document.hidden) polling?.request();
       }
     } else if (next) {
@@ -50,7 +46,6 @@
     clearTimeout(allowTimer);
   }
 
-  /** A click or key press meant for something else must not approve. */
   function delayAllow() {
     allowReady = false;
     clearTimeout(allowTimer);
@@ -75,8 +70,6 @@
   }
 
   onMount(() => {
-    // The backend announces each request, so a hidden window needs no timer.
-    // Becoming visible also checks, in case the announcement was missed.
     const poll = polling = startPolling(refresh, 1000);
     const unlisten = listen('verenu:agent-request', poll.request);
     void unlisten.then(poll.request, () => {});

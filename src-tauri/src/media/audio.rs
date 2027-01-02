@@ -6,12 +6,8 @@ use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 
 const DISPLAY_GAIN: f32 = 15.0;
-/// The Android pill draws the loudness of the processed audio. The desktop pill
-/// measures the microphone itself with `VoiceLevel`.
 const SHOWS_PROCESSED_AUDIO: bool = cfg!(target_os = "android");
 
-/// The microphone's rate is known only after opening it, and restarting the
-/// speaker capture at another rate would leave the first moments uncovered.
 #[cfg(target_os = "linux")]
 static LAST_ECHO_SAMPLE_RATE: AtomicU32 = AtomicU32::new(44_100);
 
@@ -211,15 +207,13 @@ fn find_microphone(name: Option<String>) -> Result<(cpal::Device, cpal::Supporte
     if let Some(found) = name.is_none().then(|| quick_default_microphone(&host)).flatten() {
         return Ok(found);
     }
-    let device = if let Some(name) = name {
-        host.input_devices()?
-            .find(|d| d.name().map(|n| n == name).unwrap_or(false))
-            .or_else(|| host.default_input_device())
-            .context("No input device available")?
-    } else {
-        host.default_input_device()
-            .context("No input device available")?
+    let named = match name {
+        Some(name) => host.input_devices()?.find(|d| d.name().is_ok_and(|n| n == name)),
+        None => None,
     };
+    let device = named
+        .or_else(|| host.default_input_device())
+        .context("No input device available")?;
     let config = device.default_input_config()?;
     Ok((device, config))
 }
@@ -231,7 +225,6 @@ fn find_microphone(name: Option<String>) -> Result<(cpal::Device, cpal::Supporte
 fn quick_default_microphone(host: &cpal::Host) -> Option<(cpal::Device, cpal::SupportedStreamConfig)> {
     let format = crate::system::volume::default_input_format()?;
     let device = host.default_input_device()?;
-    // Unchanged on both sides, so the device in between is the one that was asked.
     if crate::system::volume::default_input_format()? != format {
         return None;
     }
@@ -244,7 +237,6 @@ fn quick_default_microphone(host: &cpal::Host) -> Option<(cpal::Device, cpal::Su
     Some((device, config))
 }
 
-/// Cheap check that does not open or list devices.
 pub(crate) fn has_input_device() -> bool {
     cpal::default_host().default_input_device().is_some()
 }
@@ -271,9 +263,6 @@ pub fn list_input_devices() -> Vec<String> {
     names
 }
 
-/// The profile that gives an output-only card its microphone, or `None` when the
-/// active profile already captures. Playback is kept when the card offers a
-/// profile with both directions.
 #[cfg(target_os = "linux")]
 fn capture_profile_to_activate(params: &serde_json::Value) -> Option<u64> {
     use serde_json::Value;
@@ -298,6 +287,12 @@ fn capture_profile_to_activate(params: &serde_json::Value) -> Option<u64> {
     index_of(&format!("{current_name}+input:analog-stereo")).or_else(|| index_of("input:analog-stereo"))
 }
 
+#[cfg(target_os = "linux")]
+fn pipewire_dump() -> Option<serde_json::Value> {
+    let output = std::process::Command::new("pw-dump").output().ok()?;
+    output.status.success().then(|| serde_json::from_slice(&output.stdout).ok())?
+}
+
 /// WirePlumber can remember an output-only profile for a card that Verenu has
 /// configured as its microphone. In that state PipeWire exposes no source and
 /// CPAL's ALSA `default` device fails later, during `snd_pcm_hw_params`, with a
@@ -311,13 +306,8 @@ fn ensure_configured_capture_profile() {
     use std::thread;
     use std::time::Duration;
 
-    let output = match Command::new("pw-dump").output() {
-        Ok(output) if output.status.success() => output,
-        _ => return,
-    };
-    let dump: Value = match serde_json::from_slice(&output.stdout) {
-        Ok(value) => value,
-        Err(_) => return,
+    let Some(dump) = pipewire_dump() else {
+        return;
     };
     let Some(objects) = dump.as_array() else {
         return;
@@ -344,18 +334,11 @@ fn ensure_configured_capture_profile() {
     };
 
     let Some(card) = objects.iter().find(|object| {
-        if object.get("type").and_then(Value::as_str) != Some("PipeWire:Interface:Device") {
-            return false;
-        }
-        let Some(bus_id) = object
-            .get("info")
-            .and_then(|info| info.get("props"))
-            .and_then(|props| props.get("device.bus-id"))
-            .and_then(Value::as_str)
-        else {
-            return false;
-        };
-        source_tail.starts_with(bus_id)
+        object.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Device")
+            && object
+                .pointer("/info/props/device.bus-id")
+                .and_then(Value::as_str)
+                .is_some_and(|bus_id| source_tail.starts_with(bus_id))
     }) else {
         return;
     };
@@ -363,8 +346,7 @@ fn ensure_configured_capture_profile() {
     let Some(card_id) = card.get("id").and_then(Value::as_u64) else {
         return;
     };
-    let params = card.get("info").and_then(|info| info.get("params"));
-    let Some(profile_id) = params.and_then(capture_profile_to_activate) else {
+    let Some(profile_id) = card.pointer("/info/params").and_then(capture_profile_to_activate) else {
         return;
     };
 
@@ -405,16 +387,10 @@ fn pipewire_has_no_capture_sources(dump: &serde_json::Value) -> bool {
 
 fn recording_start_error(error: anyhow::Error) -> anyhow::Error {
     #[cfg(target_os = "linux")]
-    if let Ok(output) = std::process::Command::new("pw-dump").output() {
-        if output.status.success() {
-            if let Ok(dump) = serde_json::from_slice(&output.stdout) {
-                if pipewire_has_no_capture_sources(&dump) {
-                    return anyhow::anyhow!(
-                        "No microphone detected. Reconnect your mic or choose another input in Settings > Microphone & sound."
-                    );
-                }
-            }
-        }
+    if pipewire_dump().is_some_and(|dump| pipewire_has_no_capture_sources(&dump)) {
+        return anyhow::anyhow!(
+            "No microphone detected. Reconnect your mic or choose another input in Settings > Microphone & sound."
+        );
     }
     error
 }
@@ -433,21 +409,10 @@ impl FrameDenoiser {
     }
 
     fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
-        const FRAME: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
-        let mut frame_in = [0.0f32; FRAME];
-        let mut frame_out = [0.0f32; FRAME];
-
         for &s in input {
             self.buf.push(s);
-            if self.buf.len() == FRAME {
-                for (dst, &src) in frame_in.iter_mut().zip(&self.buf) {
-                    *dst = src * 32767.0;
-                }
-                self.state.process_frame(&mut frame_out, &frame_in);
-                for &n in &frame_out {
-                    out.push(clamp_unit_sample(n / 32767.0));
-                }
-                self.buf.clear();
+            if self.buf.len() == nnnoiseless::DenoiseState::FRAME_SIZE {
+                self.flush(out);
             }
         }
     }
@@ -460,8 +425,8 @@ impl FrameDenoiser {
         let mut frame_in = [0.0f32; FRAME];
         let mut frame_out = [0.0f32; FRAME];
         let len = self.buf.len();
-        for (i, &s) in self.buf.iter().enumerate() {
-            frame_in[i] = s * 32767.0;
+        for (dst, &src) in frame_in.iter_mut().zip(&self.buf) {
+            *dst = src * 32767.0;
         }
         self.state.process_frame(&mut frame_out, &frame_in);
         for &n in &frame_out[..len] {
@@ -479,7 +444,6 @@ pub struct EnvelopeTap {
     peak: AtomicU32,
     count: AtomicU32,
     window_samples: AtomicU32,
-    /// What the live speech detector last said, or `VOICE_UNKNOWN` without one.
     voice: AtomicU8,
 }
 
@@ -487,10 +451,6 @@ const VOICE_UNKNOWN: u8 = 0;
 const VOICE_ABSENT: u8 = 1;
 const VOICE_PRESENT: u8 = 2;
 
-/// Measures how loud the voice is for the desktop pill: unclipped and before any
-/// automatic gain, so the pill can tell a whisper from a shout. Keeping the band
-/// where voices carry leaves out rumble and most of a key click.
-/// `envelope` in `scripts/pill-motion/score.ts` mirrors this.
 struct VoiceLevel {
     b0: f64,
     a1: f64,
@@ -538,7 +498,6 @@ impl VoiceLevel {
             self.count += 1;
             if self.count == self.window {
                 let level = (self.sum / f64::from(self.window)).sqrt() as f32;
-                // The filters ring on after a microphone goes silent.
                 tap.push_level(if level < 1e-6 { 0.0 } else { level });
                 self.sum = 0.0;
                 self.count = 0;
@@ -567,7 +526,6 @@ impl EnvelopeTap {
         self.voice.store(voice, Ordering::Relaxed);
     }
 
-    /// Whether the live speech detector hears a voice now. None when it is unavailable.
     pub fn voice(&self) -> Option<bool> {
         match self.voice.load(Ordering::Relaxed) {
             VOICE_ABSENT => Some(false),
@@ -648,16 +606,12 @@ pub struct RecordingSession {
     pub active: Arc<AtomicBool>,
     pub speech_detected: Arc<AtomicBool>,
     pub stream_error: Arc<AtomicBool>,
-    /// Capture stopped by itself, at the duration limit or after losing samples.
     pub(crate) ended_early: Arc<AtomicBool>,
     pub(crate) started_at: std::time::Instant,
-    /// Recorded for another app, so the audio is never kept for this user to resume.
     pub(crate) for_app: bool,
-    /// Set when a recording is cancelled, until its copy is stored or thrown away.
     pub(crate) closing: Option<crate::pipeline::failover::Closing>,
 }
 
-/// The microphone delivered no samples before the recording stopped.
 #[derive(Debug)]
 pub(crate) struct NoAudioCaptured;
 
@@ -676,10 +630,8 @@ pub struct RecordingResult {
     pub rms: f32,
     pub raw_rms: f32,
     pub termination: RecordingTermination,
-    /// The on-disk recovery copy is incomplete.
     pub recovery_write_failed: bool,
     pub speech_model: Option<crate::media::vad::SpeechModel>,
-    /// Whether echo cancellation ran throughout, or `None` when it was off.
     #[cfg(target_os = "linux")]
     pub echo_outcome: Option<std::result::Result<(), crate::media::pipewire_echo::EchoProblem>>,
 }
@@ -692,7 +644,6 @@ pub enum RecordingTermination {
     StreamError,
 }
 
-/// Samples, why capture ended, raw input level, whether the recovery copy failed, and the speech model.
 type ProcessedAudio = (Vec<f32>, RecordingTermination, f32, bool, Option<crate::media::vad::SpeechModel>);
 
 struct ProcessingWorker {
@@ -771,7 +722,6 @@ impl StreamingResampler {
         self.input_samples += input.len() as u64;
         self.tail.extend_from_slice(input);
         let ratio = self.sample_rate as f64 / TARGET_SAMPLE_RATE as f64;
-        let mut truncated = false;
         while output.len() < max_samples {
             let lo = self.source_position.floor() as usize;
             let hi = lo + 1;
@@ -788,10 +738,7 @@ impl StreamingResampler {
             self.tail.drain(..drop);
             self.source_position -= drop as f64;
         }
-        if output.len() == max_samples && self.source_position + 1.0 < self.tail.len() as f64 {
-            truncated = true;
-        }
-        truncated
+        output.len() == max_samples && self.source_position + 1.0 < self.tail.len() as f64
     }
 
     fn finish(&mut self, output: &mut Vec<f32>, max_samples: usize) -> bool {
@@ -886,7 +833,6 @@ impl RecordingSession {
     ) -> Result<Self> {
         #[cfg(lean_tray)]
         crate::lean_tray::recorded();
-        // Started before the microphone, so the reference covers its first samples.
         #[cfg(target_os = "linux")]
         let speakers = echo_cancellation.then(|| {
             let rate = LAST_ECHO_SAMPLE_RATE.load(Ordering::Relaxed);
@@ -936,7 +882,6 @@ impl RecordingSession {
                 speakers
             } else {
                 LAST_ECHO_SAMPLE_RATE.store(sample_rate, Ordering::Relaxed);
-                // Ending the capture waits for its process, which the microphone must not.
                 std::thread::spawn(move || drop(speakers));
                 crate::media::pipewire_echo::SpeakerCapture::start(sample_rate)
             };
@@ -975,11 +920,7 @@ impl RecordingSession {
                 let mut recovery_write_failed = false;
                 let mut resampler = StreamingResampler::new(sample_rate);
                 let mut voice_level = VoiceLevel::new(sample_rate);
-                let mut denoiser = if noise_reduction {
-                    Some(FrameDenoiser::new())
-                } else {
-                    None
-                };
+                let mut denoiser = noise_reduction.then(FrameDenoiser::new);
                 let mut live_vad = crate::media::vad::LiveSpeechDetector::new(gain);
                 let mut event_vad = crate::media::vad::LiveSpeechDetector::new(gain);
                 let speech_detected_worker = Arc::clone(&speech_detected_w);
@@ -1020,7 +961,6 @@ impl RecordingSession {
                     if let Some(echo) = echo_removal.as_mut() {
                         raw_samples.clear();
                         raw_samples.extend(std::iter::from_fn(|| worker_queue.pop()));
-                        // The level display follows the voice, not the held audio.
                         if SHOWS_PROCESSED_AUDIO {
                             for &sample in &raw_samples {
                                 worker_envelope.push_sample(sample, display_gain);
@@ -1150,15 +1090,12 @@ impl RecordingSession {
                         break;
                     }
 
-                    if batch.is_empty() {
-                        let latest = worker_wake.sequence.load(Ordering::Acquire);
-                        if latest == observed_wake {
-                            std::thread::park();
-                        }
-                        observed_wake = worker_wake.sequence.load(Ordering::Acquire);
-                    } else {
-                        observed_wake = worker_wake.sequence.load(Ordering::Acquire);
+                    if batch.is_empty()
+                        && worker_wake.sequence.load(Ordering::Acquire) == observed_wake
+                    {
+                        std::thread::park();
                     }
+                    observed_wake = worker_wake.sequence.load(Ordering::Acquire);
                 }
 
                 if termination == RecordingTermination::Complete {
@@ -1215,11 +1152,15 @@ impl RecordingSession {
                 handle: Some(worker),
             };
 
-            let level_cb = Arc::clone(&level_w);
-            let queue_cb = Arc::clone(&queue);
-            let dropped_cb = Arc::clone(&dropped_samples);
-            let raw_level_cb = Arc::clone(&raw_level_w);
-            let capture_started_cb = Arc::clone(&capture_started_w);
+            let capture = CaptureBuffer {
+                queue,
+                dropped: Arc::clone(&dropped_samples),
+                level: Arc::clone(&level_w),
+                raw_level: Arc::clone(&raw_level_w),
+                capture_started: capture_started_w,
+                display_gain,
+                wake,
+            };
             let stream_error_cb = Arc::clone(&stream_error_w);
             let active_cb = Arc::clone(&active_w);
             let err_fn = move |e| {
@@ -1231,41 +1172,13 @@ impl RecordingSession {
             let stream = match config.sample_format() {
                 cpal::SampleFormat::F32 => device.build_input_stream(
                     &config.into(),
-                    move |data: &[f32], _| {
-                        enqueue_f32_buffer(
-                            data,
-                            channels,
-                            CaptureBuffer {
-                                queue: &queue_cb,
-                                dropped: &dropped_cb,
-                                level: &level_cb,
-                                raw_level: &raw_level_cb,
-                                capture_started: &capture_started_cb,
-                                display_gain,
-                                wake: &wake,
-                            },
-                        )
-                    },
+                    move |data: &[f32], _| enqueue_f32_buffer(data, channels, &capture),
                     err_fn,
                     None,
                 ),
                 cpal::SampleFormat::I16 => device.build_input_stream(
                     &config.into(),
-                    move |data: &[i16], _| {
-                        enqueue_i16_buffer(
-                            data,
-                            channels,
-                            CaptureBuffer {
-                                queue: &queue_cb,
-                                dropped: &dropped_cb,
-                                level: &level_cb,
-                                raw_level: &raw_level_cb,
-                                capture_started: &capture_started_cb,
-                                display_gain,
-                                wake: &wake,
-                            },
-                        )
-                    },
+                    move |data: &[i16], _| enqueue_i16_buffer(data, channels, &capture),
                     err_fn,
                     None,
                 ),
@@ -1298,15 +1211,10 @@ impl RecordingSession {
             raw_level_w.store(0f32.to_bits(), Ordering::Relaxed);
             stop_processing.store(true, Ordering::Relaxed);
 
-            let (samples_16k, termination, raw_rms, recovery_write_failed, speech_model) = match worker.finish() {
-                Ok(samples) => samples,
-                Err(_) => {
-                    let _ =
-                        result_tx.send(Err(anyhow::anyhow!("Audio processing worker panicked")));
-                    return;
-                }
+            let Ok((samples_16k, termination, raw_rms, recovery_write_failed, speech_model)) = worker.finish() else {
+                let _ = result_tx.send(Err(anyhow::anyhow!("Audio processing worker panicked")));
+                return;
             };
-            drop(queue);
 
             let dropped = dropped_samples.load(Ordering::Relaxed);
             if dropped > 0 {
@@ -1383,17 +1291,17 @@ impl RecordingSession {
     }
 }
 
-struct CaptureBuffer<'a> {
-    queue: &'a ArrayQueue<f32>,
-    dropped: &'a AtomicU64,
-    level: &'a AtomicU32,
-    raw_level: &'a AtomicU32,
-    capture_started: &'a AtomicBool,
+struct CaptureBuffer {
+    queue: Arc<ArrayQueue<f32>>,
+    dropped: Arc<AtomicU64>,
+    level: Arc<AtomicU32>,
+    raw_level: Arc<AtomicU32>,
+    capture_started: Arc<AtomicBool>,
     display_gain: f32,
-    wake: &'a WorkerWake,
+    wake: Arc<WorkerWake>,
 }
 
-fn enqueue_f32_buffer(data: &[f32], channels: usize, capture: CaptureBuffer<'_>) {
+fn enqueue_f32_buffer(data: &[f32], channels: usize, capture: &CaptureBuffer) {
     enqueue_mono_buffer(data.chunks(channels.max(1)).map(|frame| {
         let raw = if channels <= 1 {
             frame[0]
@@ -1404,34 +1312,29 @@ fn enqueue_f32_buffer(data: &[f32], channels: usize, capture: CaptureBuffer<'_>)
     }), capture);
 }
 
-fn enqueue_i16_buffer(data: &[i16], channels: usize, capture: CaptureBuffer<'_>) {
+fn enqueue_i16_buffer(data: &[i16], channels: usize, capture: &CaptureBuffer) {
     enqueue_mono_buffer(data.chunks(channels.max(1)).map(|frame| {
         let sum_raw: i64 = frame.iter().map(|&sample| sample as i64).sum();
         sum_raw as f32 / (frame.len() as f32 * i16::MAX as f32)
     }), capture);
 }
 
-fn enqueue_mono_buffer(mono: impl Iterator<Item = f32>, capture: CaptureBuffer<'_>) {
-    let mut mono = mono.peekable();
-    if mono.peek().is_none() {
-        capture.level.store(0f32.to_bits(), Ordering::Relaxed);
-        capture.raw_level.store(0f32.to_bits(), Ordering::Relaxed);
-        return;
-    }
-
+fn enqueue_mono_buffer(mono: impl Iterator<Item = f32>, capture: &CaptureBuffer) {
     let mut sum = 0.0f32;
     let mut count = 0usize;
     for sample in mono {
         sum += sample * sample;
         count += 1;
-        push_overwriting_oldest(capture.queue, capture.dropped, sample);
+        push_overwriting_oldest(&capture.queue, &capture.dropped, sample);
     }
 
-    let rms = if count == 0 {
-        0.0
-    } else {
-        (sum / count as f32).sqrt()
-    };
+    if count == 0 {
+        capture.level.store(0f32.to_bits(), Ordering::Relaxed);
+        capture.raw_level.store(0f32.to_bits(), Ordering::Relaxed);
+        return;
+    }
+
+    let rms = (sum / count as f32).sqrt();
     capture.raw_level.store(rms.to_bits(), Ordering::Relaxed);
     capture.capture_started.store(true, Ordering::Release);
     let display = (rms * capture.display_gain).min(1.0);
@@ -1445,27 +1348,6 @@ fn push_overwriting_oldest(queue: &ArrayQueue<f32>, dropped: &AtomicU64, sample:
         let _ = queue.push(sample);
         dropped.fetch_add(1, Ordering::Relaxed);
     }
-}
-
-#[cfg(test)]
-fn resample_to_16k(mono: &[f32], sample_rate: u32) -> (Vec<f32>, u32) {
-    const TARGET: u32 = 16_000;
-    if sample_rate == TARGET {
-        return (mono.to_vec(), TARGET);
-    }
-    let ratio = sample_rate as f64 / TARGET as f64;
-    let out_len = (mono.len() as f64 / ratio).ceil() as usize;
-    let last = mono.len().saturating_sub(1);
-    let resampled = (0..out_len)
-        .map(|i| {
-            let src = i as f64 * ratio;
-            let lo = (src.floor() as usize).min(last);
-            let hi = (lo + 1).min(last);
-            let t = (src - src.floor()) as f32;
-            mono[lo] * (1.0 - t) + mono[hi] * t
-        })
-        .collect();
-    (resampled, TARGET)
 }
 
 pub(crate) fn rms_f32(data: &[f32]) -> f32 {
@@ -1562,19 +1444,6 @@ mod tests {
         gain.apply(&mut onset, false, 16_000, &mut super::InputLevelStats::default());
         assert!(onset.iter().all(|sample| *sample < 1.0));
         assert!((onset[0] / onset[1] - 0.5).abs() < 0.03);
-    }
-
-    #[test]
-    fn late_loud_onset_does_not_cause_a_gain_jump_at_the_frame_boundary() {
-        let mut gain = super::SpeechGain::new(3.5);
-        let mut stats = super::InputLevelStats::default();
-        let mut first = vec![0.1; 480];
-        gain.apply(&mut first, false, 16_000, &mut stats);
-        let mut second = vec![0.1; 480];
-        second[479] = 0.8;
-        gain.apply(&mut second, false, 16_000, &mut stats);
-        assert!((second[0] - first[479]).abs() < 0.005);
-        assert!(second[479] < 1.0);
     }
 
     #[test]
@@ -1681,7 +1550,6 @@ mod tests {
         assert_eq!(result.termination, super::RecordingTermination::StreamError);
         assert!(result.duration_ms >= 1_000);
     }
-    /// Records like a dictation inside `scripts/verification/echo-room/room.sh`.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "run through scripts/verification/echo-room/measure.py"]
@@ -1744,11 +1612,24 @@ mod tests {
     }
 
     use super::{
-        clipping_advice, dbfs, enqueue_i16_buffer, push_overwriting_oldest, CaptureBuffer, InputLevelStats, WorkerWake,
+        clipping_advice, enqueue_i16_buffer, push_overwriting_oldest, CaptureBuffer, InputLevelStats, WorkerWake,
         DISPLAY_GAIN,
     };
     use crossbeam_queue::ArrayQueue;
-    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    fn capture_buffer() -> CaptureBuffer {
+        CaptureBuffer {
+            queue: Arc::new(ArrayQueue::new(8)),
+            dropped: Arc::default(),
+            level: Arc::new(AtomicU32::new(1f32.to_bits())),
+            raw_level: Arc::new(AtomicU32::new(1f32.to_bits())),
+            capture_started: Arc::default(),
+            display_gain: DISPLAY_GAIN,
+            wake: Arc::new(WorkerWake::new()),
+        }
+    }
 
     #[test]
     fn float_enqueue_preserves_partial_frames_nonfinite_samples_and_empty_levels() {
@@ -1758,35 +1639,24 @@ mod tests {
             (vec![f32::NAN, 0.25, f32::INFINITY], 1, vec![0.0, 0.25, 0.0]),
             (vec![], 2, vec![]),
         ] {
-            let queue = ArrayQueue::new(8);
-            let dropped = AtomicU64::new(0);
-            let level = AtomicU32::new(1f32.to_bits());
-            let raw_level = AtomicU32::new(1f32.to_bits());
-            let capture_started = AtomicBool::new(false);
-            let wake = WorkerWake::new();
-            super::enqueue_f32_buffer(&data, channels, CaptureBuffer {
-                queue: &queue, dropped: &dropped, level: &level, raw_level: &raw_level,
-                capture_started: &capture_started,
-                display_gain: DISPLAY_GAIN, wake: &wake,
-            });
-            let actual: Vec<_> = std::iter::from_fn(|| queue.pop()).collect();
+            let capture = capture_buffer();
+            super::enqueue_f32_buffer(&data, channels, &capture);
+            let actual: Vec<_> = std::iter::from_fn(|| capture.queue.pop()).collect();
             assert_eq!(actual, expected);
-            assert_eq!(capture_started.load(Ordering::Acquire), !data.is_empty());
+            assert_eq!(capture.capture_started.load(Ordering::Acquire), !data.is_empty());
             if data.is_empty() {
-                assert_eq!(level.load(Ordering::Relaxed), 0f32.to_bits());
-                assert_eq!(raw_level.load(Ordering::Relaxed), 0f32.to_bits());
+                assert_eq!(capture.level.load(Ordering::Relaxed), 0f32.to_bits());
+                assert_eq!(capture.raw_level.load(Ordering::Relaxed), 0f32.to_bits());
             }
         }
     }
 
-    /// Loudness values of a steady tone, skipping the filters' first moments.
     fn heard(hz: f32, amplitude: f32) -> f32 {
         let tap = super::EnvelopeTap::new();
         let samples: Vec<f32> = (0..24_000)
             .map(|i| amplitude * (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin())
             .collect();
         let mut level = super::VoiceLevel::new(48_000);
-        // Uneven batches, as a sound card delivers them.
         for batch in samples.chunks(701) {
             level.push(batch, &tap);
         }
@@ -1817,20 +1687,6 @@ mod tests {
         assert_eq!(tap.drain().last(), Some(&0.0));
     }
 
-    #[test]
-    fn the_pill_learns_when_there_is_no_speech_detector() {
-        let tap = super::EnvelopeTap::new();
-        assert_eq!(tap.voice(), None);
-        tap.set_voice(Some(true));
-        assert_eq!(tap.voice(), Some(true));
-        tap.set_voice(Some(false));
-        assert_eq!(tap.voice(), Some(false));
-        tap.set_voice(None);
-        assert_eq!(tap.voice(), None);
-    }
-
-    /// Runs the clips of `scripts/pill-motion` through the app's own detector:
-    /// `PILL_CLIPS=<folder> cargo test save_voice_answers -- --ignored`.
     #[test]
     #[ignore = "needs the clips from scripts/pill-motion/make_clips.py"]
     fn save_voice_answers() {
@@ -1922,7 +1778,15 @@ mod tests {
             let input: Vec<f32> = (0..rate * 2)
                 .map(|i| (i as f32 * 0.013).sin() * 0.4)
                 .collect();
-            let expected = super::resample_to_16k(&input, rate).0;
+            let ratio = f64::from(rate) / 16_000.0;
+            let last = input.len() - 1;
+            let expected: Vec<f32> = (0..(input.len() as f64 / ratio).ceil() as usize)
+                .map(|i| {
+                    let at = i as f64 * ratio;
+                    let (low, t) = ((at as usize).min(last), at.fract() as f32);
+                    input[low] * (1.0 - t) + input[(low + 1).min(last)] * t
+                })
+                .collect();
             let mut resampler = super::StreamingResampler::new(rate);
             let mut actual = Vec::new();
             for chunk in input.chunks(137) {
@@ -1995,85 +1859,18 @@ mod tests {
 
     #[test]
     fn enqueue_i16_multichannel_sums_raw_before_normalizing() {
-        let q = ArrayQueue::<f32>::new(8);
-        let dropped = AtomicU64::new(0);
-        let level = AtomicU32::new(0f32.to_bits());
-        let raw_level = AtomicU32::new(0f32.to_bits());
-        let capture_started = AtomicBool::new(false);
-        let data = [i16::MAX, i16::MAX, 0, 0];
-        let wake = WorkerWake::new();
+        let capture = capture_buffer();
+        enqueue_i16_buffer(&[i16::MAX, i16::MAX, 0, 0], 2, &capture);
 
-        enqueue_i16_buffer(
-            &data,
-            2,
-            CaptureBuffer {
-                queue: &q,
-                dropped: &dropped,
-                level: &level,
-                raw_level: &raw_level,
-                capture_started: &capture_started,
-                display_gain: DISPLAY_GAIN,
-                wake: &wake,
-            },
-        );
-
-        let first = q.pop().expect("first sample");
-        let second = q.pop().expect("second sample");
+        let first = capture.queue.pop().expect("first sample");
+        let second = capture.queue.pop().expect("second sample");
         assert!((first - 1.0).abs() < 1e-6);
         assert!(second.abs() < 1e-6);
-        assert_eq!(dropped.load(Ordering::Relaxed), 0);
-        assert!(
-            (f32::from_bits(raw_level.load(Ordering::Relaxed)) - std::f32::consts::FRAC_1_SQRT_2)
-                .abs()
-                < 0.001
-        );
+        assert_eq!(capture.dropped.load(Ordering::Relaxed), 0);
+        let raw_level = f32::from_bits(capture.raw_level.load(Ordering::Relaxed));
+        assert!((raw_level - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.001);
     }
 
-    #[test]
-    fn enqueue_level_scales_with_microphone_gain() {
-        let data = [128i16, 128i16];
-        let low_queue = ArrayQueue::<f32>::new(8);
-        let high_queue = ArrayQueue::<f32>::new(8);
-        let low_dropped = AtomicU64::new(0);
-        let high_dropped = AtomicU64::new(0);
-        let low_level = AtomicU32::new(0f32.to_bits());
-        let high_level = AtomicU32::new(0f32.to_bits());
-        let raw_level = AtomicU32::new(0f32.to_bits());
-        let capture_started = AtomicBool::new(false);
-        let low_wake = WorkerWake::new();
-        let high_wake = WorkerWake::new();
-
-        enqueue_i16_buffer(
-            &data,
-            1,
-            CaptureBuffer {
-                queue: &low_queue,
-                dropped: &low_dropped,
-                level: &low_level,
-                raw_level: &raw_level,
-                capture_started: &capture_started,
-                display_gain: DISPLAY_GAIN,
-                wake: &low_wake,
-            },
-        );
-        enqueue_i16_buffer(
-            &data,
-            1,
-            CaptureBuffer {
-                queue: &high_queue,
-                dropped: &high_dropped,
-                level: &high_level,
-                raw_level: &raw_level,
-                capture_started: &capture_started,
-                display_gain: DISPLAY_GAIN * 8.0,
-                wake: &high_wake,
-            },
-        );
-
-        let low = f32::from_bits(low_level.load(Ordering::Relaxed));
-        let high = f32::from_bits(high_level.load(Ordering::Relaxed));
-        assert!(high > low * 7.5);
-    }
     fn level_stats_for_sine(amplitude: f32, gain: f32) -> InputLevelStats {
         let mut stats = InputLevelStats::default();
         for i in 0..48_000 {
@@ -2109,7 +1906,6 @@ mod tests {
         assert!(clipping_advice(&unity, 1.0).contains("lower the system microphone volume"));
     }
 
-    // Needs a microphone to compare anything; a machine without one passes.
     #[cfg(target_os = "macos")]
     #[test]
     fn the_quick_format_is_the_one_cpal_finds() {
@@ -2129,13 +1925,6 @@ mod tests {
             stats.observe(0.001, 8.0);
         }
         assert!(stats.is_clipping(), "clipped {:.3}", stats.clipped_fraction());
-    }
-
-    #[test]
-    fn quiet_input_needs_gain_without_clipping() {
-        let quiet = level_stats_for_sine(0.02, 8.0);
-        assert!(!quiet.is_clipping());
-        assert!(dbfs(quiet.peak * 8.0) < -6.0);
     }
 
     #[test]

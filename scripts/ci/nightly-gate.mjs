@@ -1,13 +1,9 @@
-// GitHub starts scheduled workflows hours late, so the nightly is scheduled several
-// times a morning. This decides whether a scheduled start still has work to do.
 import { fileURLToPath } from 'node:url';
 import { githubClient, setOutput } from './github.mjs';
 
 const HOUR = 3_600_000;
 const NIGHTLY_TAG = /^Verenu-\d+\.\d+\.\d+-nightly\.\d{8}(\.\d+)?$/;
-// Long enough to cover a whole morning of starts, short enough that a late nightly does not cost the next day's.
 const WINDOW = 12 * HOUR;
-// nightly-follow-up.mjs needs a moment to rerun a failed nightly.
 const SETTLE = HOUR / 4;
 
 export function nightlyDue({ event, now, releases, runs, runId, masterSha }) {

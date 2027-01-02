@@ -55,14 +55,11 @@ impl Drop for Urgent {
     }
 }
 
-/// Uses once what every dictation starts with, so the first one after a quiet restart does
-/// not wait for it. Only looks: it asks the user nothing, changes nothing, and opens nothing.
 pub(crate) fn warm_up() {
     std::thread::spawn(|| {
         crate::commands::check_accessibility_permission(false);
         microphone_permission_status();
         crate::media::audio::has_input_device();
-        // Not through the cache, which tells the next one who asks that the list is new.
         crate::system::apps::list_installed_apps();
     });
 }

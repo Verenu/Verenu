@@ -22,25 +22,19 @@ import { PROVIDER_ORDER } from '../providerFacts';
 import { loadKeyStatus, removeProviderKey, type KeyStatus } from '../providerKeys';
 import { automatic, candidates, hasChoice, isTouched, plan, readPicker, released, STEPS, withBackup, withoutProvider, type Candidate, type PickerSettings, type Priority } from './picker';
 
-/** Everything Undo puts back. */
 type Memo = { choice: ModelChoice; maps: ModelMaps; picker: PickerSettings };
 export type PageNotice = { text: string; error?: boolean; undo?: Memo; use?: { step: TaskType; id: string } };
-/** Why a provider does not answer now. `stops` means a backup takes over, and `url` leads to its status page. */
 export type Trouble = { text: string; detail?: string; url?: string; fix?: 'Add key' | 'Replace key'; stops: boolean };
-/** A model someone can add from a provider. */
 export type Offered = { model: string; label: string; steps: TaskType[] };
-/** What a provider does in a dictation. `model` is empty while several of them take turns. */
 export type Role = { step: TaskType; model: string };
 
 export const STEP_NAME: Record<TaskType, string> = { transcription: 'Speech', cleanup: 'Cleanup' };
 export const COMPARE_COST = 'Dictation is slower now, and both models are billed.';
 const NOTICE_MS = 8000;
-/** A list of models this young is not asked for again. */
 const FRESH_MS = 60_000;
 const RELATED_KEYS: readonly string[] = [
   ...MODEL_KEYS, 'model_picker', 'custom_providers', 'local_model_memory_policy', 'transcription_language', 'advanced_model_ui', 'cleanup_prompt_override',
 ];
-/** The model on this computer for each step. */
 type LocalPair = Record<TaskType, string | null>;
 const pairOf = (required: RequiredLocalModel[]): LocalPair => ({
   transcription: null, cleanup: null, ...Object.fromEntries(required.map(model => [model.task, modelId('local', model.id)])),
@@ -48,7 +42,6 @@ const pairOf = (required: RequiredLocalModel[]): LocalPair => ({
 const isLocalId = (id: string) => id.startsWith('local/');
 const localName = (id: string) => id.slice('local/'.length);
 
-/** The state of the desktop Models & providers page. The saved order of models is the truth, and the picker only rewrites it when something it depends on changes. */
 export class ModelSettings {
   choice = $state<ModelChoice>({
     mode: 'manual', transcriptionDefaultModel: 'groq/whisper-large-v3-turbo', transcriptionFallbacks: [], dualTranscription: false,
@@ -63,7 +56,6 @@ export class ModelSettings {
   memoryPolicy = $state<LocalModelMemoryPolicy>('unload_after_5m');
   advanced = $state(false);
   hydrated = $state(false);
-  /** Something else changed the models, so nothing is saved until they were read again. */
   conflict = $state(false);
   notice = $state.raw<PageNotice | null>(null);
   speed = $state.raw<{ running: boolean; text: string }>({ running: false, text: '' });
@@ -78,14 +70,10 @@ export class ModelSettings {
   #noticeTimer: ReturnType<typeof setTimeout> | undefined;
   readonly #page = { saved: () => this.#saves };
 
-  // ---- Providers ----
-
-  /** Every provider with a key, and every one that needs none, in the order of the page. */
   readonly connected = $derived<ProviderId[]>([
     ...PROVIDER_ORDER.filter(id => this.keys[id]),
     ...customProviderStore.providers.filter(custom => !custom.requires_key || this.keys[custom.id]).map(custom => custom.id),
   ]);
-  /** Those, and the ones that were chosen but cannot be used without a key. */
   readonly providers = $derived<ProviderId[]>([
     ...PROVIDER_ORDER.filter(id => this.keys[id] || STEPS.some(step => this.isPicked(step) && this.isOn(step) && splitModelId(this.chain(step)[0])?.provider === id)),
     ...customProviderStore.providers.map(custom => custom.id),
@@ -110,7 +98,6 @@ export class ModelSettings {
   }
   readonly #lists = $derived({ transcription: this.#usable('transcription'), cleanup: this.#usable('cleanup') });
 
-  /** Every online model a step can be given, with the ones in use even when they are no longer recommended. */
   options(step: TaskType): Candidate[] {
     const chain = this.chain(step);
     const main = splitModelId(chain[0])?.provider;
@@ -126,18 +113,15 @@ export class ModelSettings {
     return known !== parsed.model ? known : modelCatalogStore.cache[parsed.provider]?.metadata?.[parsed.model]?.label ?? parsed.model;
   }
 
-  /** `local` stands for everything that runs on this computer. */
   trouble(id: ProviderId): Trouble | null {
     if (id !== 'local') {
       if (!this.connected.includes(id)) return { text: 'No key', fix: 'Add key', stops: true };
       if (dictationHealth.refused.includes(id)) return { text: 'Key not accepted', detail: 'The key may be mistyped, deleted or expired. A new one fixes it.', fix: 'Replace key', stops: true };
-      // Verenu still tries a server of your own without internet, because it may be in this house.
       if (!appStore.isOnline && !customProvider(id)) return { text: '', stops: true };
     }
     const failure = dictationHealth.failure;
     if (failure && (failure.provider ?? this.#owner(this.chain('transcription')[0])) === id) {
       if (failure.kind === 'quota') return { text: 'Limit reached', detail: 'Wait for the limit to reset, or check your plan.', stops: true };
-      // The page already shows a missing key or model where it is missing.
       if (!['missing-key', 'no-backend', 'local-model-missing'].includes(failure.kind)) return { text: 'Last dictation failed', detail: failure.message, stops: false };
     }
     const alert = appStore.providerStatusAlerts.find(entry => entry.providerId === id);
@@ -145,10 +129,8 @@ export class ModelSettings {
     const down = /outage|down|critical/i.test(`${alert.status} ${alert.severity}`) && !/partial/i.test(alert.status);
     return { text: down ? 'Down' : 'Having problems', detail: alert.message, url: alert.detailsUrl, stops: down };
   }
-  /** The row a model belongs to. */
   #owner(id: string): ProviderId { return isCloudModel(id) ? splitModelId(id)?.provider ?? 'local' : 'local'; }
 
-  /** Whether a model is set up at all. It can still be down. */
   #exists(step: TaskType, id: string): boolean {
     if (isLocalId(id)) return this.isHere(step, localName(id));
     const provider = splitModelId(id)?.provider;
@@ -158,31 +140,21 @@ export class ModelSettings {
     return this.#exists(step, id) && (!isCloudModel(id) || !this.trouble(splitModelId(id)!.provider)?.stops);
   }
 
-  /**
-   * The online models of a step. Every mode but the manual one tries these first, also when a model on this computer was
-   * chosen. Only Apple Intelligence keeps its place. `prioritize_model_chain` in chains.rs decides this.
-   */
   #online(step: TaskType): string[] {
     return this.chain(step)[0]?.startsWith('apple-intelligence/') ? [] : this.chain(step).filter(id => isCloudModel(id) && this.#exists(step, id));
   }
-  /** Whether the fastest one lately starts a step. Quality keeps the order of its speech models. */
   #races(step: TaskType): boolean {
     return this.choice.mode !== 'manual' && !(this.choice.mode === 'quality' && step === 'transcription') && this.#online(step).length > 1;
   }
-  /** The models that can start a step for that reason now. */
   #racing(step: TaskType): string[] {
     const ready = this.#races(step) ? this.#online(step).filter(id => this.#answers(step, id)) : [];
     return ready.length > 1 ? ready : [];
   }
-  /** Any mode but the manual one would move this step from this computer to the internet. */
   #leavesHome(step: TaskType): boolean { return !isCloudModel(this.chain(step)[0]) && this.#online(step).length > 0; }
   readonly #onSteps = $derived(STEPS.filter(step => this.isOn(step)));
-  /** Offered where all it decides is which provider starts. */
   readonly canRace = $derived(!STEPS.some(step => this.#leavesHome(step)) && this.#onSteps.some(step => new Set(this.#online(step).map(id => splitModelId(id)!.provider)).size > 1));
-  /** Whether the saved order is not the one that is used. An older Verenu could save that for any order. */
   readonly fastest = $derived(this.choice.mode !== 'manual' && this.#onSteps.some(step => this.#races(step) || this.#leavesHome(step)));
 
-  /** The models that do a step now, backups included. More than one when two are compared or the fastest one starts. */
   now(step: TaskType): string[] {
     if (!this.isOn(step)) return [];
     const racing = this.#racing(step);
@@ -192,7 +164,6 @@ export class ModelSettings {
   }
   readonly #now = $derived({ transcription: this.now('transcription'), cleanup: this.now('cleanup') });
 
-  /** `provider` is `local` for everything that runs on this computer. */
   roles(provider: ProviderId): Role[] {
     return STEPS.flatMap((step): Role[] => {
       const own = this.#now[step].filter(id => this.#owner(id) === provider);
@@ -203,20 +174,14 @@ export class ModelSettings {
   backsUp(provider: ProviderId): boolean {
     return STEPS.some(step => this.isOn(step) && this.chain(step).some(id => this.#owner(id) === provider && this.#exists(step, id)));
   }
-  /** What steps in when the first model of a step fails, in that order. */
   backups(step: TaskType): string[] { return this.chain(step).slice(1).filter(id => this.#exists(step, id)); }
-  /** The model picked by hand for a step is no longer offered. */
   retired(step: TaskType): boolean { return this.isPicked(step) && unavailableSelections(step, [this.chain(step)[0]], this.#context(step)).length > 0; }
   #context(task: TaskType) {
     return { task, apiKeyStatus: this.keys as KeyStatus, cache: modelCatalogStore.cache, localModels: task === 'transcription' ? localSttStore.models : localLlmStore.models, hardware: this.hardware };
   }
-  /** Steps that nothing on the page can do. */
   readonly gaps = $derived(STEPS.filter(step => this.isOn(step) && !this.chain(step).some(id => this.#exists(step, id))));
 
-  // ---- Changes ----
-
   readonly touched = $derived(isTouched(this.picker) || this.fastest);
-  /** Null when the priority decides nothing. */
   readonly priority = $derived(this.isPicked('transcription') || this.fastest ? null : this.picker.priority);
   readonly canPrioritize = $derived(this.priority === null || hasChoice(this.#lists.transcription));
 
@@ -228,18 +193,15 @@ export class ModelSettings {
     else Object.assign(this.choice, { cleanupDefaultModel: main, cleanupFallbacks: backups });
   }
 
-  /** Lets the picker put these steps in order from now on, because someone changed something about them. */
   #take(steps: readonly TaskType[]) {
     this.picker = { ...this.picker, saved: { ...this.picker.saved, ...Object.fromEntries(steps.map(step => [step, this.chain(step)])) } };
   }
   #isTaken(step: TaskType): boolean { return this.picker.saved[step].length > 0; }
-  /** What is saved with a change: only the steps that the picker has put in order. */
   #kept(): PickerSettings {
     const saved = { transcription: this.#isTaken('transcription') ? this.chain('transcription') : [], cleanup: this.#isTaken('cleanup') ? this.chain('cleanup') : [] };
     return { ...this.picker, saved };
   }
 
-  /** The order for a step, worked out from what is connected now. The old one stays when nothing can do the step. */
   #arrange(step: TaskType, { main = this.isPicked(step) ? this.chain(step)[0] : null, local = this.localModel(step) }: { main?: string | null; local?: string | null } = {}): string[] {
     if (!this.#isTaken(step)) {
       const chain = this.chain(step);
@@ -266,10 +228,6 @@ export class ModelSettings {
     this.notice = notice;
     if (notice && !notice.error) this.#noticeTimer = setTimeout(() => { this.notice = null; }, NOTICE_MS);
   }
-  /**
-   * Runs a change without letting an older mode do more than before. It does not wake up because another model arrived,
-   * and it does not take a step online that this computer did. Says so when that turns something off that was in use.
-   */
   #keepingMode(work: () => void): string {
     const { mode } = this.choice;
     const raced = this.fastest;
@@ -280,7 +238,6 @@ export class ModelSettings {
     this.choice.mode = 'manual';
     return raced && stays ? `The fastest provider is no longer used, so ${STEP_NAME[stays].toLowerCase()} stays on this computer.` : '';
   }
-  /** Runs a change, saves it, and offers the way back when it says something. */
   #change(work: () => void, text = '', use?: PageNotice['use']) {
     if (this.conflict) return;
     const undo = this.#memo();
@@ -306,7 +263,6 @@ export class ModelSettings {
     }, back ? 'Speech is automatic again.' : '');
   }
 
-  /** `null` hands the step back to the picker. */
   pick(step: TaskType, id: string | null, text = '') {
     this.#change(() => {
       if (step === 'cleanup') this.choice.cleanupEnabled = true;
@@ -318,7 +274,6 @@ export class ModelSettings {
   }
   turnCleanupOff() { this.#change(() => { this.choice.cleanupEnabled = false; }); }
 
-  /** A typed model ID, with or without its provider in front. */
   pickTyped(step: TaskType, raw: string) {
     const typed = raw.trim();
     const main = splitModelId(this.chain(step)[0])?.provider;
@@ -362,7 +317,6 @@ export class ModelSettings {
 
   setFastest(on: boolean) { this.#change(() => { this.choice.mode = on ? 'fastest' : 'manual'; }); }
 
-  /** Models of a provider that the page knows, newest addition last. */
   modelsOf(provider: ProviderId): { id: string; label: string; steps: TaskType[]; added: boolean }[] {
     const rows = new Map<string, { id: string; label: string; steps: TaskType[]; added: boolean }>();
     for (const step of STEPS) {
@@ -375,7 +329,6 @@ export class ModelSettings {
     return [...rows.values()];
   }
 
-  /** What a provider says it offers beyond the models that are on its list anyway. */
   offered(provider: ProviderId): Offered[] {
     const rows = new Map<string, Offered>();
     for (const step of STEPS) {
@@ -390,13 +343,11 @@ export class ModelSettings {
   }
 
   readonly #tracked = $derived(trackedIds(STEPS.flatMap(step => this.chain(step)).filter(Boolean), CATALOG));
-  /** Asks a provider again what it offers, for someone who is looking at its models. */
   refreshModels(provider: ProviderId) {
     if (customProvider(provider) || !this.keys[provider] || Date.now() - (modelCatalogStore.cache[provider]?.lastAttemptAt ?? 0) < FRESH_MS) return;
     void refreshCatalog(provider, this.#tracked).catch(error => console.error('refresh model list failed', error));
   }
 
-  /** Remembers a model for these steps, so menus list it. */
   #know(steps: readonly TaskType[], id: string) {
     this.maps = { ...this.maps, ...Object.fromEntries(steps.map(step => [step, withModels(this.maps[step], [id])])) };
   }
@@ -408,7 +359,6 @@ export class ModelSettings {
     const step = isNew.find(entry => entry === 'cleanup' && this.isOn('cleanup')) ?? isNew[0];
     this.#change(() => {
       this.#know(isNew, id);
-      // Someone who adds a model wants it used. It waits behind the ones the picker trusts.
       for (const entry of isNew) this.picker = withBackup(entry, id, true, this.picker);
       this.#take(isNew);
       this.#rearrange(isNew);
@@ -432,7 +382,6 @@ export class ModelSettings {
   }
   useModel(step: TaskType, id: string) { this.pick(step, id, `${this.label(id)} does your ${STEP_NAME[step].toLowerCase()} now.`); }
 
-  /** Whatever was connected or changed may now be used. `text` is what there is to say about it, and a new key for a provider that was there already is not a reason to use anything else. */
   providerAdded(id: ProviderId, text = '', isNew = true) {
     if (this.conflict) return;
     const undo = this.#memo();
@@ -443,7 +392,6 @@ export class ModelSettings {
     const first = this.chain('transcription')[0];
     const name = providerDisplayLabel(id);
     if (was && !isCloudModel(was) && isCloudModel(first) && this.trouble(id) === null) {
-      // Undo has to say that this computer was asked for, or the picker would move speech away again.
       const kept = STEPS.filter(step => !isCloudModel(step === 'transcription' ? undo.choice.transcriptionDefaultModel : undo.choice.cleanupDefaultModel) && !undo.picker.picked.includes(step));
       undo.picker = { ...undo.picker, picked: [...undo.picker.picked, ...kept] };
       this.say({ text: `Speech now goes to ${providerDisplayLabel(splitModelId(first)!.provider)}.`, undo });
@@ -454,23 +402,19 @@ export class ModelSettings {
     if (changed || isNew) void this.#save();
   }
 
-  /** After a provider was added or edited. An edit can take away a model that was in use, and the backend then put the next one in its place. */
   async providerChanged() {
     const before = { transcription: this.chain('transcription'), cleanup: this.chain('cleanup') };
     await this.load({ own: true });
     const moved = STEPS.filter(step => this.chain(step).join('\n') !== before[step].join('\n'));
     if (!moved.length) return;
-    // Nobody picked the provider that took over.
     const provider = (chain: string[]) => splitModelId(chain[0])?.provider;
     this.picker = { ...this.picker, picked: this.picker.picked.filter(step => provider(this.chain(step)) === provider(before[step])) };
-    // The page would otherwise take the new order for one that was chosen somewhere else.
     await this.#save();
   }
 
   async removeProvider(id: ProviderId) {
     const name = providerDisplayLabel(id);
     const own = !!customProvider(id);
-    // Deleting a server also takes it out of the saved order, so where it was used is read first.
     const uses = (model: string) => splitModelId(model)?.provider === id;
     const picked = this.picker.picked.filter(step => !uses(this.chain(step)[0]));
     try {
@@ -487,13 +431,8 @@ export class ModelSettings {
     }
   }
 
-  // ---- This computer ----
-
-  /** Whether a model can run here now. Cleanup models also need their engine. */
   isHere(step: TaskType, id: string): boolean { return isInstalled({ task: step, id, sizeMb: 0 }); }
-  /** The model on this computer that a step uses or falls back to. Its files can be missing. */
   localModel(step: TaskType): string | null { return this.chain(step).find(id => !isCloudModel(id)) ?? null; }
-  /** Models that can be put on this computer, with the ones that do not know the spoken language left out unless they are used. */
   localOptions(step: TaskType) {
     const used = this.localModel(step);
     const known = step === 'transcription' ? localSttStore.models.filter(model => model.engine_type !== 'ctc_booster') : localLlmStore.models;
@@ -507,7 +446,6 @@ export class ModelSettings {
   }
   readonly appleCleanup = $derived(appleIntelligenceSupported(appleIntelligence.status));
 
-  /** The pair that keeps dictation going without internet: what is used now, else what is here, else the lightest that fits. */
   readonly offline = $derived.by<LocalPair>(() => {
     const options = { language: this.language, localModels: localSttStore.models };
     const presets = buildPresets({ ...this.keys } as KeyStatus, this.hardware, this.localSupported, { ...options, localOnly: true, installedLocal: { transcription: [], cleanup: [] } }).filter(preset => preset.target);
@@ -520,9 +458,7 @@ export class ModelSettings {
     };
     return { transcription: pick('transcription', target?.transcriptionDefaultModel), cleanup: this.choice.cleanupEnabled ? pick('cleanup', target?.cleanupDefaultModel) : null };
   });
-  /** On when a model that is here steps in, or does the work itself. */
   readonly localOn = $derived(STEPS.some(step => { const id = this.localModel(step); return id !== null && this.isOn(step) && this.#exists(step, id); }));
-  /** The local model does a step because it was chosen or nothing else can, so it is more than a backup. */
   readonly localLeads = $derived(STEPS.some(step => {
     const first = this.isOn(step) && this.chain(step).find(id => this.#exists(step, id));
     return first && !isCloudModel(first);
@@ -536,7 +472,6 @@ export class ModelSettings {
     });
   }
   #toDownload(pair: LocalPair) { return this.#required(pair).filter(model => !isInstalled(model)); }
-  /** What a download would still fetch, in megabytes. */
   readonly downloadMb = $derived.by(() => {
     const missing = this.#toDownload(this.offline);
     const files = missing.filter(model => !this.localOptions(model.task).some(entry => entry.id === modelId('local', model.id) && entry.here));
@@ -545,7 +480,6 @@ export class ModelSettings {
   });
   readonly downloading = $derived(presetDownload.pending !== null);
 
-  /** What the order becomes once these models are here, in the form that also works while the page is closed. */
   #offlinePreset(pair: LocalPair): Preset {
     const leads = STEPS.some(step => pair[step] && !isCloudModel(this.chain(step)[0]));
     const [speech, cleanup] = leads
@@ -560,14 +494,12 @@ export class ModelSettings {
       },
     };
   }
-  /** The order with another model on this computer. When the old one did the work itself, the new one takes that over. */
   #withLocal(step: TaskType, id: string | null): string[] {
     const first = this.chain(step)[0];
     return this.#arrange(step, { local: id, ...(this.isPicked(step) ? { main: id && !isCloudModel(first) ? id : first } : {}) });
   }
   #useLocal(pair: LocalPair) { for (const step of STEPS) if (pair[step]) this.#setChain(step, this.#withLocal(step, pair[step])); }
 
-  /** Downloads what is missing and uses the models as soon as they are here. */
   startOffline(pair: LocalPair = this.offline) {
     if (this.conflict) return;
     const missing = this.#toDownload(pair);
@@ -583,7 +515,6 @@ export class ModelSettings {
     if (on) return this.startOffline();
     this.#change(() => { for (const step of STEPS) this.#setChain(step, this.#arrange(step, { local: null })); });
   }
-  /** Chooses the model for one step on this computer, and downloads it first when it is not here. */
   pickLocal(step: TaskType, id: string) {
     if (this.localModel(step) !== id) this.startOffline({ transcription: null, cleanup: null, [step]: id });
   }
@@ -630,11 +561,8 @@ export class ModelSettings {
     try { await saveSetting('advanced_model_ui', open); } catch (error) { console.error('save advanced_model_ui failed', error); }
   }
 
-  // ---- Loading and saving ----
-
   readonly #chosen = () => ({ speech: this.choice.transcriptionDefaultModel, cleanup: this.choice.cleanupDefaultModel });
 
-  /** `own` is for a change this page made through another command, so the new order does not count as chosen somewhere else. */
   async load({ readOnly = false, own = false } = {}) {
     await presetDownload.saving;
     const [version, cleanupVersion, advancedVersion] = [this.#agentVersion, appStore.cleanupChangeVersion, this.#advancedVersion];
@@ -659,7 +587,6 @@ export class ModelSettings {
     this.#savedMemo = this.#memo();
     presetDownload.compare(this.#chosen());
     if (this.maps.cleanup.openrouter?.some(model => !CATALOG.some(entry => entry.provider === 'openrouter' && entry.id === model))) void this.#loadPrices();
-    // Something better may be connected since the last time. Steps that nobody handed to the picker stay as they are.
     const better = !readOnly && !own && this.#rearrange(STEPS.filter(step => !this.isPicked(step)));
     if (!readOnly && !own && (changed || better)) await this.#save();
     void refreshLocalState();
@@ -668,7 +595,6 @@ export class ModelSettings {
     if (version === this.#agentVersion) this.conflict = false;
   }
 
-  /** After a change made somewhere else, once someone asks for it. */
   async reload() {
     this.say(null);
     await this.#saves.catch(() => {});
@@ -699,7 +625,6 @@ export class ModelSettings {
       } catch (error) {
         console.error('save models failed', error);
         if (String(error).includes('changed while you were editing')) this.conflict = true;
-        // A newer choice is still on its way and includes this one.
         else if (saveVersion === this.#saveVersion && this.#savedMemo) {
           this.#restore(this.#savedMemo);
           presetDownload.rebase(this.#chosen());
@@ -718,7 +643,6 @@ export class ModelSettings {
     } catch (error) { console.warn('load model prices failed', error); }
   }
 
-  /** Call once while the page is being created. */
   start(): () => void {
     const detach = presetDownload.attach(this.#page);
     const listeners: [string, (event: Event) => void][] = [

@@ -1,11 +1,3 @@
-//! How often other devices may ask this one for something, and this one for something of them.
-//!
-//! Each kind of request has a budget that fills up again by itself. A paired device has its own
-//! budgets, and so has each address that nobody has vouched for. The receiver counts for itself
-//! and never trusts the sender, which holds back a little earlier so that two well-behaved
-//! devices never meet a limit. Going over one only makes that device wait: no change is dropped,
-//! and nothing is unpaired. Everything here is in memory and has a fixed size.
-
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::net::IpAddr;
@@ -14,47 +6,29 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-/// Budgets kept at once, for devices and for addresses each.
 const MOST_BUDGETS: usize = 256;
-/// Connections that a stranger's address may have open before it says who it is, and one that a
-/// paired device was reached at.
 const SEATS: u32 = 3;
 const KNOWN_SEATS: u32 = 6;
-/// Of all places for incoming connections, this many stay free for addresses of paired devices.
 pub const RESERVED: usize = 2;
-/// Mutes that one device may hold at once. Recordings can overlap for a moment.
 pub const MOST_MUTES: u32 = 4;
 
-/// What a pairing hears that comes too early. Older versions show it as it is.
 pub const TOO_MANY_TRIES: &str = "Too many tries. Wait a minute, then pair again.";
 pub const TOO_MANY_CODES: &str = "Too many wrong codes. Wait five minutes, then pair again.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
-    /// A new connection.
     Connect,
-    /// A call, the packet that starts a line.
     Call,
-    /// A packet that no key opens.
     Noise,
-    /// A request to pair.
     Pair,
-    /// A message with new changes.
     Changes,
-    /// A message with old history, or only a receipt. A first sync is made of these.
     History,
-    /// A question about the name and icon of an app.
     App,
     Mute,
-    /// A device says where it is or what it is called.
     Fact,
-    /// Letters about linking two devices through a third one.
     Letter,
-    /// A question about which changes both have. Each one takes a walk through the whole log.
     Compare,
-    /// It speaks from another address than before.
     Move,
-    /// What this device sends. Lower than what the other one accepts.
     OwnChanges,
     OwnApp,
     OwnMute,
@@ -62,7 +36,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// How many at once, and how many a second from then on.
     const fn budget(self) -> (f64, f64) {
         match self {
             Self::Connect => (60.0, 2.0),
@@ -85,7 +58,6 @@ impl Kind {
     }
 }
 
-/// Requests that are left, up to `most`. Below zero while something has to be paid back.
 #[derive(Debug, Clone, Copy)]
 struct Budget { left: f64, at: Instant, most: f64, rate: f64 }
 
@@ -104,12 +76,9 @@ impl Budget {
         allowed
     }
 
-    /// How long until `count` are there.
     fn wait(&self, count: f64, now: Instant) -> Duration { Duration::from_secs_f64(((count - self.left(now)) / self.rate).max(0.0)) }
 }
 
-/// Budgets by who and what. Forgetting a full budget changes nothing, so those go first when
-/// there is no room, and then the one that was used least.
 #[derive(Debug)]
 struct Budgets<K>(Mutex<HashMap<(Kind, K), Budget>>, #[cfg(test)] std::sync::atomic::AtomicU32);
 
@@ -137,13 +106,10 @@ impl<K: Hash + Eq + Clone> Budgets<K> {
     }
 }
 
-/// Connections or mutes that are open right now. Never holds more entries than there are.
 type Seats = Arc<Mutex<HashMap<String, u32>>>;
 
-/// One of the few places for incoming connections, with the seats that go with it.
 pub type Place = (tokio::sync::OwnedSemaphorePermit, Seat, Option<Seat>);
 
-/// One of them. Dropping it makes room for the next.
 pub struct Seat { seats: Seats, who: String }
 
 impl Drop for Seat {
@@ -160,7 +126,6 @@ fn sit(seats: &Seats, who: String, most: u32) -> Option<Seat> {
     Some(Seat { seats: seats.clone(), who })
 }
 
-// Nothing panics while these are locked, and a limit must not stop sync.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> { mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
 
 #[derive(Default)]
@@ -169,17 +134,12 @@ pub struct Limits {
     addresses: Budgets<IpAddr>,
     callers: Seats,
     mutes: Seats,
-    /// Attempts with a code that did not lead to a pairing. One for the whole device, because
-    /// whoever guesses can change addresses.
     codes: Mutex<Option<Budget>>,
-    /// How much of each budget was used at most, for tests and measurements. Above 1 is over it.
     #[cfg(test)] pub used: Mutex<HashMap<Kind, f64>>,
-    /// A sender that does not care about limits.
     #[cfg(test)] pub ignored: bool,
 }
 
 impl Limits {
-    /// A twentieth of the changes, so that a test reaches the limit soon.
     #[cfg(test)] pub fn small(ignored: bool) -> Self {
         let limits = Self { ignored, ..Self::default() };
         limits.devices.1.store(20, std::sync::atomic::Ordering::Relaxed);
@@ -199,12 +159,10 @@ impl Limits {
         self.devices.with(kind, &device.to_string(), |budget, now| { self.note(kind, budget, 1.0, now); budget.allow(now) })
     }
 
-    /// When [`Self::allow`] says yes again.
     pub fn ready(&self, kind: Kind, device: &str) -> Instant {
         self.devices.with(kind, &device.to_string(), |budget, now| match budget.wait(1.0, now) { Duration::ZERO => now, wait => now + wait + Duration::from_millis(1) })
     }
 
-    /// Counts something that has happened. Returns how long to wait before the next.
     pub fn spend(&self, kind: Kind, device: &str) -> Duration {
         self.devices.with(kind, &device.to_string(), |budget, now| { budget.take(1.0, now); self.note(kind, budget, 0.0, now); budget.wait(0.0, now) })
     }
@@ -213,18 +171,14 @@ impl Limits {
         self.addresses.with(kind, &address, |budget, now| { self.note(kind, budget, 1.0, now); budget.allow(now) })
     }
 
-    /// Whether `address` has something left. Does not count anything, and remembers nothing.
     pub fn has_left(&self, kind: Kind, address: IpAddr) -> bool {
         lock(&self.addresses.0).get(&(kind, address)).is_none_or(|budget| budget.left(Instant::now()) >= 1.0)
     }
 
-    /// It was a paired device after all, which has budgets of its own.
     pub fn give_back(&self, kind: Kind, address: IpAddr) { self.addresses.with(kind, &address, |budget, now| budget.take(-1.0, now)); }
 
-    /// Room for one more connection from `address`, which is `known` if a paired device uses it.
     pub fn sit_down(&self, address: IpAddr, known: bool) -> Option<Seat> { sit(&self.callers, address.to_string(), if known { KNOWN_SEATS } else { SEATS }) }
 
-    /// The same for a paired device, which may come from several addresses.
     pub fn sit_down_device(&self, device: &str) -> Option<Seat> { sit(&self.callers, device.to_string(), KNOWN_SEATS) }
 
     pub fn start_mute(&self, device: &str) -> Option<Seat> { sit(&self.mutes, device.to_string(), MOST_MUTES) }
@@ -236,17 +190,14 @@ impl Limits {
 
     pub fn may_try_code(&self) -> bool { self.codes(|codes, now| codes.left(now) >= 1.0) }
 
-    /// Called before a code is checked, so that nobody gains by breaking off.
     pub fn try_code(&self) -> bool { self.codes(Budget::allow) }
 
-    /// Whether no wrong code counts any more, so that forgetting them gives no new tries.
     #[cfg(any(test, lean_tray))]
     pub fn codes_are_settled(&self) -> bool { lock(&self.codes).as_ref().is_none_or(|codes| codes.is_whole(Instant::now())) }
 
     pub fn code_was_right(&self) { self.codes(|codes, now| codes.take(-1.0, now)); }
 }
 
-/// The budgets of one paired device. They outlive the link, so calling again brings nothing.
 #[derive(Clone, Default)]
 pub struct Quota { pub limits: Arc<Limits>, pub peer: String }
 
@@ -258,12 +209,10 @@ impl Quota {
         (!wait.is_zero()).then(|| Instant::now() + wait)
     }
 
-    /// How many are left, or when there is one again.
     pub fn left(&self, kind: Kind) -> Result<usize, Instant> {
         #[cfg(test)] if self.limits.ignored { return Ok(usize::MAX / 2); }
         self.limits.devices.with(kind, &self.peer, |budget, now| match budget.left(now) {
             left if left >= 1.0 => Ok(left as usize),
-            // Never a moment too early, or nothing would be left then either.
             _ => Err(now + budget.wait(1.0, now) + Duration::from_millis(1)),
         })
     }

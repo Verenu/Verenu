@@ -100,35 +100,26 @@ test('A delayed snippet assignment refresh does not replace the selected group',
   const destinationSnippet = await session.invoke('create_snippet', {
     trigger: 'destination group snippet', expansion: 'Destination expansion', instructions: '', contextId: destinationGroup.id,
   });
-  let releaseAssignment;
-  let signalAssignmentStarted;
-  const waitForRelease = new Promise((resolve) => { releaseAssignment = resolve; });
-  const assignmentStarted = new Promise((resolve) => { signalAssignmentStarted = resolve; });
-  const holdAssignmentResponse = async (route) => {
-    const request = route.request().postDataJSON();
-    if (request?.command === 'set_snippet_context_assignment'
-      && request.args?.contextId === sourceGroup.id
-      && request.args?.assigned === true) {
-      const response = await route.fetch();
-      signalAssignmentStarted();
-      await waitForRelease;
-      await route.fulfill({ response });
-      return;
-    }
-    await route.continue();
-  };
-
+  const assignment = Promise.withResolvers();
+  const started = Promise.withResolvers();
   try {
     await page.reload();
     await page.locator(`[data-debug-id="context.${sourceGroup.id}"]`).click();
     await page.getByRole('tab', { name: /Snippets/ }).click();
-    await page.route('**/__verenu_dev/invoke', holdAssignmentResponse);
+    await page.route('**/__verenu_dev/invoke', async (route) => {
+      const { command, args } = route.request().postDataJSON() ?? {};
+      if (command !== 'set_snippet_context_assignment' || args.contextId !== sourceGroup.id || args.assigned !== true) return route.fallback();
+      const response = await route.fetch();
+      started.resolve();
+      await assignment.promise;
+      await route.fulfill({ response });
+    });
     await page.getByRole('button', { name: 'Add snippet', exact: true }).click();
     await page.locator('#trigger-input').fill('pending assignment snippet');
     await page.locator('#expansion-input').fill('Pending expansion');
     await page.getByRole('dialog').getByRole('button', { name: 'Add snippet', exact: true }).click();
     await expect(page.getByRole('dialog')).not.toBeVisible();
-    await assignmentStarted;
+    await started.promise;
     await page.locator(`[data-debug-id="context.${destinationGroup.id}"]`).click();
     await expect(page.getByRole('heading', { name: 'Assignment destination' })).toBeVisible();
     await page.getByRole('tab', { name: /Snippets/ }).click();
@@ -145,14 +136,12 @@ test('A delayed snippet assignment refresh does not replace the selected group',
         resolve(observed);
       }, 500);
     }));
-    releaseAssignment();
+    assignment.resolve();
     expect(await staleRefreshStarted).toBe(false);
     await expect(page.getByRole('heading', { name: 'Assignment destination' })).toBeVisible();
     await expect(destinationRow).toBeVisible();
     await expect(page.locator('.item-row').filter({ hasText: 'pending assignment snippet' })).not.toBeVisible();
   } finally {
-    releaseAssignment();
-    if (!page.isClosed()) await page.unroute('**/__verenu_dev/invoke', holdAssignmentResponse);
     await session.invoke('remove_snippet', { id: sourceSnippet.id });
     await session.invoke('remove_snippet', { id: destinationSnippet.id });
     await session.invoke('delete_context', { contextId: sourceGroup.id });

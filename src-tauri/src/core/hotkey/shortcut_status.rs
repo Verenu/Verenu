@@ -13,7 +13,6 @@ pub struct ShortcutStatus {
     pub codes: Vec<String>,
     pub note: Option<String>,
     pub conflict: Option<ShortcutConflict>,
-    /// Restarting the desktop portal is known to fix this failure.
     pub can_restart_portal: bool,
 }
 
@@ -63,7 +62,6 @@ pub fn publish_many(updates: Vec<ShortcutStatus>) {
     }
 }
 
-/// Restarts the desktop portal, only when the current failure is one a restart fixes.
 #[tauri::command]
 pub async fn restart_shortcut_portal() -> Result<(), String> {
     #[cfg(target_os = "linux")]

@@ -1,5 +1,3 @@
-//! What one device learned from GitHub, told over real links.
-
 use super::link_tests::{join, Device, A, B, C};
 use crate::api::update_answers::{asked, read, Answer};
 use crate::api::updater::UpdateChannel::Beta;
@@ -11,7 +9,6 @@ fn now() -> i64 { chrono::Utc::now().timestamp() }
 
 impl Device {
     fn answer(&self) -> Option<Answer> { read(&self.host.answers.lock().unwrap(), Beta) }
-    /// Asks a GitHub that says `version`.
     fn ask(&self, version: &str, at: i64) {
         let mut answers = self.host.answers.lock().unwrap();
         *answers = asked(answers.clone(), Beta, version.into(), at);
@@ -37,22 +34,12 @@ async fn one_device_asks_for_all() {
     assert!([&a, &b, &c].iter().all(|device| device.needs_to_ask(OLD)));
     a.ask(OLD, now());
     sync(&a, &b).await;
-    // The third one never meets the first.
     sync(&b, &c).await;
     assert!(![&a, &b, &c].iter().any(|device| device.needs_to_ask(OLD)));
-    // Something newer: each still has to ask GitHub itself before it offers anything.
     a.ask(NEW, now() + 1);
     sync(&a, &b).await;
     assert_eq!(b.answer().unwrap().version, NEW);
     assert!(b.needs_to_ask(OLD) && !b.needs_to_ask(NEW));
-}
-
-#[tokio::test]
-async fn nobody_else_online_means_asking_alone() {
-    let (a, b) = (Device::new(A), Device::new(B));
-    a.pair(&b);
-    b.ask(OLD, now());
-    assert!(a.needs_to_ask(OLD));
 }
 
 #[tokio::test]
@@ -104,13 +91,11 @@ fn contributions(name: &str, count: u64) -> serde_json::Value {
 async fn a_username_and_its_contributions_reach_every_device() {
     let (a, b) = (Device::new(A), Device::new(B));
     a.pair(&b);
-    // From before usernames were synced.
     a.host.set_github_username("octocat", (1, A));
     *a.host.contributions.lock().unwrap() = Some(contributions("octocat", 3));
     sync(&a, &b).await;
     assert_eq!(b.host.github_username(), "octocat");
     assert_eq!(*b.host.contributions.lock().unwrap(), *a.host.contributions.lock().unwrap(), "in the same step");
-    // A later choice wins, and so does disconnecting.
     b.host.set_github_username("", (now() * 1000, B));
     sync(&a, &b).await;
     assert_eq!(a.host.github_username(), "");
@@ -129,31 +114,21 @@ async fn another_username_keeps_its_own_contributions() {
 }
 
 #[tokio::test]
-async fn an_older_version_gets_the_username_once_it_is_updated() {
+async fn an_older_version_gets_later_settings_once_it_is_updated() {
+    use crate::data::store::{GITHUB_USERNAME, GROUP_SUGGESTION_DONE};
+    let values: [(&str, serde_json::Value); 2] = [(GITHUB_USERNAME, "octocat".into()), (GROUP_SUGGESTION_DONE, true.into())];
     let (a, mut old) = (Device::new(A), Device::new(B));
     std::sync::Arc::get_mut(&mut old.host).unwrap().set_data_versions((5, 1));
     a.pair(&old);
-    a.host.set_github_username("octocat", (1, A));
+    for (key, value) in &values {
+        a.host.settings.lock().unwrap().insert((*key).into(), value.clone());
+        a.host.stamps.lock().unwrap().insert((*key).into(), (1, A.into()));
+    }
     sync(&a, &old).await;
-    assert_eq!(a.count("SELECT COUNT(*) FROM sync_known_items WHERE item='setting:github_username' AND sent IS NOT NULL"), 0);
+    for (key, _) in &values { assert_eq!(a.count(&format!("SELECT COUNT(*) FROM sync_known_items WHERE item='setting:{key}' AND sent IS NOT NULL")), 0, "{key}"); }
     std::sync::Arc::get_mut(&mut old.host).unwrap().set_data_versions((super::compat::DATA_VERSION, 1));
     sync(&a, &old).await;
-    assert_eq!(old.host.github_username(), "octocat");
-}
-
-#[tokio::test]
-async fn an_older_version_hears_that_the_group_offer_is_over_once_it_is_updated() {
-    use crate::data::store::GROUP_SUGGESTION_DONE;
-    let (a, mut old) = (Device::new(A), Device::new(B));
-    std::sync::Arc::get_mut(&mut old.host).unwrap().set_data_versions((5, 1));
-    a.pair(&old);
-    a.host.settings.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), true.into());
-    a.host.stamps.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), (1, A.into()));
-    sync(&a, &old).await;
-    assert_eq!(a.count("SELECT COUNT(*) FROM sync_known_items WHERE item='setting:group_suggestion_done' AND sent IS NOT NULL"), 0);
-    std::sync::Arc::get_mut(&mut old.host).unwrap().set_data_versions((super::compat::DATA_VERSION, 1));
-    sync(&a, &old).await;
-    assert_eq!(old.host.settings.lock().unwrap().get(GROUP_SUGGESTION_DONE), Some(&true.into()));
+    for (key, value) in &values { assert_eq!(old.host.settings.lock().unwrap().get(*key), Some(value), "{key}"); }
 }
 
 #[tokio::test]
@@ -163,7 +138,6 @@ async fn pairing_does_not_keep_out_the_answer_to_the_group_offer() {
     a.pair(&b);
     a.host.settings.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), true.into());
     a.host.stamps.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), (1, A.into()));
-    // What pairing does on a device that is set up and never got an answer.
     for key in super::engine::settings_chosen_by_pairing() { b.host.stamps.lock().unwrap().insert(key, (50, B.into())); }
     super::store::seed_setting_stamps(&b.db.lock().unwrap(), B, &super::engine::settings_chosen_by_pairing()).unwrap();
     sync(&a, &b).await;

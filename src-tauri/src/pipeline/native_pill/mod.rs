@@ -1,6 +1,3 @@
-//! The dictation pill without a web page: the same capsule, words, buttons and
-//! motion as `src/lib/pill`, painted by the system. No web renderer has to stay
-//! in memory for it.
 mod audio_status;
 mod card;
 mod controller;

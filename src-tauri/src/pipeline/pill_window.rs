@@ -1,11 +1,8 @@
-//! The pill's window, whoever paints it: the system, or the web page that stays
-//! as the fallback. `build.rs` says which systems have a native one.
 #[cfg(native_pill)]
 use super::native_pill;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
-/// Found again for every call and dropped after it, so its size does not matter.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub(crate) enum PillWindow {
@@ -14,7 +11,6 @@ pub(crate) enum PillWindow {
     Native(native_pill::Window),
 }
 
-/// Passes a call on to the page's window, or does the same for the native one.
 macro_rules! either {
     ($self:ident, $page:ident => $web:expr, $native:ident => $own:expr) => {
         match $self {
@@ -42,7 +38,6 @@ impl PillWindow {
         }
     }
 
-    /// The events of `src/PillApp.svelte`, for a pill that is a page.
     pub(super) fn tell_page(&self, event: &str, payload: impl Serialize + Clone) {
         either!(self, page => { page.emit_to("pill", event, payload).ok(); }, _native => { let _ = (event, payload); });
     }
@@ -61,7 +56,6 @@ impl PillWindow {
         either!(self, page => { page.hide().ok(); }, native => native.hide());
     }
 
-    /// Which part of the window takes the pointer. `rect` runs on the main thread.
     #[cfg(target_os = "linux")]
     pub(super) fn set_input_region(&self, rect: impl FnOnce() -> Option<[i32; 4]> + Send + 'static) {
         either!(self, page => {
@@ -95,7 +89,6 @@ impl PillWindow {
         either!(self, page => { page.set_position(position).ok(); }, native => native.set_position(position.into()));
     }
 
-    /// The native window never has another size than the canvas.
     #[cfg(not(target_os = "windows"))]
     pub(super) fn set_size(&self, size: impl Into<tauri::Size>) {
         either!(self, page => { page.set_size(size).ok(); }, _native => { let _ = size; });

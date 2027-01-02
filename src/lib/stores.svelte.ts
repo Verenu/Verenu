@@ -40,7 +40,6 @@ export interface DictionaryEntry {
   correction_id?: number | null;
   correction_ids?: number[];
   corrections?: DictionaryCorrection[];
-  /** This group's mappings, excluding inherited Everywhere corrections. */
   context_corrections?: DictionaryCorrection[];
   inherited_from_everywhere?: boolean;
   assigned_to_context?: boolean;
@@ -67,9 +66,7 @@ export interface Context {
   paste_in_chunks: boolean;
   t3_skill_mentions_disabled?: boolean;
   contextual_formatting_override: boolean | null;
-  /** Whether the send phrase works in this group. Null follows Everywhere. */
   send_phrase_override?: boolean | null;
-  /** ISO timestamp of when the user pinned this context, or null if unpinned. */
   pinned_at: string | null;
   created_at: string;
   updated_at: string;
@@ -145,7 +142,6 @@ export const appStore = $state({
   appearanceMode: 'system' as AppearanceMode,
   accentColor: null as string | null,
   interfaceFont: 'default' as InterfaceFont,
-  /** Null until the saved choice is read, so the picture never shows and then leaves. */
   nightlyArtEnabled: null as boolean | null,
   nightlyArtChangeVersion: 0,
   interfaceFontChangeVersion: 0,

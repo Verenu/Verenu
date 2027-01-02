@@ -6,24 +6,15 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** How a value moves: angular frequency in rad/s, and damping where 1 settles without overshoot. */
 internal class VerenuFeel(val omega: Double, val damping: Double)
 
-/**
- * Every moving value in the pill, ported from `src/lib/pill/springs.ts`. A new
- * state only writes new targets, so a change at any moment carries on from the
- * current position and speed. Each step is the exact solution, so a late frame
- * lands where the motion should be.
- */
 internal class VerenuSprings(private val count: Int) {
     val position = FloatArray(count)
     val target = FloatArray(count)
     private val velocity = FloatArray(count)
 
-    /** How close counts as arrived. */
     val near = FloatArray(count) { 0.05f }
 
-    /** Values that never stop on their own, like the voice, do not keep the pill moving. */
     val ambient = BooleanArray(count)
     private val feel = arrayOfNulls<VerenuFeel>(count)
 
@@ -40,7 +31,6 @@ internal class VerenuSprings(private val count: Int) {
 
     fun speed(i: Int) = velocity[i]
 
-    /** Gives a value a speed of its own, as when a finger lets go of it. */
     fun push(i: Int, speed: Float) {
         velocity[i] = speed
     }
@@ -49,7 +39,6 @@ internal class VerenuSprings(private val count: Int) {
         for (i in 0 until count) snap(i, target[i])
     }
 
-    /** Moves everything by [dt] seconds. Returns whether the pill is at rest. */
     fun advance(dt: Double): Boolean {
         var still = true
         for (i in 0 until count) {

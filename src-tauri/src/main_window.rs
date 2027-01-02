@@ -1,8 +1,3 @@
-//! The main window and its page exist only while they are needed. Closing the
-//! window hides it at once and destroys it a moment later, which ends its web
-//! renderer. Opening Verenu builds it again and puts it back where it was.
-//!
-//! Whatever the page has to know from the time it was gone waits here.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,19 +5,14 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Listener, Manager, WebviewWindow};
 
-/// A quick reopen gets the same page back, and saves that were just started end first.
 const DESTROY_AFTER: Duration = Duration::from_secs(4);
 const RECHECK: Duration = Duration::from_secs(2);
-/// A new window appears once its page has drawn. A page that is slower appears anyway.
 const FIRST_DRAW: Duration = Duration::from_millis(1500);
-/// `verenu:error` belongs to a failed dictation only if that is reported right after it.
 const FAILURE_WINDOW: Duration = Duration::from_secs(5);
 
-/// Goes up with every open and close, so a pending destroy knows it is outdated.
 static TURN: AtomicU64 = AtomicU64::new(0);
 static DRAWN: AtomicBool = AtomicBool::new(false);
 static LISTENING: AtomicBool = AtomicBool::new(false);
-/// The page is doing something that ends with it, such as following an update.
 static BUSY: AtomicBool = AtomicBool::new(false);
 static WAITING: Mutex<Vec<(String, serde_json::Value)>> = Mutex::new(Vec::new());
 static KEPT: Mutex<BTreeMap<String, serde_json::Value>> = Mutex::new(BTreeMap::new());
@@ -30,24 +20,20 @@ static MISSED: Mutex<Missed> = Mutex::new(Missed { failure: None, transcribed: f
 static STAGE: Mutex<Stage> = Mutex::new(Stage { opening: false, leaving: false, wanted: false });
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 
-/// A window must not open in a process that is about to turn into its next copy.
 #[cfg_attr(not(lean_tray), allow(dead_code))]
 struct Stage {
     opening: bool,
     leaving: bool,
-    /// Someone asked for the window meanwhile. The next copy opens it.
     wanted: bool,
 }
 
 impl Stage {
-    /// Whether the caller is the one that opens the window.
     fn open(&mut self) -> bool {
         self.wanted |= self.leaving;
         !self.leaving && !std::mem::replace(&mut self.opening, true)
     }
 }
 
-/// What happened to dictations while no page was listening.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Missed {
@@ -63,7 +49,6 @@ struct Frame {
     maximized: bool,
 }
 
-/// What a fresh copy of the process needs so the next window is the same as without it.
 #[cfg(lean_tray)]
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -100,12 +85,10 @@ pub(crate) fn page_is_gone(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_none()
 }
 
-/// Whether nobody can see the main window. A window that does not exist counts.
 pub(crate) fn is_hidden(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_none_or(|window| window.is_visible().is_ok_and(|visible| !visible))
 }
 
-/// Sends an event to the page, or keeps it until a new page listens.
 pub(crate) fn tell(app: &AppHandle, event: &'static str, payload: impl Serialize) {
     let payload = serde_json::to_value(payload).unwrap_or_default();
     let mut waiting = lock(&WAITING);
@@ -118,7 +101,6 @@ pub(crate) fn tell(app: &AppHandle, event: &'static str, payload: impl Serialize
     }
 }
 
-/// Follows dictation results for a page that is not there to hear them.
 pub(crate) fn watch(app: &AppHandle) {
     static LAST_ERROR: Mutex<Option<(String, Instant)>> = Mutex::new(None);
     app.listen_any("verenu:error", |event| {
@@ -149,7 +131,6 @@ pub(crate) fn watch(app: &AppHandle) {
     });
 }
 
-/// Opens Verenu, or brings it to the front. Safe to call from any thread.
 pub(crate) fn show(app: &AppHandle) {
     TURN.fetch_add(1, Ordering::AcqRel);
     if let Some(window) = app.get_webview_window("main") {
@@ -179,8 +160,6 @@ pub(crate) fn show(app: &AppHandle) {
     });
 }
 
-/// Keeps the window closed until the next copy of this process, or `stay`. False if there
-/// is one, or one is opening.
 #[cfg(lean_tray)]
 pub(crate) fn leave(app: &AppHandle) -> bool {
     let mut stage = lock(&STAGE);
@@ -227,7 +206,6 @@ fn build(app: &AppHandle) -> Result<WebviewWindow, String> {
         .find(|window| window.label == "main")
         .cloned()
         .ok_or("the main window has no configuration")?;
-    // The first window after an update may open without focus. This one is asked for.
     config.focus = true;
     config.visible = false;
     DRAWN.store(false, Ordering::Release);
@@ -244,8 +222,6 @@ fn build(app: &AppHandle) -> Result<WebviewWindow, String> {
     Ok(window)
 }
 
-/// Everything a new main window needs besides its page. Runs on the main thread. A window
-/// with a plainer title bar still works, so nothing here can fail.
 pub(crate) fn configure(window: &WebviewWindow) {
     #[cfg(target_os = "linux")]
     {
@@ -265,7 +241,6 @@ fn frame(window: &WebviewWindow) -> Option<Frame> {
     if window.is_minimized().unwrap_or(false) || size.width == 0 || size.height == 0 {
         return None;
     }
-    // A maximized window has no size of its own to go back to.
     let before = maximized.then(|| *lock(&FRAME)).flatten();
     Some(Frame {
         size: before.map_or([size.width, size.height], |frame| frame.size),
@@ -276,7 +251,6 @@ fn frame(window: &WebviewWindow) -> Option<Frame> {
 
 fn restore(window: &WebviewWindow, frame: Frame) {
     window.set_size(tauri::PhysicalSize::new(frame.size[0], frame.size[1])).ok();
-    // A monitor may be gone since.
     let reachable = window.available_monitors().is_ok_and(|monitors| {
         monitors.iter().any(|monitor| is_on(frame, *monitor.position(), *monitor.size()))
     });
@@ -293,7 +267,6 @@ fn is_on(frame: Frame, at: tauri::PhysicalPosition<i32>, size: tauri::PhysicalSi
     x + width as i32 > at.x && x < at.x + size.width as i32 && y >= at.y && y < at.y + size.height as i32
 }
 
-/// The user closed the window. It disappears now and is destroyed when nothing is lost by it.
 pub(crate) fn close(window: &tauri::Window) {
     let app = window.app_handle();
     if let Some(window) = app.get_webview_window("main") {
@@ -307,7 +280,6 @@ pub(crate) fn close(window: &tauri::Window) {
     retire(app);
 }
 
-/// Destroys the hidden main window as soon as nothing in it is needed any more.
 pub(crate) fn retire(app: &AppHandle) {
     let turn = TURN.fetch_add(1, Ordering::AcqRel) + 1;
     if crate::is_dev_session() {
@@ -326,7 +298,6 @@ pub(crate) fn retire(app: &AppHandle) {
             tokio::time::sleep(RECHECK).await;
         }
         let owner = app.clone();
-        // On the main thread, so nothing can show the window between the check and the end.
         let _ = app.run_on_main_thread(move || {
             let Some(window) = owner.get_webview_window("main") else { return };
             if TURN.load(Ordering::Acquire) != turn || window.is_visible().unwrap_or(true) {
@@ -347,14 +318,11 @@ pub(crate) fn retire(app: &AppHandle) {
     });
 }
 
-/// A page that goes with its window cannot stop these itself. "Keep measuring" has its
-/// own switch and goes on.
 fn stop_what_the_page_started() {
     crate::system::logger::end_log_streams();
     crate::system::diagnostics::set_profiler_enabled(false);
 }
 
-/// Whether the hidden page still has to live.
 fn needed(app: &AppHandle) -> bool {
     BUSY.load(Ordering::Acquire)
         || crate::update_restart::has_unsaved_text()
@@ -365,13 +333,11 @@ pub(crate) fn drawn() {
     DRAWN.store(true, Ordering::Release);
 }
 
-/// What an earlier page left behind for this one.
 #[tauri::command]
 pub(crate) fn page_memory() -> BTreeMap<String, serde_json::Value> {
     lock(&KEPT).clone()
 }
 
-/// Remembers something of the page while Verenu runs. It is never written to disk.
 #[tauri::command]
 pub(crate) fn keep_page_memory(key: String, value: serde_json::Value) {
     if value.is_null() {
@@ -381,13 +347,11 @@ pub(crate) fn keep_page_memory(key: String, value: serde_json::Value) {
     }
 }
 
-/// The page has to stay for now, even if its window is closed.
 #[tauri::command]
 pub(crate) fn set_page_busy(busy: bool) {
     BUSY.store(busy, Ordering::Release);
 }
 
-/// The page hears events from now on. Returns what it missed and sends what waited for it.
 #[tauri::command]
 pub(crate) fn page_listening(app: AppHandle) -> Missed {
     let waiting = {
@@ -438,7 +402,6 @@ mod tests {
         let size = tauri::PhysicalSize::new(1920, 1080);
         assert!(!is_on(frame, left, size));
         assert!(is_on(frame, right, size));
-        // Dragged partly over the edge, but its title bar can still be reached.
         assert!(is_on(Frame { at: [-1200, 0], ..frame }, left, size));
         assert!(!is_on(Frame { at: [-1320, 0], ..frame }, left, size));
         assert!(!is_on(Frame { at: [0, -40], ..frame }, left, size));

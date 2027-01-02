@@ -20,8 +20,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A current database put back to an earlier version number. The later steps
-/// all run again, which is what an interrupted change looks like.
 fn older_database(dir: &TestDir, version: i64) {
     let opened = db::open(dir.db()).unwrap();
     let conn = opened.lock().unwrap();
@@ -40,7 +38,6 @@ fn version(path: &Path) -> i64 {
     stored_version(path).unwrap()
 }
 
-/// Makes one late step fail until it is dropped.
 fn block_last_step(path: &Path) {
     Connection::open(path).unwrap().execute_batch(
         "CREATE TRIGGER synthetic_failure BEFORE INSERT ON sync_setting_meta
@@ -103,14 +100,12 @@ fn a_failed_change_keeps_the_data_and_can_be_retried() {
     let failure = run(&dir.db(), |_| {}).unwrap_err();
     assert_eq!(failure.kind, FailureKind::Other);
     assert!(failure.can_restore && failure.detail.contains("synthetic failure"));
-    // The steps before the failing one are saved, the failing one is not.
     assert_eq!((version(&dir.db()), rows(&dir.db())), (41, 1));
     assert_eq!(inspect(&dir.db()), Need::Change { from: 41, interrupted: true });
 
     Connection::open(dir.db()).unwrap().execute_batch("DROP TRIGGER synthetic_failure").unwrap();
     drop(run(&dir.db(), |_| {}).unwrap());
     assert_eq!((version(&dir.db()), rows(&dir.db())), (SCHEMA_VERSION, 1));
-    // The retry kept the copy from before the first attempt.
     assert_eq!(version(&copies(&dir)[0]), 39);
 }
 
@@ -142,11 +137,9 @@ fn restore_brings_back_the_database_from_before_and_keeps_the_unfinished_one() {
     assert_eq!(inspect(&dir.db()), Need::Change { from: 39, interrupted: false });
 }
 
-/// A change recorded in the journal only, as a crash leaves it.
 fn leave_a_journal(path: &Path) {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; DELETE FROM transcriptions;").unwrap();
-    // Files copied while the connection is open are what a crash leaves.
     let held = ["", "-wal", "-shm"].map(|suffix| (suffix, std::fs::read(companion(path, suffix)).unwrap()));
     drop(conn);
     for (suffix, bytes) in held {
@@ -170,16 +163,13 @@ fn a_restore_cut_off_halfway_is_finished_on_the_next_launch() {
             std::fs::rename(companion(&dir.db(), suffix), dir.0.join(format!("moved{suffix}"))).unwrap();
         }
         if steps == 4 {
-            // Everything but removing the note was done.
             std::fs::rename(folder(&dir.db()).join(&record.copy), dir.db()).unwrap();
         }
         assert_eq!(inspect(&dir.db()), Need::Change { from: 39, interrupted: false }, "after {steps} steps");
-        // The journal of the unfinished database must not reach the copy.
         assert_eq!(rows(&dir.db()), 1, "after {steps} steps");
     }
 }
 
-/// Overwrites one page, which only a full check notices.
 fn damage(path: &Path) {
     use std::io::{Seek, SeekFrom, Write};
     let root: i64 = {
@@ -237,7 +227,6 @@ fn a_damaged_database_never_costs_the_copy_of_an_earlier_update() {
         let failure = run(&dir.db(), |_| {}).unwrap_err();
         assert!(!failure.copy_is_intact, "{failure:?}");
     }
-    // The good one and one damaged one, however often it is tried.
     assert_eq!(copies(&dir).len(), 2);
     assert_eq!(rows(&good), 1);
 }
@@ -249,7 +238,6 @@ fn half_a_copy_is_cleared_before_space_is_measured_and_the_named_copy_stays() {
     std::fs::create_dir_all(folder(&dir.db())).unwrap();
     let half = folder(&dir.db()).join("before-update-v41-x.db.tmp");
     std::fs::write(&half, b"half").unwrap();
-    // The clock was ahead when this one was made.
     let older = folder(&dir.db()).join("before-update-v40-29990101-000000000.db");
     std::fs::write(&older, b"older").unwrap();
     std::fs::File::options().write(true).open(&older).unwrap()

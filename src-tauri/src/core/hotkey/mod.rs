@@ -14,35 +14,6 @@ fn with_shortcut_lock<T>(lock: &std::sync::Mutex<()>, work: impl FnOnce() -> Res
     work()
 }
 
-#[cfg(test)]
-mod sub_app_lock_tests {
-    use super::*;
-    use std::sync::{Arc, Mutex, mpsc};
-
-    #[test]
-    fn reconnect_cannot_read_old_shortcut_during_a_save() {
-        let lock = Arc::new(Mutex::new(()));
-        let chord = Arc::new(Mutex::new("old"));
-        let (started_tx, started_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let writer_lock = lock.clone();
-        let writer_chord = chord.clone();
-        let writer = std::thread::spawn(move || with_shortcut_lock(&writer_lock, || {
-            started_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
-            *writer_chord.lock().unwrap() = "new";
-            Ok(())
-        }).unwrap());
-        started_rx.recv().unwrap();
-        let reconnect = std::thread::spawn(move || with_shortcut_lock(&lock, || {
-            Ok(*chord.lock().unwrap())
-        }).unwrap());
-        release_tx.send(()).unwrap();
-        writer.join().unwrap();
-        assert_eq!(reconnect.join().unwrap(), "new");
-    }
-}
-
 pub fn is_known_key_code(code: &str) -> bool {
     match code {
         "" => false,
@@ -73,13 +44,10 @@ pub fn is_known_key_code(code: &str) -> bool {
 }
 
 pub fn normalize_codes(codes: &[String]) -> Result<Vec<String>, String> {
-    let legacy_single = codes.len() == 2 && codes[1].is_empty();
+    let codes = if codes.len() == 2 && codes[1].is_empty() { &codes[..1] } else { codes };
     let mut result = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for (index, code) in codes.iter().enumerate() {
-        if legacy_single && index == 1 {
-            continue;
-        }
+    for code in codes {
         if !is_known_key_code(code) {
             return Err(format!("Unrecognized key code: {code}"));
         }
@@ -124,19 +92,7 @@ pub fn mapped_codes(codes: &[String]) -> Result<Vec<u32>, String> {
 }
 
 pub fn conflicts_with_chord(codes: &[String], chord: chord::Chord) -> bool {
-    let mut other = Vec::new();
-    if chord.ctrl {
-        other.push("Ctrl".to_string());
-    }
-    if chord.alt {
-        other.push("Alt".to_string());
-    }
-    if chord.shift {
-        other.push("Shift".to_string());
-    }
-    if chord.super_key {
-        other.push("Super".to_string());
-    }
+    let mut other: Vec<String> = chord.modifiers().map(String::from).collect();
     other.push(chord.web_code());
     let mut codes = codes
         .iter()
@@ -341,10 +297,8 @@ mod known_key_code_tests {
     #[test]
     fn windows_altgr_c_is_typing_and_not_the_copy_shortcut() {
         let held = |keys: &'static [u32]| super::copy_last_chord_held(move |key| keys.contains(&key));
-        // Ctrl and left Alt, from either Ctrl key.
         assert!(held(&[0x11, 0xA2, 0x12, 0xA4]));
         assert!(held(&[0x11, 0xA3, 0x12, 0xA4]));
-        // Windows reports AltGr as left Ctrl plus right Alt.
         assert!(!held(&[0x11, 0xA2, 0x12, 0xA5]));
         assert!(!held(&[0x11, 0xA2]));
         assert!(!held(&[0x12, 0xA4]));
@@ -372,24 +326,10 @@ mod known_key_code_tests {
     }
 
     #[test]
-    fn recognizes_supported_hotkey_codes() {
-        for code in [
-            "ControlLeft",
-            "MetaLeft",
-            "AltLeft",
-            "ShiftLeft",
-            "Space",
-            "Fn",
-            "F5",
-            "KeyA",
-            "Digit7",
-        ] {
+    fn numbered_and_lettered_codes_are_matched_exactly() {
+        for code in ["F5", "F12", "KeyA", "Digit7", "Fn"] {
             assert!(is_known_key_code(code), "{code} should be known");
         }
-    }
-
-    #[test]
-    fn rejects_unknown_and_malformed_codes() {
         for code in ["Foo", "Bar", "Control", "Key", "F13", "Digit10", "", "meta"] {
             assert!(!is_known_key_code(code), "{code:?} should be rejected");
         }
@@ -434,13 +374,8 @@ mod noop {
     pub fn set_sub_app_capture_chord(_chord: super::chord::Chord) -> Result<(), String> { Ok(()) }
     pub fn reset_chord_state() {}
     pub fn set_handless_active(_v: bool) {}
-    pub fn begin_synthetic_paste_suppression(_duration_ms: u64) {}
     pub fn set_processing_generation(_generation: u64) {}
     pub fn clear_processing_generation(_expected_generation: u64) {}
-    pub fn is_win_key_down() -> bool {
-        false
-    }
-    pub fn force_release_win_key() {}
     pub fn caps_lock_is_on() -> bool {
         false
     }

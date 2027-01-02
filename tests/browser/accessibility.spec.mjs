@@ -4,7 +4,7 @@ import { test, expect } from './fixtures.mjs';
 test.use({ reducedMotion: 'reduce', colorScheme: 'light' });
 
 test('Context and settings accessibility does not regress against reviewed contrast debt', async ({ page, session, cachedCatalogs }) => {
-  await session.invoke('save_setting', { key: 'appearance_mode', value: 'light' });
+  await session.save({ appearance_mode: 'light' });
   await page.reload();
   const audit = async (view, include) => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

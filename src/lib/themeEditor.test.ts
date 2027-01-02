@@ -57,6 +57,14 @@ beforeEach(() => {
 
 const saves = () => ipc.invoke.mock.calls.filter(([cmd]) => cmd === 'save_setting').map(([, a]) => [a.key, a.value]);
 
+function holdMode() {
+  let resolveMode: (value: string) => void = () => {};
+  const mode = new Promise<string>(resolve => { resolveMode = resolve; });
+  const invoke = ipc.invoke.getMockImplementation()!;
+  ipc.invoke.mockImplementation((cmd, args) => cmd === 'get_setting' && args.key === 'appearance_mode' ? mode : invoke(cmd, args));
+  return (value: string) => resolveMode(value);
+}
+
 describe('theme editor', () => {
   it('previews edits live and restores the exact prior look on cancel', () => {
     appStore.accentColor = '#D2637A';
@@ -120,10 +128,7 @@ describe('theme editor', () => {
   });
 
   it('waits for the baseline before switching away from a stale editor', async () => {
-    let resolveMode: (value: string) => void = () => {};
-    const mode = new Promise<string>(resolve => { resolveMode = resolve; });
-    const invoke = ipc.invoke.getMockImplementation()!;
-    ipc.invoke.mockImplementation((cmd, args) => cmd === 'get_setting' && args.key === 'appearance_mode' ? mode : invoke(cmd, args));
+    const resolveMode = holdMode();
     openThemeEditor({ seed, name: 'Mine' });
     const action = vi.fn();
     const transition = guardThemeEditor(action);
@@ -136,10 +141,7 @@ describe('theme editor', () => {
   });
 
   it('does not discard an edit made while a transition waits for the baseline', async () => {
-    let resolveMode: (value: string) => void = () => {};
-    const mode = new Promise<string>(resolve => { resolveMode = resolve; });
-    const invoke = ipc.invoke.getMockImplementation()!;
-    ipc.invoke.mockImplementation((cmd, args) => cmd === 'get_setting' && args.key === 'appearance_mode' ? mode : invoke(cmd, args));
+    const resolveMode = holdMode();
     openThemeEditor({ seed, name: 'Mine' });
     const action = vi.fn();
     const transition = guardThemeEditor(action);
@@ -152,10 +154,7 @@ describe('theme editor', () => {
   });
 
   it('honors keep editing while discard is waiting for the baseline', async () => {
-    let resolveMode: (value: string) => void = () => {};
-    const mode = new Promise<string>(resolve => { resolveMode = resolve; });
-    const invoke = ipc.invoke.getMockImplementation()!;
-    ipc.invoke.mockImplementation((cmd, args) => cmd === 'get_setting' && args.key === 'appearance_mode' ? mode : invoke(cmd, args));
+    const resolveMode = holdMode();
     openThemeEditor({ seed, name: 'Mine' });
     updateThemeDraft({ name: 'New draft' });
     const action = vi.fn();
@@ -180,23 +179,14 @@ describe('theme editor', () => {
     expect(appStore.activeThemeId).toBe(appStore.savedThemes[0].id);
   });
 
-  it('keeps the draft open and the library unchanged when the library save fails', async () => {
-    failKey = 'custom_themes';
-    openThemeEditor({ seed, name: 'Mine' });
-    await saveThemeEditor();
-    expect(themeEditor.open).toBe(true);
-    expect(themeEditor.error).toMatch(/disk full|save/i);
-    expect(appStore.savedThemes).toEqual([]);
-    expect(appStore.appearanceMode).toBe('custom');
-  });
-
-  it('keeps the library unchanged and the draft when the atomic save fails', async () => {
-    failKey = 'appearance_mode';
+  it.each(['custom_themes', 'appearance_mode'])('keeps the library unchanged and the draft when saving %s fails', async (key) => {
+    failKey = key;
     openThemeEditor({ seed, name: 'Mine' });
     await saveThemeEditor();
     expect(themeEditor.open).toBe(true);
     expect(appStore.savedThemes).toEqual([]);
     expect(themeEditor.error).toMatch(/save/i);
+    expect(appStore.appearanceMode).toBe('custom');
     expect(appStore.customTheme?.background).toBe('#FCFCFA'.toUpperCase());
     expect(saves()).toEqual([]);
   });
@@ -277,7 +267,6 @@ describe('applyLook', () => {
   const accents = () => ipc.invoke.mock.calls
     .filter(([cmd]) => cmd === 'save_model_settings_if_unchanged').map(([, args]) => args.values.accent_color);
 
-  /** Storage that answers from what was saved, so a look shown early does not look stored. */
   function storage(onSave: () => Promise<void> = async () => {}) {
     const stored: Record<string, unknown> = { appearance_mode: 'light', accent_color: null, custom_theme: null, custom_themes: [] };
     ipc.invoke.mockImplementation(async (cmd: string, args: { key: string; values?: Record<string, unknown> }) => {

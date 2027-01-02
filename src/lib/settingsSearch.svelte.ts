@@ -12,11 +12,9 @@ export type SettingsSearchEntry = {
   target: string;
   fallbackTarget?: string;
   keywords?: string[];
-  /** Names this setting had in earlier versions. They match like the current label. */
   formerly?: string[];
   androidOnly?: boolean;
   desktopOnly?: boolean;
-  /** Listed only while this says the setting is on its page. */
   offered?: () => boolean;
 };
 
@@ -166,7 +164,6 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'developer-installer', section: 'developer', label: 'Installer test', description: 'Test the installer update flow', target: 'developer-installer', keywords: ['update', 'release'] },
 ];
 
-/** What Models & providers calls these on the desktop. The phone's page keeps the names above. */
 const DESKTOP_MODELS_PAGE: Record<string, Partial<SettingsSearchEntry>> = isAndroid ? {} : {
   'custom-providers': { label: 'Add provider', description: 'Ollama, LM Studio, Anthropic, or any compatible address' },
   'api-keys': { description: 'Connect a provider, or replace or remove its key' },
@@ -218,17 +215,14 @@ function normalize(value: string): string {
     .replace(/\s+/g, ' ');
 }
 
-/** Words people type in a question that say nothing about which setting they want. */
 const FILLER_WORDS = new Set(('a an and are at be by can cant change choose do does dont for from get how i in is it its '
   + 'make me my of off on or set should so stop switch that the this to turn use want what when where which while why with you your').split(' '));
 
-/** "muting", "muted" and "mute" should all find the same setting. */
 function stem(word: string): string {
   const base = word.length > 5 ? word.replace(/(ing|ed|es)$/, '') : word;
   return base.length > 3 ? base.replace(/[es]$/, '') : base;
 }
 
-/** Each service's key is its own result only when someone names the service. Otherwise "API keys" stands for all. */
 const namesService = (entry: SettingsSearchEntry, tokens: string[]) => {
   const words = normalize([entry.label.replace('API key', ''), ...(entry.keywords ?? [])].join(' ')).split(' ');
   return tokens.some((token) => words.some((word) => word.startsWith(token)));
@@ -241,7 +235,6 @@ function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[],
   const keywords = normalize(entry.keywords?.join(' ') ?? '');
   const haystack = `${names.join(' ')} ${description} ${keywords}`;
   const words = haystack.split(' ');
-  // Only the start of a word counts, so "gain" does not find "again".
   const found = tokens.filter((token) => words.some((word) => word.startsWith(stem(token))));
   if (partial ? found.length === 0 : found.length < tokens.length) return -1;
 
@@ -272,7 +265,6 @@ export function searchSettings(
     .map((entry) => ({ entry, score: scoreEntry(entry, tokens.join(' '), tokens, partial) }))
     .filter((result) => result.score >= atLeast)
     .sort((a, b) => b.score - a.score
-      // "Gemini" means the service before any one of its models.
       || Number(a.entry.id.startsWith('model-')) - Number(b.entry.id.startsWith('model-'))
       || a.entry.label.localeCompare(b.entry.label))
     .slice(0, limit)
@@ -280,21 +272,17 @@ export function searchSettings(
 
   const exact = rank(all, false);
   if (!useful.length || (exact.length && useful.length === all.length)) return exact;
-  // "turn off cleanup" is about cleanup. A setting named or tagged with the whole phrase still comes first.
   const loose = [...new Set([...rank(all, false, 55), ...rank(useful, false), ...exact])].slice(0, limit);
   if (loose.length >= 3 || useful.length < 2) return loose;
-  // A whole sentence rarely matches every word. Add the settings that match the most of it.
   return [...new Set([...loose, ...rank(useful, true)])].slice(0, 6);
 }
 
-/** What to mark in a result: the start of each word that was typed, and its stem when only that matches. */
 export function searchStarts(rawQuery: string): string[] {
   const all = normalize(rawQuery).split(' ').filter(Boolean);
   const useful = all.filter((token) => !FILLER_WORDS.has(token));
   return [...new Set((useful.length ? useful : all).flatMap((token) => [token, stem(token)]))];
 }
 
-/** Why a setting is in the list, when its own name does not say. */
 export function searchReason(entry: SettingsSearchEntry, starts: readonly string[]): string {
   const names = (value: string) => normalize(value).split(' ').some((word) => starts.some((start) => word.startsWith(start)));
   if (names(entry.label)) return '';

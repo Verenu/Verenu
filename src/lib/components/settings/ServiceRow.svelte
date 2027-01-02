@@ -5,7 +5,6 @@
 
   export type Badge = { tone: 'ok' | 'warn' | 'bad' | 'plain'; text: string };
 
-  /** One thing that can run dictation, with what it costs and where speech goes. Opens to show how to set it up. */
   let {
     name,
     cost,
@@ -25,7 +24,6 @@
     open?: boolean;
     target: string;
     mark: Snippet;
-    /** The likely next step. A badge or an open row takes its place. */
     action?: { label: string; onclick: () => void } | null;
     ontoggle: () => void;
     children: Snippet;
@@ -36,7 +34,6 @@
   let focusTimer: ReturnType<typeof setTimeout> | undefined;
   onDestroy(() => clearTimeout(focusTimer));
 
-  /** A button that does its job often disappears. Put the keyboard back on the row instead of at the top of the window. */
   function keepFocus() {
     clearTimeout(focusTimer);
     focusTimer = setTimeout(() => {

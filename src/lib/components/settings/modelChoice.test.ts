@@ -63,7 +63,6 @@ describe('using a preset', () => {
     expect(retired).toMatchObject({
       transcription_default_model: 'openai/gpt-transcribe', transcription_fallback_models: ['local/parakeet-v3'], dual_transcription_enabled: false,
     });
-    // The backend only accepts a save that names exactly the settings it compares with.
     expect(Object.keys(values).sort()).toEqual(Object.keys(modelSnapshot(all)).sort());
   });
 });

@@ -14,7 +14,6 @@
     options: { value: T; label: string; icon?: keyof typeof icons }[];
     label: string;
     onchange: (value: T) => void;
-    /** Extra class on each option, for a selector a test relies on. */
     optionClass?: string;
     disabled?: boolean;
   } = $props();
@@ -37,7 +36,6 @@
   }
 </script>
 
-<!-- Equal columns let the thumb move with a transform alone. -->
 <div bind:this={root} class="segmented" role="radiogroup" aria-label={label} tabindex="-1" style:--count={options.length} style:--index={index} {onkeydown}>
   {#if index >= 0}<span class="segmented-thumb" aria-hidden="true"></span>{/if}
   {#each options as option, i (option.value)}

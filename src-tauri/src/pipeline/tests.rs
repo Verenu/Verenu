@@ -1,14 +1,7 @@
-use super::cache::{cleanup_cache_plan, cleanup_cache_plan_for_context, cleanup_context_fingerprint};
-
-#[test]
-fn cleanup_cache_key_uses_shared_context_identity() {
-    let key = |context| cleanup_cache_plan_for_context(
-        "Synthetic input", "casual", "medium", "", None, None, Some(context),
-    ).key;
-    assert_eq!(key("shared-context"), key("shared-context"));
-    assert_ne!(key("shared-context"), key("another-context"));
-    assert_ne!(key("everywhere"), key("shared-context"));
-}
+use super::cache::{
+    cache_tokens, cleanup_cache_plan_for_context, cleanup_context_fingerprint,
+    should_use_cleanup_cache_tokens,
+};
 #[path = "apple_cleanup_tests.rs"]
 mod apple_cleanup_tests;
 #[path = "fusion_cleanup_tests.rs"]
@@ -16,11 +9,10 @@ mod fusion_cleanup_tests;
 use super::gates::{strip_provider_artifacts, MIN_RECORDING_MS};
 use super::stages_transcription::{capture_is_usable, gate_rejection, speech_gate_accepts, stop_failure};
 use super::{
-    append_cleanup_api_used, apply_app_style_overrides, effective_recording_rms,
+    apply_app_style_overrides, effective_recording_rms,
     ensure_terminal_punctuation, has_spoken_content, is_transcription_hallucination,
-    normalize_transcription_math_artifacts, recording_gate_rms,
-    recording_gate_rms_for_sensitivity, resolve_app_mapping, run_pipeline_fixture,
-    should_hide_orphaned_pill, should_run_cleanup_llm, should_use_cleanup_cache,
+    normalize_transcription_math_artifacts, recording_gate_rms_for_sensitivity, resolve_app_mapping, run_pipeline_fixture,
+    should_hide_orphaned_pill, should_run_cleanup_llm,
     strip_hallucinated_suffix, PipelineTestDictionaryEntry, PipelineTestRequest,
     PipelineTestSnippet,
 };
@@ -29,75 +21,16 @@ use crate::db;
 use crate::system::apps::AppMapping;
 
 #[test]
-fn cleanup_api_metadata_is_kept_for_normal_transcriptions() {
-    assert_eq!(
-        append_cleanup_api_used(
-            "groq/whisper-large-v3-turbo/transcription".to_string(),
-            "openai/gpt-4o-mini",
-        ),
-        "groq/whisper-large-v3-turbo/transcription;cleanup=openai/gpt-4o-mini"
-    );
-    assert_eq!(
-        append_cleanup_api_used("groq/whisper-large-v3-turbo/transcription".to_string(), ""),
-        "groq/whisper-large-v3-turbo/transcription"
-    );
-}
-
-#[test]
 fn provider_artifact_filter_is_conservative() {
-    assert_eq!(
-        strip_provider_artifacts("Hello there. Transcribed by AssemblyAI."),
-        "Hello there."
-    );
-    assert_eq!(
-        strip_provider_artifacts("Please subscribe to the newsletter."),
-        "Please subscribe to the newsletter."
-    );
-    assert_eq!(
-        strip_provider_artifacts("AssemblyAI documentation is useful."),
-        "AssemblyAI documentation is useful."
-    );
-    assert_eq!(
-        strip_provider_artifacts("这是测试。Transcribed by AssemblyAI。"),
-        "这是测试。"
-    );
+    for (raw, kept) in [
+        ("Hello there. Transcribed by AssemblyAI.", "Hello there."),
+        ("Please subscribe to the newsletter.", "Please subscribe to the newsletter."),
+        ("AssemblyAI documentation is useful.", "AssemblyAI documentation is useful."),
+        ("这是测试。Transcribed by AssemblyAI。", "这是测试。"),
+    ] {
+        assert_eq!(strip_provider_artifacts(raw), kept);
+    }
 }
-
-#[test]
-fn dual_cleanup_cache_key_changes_with_cleanup_context() {
-    let mut config = base_config();
-    let context = cleanup_context_fingerprint(&config, "dictionary rules", Some("editor"));
-    let first = cleanup_cache_plan(
-        "hello world",
-        "casual",
-        "medium",
-        "",
-        Some("alternate world"),
-        Some(context),
-    );
-
-    config.cleanup_default_model = "google/gemini-2.5-flash".into();
-    let changed_context = cleanup_context_fingerprint(&config, "dictionary rules", Some("editor"));
-    let second = cleanup_cache_plan(
-        "hello world",
-        "casual",
-        "medium",
-        "",
-        Some("alternate world"),
-        Some(changed_context.clone()),
-    );
-
-    assert_ne!(first.key, second.key);
-    config
-        .style_prompt_instructions
-        .insert("formal".into(), "Use legal wording.".into());
-    let tone_changed = cleanup_context_fingerprint(&config, "dictionary rules", Some("editor"));
-    assert_ne!(
-        changed_context, tone_changed,
-        "Context tone edits invalidate cached cleanup"
-    );
-}
-use crate::api::prompts::looks_like_refusal;
 use crate::data::store;
 use crate::testing::{
     fixture_hit_count, register_fixture, reset, set_enabled, take_injections, FixtureSpec,
@@ -110,42 +43,29 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
-fn hallucination_gate_catches_prompt_echo() {
-    assert!(is_transcription_hallucination("Return only spoken words."));
-    assert!(is_transcription_hallucination("Return only spoken words"));
-    assert!(is_transcription_hallucination(
-        "Return only the words spoken."
-    ));
-    assert!(is_transcription_hallucination(
-        "Verenu dictation in English."
-    ));
-    assert!(is_transcription_hallucination(
-        "Transcribe the audio in English."
-    ));
-}
-
-#[test]
-fn hallucination_gate_catches_common_whisper_artifacts() {
-    assert!(is_transcription_hallucination("Thank you for watching!"));
-    assert!(is_transcription_hallucination("[silence]"));
-    assert!(is_transcription_hallucination("[Music playing]"));
-}
-
-#[test]
-fn hallucination_gate_catches_pure_glossary_echo_on_silence() {
-    assert!(is_transcription_hallucination(
-        "Verenu. Tauri. Svelte. Groq. Gemini. OpenAI."
-    ));
-    assert!(is_transcription_hallucination("Verenu."));
-    assert!(is_transcription_hallucination("groq, gemini, openai"));
-}
-
-#[test]
-fn hallucination_gate_catches_a_near_miss_of_a_prompt_glossary_term() {
-    assert!(is_transcription_hallucination("svelt"));
-    assert!(!is_transcription_hallucination("svelte"));
-    assert!(!is_transcription_hallucination("open"));
-    assert!(!is_transcription_hallucination("please select the file"));
+fn hallucination_gate_catches_prompt_echoes_and_artifacts_but_passes_real_speech() {
+    for (text, rejected) in [
+        ("Return only spoken words.", true),
+        ("Return only spoken words", true),
+        ("Return only the words spoken.", true),
+        ("Verenu dictation in English.", true),
+        ("Transcribe the audio in English.", true),
+        ("Thank you for watching!", true),
+        ("[silence]", true),
+        ("[Music playing]", true),
+        ("Verenu. Tauri. Svelte. Groq. Gemini. OpenAI.", true),
+        ("Verenu.", true),
+        ("groq, gemini, openai", true),
+        ("svelt", true),
+        ("svelte", false),
+        ("open", false),
+        ("please select the file", false),
+        ("Return the package to me by Thursday.", false),
+        ("Why does YouTube's algorithm feel like doo-doo?", false),
+        ("Thank you for your help.", false),
+    ] {
+        assert_eq!(is_transcription_hallucination(text), rejected, "{text}");
+    }
 }
 
 #[test]
@@ -158,161 +78,62 @@ fn spoken_content_gate_rejects_punctuation_only_transcripts_but_keeps_letters() 
 }
 
 #[test]
-fn hallucination_gate_passes_real_speech() {
-    assert!(!is_transcription_hallucination(
-        "Return the package to me by Thursday."
-    ));
-    assert!(!is_transcription_hallucination(
-        "Why does YouTube's algorithm feel like doo-doo?"
-    ));
-    assert!(!is_transcription_hallucination("Thank you for your help."));
-}
-
-#[test]
-fn strip_hallucinated_suffix_removes_trailing_amara_credit() {
-    let raw =
-        "What do you mean by gated it? Like, it won't work? Subtitles by the Amara.org community.";
-    assert_eq!(
-        strip_hallucinated_suffix(raw),
-        "What do you mean by gated it? Like, it won't work?"
-    );
-}
-
-#[test]
-fn strip_hallucinated_suffix_leaves_real_speech_untouched() {
-    let raw = "Return the package to me by Thursday.";
-    assert_eq!(strip_hallucinated_suffix(raw), raw);
-}
-
-#[test]
-fn strip_hallucinated_suffix_handles_whole_output_hallucination() {
-    assert_eq!(strip_hallucinated_suffix("Thanks for watching!"), "");
-}
-
-#[test]
-fn strip_hallucinated_suffix_does_not_break_on_internal_periods() {
-    let raw = "Check out amara.org for subtitle tools.";
-    assert_eq!(strip_hallucinated_suffix(raw), raw);
-}
-
-#[test]
-fn strip_hallucinated_suffix_preserves_legitimate_trailing_sentences() {
-    let raw_subscribe = "We have a new blog post. Please subscribe to our newsletter.";
-    assert_eq!(strip_hallucinated_suffix(raw_subscribe), raw_subscribe);
-
-    let raw_watching = "I am so grateful for your help. Thank you for watching over my dog.";
-    assert_eq!(strip_hallucinated_suffix(raw_watching), raw_watching);
-}
-
-#[test]
-fn strip_hallucinated_suffix_still_strips_bare_hallucination_sentence() {
-    let raw = "I finished the report. Thank you for watching!";
-    assert_eq!(strip_hallucinated_suffix(raw), "I finished the report.");
-}
-
-#[test]
-fn strip_hallucinated_suffix_finds_boundary_after_cjk_fullwidth_period() {
-    let raw = "今晩予定がある。Thank you for watching!";
-    assert_eq!(strip_hallucinated_suffix(raw), "今晩予定がある。");
-}
-
-#[test]
-fn strip_hallucinated_suffix_trims_trailing_fullwidth_punctuation_before_exact_match() {
-    let raw = "会議の議事録です。Thank you for watching！";
-    assert_eq!(strip_hallucinated_suffix(raw), "会議の議事録です。");
-}
-
-#[test]
-fn strip_hallucinated_suffix_handles_closing_quotes_after_sentence_boundary() {
-    let raw = "He said, \"No!\" Thank you for watching!";
-    assert_eq!(strip_hallucinated_suffix(raw), "He said, \"No!\"");
-
-    let raw2 = "This is a test (with parentheses). Please subscribe!";
-    assert_eq!(
-        strip_hallucinated_suffix(raw2),
-        "This is a test (with parentheses)."
-    );
-}
-
-#[test]
-fn strip_hallucinated_suffix_handles_cjk_closing_quotes_after_sentence_boundary() {
-    let raw = "他说：“不行！”Thank you for watching!";
-    assert_eq!(strip_hallucinated_suffix(raw), "他说：“不行！”");
+fn strip_hallucinated_suffix_removes_only_a_whole_trailing_artifact_sentence() {
+    for (raw, kept) in [
+        ("What do you mean by gated it? Like, it won't work? Subtitles by the Amara.org community.", "What do you mean by gated it? Like, it won't work?"),
+        ("I finished the report. Thank you for watching!", "I finished the report."),
+        ("Thanks for watching!", ""),
+        ("今晩予定がある。Thank you for watching!", "今晩予定がある。"),
+        ("会議の議事録です。Thank you for watching！", "会議の議事録です。"),
+        ("He said, \"No!\" Thank you for watching!", "He said, \"No!\""),
+        ("This is a test (with parentheses). Please subscribe!", "This is a test (with parentheses)."),
+        ("他说：“不行！”Thank you for watching!", "他说：“不行！”"),
+    ] {
+        assert_eq!(strip_hallucinated_suffix(raw), kept);
+    }
+    for raw in [
+        "Return the package to me by Thursday.",
+        "Check out amara.org for subtitle tools.",
+        "We have a new blog post. Please subscribe to our newsletter.",
+        "I am so grateful for your help. Thank you for watching over my dog.",
+    ] {
+        assert_eq!(strip_hallucinated_suffix(raw), raw);
+    }
 }
 
 #[test]
 fn cleanup_cache_bypasses_math_like_queries() {
-    assert!(!should_use_cleanup_cache("What's 67 plus 67?"));
-    assert!(!should_use_cleanup_cache("what is six times seven"));
+    for (text, cached) in [
+        ("What's 67 plus 67?", false),
+        ("what is six times seven", false),
+        ("version 2.5 release notes", true),
+        ("meeting on 2026-05-17 at 10:30", true),
+    ] {
+        assert_eq!(should_use_cleanup_cache_tokens(&cache_tokens(text)), cached, "{text}");
+    }
 }
 
 #[test]
-fn cleanup_cache_keeps_non_math_numeric_queries() {
-    assert!(should_use_cleanup_cache("version 2.5 release notes"));
-    assert!(should_use_cleanup_cache("meeting on 2026-05-17 at 10:30"));
-}
-
-#[test]
-fn transcription_preserves_digit_x_digit_in_plus_queries() {
-    let out = normalize_transcription_math_artifacts("What's 6x7 plus 6x7?");
-    assert_eq!(out, "What's 6x7 plus 6x7?");
-}
-
-#[test]
-fn transcription_does_not_touch_non_plus_digit_x_digit() {
-    let out = normalize_transcription_math_artifacts("Calculate 6x7");
-    assert_eq!(out, "Calculate 6x7");
-}
-
-#[test]
-fn transcription_compacts_spaced_digit_x_digit_chunks() {
-    let out = normalize_transcription_math_artifacts("What is 6 x 7 plus 6 x 7?");
-    assert_eq!(out, "What is 6x7 plus 6x7?");
-}
-
-#[test]
-fn transcription_does_not_fold_mixed_multiplication_chunks() {
-    let out = normalize_transcription_math_artifacts("6x7 plus 3x4");
-    assert_eq!(out, "6x7 plus 3x4");
-}
-
-#[test]
-fn cleanup_llm_skips_when_cleanup_is_off_even_for_formal() {
-    assert!(!should_run_cleanup_llm(
-        true, true, true, "none", "formal", false
-    ));
-}
-
-#[test]
-fn cleanup_llm_skips_for_non_formal_when_none_intensity() {
-    assert!(!should_run_cleanup_llm(
-        true, true, true, "none", "casual", false
-    ));
+fn transcription_compacts_only_spaced_digit_x_digit_chunks() {
+    assert_eq!(normalize_transcription_math_artifacts("What is 6 x 7 plus 6 x 7?"), "What is 6x7 plus 6x7?");
+    for text in ["What's 6x7 plus 6x7?", "Calculate 6x7", "6x7 plus 3x4"] {
+        assert_eq!(normalize_transcription_math_artifacts(text), text);
+    }
 }
 
 #[test]
 fn cleanup_llm_runs_off_only_for_required_dual_fusion() {
-    assert!(should_run_cleanup_llm(
-        true, true, true, "none", "casual", true
-    ));
-    assert!(!should_run_cleanup_llm(
-        false, true, true, "none", "casual", true
-    ));
-}
-
-#[test]
-fn style_scoped_cache_key_changes_with_profile_and_intensity() {
-    let key =
-        |profile, intensity| cleanup_cache_plan("hello", profile, intensity, "", None, None).key;
-    assert_ne!(key("casual", "medium"), key("formal", "medium"));
-    assert_ne!(key("casual", "medium"), key("casual", "high"));
+    assert!(!should_run_cleanup_llm(true, true, true, "none", false));
+    assert!(should_run_cleanup_llm(true, true, true, "none", true));
+    assert!(!should_run_cleanup_llm(false, true, true, "none", true));
 }
 
 #[test]
 fn cleanup_cache_keys_preserve_exact_input_and_field_boundaries() {
-    let key = |input, instructions| {
-        cleanup_cache_plan(input, "casual", "medium", instructions, None, None).key
+    let plan = |input, profile, intensity, instructions, context| {
+        cleanup_cache_plan_for_context(input, profile, intensity, instructions, None, None, context).key
     };
+    let key = |input, instructions| plan(input, "casual", "medium", instructions, None);
     for (a, b) in [
         ("a nice", "an ice"),
         ("Hello", "hello"),
@@ -323,6 +144,15 @@ fn cleanup_cache_keys_preserve_exact_input_and_field_boundaries() {
         assert_ne!(key(a, ""), key(b, ""));
     }
     assert_ne!(key("hello", "first\nsecond"), key("hello", "firstsecond"));
+    let shared = plan("hello", "casual", "medium", "", Some("shared-context"));
+    assert_eq!(shared, plan("hello", "casual", "medium", "", Some("shared-context")));
+    for other in [
+        plan("hello", "casual", "medium", "", Some("everywhere")),
+        plan("hello", "formal", "medium", "", Some("shared-context")),
+        plan("hello", "casual", "high", "", Some("shared-context")),
+    ] {
+        assert_ne!(shared, other);
+    }
     let opaque = key("private synthetic phrase", "");
     assert!(opaque.starts_with("cleanup-v3:"));
     assert_eq!(opaque.len(), "cleanup-v3:".len() + 64);
@@ -339,24 +169,12 @@ fn cleanup_cache_lifetime_never_extends_past_maximum_age() {
 }
 
 #[test]
-fn recording_gate_gets_more_permissive_at_high_gain() {
-    let default_gate = recording_gate_rms(store::DEFAULT_MIC_GAIN);
-    let high_gain_gate = recording_gate_rms(store::MAX_MIC_GAIN);
-
-    assert!((default_gate - 0.005).abs() < f32::EPSILON);
-    assert!(high_gain_gate < default_gate);
-    assert!((high_gain_gate - 0.0021875).abs() < 0.0001);
-}
-
-#[test]
-fn adaptive_sensitivity_lowers_recording_gate_without_changing_gain() {
-    let normal = recording_gate_rms_for_sensitivity(store::DEFAULT_MIC_GAIN, 0);
-    let more_sensitive = recording_gate_rms_for_sensitivity(store::DEFAULT_MIC_GAIN, 3);
-    let max_sensitive = recording_gate_rms_for_sensitivity(store::DEFAULT_MIC_GAIN, 99);
-
-    assert_eq!(normal, 0.005);
-    assert!(more_sensitive < normal);
-    assert!(max_sensitive < more_sensitive);
+fn recording_gate_gets_more_permissive_at_high_gain_and_sensitivity() {
+    let gate = |sensitivity| recording_gate_rms_for_sensitivity(store::DEFAULT_MIC_GAIN, sensitivity);
+    assert_eq!(gate(0), 0.005);
+    assert!(gate(3) < gate(0));
+    assert!(gate(99) < gate(3));
+    assert!((recording_gate_rms_for_sensitivity(store::MAX_MIC_GAIN, 0) - 0.0021875).abs() < 0.0001);
 }
 
 #[test]
@@ -395,34 +213,22 @@ fn merged_audio_does_not_double_apply_microphone_gain() {
 }
 
 #[test]
-fn captured_audio_materializes_wav_only_when_a_cloud_provider_requests_it() {
-    let audio = super::CapturedAudio::from_samples(vec![0.25; 16_000], 16_000, 1_000);
-    assert_eq!(audio.wav_len(), 0);
-    let wav = audio.wav_bytes().expect("WAV should encode on demand");
-    assert_eq!(wav.len(), 44 + 16_000 * 2);
-    assert_eq!(audio.wav_len(), wav.len());
-}
-
-#[test]
 fn captured_audio_releases_spare_capacity_without_changing_samples() {
     let mut samples = Vec::with_capacity(16_000 * 120);
     samples.extend(std::iter::repeat_n(0.25, 16_000 * 60));
-    let before_bytes = samples.capacity() * std::mem::size_of::<f32>();
     let audio = super::CapturedAudio::from_samples(samples, 16_000, 60_000);
     assert_eq!(audio.samples_16k.len(), 16_000 * 60);
     assert_eq!(audio.samples_16k.capacity(), audio.samples_16k.len());
     assert!(audio.samples_16k.iter().all(|&sample| sample == 0.25));
-    println!(
-        "60s retained PCM capacity bytes: before={before_bytes} after={}",
-        audio.samples_16k.capacity() * std::mem::size_of::<f32>()
-    );
 }
 
 #[test]
 fn cleared_wav_cache_preserves_uploads_and_can_regenerate_for_retry() {
     let audio = super::CapturedAudio::from_samples(vec![0.25; 16_000], 16_000, 1_000);
     let retry = audio.clone();
+    assert_eq!(audio.wav_len(), 0, "nothing is encoded before a cloud provider asks");
     let upload = audio.wav_bytes().unwrap();
+    assert_eq!(audio.wav_len(), upload.len());
     assert_eq!(retry.wav_bytes().unwrap().as_ptr(), upload.as_ptr());
     audio.clear_wav_cache();
     assert_eq!(audio.wav_len(), 0);
@@ -435,80 +241,26 @@ fn cleared_wav_cache_preserves_uploads_and_can_regenerate_for_retry() {
 }
 
 #[test]
-fn terminal_punctuation_added_for_casual_bare_word() {
-    assert_eq!(
-        ensure_terminal_punctuation("smart decision", "casual", "medium"),
-        "smart decision."
-    );
-    assert_eq!(
-        ensure_terminal_punctuation("the report is done", "formal", "high"),
-        "the report is done."
-    );
-}
-
-#[test]
-fn terminal_punctuation_left_alone_when_already_terminated() {
-    assert_eq!(
-        ensure_terminal_punctuation("all good.", "casual", "medium"),
-        "all good."
-    );
-    assert_eq!(
-        ensure_terminal_punctuation("really?", "casual", "medium"),
-        "really?"
-    );
-    assert_eq!(
-        ensure_terminal_punctuation("wait,", "casual", "medium"),
-        "wait,"
-    );
-    assert_eq!(
-        ensure_terminal_punctuation("as follows:", "casual", "medium"),
-        "as follows:"
-    );
-}
-
-#[test]
-fn terminal_punctuation_skipped_for_very_casual_and_verbatim() {
-    assert_eq!(
-        ensure_terminal_punctuation("smart decision", "very_casual", "medium"),
-        "smart decision"
-    );
-    assert_eq!(
-        ensure_terminal_punctuation("smart decision", "casual", "none"),
-        "smart decision"
-    );
-}
-
-#[test]
-fn terminal_punctuation_preserves_trailing_whitespace_and_empty() {
-    assert_eq!(
-        ensure_terminal_punctuation("hello ", "casual", "medium"),
-        "hello. "
-    );
-    assert_eq!(ensure_terminal_punctuation("", "casual", "medium"), "");
-    assert_eq!(
-        ensure_terminal_punctuation("   ", "casual", "medium"),
-        "   "
-    );
-}
-
-#[test]
-fn terminal_punctuation_uses_fullwidth_period_for_cjk() {
-    assert_eq!(
-        ensure_terminal_punctuation("今晩予定がある", "casual", "medium"),
-        "今晩予定がある。"
-    );
-    assert_eq!(
-        ensure_terminal_punctuation("这是一个决定", "formal", "high"),
-        "这是一个决定。"
-    );
-    assert_eq!(
-        ensure_terminal_punctuation("コーヒーを飲む", "casual", "medium"),
-        "コーヒーを飲む。"
-    );
-    assert_eq!(
-        ensure_terminal_punctuation("今晩予定がある。", "casual", "medium"),
-        "今晩予定がある。"
-    );
+fn terminal_punctuation_is_added_only_where_it_is_missing_and_wanted() {
+    for (text, profile, intensity, expected) in [
+        ("smart decision", "casual", "medium", "smart decision."),
+        ("the report is done", "formal", "high", "the report is done."),
+        ("all good.", "casual", "medium", "all good."),
+        ("really?", "casual", "medium", "really?"),
+        ("wait,", "casual", "medium", "wait,"),
+        ("as follows:", "casual", "medium", "as follows:"),
+        ("smart decision", "very_casual", "medium", "smart decision"),
+        ("smart decision", "casual", "none", "smart decision"),
+        ("hello ", "casual", "medium", "hello. "),
+        ("", "casual", "medium", ""),
+        ("   ", "casual", "medium", "   "),
+        ("今晩予定がある", "casual", "medium", "今晩予定がある。"),
+        ("这是一个决定", "formal", "high", "这是一个决定。"),
+        ("コーヒーを飲む", "casual", "medium", "コーヒーを飲む。"),
+        ("今晩予定がある。", "casual", "medium", "今晩予定がある。"),
+    ] {
+        assert_eq!(ensure_terminal_punctuation(text, profile, intensity), expected, "{profile} {intensity}");
+    }
 }
 
 fn mapping(exe: &str, profile: &str, cleanup_intensity: Option<&str>) -> AppMapping {
@@ -521,39 +273,16 @@ fn mapping(exe: &str, profile: &str, cleanup_intensity: Option<&str>) -> AppMapp
 }
 
 #[test]
-fn app_mapping_override_applies_for_matching_app() {
-    let mut cfg = base_config();
-    let m = mapping("appa.exe", "very_casual", Some("high"));
-    let profile = apply_app_style_overrides(&mut cfg, Some(&m), None, None);
-    assert_eq!(profile, "very_casual");
-    assert_eq!(cfg.cleanup_intensity, "high");
-}
-
-#[test]
-fn app_mapping_no_match_leaves_global_defaults_untouched() {
-    let mut cfg = base_config();
-    let profile = apply_app_style_overrides(&mut cfg, None, None, None);
-    assert_eq!(profile, "casual");
-    assert_eq!(cfg.cleanup_intensity, "medium");
-}
-
-#[test]
-fn app_mapping_empty_override_fields_fall_back_to_globals() {
-    let mut cfg = base_config();
-    let m = mapping("appa.exe", "   ", Some("   "));
-    let profile = apply_app_style_overrides(&mut cfg, Some(&m), None, None);
-    assert_eq!(profile, "casual");
-    assert_eq!(cfg.cleanup_intensity, "medium");
-}
-
-#[test]
-fn everywhere_style_applies_to_unmatched_dictations() {
-    let mut cfg = base_config();
-    let everywhere = style_context(1, true, Some("formal"), Some("high"), Some(true));
-    let profile = apply_app_style_overrides(&mut cfg, None, None, Some(&everywhere));
-    assert_eq!(profile, "formal");
-    assert_eq!(cfg.cleanup_intensity, "high");
-    assert!(!cfg.contextual_formatting_enabled);
+fn app_mapping_overrides_the_globals_and_blank_fields_fall_back() {
+    for (mapping, profile, intensity) in [
+        (Some(mapping("appa.exe", "very_casual", Some("high"))), "very_casual", "high"),
+        (Some(mapping("appa.exe", "   ", Some("   "))), "casual", "medium"),
+        (None, "casual", "medium"),
+    ] {
+        let mut cfg = base_config();
+        assert_eq!(apply_app_style_overrides(&mut cfg, mapping.as_ref(), None, None), profile);
+        assert_eq!(cfg.cleanup_intensity, intensity);
+    }
 }
 
 #[test]
@@ -595,30 +324,17 @@ fn matched_context_overrides_everywhere_and_clearing_restores_inheritance_order(
     assert_eq!(profile, "formal");
     assert_eq!(cfg.cleanup_intensity, "high");
     assert!(!cfg.contextual_formatting_enabled);
+
+    let mut cfg = base_config();
+    assert_eq!(apply_app_style_overrides(&mut cfg, None, None, Some(&everywhere)), "formal");
+    assert_eq!(cfg.cleanup_intensity, "high");
+    assert!(!cfg.contextual_formatting_enabled);
 }
 
 #[test]
 fn context_can_disable_contextual_formatting_without_changing_global_setting() {
     let mut cfg = base_config();
-    let context = db::Context {
-        id: 2,
-        name: "Terminal".into(),
-        is_everywhere: false,
-        icon: None,
-        tone: None,
-        cleanup_intensity: None,
-        color: None,
-        custom_instructions: None,
-        contextual_formatting_disabled: true,
-        paste_in_chunks: true,
-        t3_skill_mentions_disabled: false,
-        contextual_formatting_override: Some(true),
-        send_phrase_override: None,
-        pinned_at: None,
-        created_at: String::new(),
-        updated_at: String::new(),
-    };
-
+    let context = db::Context { paste_in_chunks: true, ..style_context(2, false, None, None, Some(true)) };
     apply_app_style_overrides(&mut cfg, None, Some(&context), None);
     assert!(!cfg.contextual_formatting_enabled);
     assert_eq!(cfg.paste_in_chunks, cfg!(desktop));
@@ -713,16 +429,13 @@ fn base_config() -> store::PipelineConfig {
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_basic_never_calls_cleanup_and_preserves_raw_history() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset(); set_enabled(true);
-    let mut config = base_config();
-    config.cleanup_intensity = "rules".into();
-    config.voice_commands_enabled = true;
+    let _harness = start();
+    let mut config = rules_config(true);
     config.cleanup_prompt_override = "Rewrite everything".into();
     config.style_prompt_instructions.insert("casual".into(), "Rewrite everything".into());
     config.cleanup_fallback_models = vec!["openai/gpt-4o-mini".into()];
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um send send it new line tomorrow"), None, None);
-    fixture("cleanup", "groq", "llama-3.3-70b-versatile", Some("Wrong output"), None, None);
+    heard("um send send it new line tomorrow");
+    cleaned("Wrong output");
     let db = db::open(":memory:").unwrap();
     let mut request = base_request(config); request.db = Some(db.clone());
     let result = run_pipeline_fixture(request).await.unwrap();
@@ -732,24 +445,22 @@ async fn pipeline_basic_never_calls_cleanup_and_preserves_raw_history() {
     let saved_raw: String = db.lock().unwrap().query_row("SELECT raw_text FROM transcriptions WHERE id = ?1", [result.history_entry.id], |row| row.get(0)).unwrap();
     assert_eq!(saved_raw, result.raw_text);
     assert!(result.cleanup_cache_key.is_empty());
-    assert_eq!(fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"), 0);
+    assert_eq!(cleanup_calls(), 0);
     assert_eq!(fixture_hit_count("cleanup", "openai", "gpt-4o-mini"), 0);
-    reset();
 }
 
 #[cfg(not(target_os = "android"))]
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_uses_basic_rules_while_the_local_cleanup_model_is_missing() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     for (intensity, language, model, expected) in [
         ("medium", "en", "local/not-downloaded", "Send it tomorrow"),
         ("light", "en", "openai/gpt-4o-mini", "send send it tomorrow"),
         ("none", "en", "local/not-downloaded", "um send send it tomorrow"),
         ("medium", "fr", "local/not-downloaded", "send send it tomorrow"),
-        // The model is here, but its engine is not.
         ("medium", "en", "local/gemma-4-e2b", "Send it tomorrow"),
     ] {
-        reset(); set_enabled(true);
+        fresh();
         let _models = install_local_cleanup_models(&["gemma-4-e2b"]);
         std::fs::remove_dir_all(crate::local_llm::binary::runtime_root()).unwrap();
         let mut config = base_config();
@@ -757,28 +468,26 @@ async fn pipeline_uses_basic_rules_while_the_local_cleanup_model_is_missing() {
         config.transcription_language = language.into();
         config.cleanup_default_model = model.into();
         config.key_openai = String::new();
-        fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um send send it tomorrow"), None, None);
+        heard("um send send it tomorrow");
         let result = run_pipeline_fixture(base_request(config)).await.unwrap();
         assert_eq!(result.final_text_before_dictionary, expected, "{intensity} {language} {model}");
     }
-    // A snippet says exactly what was saved, its "um" included.
-    reset(); set_enabled(true);
+    fresh();
     let mut config = base_config();
     config.cleanup_intensity = "medium".into();
     config.cleanup_default_model = "local/not-downloaded".into();
     config.key_openai = String::new();
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um hello greeting"), None, None);
+    heard("um hello greeting");
     let mut request = base_request(config);
-    request.snippets.push(PipelineTestSnippet { trigger: "greeting".into(), expansion: "from um and co".into(), instructions: String::new() });
+    request.snippets.push(snippet("greeting", "from um and co"));
     let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.final_text_before_dictionary, "Hello from um and co");
-    reset();
 }
 
 #[cfg(not(target_os = "android"))]
 #[test]
 fn local_cleanup_runs_with_an_engine_from_somewhere_else() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let _models = install_local_cleanup_models(&["gemma-4-e2b"]);
     std::fs::remove_dir_all(crate::local_llm::binary::runtime_root()).unwrap();
     let mut config = base_config();
@@ -794,91 +503,79 @@ fn local_cleanup_runs_with_an_engine_from_somewhere_else() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_basic_language_off_and_payload_contracts() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    for (intensity, enabled, language) in [("none", true, "en"), ("rules", false, "en"), ("rules", true, "auto"), ("rules", true, "fr")] {
-        reset(); set_enabled(true);
+    let _harness = start();
+    for (intensity, enabled, language) in [("none", true, "en"), ("medium", false, "en"), ("rules", false, "en"), ("rules", true, "auto"), ("rules", true, "fr")] {
+        fresh();
         let mut config = base_config();
         config.cleanup_intensity = intensity.into(); config.cleanup_enabled = enabled;
         config.voice_commands_enabled = true; config.transcription_language = language.into();
-        fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um hello new line world"), None, None);
+        heard("um hello new line world");
         let result = run_pipeline_fixture(base_request(config)).await.unwrap();
         assert_eq!(result.final_text_before_dictionary, "um hello new line world");
     }
-    reset(); set_enabled(true);
-    let mut config = base_config(); config.cleanup_intensity = "rules".into(); config.voice_commands_enabled = true;
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um greeting discarded scratch that tomorrow"), None, None);
+    fresh();
+    let config = rules_config(true);
+    heard("um greeting discarded scratch that tomorrow");
     let mut request = base_request(config);
-    request.snippets.push(PipelineTestSnippet { trigger: "greeting".into(), expansion: "um scratch that new line".into(), instructions: String::new() });
+    request.snippets.push(snippet("greeting", "um scratch that new line"));
     let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.final_text_before_dictionary, "um scratch that new line Tomorrow");
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_dictation_names_the_assemblyai_model_that_did_the_work() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     const SYNC: &str = "universal-3-6-pro";
     const RECORDED: &str = "assemblyai-stt-3-7";
     const GROQ: &str = "whisper-large-v3-turbo";
-    // What Sync answers, the language, and then what is used and how often each model was asked.
-    for (answer, language, used, asked) in [
+    for (synced, language, used, asked) in [
         (Ok("hello world"), "en", Some("assemblyai/universal-3-6-pro"), [1, 0, 0]),
         (Err("status_503"), "en", Some("assemblyai/assemblyai-stt-3-7"), [1, 1, 0]),
         (Err("timeout"), "en", Some("assemblyai/assemblyai-stt-3-7"), [1, 1, 0]),
         (Ok("unused"), "pl", Some("assemblyai/assemblyai-stt-3-7"), [0, 1, 0]),
         (Err("auth_invalid"), "en", Some("groq/whisper-large-v3-turbo"), [1, 0, 1]),
-        // Without a backup from another service, the user hears about the key.
         (Err("auth_invalid"), "en", None, [1, 0, 0]),
     ] {
-        reset(); set_enabled(true);
+        fresh();
         let mut config = base_config();
         config.cleanup_intensity = "none".into();
         config.transcription_default_model = format!("assemblyai/{SYNC}");
         config.transcription_language = language.into();
         config.transcription_fallback_models = if used.is_some() { vec!["groq/whisper-large-v3-turbo".into()] } else { vec![] };
-        fixture("transcription", "assemblyai", SYNC, answer.ok(), answer.err(), None);
-        fixture("transcription", "assemblyai", RECORDED, Some("hello world"), None, None);
-        fixture("transcription", "groq", GROQ, Some("hello world"), None, None);
+        fixture("transcription", "assemblyai", SYNC, synced.ok(), synced.err(), None);
+        answer("transcription", "assemblyai", RECORDED, "hello world");
+        answer("transcription", "groq", GROQ, "hello world");
         let result = run_pipeline_fixture(base_request(config)).await;
         match used {
-            Some(used) => assert_eq!(result.unwrap().api_used, format!("{used}/transcription"), "{answer:?} {language}"),
+            Some(used) => assert_eq!(result.unwrap().api_used, format!("{used}/transcription"), "{synced:?} {language}"),
             None => assert!(crate::api::user_facing_error(&result.err().unwrap()).contains("AssemblyAI API key")),
         }
-        assert_eq!([("assemblyai", SYNC), ("assemblyai", RECORDED), ("groq", GROQ)].map(|(provider, model)| fixture_hit_count("transcription", provider, model)), asked, "{answer:?} {language}");
+        assert_eq!([("assemblyai", SYNC), ("assemblyai", RECORDED), ("groq", GROQ)].map(|(provider, model)| fixture_hit_count("transcription", provider, model)), asked, "{synced:?} {language}");
     }
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_records_each_vocabulary_and_snippet_match() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    let mut config = base_config();
-    config.cleanup_intensity = "rules".into();
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("kubernetez and kubernetez greeting greeting"), None, None);
+    let _harness = start();
+    let config = rules_config(false);
+    heard("kubernetez and kubernetez greeting greeting");
     let db = db::open(":memory:").unwrap();
     let mut request = base_request(config);
     request.db = Some(db.clone());
     request.dictionary.push(PipelineTestDictionaryEntry { term: "Kubernetes".into(), mistake: Some("kubernetez".into()) });
-    request.snippets.push(PipelineTestSnippet { trigger: "greeting".into(), expansion: "hello".into(), instructions: String::new() });
+    request.snippets.push(snippet("greeting", "hello"));
     let result = run_pipeline_fixture(request).await.unwrap();
     assert!(result.injected_text.contains("Kubernetes and Kubernetes"));
     let cleanup = db::query_insights(&db, 7, None).unwrap().cleanup;
     assert_eq!((cleanup.vocabulary_replacements, cleanup.snippet_expansions), (2, 2));
     assert!(!cleanup.activity_incomplete);
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_basic_preserves_vocabulary_before_dictionary_canonicalization() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    let mut config = base_config();
-    config.cleanup_intensity = "rules".into();
-    config.voice_commands_enabled = true;
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um please (um) use new line"), None, None);
+    let _harness = start();
+    let config = rules_config(true);
+    heard("um please (um) use new line");
     let mut request = base_request(config);
     request.dictionary.push(PipelineTestDictionaryEntry {
         term: "New Line".into(),
@@ -890,20 +587,18 @@ async fn pipeline_basic_preserves_vocabulary_before_dictionary_canonicalization(
     assert_eq!(result.injected_text, "Please use New Line");
     assert_eq!(result.history_entry.clean_text, result.injected_text);
     assert!(result.cleanup_cache_key.is_empty());
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_basic_preserves_correction_aliases_and_snippet_sentence_case() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     for intensity in ["rules", "light"] {
-        reset();
-        set_enabled(true);
+        fresh();
         let mut config = base_config();
         config.cleanup_intensity = intensity.into();
         config.voice_commands_enabled = true;
-        fixture("transcription", "groq", "whisper-large-v3-turbo", Some("use question mark and new line"), None, None);
-        fixture("cleanup", "groq", "llama-3.3-70b-versatile", Some("use question mark and new line"), None, None);
+        heard("use question mark and new line");
+        cleaned("use question mark and new line");
         let mut request = base_request(config);
         request.dictionary.push(PipelineTestDictionaryEntry {
             term: "QuestionMark".into(),
@@ -915,30 +610,24 @@ async fn pipeline_basic_preserves_correction_aliases_and_snippet_sentence_case()
         assert_eq!(result.injected_text, format!("use QuestionMark and new line{suffix}"));
     }
     for (expansion, expected) in [("Verenu", "I use Verenu every day"), ("Verenu.", "I use Verenu. Every day")] {
-        reset();
-        set_enabled(true);
-        let mut config = base_config();
-        config.cleanup_intensity = "rules".into();
-        fixture("transcription", "groq", "whisper-large-v3-turbo", Some("I use app name um every day"), None, None);
+        fresh();
+        let config = rules_config(false);
+        heard("I use app name um every day");
         let mut request = base_request(config);
-        request.snippets.push(PipelineTestSnippet { trigger: "app name".into(), expansion: expansion.into(), instructions: String::new() });
+        request.snippets.push(snippet("app name", expansion));
         let result = run_pipeline_fixture(request).await.unwrap();
         assert_eq!(result.injected_text, expected);
     }
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_basic_exact_snippet_ignores_saved_instructions() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     for instructions in ["", "all capitals"] {
         for commands in [false, true] {
-            reset();
-            set_enabled(true);
-            let mut config = base_config();
-            config.cleanup_intensity = "rules".into();
-            config.voice_commands_enabled = commands;
-            fixture("transcription", "groq", "whisper-large-v3-turbo", Some("signoff."), None, None);
+            fresh();
+            let config = rules_config(commands);
+            heard("signoff.");
             let db = db::open(":memory:").unwrap();
             let mut request = base_request(config);
             request.db = Some(db.clone());
@@ -950,32 +639,27 @@ async fn pipeline_basic_exact_snippet_ignores_saved_instructions() {
             assert_eq!(result.history_entry.clean_text, "Thanks!");
             assert_eq!(db::query_insights(&db, 7, None).unwrap().cleanup.snippet_expansions, 1);
             assert!(result.cleanup_cache_key.is_empty());
-            assert_eq!(fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"), 0);
+            assert_eq!(cleanup_calls(), 0);
         }
     }
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn codex_current_standalone_line_break_delivery() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset(); set_enabled(true);
-    let mut config = base_config();
-    config.cleanup_intensity = "rules".into();
-    config.voice_commands_enabled = true;
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("new paragraph"), None, None);
+    let _harness = start();
+    let config = rules_config(true);
+    heard("new paragraph");
     let db = db::open(":memory:").unwrap();
     let mut request = base_request(config); request.db = Some(db.clone());
     let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.injected_text, "\n\n");
     assert_eq!(result.history_entry.clean_text, "\n\n");
-    assert_eq!(fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"), 0);
-    reset();
+    assert_eq!(cleanup_calls(), 0);
 }
 
 #[test]
 fn command_line_break_gate_preserves_blank_response_rejection() {
-    let mut cfg = base_config(); cfg.cleanup_intensity = "rules".into(); cfg.voice_commands_enabled = true;
+    let mut cfg = rules_config(true);
     for text in ["\n", "\n\n", " \n\t"] {
         assert!(super::has_deliverable_cleanup(text, &cfg, ""));
         assert!(!super::has_deliverable_cleanup(text, &cfg, "groq/model"));
@@ -990,30 +674,26 @@ fn command_line_break_gate_preserves_blank_response_rejection() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_basic_filler_only_does_not_write_history() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset(); set_enabled(true);
-    let mut config = base_config(); config.cleanup_intensity = "rules".into();
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um uh hmm"), None, None);
+    let _harness = start();
+    let config = rules_config(false);
+    heard("um uh hmm");
     let db = db::open(":memory:").unwrap();
     let mut request = base_request(config); request.db = Some(db.clone());
     assert!(run_pipeline_fixture(request).await.unwrap_err().to_string().contains("No spoken content"));
     assert!(db::query_recent(&db).unwrap().is_empty());
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_commands_keep_pure_snippet_fast_path_for_light() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset(); set_enabled(true);
+    let _harness = start();
     let mut config = base_config(); config.cleanup_intensity = "light".into(); config.voice_commands_enabled = true;
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("greeting."), None, None);
-    fixture("cleanup", "groq", "llama-3.3-70b-versatile", Some("Wrong output"), None, None);
+    heard("greeting.");
+    cleaned("Wrong output");
     let mut request = base_request(config);
-    request.snippets.push(PipelineTestSnippet { trigger: "greeting".into(), expansion: "scratch that new line".into(), instructions: String::new() });
+    request.snippets.push(snippet("greeting", "scratch that new line"));
     let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.final_text_before_dictionary, "scratch that new line");
-    assert_eq!(fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"), 0);
-    reset();
+    assert_eq!(cleanup_calls(), 0);
 }
 
 fn test_audio(duration_ms: u64) -> super::CapturedAudio {
@@ -1032,7 +712,6 @@ fn base_request(config: store::PipelineConfig) -> PipelineTestRequest {
         rms: 0.2,
         config,
         profile: "casual".into(),
-        target_hwnd: 77,
         target: WindowTarget {
             id: 77,
             ..Default::default()
@@ -1045,28 +724,10 @@ fn base_request(config: store::PipelineConfig) -> PipelineTestRequest {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn injection_capture_keeps_provider_requests_live() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    crate::testing::set_injection_capture_enabled(true);
-    assert!(crate::testing::resolve_provider_fixture("cleanup", "groq", "model").is_none());
-    let result = crate::core::injection::inject_text(
-        "Public synthetic delivery", &String::new, &WindowTarget::default(), false, false,
-        "casual", "en", false, false, false, &|| false,
-    ).await.unwrap();
-    assert_eq!(result.text, "Public synthetic delivery");
-    let deliveries = take_injections();
-    assert_eq!(deliveries.len(), 1);
-    assert_eq!(deliveries[0].text, result.text);
-    reset();
-}
-
-#[tokio::test(flavor = "current_thread")]
 #[ignore = "uses explicitly selected settings, synthetic WAVs and live native provider credentials"]
 async fn live_t3_skill_audio_with_imported_catalog() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     reset();
-    set_enabled(false);
     crate::testing::set_injection_capture_enabled(true);
     assert!(!crate::testing::is_enabled(), "provider fixtures must remain disabled");
     let settings_path = std::env::var("VERENU_LIVE_SETTINGS_PATH").expect("explicit settings path required");
@@ -1113,7 +774,7 @@ async fn live_t3_skill_audio_with_imported_catalog() {
         let mut request = base_request(config.clone());
         request.audio = super::CapturedAudio::from_samples(samples, 16000, duration_ms);
         request.profile = config.default_tone.clone();
-        let result = run_pipeline_fixture(request).await.expect("live synthetic pipeline failed");
+        let result = run_pipeline_fixture(request).await.unwrap();
         if let Some(skill) = expected_skill {
             assert!(result.injected_text.contains(&format!("${skill}")), "{name}: expected catalog skill token missing");
         } else {
@@ -1131,7 +792,25 @@ async fn live_t3_skill_audio_with_imported_catalog() {
         assert_eq!(deliveries[0].text, result.injected_text);
         println!("live_t3_audio case={name} catalog=imported providers=configured skill_expectation_met=true history_matches=true");
     }
-    reset();
+}
+
+fn local_speech_config() -> store::PipelineConfig {
+    let mut config = base_config();
+    config.transcription_provider = store::LOCAL.into();
+    config.transcription_default_model = "local/parakeet-v3".into();
+    config.cleanup_enabled = false;
+    config.cleanup_intensity = "none".into();
+    config.key_groq.clear();
+    config.key_openai.clear();
+    config.key_google.clear();
+    config
+}
+
+fn rules_config(commands: bool) -> store::PipelineConfig {
+    let mut config = base_config();
+    config.cleanup_intensity = "rules".into();
+    config.voice_commands_enabled = commands;
+    config
 }
 
 struct LocalModelsTestGuard {
@@ -1151,60 +830,36 @@ impl Drop for LocalModelsTestGuard {
     }
 }
 
-fn install_local_models(downloaded_model_ids: &[&str]) -> LocalModelsTestGuard {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before unix epoch")
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("verenu-local-stt-tests-{unique}"));
+fn model_root(kind: &str) -> LocalModelsTestGuard {
+    let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("verenu-local-{kind}-tests-{unique}"));
+    std::fs::create_dir_all(root.join("models").join(kind)).expect("create local model root");
     let previous_override = std::env::var_os("VERENU_APP_DATA_DIR_OVERRIDE");
-    let guard = LocalModelsTestGuard {
-        root: root.clone(),
-        previous_override: previous_override.clone(),
-    };
-    std::fs::create_dir_all(root.join("models").join("stt")).expect("create local model root");
     unsafe {
         std::env::set_var("VERENU_APP_DATA_DIR_OVERRIDE", &root);
     }
+    LocalModelsTestGuard { root, previous_override }
+}
 
+fn install_local_models(downloaded_model_ids: &[&str]) -> LocalModelsTestGuard {
+    let guard = model_root("stt");
     let models_root = crate::local_stt::LocalTranscriptionManager::models_root();
     for model_id in downloaded_model_ids {
-        let manifest = crate::local_stt::model::manifest_by_id(model_id)
-            .unwrap_or_else(|| panic!("missing local manifest for {model_id}"));
+        let manifest = crate::local_stt::model::manifest_by_id(model_id).unwrap();
         let final_path = manifest.final_path(&models_root);
         if manifest.is_directory {
-            std::fs::create_dir_all(&final_path)
-                .unwrap_or_else(|err| panic!("create local model dir failed: {err}"));
+            std::fs::create_dir_all(&final_path).unwrap();
         } else {
-            if let Some(parent) = final_path.parent() {
-                std::fs::create_dir_all(parent).expect("create local model parent");
-            }
-            std::fs::write(&final_path, b"fixture-model")
-                .unwrap_or_else(|err| panic!("write local model file failed: {err}"));
+            std::fs::create_dir_all(final_path.parent().unwrap()).unwrap();
+            std::fs::write(&final_path, b"fixture-model").unwrap();
         }
     }
-
     guard
 }
 
 fn install_local_cleanup_models(downloaded_model_ids: &[&str]) -> LocalModelsTestGuard {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before unix epoch")
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("verenu-local-cleanup-tests-{unique}"));
-    let previous_override = std::env::var_os("VERENU_APP_DATA_DIR_OVERRIDE");
-    let guard = LocalModelsTestGuard {
-        root: root.clone(),
-        previous_override: previous_override.clone(),
-    };
-    std::fs::create_dir_all(root.join("models").join("cleanup"))
-        .expect("create local cleanup model root");
-    unsafe {
-        std::env::set_var("VERENU_APP_DATA_DIR_OVERRIDE", &root);
-    }
+    let guard = model_root("cleanup");
 
-    // A model only counts together with the engine that runs it. Android brings its own.
     #[cfg(not(target_os = "android"))]
     {
         let engine = crate::local_llm::binary::runtime_root();
@@ -1214,17 +869,13 @@ fn install_local_cleanup_models(downloaded_model_ids: &[&str]) -> LocalModelsTes
 
     let models_root = crate::local_llm::LocalLlmManager::models_root();
     for model_id in downloaded_model_ids {
-        let manifest = crate::local_llm::model::manifest_by_id(model_id)
-            .unwrap_or_else(|| panic!("missing local cleanup manifest for {model_id}"));
+        let manifest = crate::local_llm::model::manifest_by_id(model_id).unwrap();
         let final_path = manifest.final_path(&models_root);
-        std::fs::create_dir_all(&final_path)
-            .unwrap_or_else(|err| panic!("create local cleanup model dir failed: {err}"));
+        std::fs::create_dir_all(&final_path).unwrap();
         for artifact in manifest.artifacts {
-            std::fs::write(final_path.join(artifact.filename), b"fixture-model")
-                .unwrap_or_else(|err| panic!("write local cleanup model file failed: {err}"));
+            std::fs::write(final_path.join(artifact.filename), b"fixture-model").unwrap();
         }
     }
-
     guard
 }
 
@@ -1249,88 +900,93 @@ fn fixture(
 #[path = "cut_off_cleanup_tests.rs"]
 mod cut_off_cleanup_tests;
 
-fn harness_test_lock() -> &'static std::sync::Mutex<()> {
-    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+struct Harness {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        reset();
+    }
+}
+
+fn start() -> Harness {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let harness = Harness { _lock: LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) };
+    fresh();
+    harness
+}
+
+fn fresh() {
+    reset();
+    set_enabled(true);
+}
+
+fn answer(task: &str, provider: &str, model: &str, response: &str) {
+    fixture(task, provider, model, Some(response), None, None);
+}
+
+fn heard(text: &str) {
+    answer("transcription", "groq", "whisper-large-v3-turbo", text);
+}
+
+fn cleaned(text: &str) {
+    answer("cleanup", "groq", "llama-3.3-70b-versatile", text);
+}
+
+fn cleanup_calls() -> usize {
+    fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile")
+}
+
+fn inspect_catalog() -> Arc<crate::system::t3_skills::Catalog> {
+    Arc::new(crate::system::t3_skills::Catalog {
+        environment_id: "synthetic".into(),
+        id: "codex".into(),
+        label: "Codex".into(),
+        provider_instance_id: "codex".into(),
+        workspace_id: "synthetic".into(),
+        revision: "1".into(),
+        skills: vec![crate::system::t3_skills::Skill {
+            name: "inspect-pr".into(),
+            display_name: None,
+            description: Some("Monitor pull requests".into()),
+        }],
+    })
+}
+
+fn snippet(trigger: &str, expansion: &str) -> PipelineTestSnippet {
+    PipelineTestSnippet { trigger: trigger.into(), expansion: expansion.into(), instructions: String::new() }
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn pipeline_fixture_rejects_short_recordings_before_provider_calls() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    fixture(
-        "transcription",
-        "groq",
-        "whisper-large-v3-turbo",
-        Some("should never be used"),
-        None,
-        None,
-    );
-
-    let mut request = base_request(base_config());
-    request.audio.duration_ms = 300;
-    let err = run_pipeline_fixture(request)
-        .await
-        .expect_err("short recording should fail");
-    assert!(err.to_string().contains("Recording too short"));
-    assert_eq!(
-        fixture_hit_count("transcription", "groq", "whisper-large-v3-turbo"),
-        0
-    );
-    reset();
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn pipeline_fixture_rejects_quiet_recordings_before_provider_calls() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    fixture(
-        "transcription",
-        "groq",
-        "whisper-large-v3-turbo",
-        Some("should never be used"),
-        None,
-        None,
-    );
-
-    let mut request = base_request(base_config());
-    request.rms = 0.001;
-    let err = run_pipeline_fixture(request)
-        .await
-        .expect_err("quiet recording should fail");
-    assert!(err.to_string().contains("Audio too quiet"));
-    assert_eq!(
-        fixture_hit_count("transcription", "groq", "whisper-large-v3-turbo"),
-        0
-    );
-    reset();
+async fn pipeline_fixture_rejects_short_and_quiet_recordings_before_provider_calls() {
+    let _harness = start();
+    heard("should never be used");
+    for (duration_ms, rms, message) in [(300, 0.2, "Recording too short"), (1200, 0.001, "Audio too quiet")] {
+        let mut request = base_request(base_config());
+        request.audio.duration_ms = duration_ms;
+        request.rms = rms;
+        assert!(run_pipeline_fixture(request).await.unwrap_err().to_string().contains(message));
+    }
+    assert_eq!(fixture_hit_count("transcription", "groq", "whisper-large-v3-turbo"), 0);
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_requires_transcription_key_before_provider_calls() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
+    let _harness = start();
     let mut config = base_config();
     config.key_groq.clear();
     config.key_openai.clear();
     config.key_google.clear();
-    let err = run_pipeline_fixture(base_request(config))
-        .await
-        .expect_err("missing key should fail");
+    let err = run_pipeline_fixture(base_request(config)).await.unwrap_err();
     assert!(err
         .to_string()
         .contains("No configured transcription backend is available"));
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_resolves_keyless_custom_provider_and_skips_deleted_endpoint() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
+    let _harness = start();
     let mut config = base_config();
     let id = crate::api::custom::new_custom_id();
     let provider = crate::api::custom::CustomProvider {
@@ -1354,171 +1010,48 @@ async fn pipeline_fixture_resolves_keyless_custom_provider_and_skips_deleted_end
     config.cleanup_fallback_models.clear();
     assert!(super::chains::validate_transcription_chain(&config, None).is_ok());
     assert!(super::chains::has_cleanup_key_in_chain(&config));
-    fixture(
-        "transcription",
-        &id,
-        "vendor/speech",
-        Some("custom provider fixture"),
-        None,
-        None,
-    );
-    fixture(
-        "cleanup",
-        &id,
-        "vendor/chat",
-        Some("Custom provider fixture."),
-        None,
-        None,
-    );
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("custom fallback should run");
+    answer("transcription", &id, "vendor/speech", "custom provider fixture");
+    answer("cleanup", &id, "vendor/chat", "Custom provider fixture.");
+    let result = run_pipeline_fixture(base_request(config)).await.unwrap();
     assert_eq!(result.raw_text, "custom provider fixture");
     assert_eq!(result.api_used, format!("{id}/vendor/speech/transcription;cleanup={id}/vendor/chat"));
     assert_eq!(result.injected_text, "Custom provider fixture.");
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn pipeline_fixture_uses_transcription_fallback_for_retryable_errors() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    let mut config = base_config();
-    config.transcription_fallback_models = vec!["openai/gpt-4o-transcribe".into()];
-    fixture(
-        "transcription",
-        "groq",
-        "whisper-large-v3-turbo",
-        None,
-        Some("timeout"),
-        Some("groq timed out"),
-    );
-    fixture(
-        "transcription",
-        "openai",
-        "gpt-4o-transcribe",
-        Some("fallback transcript"),
-        None,
-        None,
-    );
-    fixture(
-        "cleanup",
-        "groq",
-        "llama-3.3-70b-versatile",
-        Some("fallback transcript"),
-        None,
-        None,
-    );
-
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("fallback should succeed");
-    assert_eq!(result.raw_text, "fallback transcript");
-    assert_eq!(result.api_used, "openai/gpt-4o-transcribe/transcription;cleanup=groq/llama-3.3-70b-versatile");
-    assert_eq!(
-        fixture_hit_count("transcription", "groq", "whisper-large-v3-turbo"),
-        1
-    );
-    assert_eq!(
-        fixture_hit_count("transcription", "openai", "gpt-4o-transcribe"),
-        1
-    );
-    reset();
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn pipeline_fixture_falls_back_past_a_non_retryable_transcription_error() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    let mut config = base_config();
-    config.transcription_fallback_models = vec!["openai/gpt-4o-transcribe".into()];
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: None,
-        error_kind: Some("auth_invalid".into()),
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "openai".into(),
-        model: "gpt-4o-transcribe".into(),
-        response: Some("fallback transcript".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    fixture(
-        "cleanup",
-        "groq",
-        "llama-3.3-70b-versatile",
-        Some("fallback transcript"),
-        None,
-        None,
-    );
-
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("fallback should succeed past the non-retryable error");
-    assert_eq!(result.raw_text, "fallback transcript");
-    assert_eq!(result.api_used, "openai/gpt-4o-transcribe/transcription;cleanup=groq/llama-3.3-70b-versatile");
-    assert_eq!(
-        fixture_hit_count("transcription", "openai", "gpt-4o-transcribe"),
-        1
-    );
-    reset();
+async fn pipeline_fixture_uses_transcription_fallback_for_retryable_and_final_errors() {
+    let _harness = start();
+    for error in ["timeout", "auth_invalid"] {
+        fresh();
+        let mut config = base_config();
+        config.transcription_fallback_models = vec!["openai/gpt-4o-transcribe".into()];
+        fixture("transcription", "groq", "whisper-large-v3-turbo", None, Some(error), None);
+        answer("transcription", "openai", "gpt-4o-transcribe", "fallback transcript");
+        cleaned("fallback transcript");
+        let result = run_pipeline_fixture(base_request(config)).await.unwrap();
+        assert_eq!(result.raw_text, "fallback transcript", "{error}");
+        assert_eq!(result.api_used, "openai/gpt-4o-transcribe/transcription;cleanup=groq/llama-3.3-70b-versatile");
+        assert_eq!(fixture_hit_count("transcription", "groq", "whisper-large-v3-turbo"), 1, "{error}");
+        assert_eq!(fixture_hit_count("transcription", "openai", "gpt-4o-transcribe"), 1, "{error}");
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_uses_cleanup_fallback_and_persists_history() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
+    let _harness = start();
     let mut config = base_config();
     config.cleanup_fallback_models = vec!["openai/gpt-4o-mini".into()];
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("raw fallback cleanup test".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: None,
-        error_kind: Some("status_503".into()),
-        error_message: Some("temporary overload".into()),
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "openai".into(),
-        model: "gpt-4o-mini".into(),
-        response: Some("clean fallback result".into()),
-        error_kind: None,
-        error_message: None,
-    });
+    heard("raw fallback cleanup test");
+    fixture("cleanup", "groq", "llama-3.3-70b-versatile", None, Some("status_503"), None);
+    answer("cleanup", "openai", "gpt-4o-mini", "clean fallback result");
 
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("cleanup fallback should succeed");
-    assert_eq!(
-        result.final_text_before_dictionary,
-        "clean fallback result."
-    );
+    let result = run_pipeline_fixture(base_request(config)).await.unwrap();
+    assert_eq!(result.final_text_before_dictionary, "clean fallback result.");
     assert_eq!(result.history_entry.clean_text, "clean fallback result.");
     assert_eq!(result.stats.total_words, 4);
     assert_eq!(result.recent.len(), 1);
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        1
-    );
+    assert_eq!(cleanup_calls(), 1);
     assert_eq!(fixture_hit_count("cleanup", "openai", "gpt-4o-mini"), 1);
-    reset();
 }
 
 #[test]
@@ -1546,17 +1079,16 @@ fn send_phrase_follows_group_then_everywhere_then_setting() {
     assert!(resolve(false, Some(Some(true)), Some(false)));
 }
 
-async fn send_phrase_dictation(config: store::PipelineConfig, spoken: &str, cleaned: &str) -> anyhow::Result<super::PipelineTestResult> {
-    reset();
-    set_enabled(true);
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some(spoken), None, None);
-    fixture("cleanup", "groq", "llama-3.3-70b-versatile", Some(cleaned), None, None);
+async fn send_phrase_dictation(config: store::PipelineConfig, spoken: &str, answer: &str) -> anyhow::Result<super::PipelineTestResult> {
+    fresh();
+    heard(spoken);
+    cleaned(answer);
     run_pipeline_fixture(base_request(config)).await
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn send_phrase_leaves_history_and_asks_for_enter_with_cleanup_on_and_off() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     for cleanup in [true, false] {
         let mut config = base_config();
         config.cleanup_enabled = cleanup;
@@ -1569,12 +1101,11 @@ async fn send_phrase_leaves_history_and_asks_for_enter_with_cleanup_on_and_off()
         assert!(injected[0].press_enter, "cleanup {cleanup}");
         assert!(injected[0].text.starts_with("The build is green now"));
     }
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn send_phrase_is_ordinary_text_when_off_or_not_at_the_end() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     for (enabled, spoken) in [(false, "The build is green now, okay, send it."), (true, "Okay, send it to Luke tomorrow.")] {
         let mut config = base_config();
         config.cleanup_enabled = false;
@@ -1583,181 +1114,65 @@ async fn send_phrase_is_ordinary_text_when_off_or_not_at_the_end() {
         assert_eq!(result.raw_text, spoken);
         assert!(!crate::testing::take_injections()[0].press_enter);
     }
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn only_the_send_phrase_pastes_nothing() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let mut config = base_config();
     config.send_phrase_enabled = true;
     let error = send_phrase_dictation(config, "Okay, send it.", "").await.err().expect("nothing to send");
     assert_eq!(error.to_string(), super::NOTHING_TO_SEND);
     assert!(crate::testing::take_injections().is_empty());
-    assert_eq!(fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"), 0);
-    reset();
-}
-
-#[test]
-fn looks_like_refusal_matches_known_markers() {
-    assert!(looks_like_refusal(
-        "I am an AI and I do not have access to real-time data."
-    ));
-    assert!(looks_like_refusal("As an AI, I can't help with that."));
-    assert!(looks_like_refusal("I cannot provide that information."));
-    assert!(!looks_like_refusal("Send me the file when you can."));
+    assert_eq!(cleanup_calls(), 0);
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_keeps_self_described_refusal_when_dictated_by_user() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("I cannot believe it is already five o'clock".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: Some("I cannot believe it's already five o'clock.".into()),
-        error_kind: None,
-        error_message: None,
-    });
+    let _harness = start();
+    heard("I cannot believe it is already five o'clock");
+    cleaned("I cannot believe it's already five o'clock.");
 
-    let result = run_pipeline_fixture(base_request(base_config()))
-        .await
-        .expect("dictated refusal-shaped text should pass through unchanged");
-    assert_eq!(
-        result.final_text_before_dictionary,
-        "I cannot believe it's already five o'clock."
-    );
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        1
-    );
-    reset();
+    let result = run_pipeline_fixture(base_request(base_config())).await.unwrap();
+    assert_eq!(result.final_text_before_dictionary, "I cannot believe it's already five o'clock.");
+    assert_eq!(cleanup_calls(), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_retries_then_falls_back_on_model_refusal() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("what time is it in tokyo right now".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: Some("I am an AI and I do not have access to real-time information.".into()),
-        error_kind: None,
-        error_message: None,
-    });
+    let _harness = start();
+    heard("what time is it in tokyo right now");
+    cleaned("I am an AI and I do not have access to real-time information.");
 
-    let result = run_pipeline_fixture(base_request(base_config()))
-        .await
-        .expect("model refusal should fall back to pre-cleanup text");
-    assert_eq!(
-        result.final_text_before_dictionary,
-        "what time is it in tokyo right now"
-    );
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        2
-    );
-    reset();
+    let result = run_pipeline_fixture(base_request(base_config())).await.unwrap();
+    assert_eq!(result.final_text_before_dictionary, "what time is it in tokyo right now");
+    assert_eq!(cleanup_calls(), 2);
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_skips_cleanup_for_pure_snippet_fast_path() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("sig".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: Some("should not be called".into()),
-        error_kind: None,
-        error_message: None,
-    });
+    let _harness = start();
+    heard("sig");
+    cleaned("should not be called");
 
     let mut request = base_request(base_config());
-    request.config.t3_skill_catalog = Some(Arc::new(crate::system::t3_skills::Catalog {
-        environment_id: "synthetic".into(),
-        id: "catalog".into(),
-        label: "Codex".into(),
-        provider_instance_id: "codex".into(),
-        workspace_id: "synthetic".into(),
-        revision: "1".into(),
-        skills: vec![crate::system::t3_skills::Skill {
-            name: "inspect-pr".into(),
-            display_name: None,
-            description: None,
-        }],
-    }));
-    request.snippets.push(PipelineTestSnippet {
-        trigger: "sig".into(),
-        expansion: "Best regards, Sam".into(),
-        instructions: String::new(),
-    });
+    request.config.t3_skill_catalog = Some(inspect_catalog());
+    request.snippets.push(snippet("sig", "Best regards, Sam"));
 
-    let result = run_pipeline_fixture(request)
-        .await
-        .expect("pure snippet fast path should succeed");
+    let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.final_text_before_dictionary, "Best regards, Sam");
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        0
-    );
+    assert_eq!(cleanup_calls(), 0);
     assert_eq!(take_injections().len(), 1);
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_runs_cleanup_for_pure_snippet_with_context_instructions() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("sig".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: Some("Best regards, Sam.".into()),
-        error_kind: None,
-        error_message: None,
-    });
+    let _harness = start();
+    heard("sig");
+    cleaned("Best regards, Sam.");
 
     let mut request = base_request(base_config());
-    let db = crate::data::db::open(":memory:").expect("context test db");
+    let db = db::open(":memory:").unwrap();
     crate::db::update_context_settings(
         &db,
         crate::db::EVERYWHERE_CONTEXT_ID,
@@ -1769,44 +1184,18 @@ async fn pipeline_fixture_runs_cleanup_for_pure_snippet_with_context_instruction
     )
     .expect("context instructions should save");
     request.db = Some(db);
-    request.snippets.push(PipelineTestSnippet {
-        trigger: "sig".into(),
-        expansion: "Best regards, Sam".into(),
-        instructions: String::new(),
-    });
+    request.snippets.push(snippet("sig", "Best regards, Sam"));
 
-    let result = run_pipeline_fixture(request)
-        .await
-        .expect("context instructions should force cleanup for pure snippets");
+    let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.final_text_before_dictionary, "Best regards, Sam.");
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        1
-    );
-    reset();
+    assert_eq!(cleanup_calls(), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_applies_instruction_snippets_and_dictionary_last() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("say acme alert".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: Some("acme alert".into()),
-        error_kind: None,
-        error_message: None,
-    });
+    let _harness = start();
+    heard("say acme alert");
+    cleaned("acme alert");
 
     let mut request = base_request(base_config());
     request.snippets.push(PipelineTestSnippet {
@@ -1819,87 +1208,45 @@ async fn pipeline_fixture_applies_instruction_snippets_and_dictionary_last() {
         mistake: Some("ACME".into()),
     });
 
-    let result = run_pipeline_fixture(request)
-        .await
-        .expect("instruction and dictionary path should succeed");
+    let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.final_text_before_dictionary, "ACME ALERT.");
     assert_eq!(result.injected_text, "Verenu ALERT.");
     assert_eq!(result.history_entry.clean_text, "Verenu ALERT.");
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_uppercases_output_only_when_setting_and_caps_lock_both_on() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("send the report now".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: Some("Send the report now.".into()),
-        error_kind: None,
-        error_message: None,
-    });
+    let _harness = start();
+    heard("send the report now");
+    cleaned("Send the report now.");
 
     let mut config = base_config();
     config.caps_lock_uppercase_enabled = true;
     let mut request = base_request(config.clone());
     request.caps_lock_on = true;
-    let result = run_pipeline_fixture(request)
-        .await
-        .expect("caps lock uppercase path should succeed");
+    let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.final_text_before_dictionary, "Send the report now.");
     assert_eq!(result.injected_text, "SEND THE REPORT NOW.");
     assert_eq!(result.history_entry.clean_text, "SEND THE REPORT NOW.");
 
     let mut request = base_request(config);
     request.caps_lock_on = false;
-    let result = run_pipeline_fixture(request)
-        .await
-        .expect("caps lock off should leave output unchanged");
+    let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.injected_text, "Send the report now.");
     assert_eq!(result.history_entry.clean_text, "Send the report now.");
 
     let mut request = base_request(base_config());
     request.caps_lock_on = true;
-    let result = run_pipeline_fixture(request)
-        .await
-        .expect("setting disabled should leave output unchanged");
+    let result = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(result.injected_text, "Send the report now.");
     assert_eq!(result.history_entry.clean_text, "Send the report now.");
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_preserves_style_edits_through_postprocessing() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    fixture(
-        "transcription",
-        "groq",
-        "whisper-large-v3-turbo",
-        Some("um send the file"),
-        None,
-        None,
-    );
-    fixture(
-        "cleanup",
-        "groq",
-        "llama-3.3-70b-versatile",
-        Some("um send — the file"),
-        None,
-        None,
-    );
+    let _harness = start();
+    heard("um send the file");
+    cleaned("um send — the file");
     for key in ["medium", "casual", "formal"] {
         let mut config = base_config();
         config.style_prompt_instructions.insert(
@@ -1915,136 +1262,30 @@ async fn pipeline_fixture_preserves_style_edits_through_postprocessing() {
             assert_eq!(result.injected_text, "um send — the file");
         }
     }
-    reset();
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn pipeline_fixture_skips_cleanup_for_formal_when_intensity_is_off() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    let mut config = base_config();
-    config.cleanup_intensity = "none".into();
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("im sending the note".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: Some("I am sending the note.".into()),
-        error_kind: None,
-        error_message: None,
-    });
-
-    let mut request = base_request(config);
-    request.profile = "formal".into();
-    let result = run_pipeline_fixture(request)
-        .await
-        .expect("formal cleanup should stay off when intensity is none");
-    assert_eq!(result.final_text_before_dictionary, "im sending the note");
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        0
-    );
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_accepts_downloaded_local_model_without_api_keys() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let _local_models = install_local_models(&["parakeet-v3"]);
-    reset();
-    set_enabled(true);
 
-    let mut config = base_config();
-    config.transcription_provider = store::LOCAL.into();
-    config.transcription_default_model = "local/parakeet-v3".into();
-    config.cleanup_enabled = false;
-    config.cleanup_intensity = "none".into();
-    config.key_groq.clear();
-    config.key_openai.clear();
-    config.key_google.clear();
+    let config = local_speech_config();
 
-    fixture(
-        "transcription",
-        "local",
-        "parakeet-v3",
-        Some("local transcript"),
-        None,
-        None,
-    );
+    answer("transcription", "local", "parakeet-v3", "local transcript");
 
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("downloaded local model should run without cloud keys");
+    let result = run_pipeline_fixture(base_request(config)).await.unwrap();
     assert_eq!(result.raw_text, "local transcript");
     assert_eq!(result.final_text_before_dictionary, "local transcript");
     assert_eq!(result.api_used, "local/parakeet-v3/transcription");
-    reset();
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn pipeline_fixture_preserves_filler_words_when_cleanup_disabled() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    let _local_models = install_local_models(&["parakeet-v3"]);
-    reset();
-    set_enabled(true);
-
-    let mut config = base_config();
-    config.transcription_provider = store::LOCAL.into();
-    config.transcription_default_model = "local/parakeet-v3".into();
-    config.cleanup_enabled = false;
-    config.cleanup_intensity = "medium".into();
-    config.key_groq.clear();
-    config.key_openai.clear();
-    config.key_google.clear();
-
-    fixture(
-        "transcription",
-        "local",
-        "parakeet-v3",
-        Some("Just have um basically sync users, uh, to the database."),
-        None,
-        None,
-    );
-
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("should run");
-    assert_eq!(
-        result.raw_text,
-        "Just have um basically sync users, uh, to the database."
-    );
-    assert_eq!(
-        result.final_text_before_dictionary,
-        "Just have um basically sync users, uh, to the database."
-    );
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_reports_missing_selected_local_model() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let _local_models = install_local_models(&[]);
-    reset();
-    set_enabled(true);
 
-    let mut config = base_config();
-    config.transcription_provider = store::LOCAL.into();
-    config.transcription_default_model = "local/parakeet-v3".into();
-    config.cleanup_enabled = false;
-    config.cleanup_intensity = "none".into();
-    config.key_groq.clear();
-    config.key_openai.clear();
-    config.key_google.clear();
+    let config = local_speech_config();
 
-    // Analytics separates a missing download from a missing key.
     let problem = super::chains::validate_transcription_chain(&config, None).unwrap_err();
     assert_eq!(problem.category, crate::analytics::FailureCategory::ModelNotDownloaded);
     let mut keyless = config.clone();
@@ -2053,71 +1294,36 @@ async fn pipeline_fixture_reports_missing_selected_local_model() {
     let problem = super::chains::validate_transcription_chain(&keyless, None).unwrap_err();
     assert_eq!(problem.category, crate::analytics::FailureCategory::NotConfigured);
 
-    let err = run_pipeline_fixture(base_request(config))
-        .await
-        .expect_err("missing local model should fail with a download message");
+    let err = run_pipeline_fixture(base_request(config)).await.unwrap_err();
     assert!(err
         .to_string()
         .contains("Download the selected local model."));
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_falls_back_from_retryable_local_failure_to_cloud() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let _local_models = install_local_models(&["parakeet-v3"]);
-    reset();
-    set_enabled(true);
 
-    let mut config = base_config();
-    config.transcription_provider = store::LOCAL.into();
-    config.transcription_default_model = "local/parakeet-v3".into();
+    let mut config = local_speech_config();
     config.transcription_fallback_models = vec!["openai/gpt-4o-transcribe".into()];
-    config.cleanup_enabled = false;
-    config.cleanup_intensity = "none".into();
-    config.key_groq.clear();
-    config.key_google.clear();
+    config.key_openai = "fixture-openai-key".into();
 
-    fixture(
-        "transcription",
-        "local",
-        "parakeet-v3",
-        None,
-        Some("timeout"),
-        Some("local runtime timed out"),
-    );
-    fixture(
-        "transcription",
-        "openai",
-        "gpt-4o-transcribe",
-        Some("cloud fallback transcript"),
-        None,
-        None,
-    );
+    fixture("transcription", "local", "parakeet-v3", None, Some("timeout"), None);
+    answer("transcription", "openai", "gpt-4o-transcribe", "cloud fallback transcript");
 
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("retryable local failure should fall back to cloud");
+    let result = run_pipeline_fixture(base_request(config)).await.unwrap();
     assert_eq!(result.raw_text, "cloud fallback transcript");
     assert_eq!(result.api_used, "openai/gpt-4o-transcribe/transcription");
-    assert_eq!(
-        fixture_hit_count("transcription", "local", "parakeet-v3"),
-        1
-    );
-    assert_eq!(
-        fixture_hit_count("transcription", "openai", "gpt-4o-transcribe"),
-        1
-    );
-    reset();
+    assert_eq!(fixture_hit_count("transcription", "local", "parakeet-v3"), 1);
+    assert_eq!(fixture_hit_count("transcription", "openai", "gpt-4o-transcribe"), 1);
 }
 
 #[cfg(not(target_os = "android"))]
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_runs_local_cleanup_without_cloud_credentials() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let _local_models = install_local_cleanup_models(&["gemma-4-e2b"]);
-    reset();
-    set_enabled(true);
 
     let mut config = base_config();
     config.cleanup_provider = store::LOCAL.into();
@@ -2125,219 +1331,92 @@ async fn pipeline_fixture_runs_local_cleanup_without_cloud_credentials() {
     config.key_openai.clear();
     config.key_google.clear();
 
-    fixture(
-        "transcription",
-        "groq",
-        "whisper-large-v3-turbo",
-        Some("send the report now"),
-        None,
-        None,
-    );
-    fixture(
-        "cleanup",
-        "local",
-        "gemma-4-e2b",
-        Some("Send the report now."),
-        None,
-        None,
-    );
+    heard("send the report now");
+    answer("cleanup", "local", "gemma-4-e2b", "Send the report now.");
 
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("downloaded local cleanup model should run without cloud cleanup keys");
+    let result = run_pipeline_fixture(base_request(config)).await.unwrap();
     assert_eq!(result.raw_text, "send the report now");
     assert_eq!(result.final_text_before_dictionary, "Send the report now.");
     assert_eq!(fixture_hit_count("cleanup", "local", "gemma-4-e2b"), 1);
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_falls_back_from_retryable_local_cleanup_failure_to_cloud() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let _local_models = install_local_cleanup_models(&["gemma-4-e2b"]);
-    reset();
-    set_enabled(true);
 
     let mut config = base_config();
     config.cleanup_provider = store::LOCAL.into();
     config.cleanup_default_model = "local/gemma-4-e2b".into();
     config.cleanup_fallback_models = vec!["openai/gpt-4o-mini".into()];
-    config.key_groq = "fixture-groq-key".into();
 
-    fixture(
-        "transcription",
-        "groq",
-        "whisper-large-v3-turbo",
-        Some("please send that note to sam"),
-        None,
-        None,
-    );
-    fixture(
-        "cleanup",
-        "local",
-        "gemma-4-e2b",
-        None,
-        Some("timeout"),
-        Some("local cleanup runtime timed out"),
-    );
-    fixture(
-        "cleanup",
-        "openai",
-        "gpt-4o-mini",
-        Some("Please send that note to Sam."),
-        None,
-        None,
-    );
+    heard("please send that note to sam");
+    fixture("cleanup", "local", "gemma-4-e2b", None, Some("timeout"), None);
+    answer("cleanup", "openai", "gpt-4o-mini", "Please send that note to Sam.");
 
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("retryable local cleanup failure should fall back to cloud");
-    assert_eq!(
-        result.final_text_before_dictionary,
-        "Please send that note to Sam."
-    );
+    let result = run_pipeline_fixture(base_request(config)).await.unwrap();
+    assert_eq!(result.final_text_before_dictionary, "Please send that note to Sam.");
     assert_eq!(fixture_hit_count("cleanup", "local", "gemma-4-e2b"), 1);
     assert_eq!(fixture_hit_count("cleanup", "openai", "gpt-4o-mini"), 1);
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_preserves_speech_when_every_cleanup_provider_fails() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let _local_models = install_local_cleanup_models(&["qwen2.5-1.5b-instruct"]);
-    reset();
-    set_enabled(true);
     let mut config = base_config();
     config.cleanup_default_model = "groq/qwen/qwen3.8-27b".into();
     config.cleanup_fallback_models = vec![
         "openai/gpt-4o-mini".into(),
         "local/qwen2.5-1.5b-instruct".into(),
     ];
-    fixture(
-        "transcription",
-        "groq",
-        "whisper-large-v3-turbo",
-        Some("please send the meeting notes tomorrow"),
-        None,
-        None,
-    );
+    heard("please send the meeting notes tomorrow");
     for (provider, model) in [
         ("groq", "qwen/qwen3.8-27b"),
         ("openai", "gpt-4o-mini"),
         ("local", "qwen2.5-1.5b-instruct"),
     ] {
-        fixture(
-            "cleanup",
-            provider,
-            model,
-            None,
-            Some("timeout"),
-            Some("provider unavailable"),
-        );
+        fixture("cleanup", provider, model, None, Some("timeout"), None);
     }
-    let result = run_pipeline_fixture(base_request(config))
-        .await
-        .expect("speech survives cleanup failure");
-    assert_eq!(
-        result.final_text_before_dictionary,
-        "please send the meeting notes tomorrow"
-    );
+    let result = run_pipeline_fixture(base_request(config)).await.unwrap();
+    assert_eq!(result.final_text_before_dictionary, "please send the meeting notes tomorrow");
     assert_eq!(result.history_entry.clean_text, result.injected_text);
-    assert_eq!(
-        fixture_hit_count("cleanup", "local", "qwen2.5-1.5b-instruct"),
-        1
-    );
-    reset();
+    assert_eq!(fixture_hit_count("cleanup", "local", "qwen2.5-1.5b-instruct"), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_uses_cleanup_cache_on_repeat_runs() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("cache me please".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: Some("cache me please".into()),
-        error_kind: None,
-        error_message: None,
-    });
+    let _harness = start();
+    heard("cache me please");
+    cleaned("cache me please");
 
     let mut request = base_request(base_config());
-    request.db = Some(crate::data::db::open(":memory:").expect("shared test db"));
-    let first = run_pipeline_fixture(request.clone())
-        .await
-        .expect("first run should succeed");
-    let second = run_pipeline_fixture(request.clone())
-        .await
-        .expect("second run should succeed");
+    request.db = Some(db::open(":memory:").unwrap());
+    let first = run_pipeline_fixture(request.clone()).await.unwrap();
+    let second = run_pipeline_fixture(request.clone()).await.unwrap();
     assert!(!first.cleanup_cache_key.is_empty());
     assert_eq!(first.cleanup_cache_key, second.cleanup_cache_key);
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        1
-    );
+    assert_eq!(cleanup_calls(), 1);
     request.config.cleanup_cache_enabled = false;
     for _ in 0..2 {
         let result = run_pipeline_fixture(request.clone()).await.unwrap();
         assert!(result.cleanup_cache_key.is_empty());
     }
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        3
-    );
+    assert_eq!(cleanup_calls(), 3);
     assert_eq!(
         crate::data::db::cleanup_cache_count(request.db.as_ref().unwrap()).unwrap(),
         1
     );
-    reset();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
+    let _harness = start();
     let raw = "please use my inspect skill to monitor this pull request";
-    fixture(
-        "transcription",
-        "groq",
-        "whisper-large-v3-turbo",
-        Some(raw),
-        None,
-        None,
-    );
-    fixture(
-        "cleanup",
-        "groq",
-        "llama-3.3-70b-versatile",
-        Some("Please use $inspect-pr to monitor this pull request"),
-        None,
-        None,
-    );
+    heard(raw);
+    cleaned("Please use $inspect-pr to monitor this pull request");
     let mut config = base_config();
-    config.t3_skill_catalog = Some(Arc::new(crate::system::t3_skills::Catalog {
-        environment_id: "synthetic".into(),
-        id: "codex".into(),
-        label: "Codex".into(),
-        provider_instance_id: "codex".into(),
-        workspace_id: "synthetic".into(),
-        revision: "1".into(),
-        skills: vec![crate::system::t3_skills::Skill {
-            name: "inspect-pr".into(),
-            display_name: None,
-            description: Some("Monitor pull requests".into()),
-        }],
-    }));
+    config.t3_skill_catalog = Some(inspect_catalog());
     let mut request = base_request(config);
     request.db = Some(crate::data::db::open(":memory:").unwrap());
     request.caps_lock_on = true;
@@ -2350,45 +1429,18 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
     assert_eq!(first.history_entry.clean_text, first.injected_text);
     let second = run_pipeline_fixture(request.clone()).await.unwrap();
     assert_eq!(first.injected_text, second.injected_text);
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        1
-    );
+    assert_eq!(cleanup_calls(), 1);
     Arc::make_mut(request.config.t3_skill_catalog.as_mut().unwrap()).revision = "2".into();
     let third = run_pipeline_fixture(request.clone()).await.unwrap();
     assert_ne!(first.cleanup_cache_key, third.cleanup_cache_key);
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        2
-    );
-    fixture(
-        "transcription",
-        "groq",
-        "whisper-large-v3-turbo",
-        Some("use my inspect skill"),
-        None,
-        None,
-    );
-    fixture(
-        "cleanup",
-        "groq",
-        "llama-3.3-70b-versatile",
-        Some("Use $inspect-pr"),
-        None,
-        None,
-    );
+    assert_eq!(cleanup_calls(), 2);
+    heard("use my inspect skill");
+    cleaned("Use $inspect-pr");
     request.caps_lock_on = false;
     let short = run_pipeline_fixture(request.clone()).await.unwrap();
     assert!(short.injected_text.contains("$inspect-pr "));
     request.config.cleanup_cache_enabled = false;
-    fixture(
-        "cleanup",
-        "groq",
-        "llama-3.3-70b-versatile",
-        Some("Use $invented-skill"),
-        None,
-        None,
-    );
+    cleaned("Use $invented-skill");
     let unknown = run_pipeline_fixture(request.clone()).await.unwrap();
     assert!(!unknown.injected_text.contains("$invented-skill"));
     request.config.cleanup_intensity = "none".into();
@@ -2397,14 +1449,7 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
 
     request.config.cleanup_intensity = "medium".into();
     request.config.cleanup_cache_enabled = false;
-    fixture(
-        "cleanup",
-        "groq",
-        "llama-3.3-70b-versatile",
-        Some("Use $inspect-pr?"),
-        None,
-        None,
-    );
+    cleaned("Use $inspect-pr?");
     let punctuated = run_pipeline_fixture(request.clone()).await.unwrap();
     assert_eq!(punctuated.injected_text, "Use $inspect-pr ? ");
     assert_eq!(
@@ -2413,18 +1458,10 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
     );
 
     request.profile = "very_casual".into();
-    fixture(
-        "cleanup",
-        "groq",
-        "llama-3.3-70b-versatile",
-        Some("$inspect-pr"),
-        None,
-        None,
-    );
+    cleaned("$inspect-pr");
     let bare = run_pipeline_fixture(request).await.unwrap();
     assert_eq!(bare.injected_text, "$inspect-pr ");
     assert_eq!(bare.history_entry.clean_text, bare.injected_text);
-    reset();
 }
 
 #[test]
@@ -2461,53 +1498,37 @@ fn cleanup_cache_rejects_fabrication_and_preserves_cached_style() {
 #[test]
 fn cleanup_cache_fingerprint_covers_provider_prompt_rules_and_context() {
     let base = base_config();
-    let fingerprint = |cfg: &store::PipelineConfig, rules, target| {
-        cleanup_context_fingerprint(cfg, rules, target)
-    };
-    let first = fingerprint(&base, "rules", Some("editor"));
-    let mut changed = base.clone();
-    changed.cleanup_provider = "openai".into();
-    assert_ne!(first, fingerprint(&changed, "rules", Some("editor")));
-    changed = base.clone();
-    changed
-        .cleanup_fallback_models
-        .push("openai/gpt-4o-mini".into());
-    assert_ne!(first, fingerprint(&changed, "rules", Some("editor")));
-    changed = base.clone();
-    changed.cleanup_prompt_override = "Keep every word".into();
-    changed.advanced_model_ui = true;
-    assert_ne!(first, fingerprint(&changed, "rules", Some("editor")));
-    assert_ne!(first, fingerprint(&base, "new rules", Some("editor")));
-    assert_ne!(first, fingerprint(&base, "rules", Some("browser")));
+    let first = cleanup_context_fingerprint(&base, "rules", Some("editor"));
+    let changes: [(&str, fn(&mut store::PipelineConfig)); 5] = [
+        ("provider", |cfg| cfg.cleanup_provider = "openai".into()),
+        ("model", |cfg| cfg.cleanup_default_model = "google/gemini-2.5-flash".into()),
+        ("fallbacks", |cfg| cfg.cleanup_fallback_models.push("openai/gpt-4o-mini".into())),
+        ("prompt", |cfg| {
+            cfg.cleanup_prompt_override = "Keep every word".into();
+            cfg.advanced_model_ui = true;
+        }),
+        ("tone", |cfg| {
+            cfg.style_prompt_instructions.insert("formal".into(), "Use legal wording.".into());
+        }),
+    ];
+    for (name, change) in changes {
+        let mut changed = base.clone();
+        change(&mut changed);
+        assert_ne!(first, cleanup_context_fingerprint(&changed, "rules", Some("editor")), "{name}");
+    }
+    assert_ne!(first, cleanup_context_fingerprint(&base, "new rules", Some("editor")));
+    assert_ne!(first, cleanup_context_fingerprint(&base, "rules", Some("browser")));
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_evicts_a_poisoned_cleanup_cache_entry_instead_of_serving_it() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
-    reset();
-    set_enabled(true);
-    register_fixture(FixtureSpec {
-        task: "transcription".into(),
-        provider: "groq".into(),
-        model: "whisper-large-v3-turbo".into(),
-        response: Some("cache me please".into()),
-        error_kind: None,
-        error_message: None,
-    });
-    register_fixture(FixtureSpec {
-        task: "cleanup".into(),
-        provider: "groq".into(),
-        model: "llama-3.3-70b-versatile".into(),
-        response: Some("Cache me please.".into()),
-        error_kind: None,
-        error_message: None,
-    });
+    let _harness = start();
+    heard("cache me please");
+    cleaned("Cache me please.");
 
     let mut request = base_request(base_config());
-    request.db = Some(crate::data::db::open(":memory:").expect("shared test db"));
-    let first = run_pipeline_fixture(request.clone())
-        .await
-        .expect("first run should succeed");
+    request.db = Some(db::open(":memory:").unwrap());
+    let first = run_pipeline_fixture(request.clone()).await.unwrap();
     assert!(!first.cleanup_cache_key.is_empty());
 
     crate::data::db::cleanup_cache_insert_new(
@@ -2519,17 +1540,11 @@ async fn pipeline_evicts_a_poisoned_cleanup_cache_entry_instead_of_serving_it() 
     )
     .expect("poison cache entry");
 
-    let second = run_pipeline_fixture(request)
-        .await
-        .expect("second run should succeed");
+    let second = run_pipeline_fixture(request).await.unwrap();
 
     assert!(!second.injected_text.contains("Thinking Process"));
     assert_eq!(second.injected_text, "Cache me please.");
-    assert_eq!(
-        fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"),
-        2
-    );
-    reset();
+    assert_eq!(cleanup_calls(), 2);
 }
 
 #[test]
@@ -2553,16 +1568,10 @@ fn orphaned_session_pill_hides_only_when_idle_with_session_state() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn paste_chunks_pipeline_passes_delivery_preference_to_injection() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     for enabled in [false, true] {
-        reset();
-        set_enabled(true);
-        register_fixture(FixtureSpec {
-            task: "transcription".into(), provider: "groq".into(),
-            model: "whisper-large-v3-turbo".into(),
-            response: Some("Public synthetic dictation for the terminal.".into()),
-            error_kind: None, error_message: None,
-        });
+        fresh();
+        heard("Public synthetic dictation for the terminal.");
         let mut config = base_config();
         config.cleanup_enabled = false;
         config.paste_in_chunks = enabled;
@@ -2572,7 +1581,6 @@ async fn paste_chunks_pipeline_passes_delivery_preference_to_injection() {
         assert_eq!(injections[0].text, result.injected_text);
         assert_eq!(injections[0].paste_in_chunks, cfg!(desktop) && enabled);
     }
-    reset();
 }
 
 #[test]
@@ -2604,25 +1612,23 @@ fn a_microphone_failure_keeps_speech_that_passes_the_recording_gate() {
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_keeps_dictated_text_out_of_diagnostics() {
     use crate::agent_diagnostics::tests::{assert_no_canary, every_answer, CANARY};
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let _diagnostics = crate::system::diagnostics::TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let _logs = crate::system::diagnostics::reset_for_test();
     crate::system::logger::register_for_test();
     let was_verbose = crate::system::logger::is_verbose();
     crate::system::logger::set_verbose(true);
-    reset();
-    set_enabled(true);
+    fresh();
     let mut config = base_config();
-    config.cleanup_default_model = "groq/llama-3.3-70b-versatile".into();
     config.cleanup_fallback_models = vec!["openai/gpt-4o-mini".into()];
     let provider_error = format!("provider rejected: {CANARY}");
-    fixture("transcription", "groq", "whisper-large-v3-turbo", Some(CANARY), None, None);
+    heard(CANARY);
     fixture("cleanup", "groq", "llama-3.3-70b-versatile", None, Some("timeout"), Some(&provider_error));
-    fixture("cleanup", "openai", "gpt-4o-mini", Some(CANARY), None, None);
+    answer("cleanup", "openai", "gpt-4o-mini", CANARY);
     let database = db::open(":memory:").unwrap();
     let mut request = base_request(config);
     request.db = Some(database.clone());
-    let result = run_pipeline_fixture(request).await.expect("fixture dictation");
+    let result = run_pipeline_fixture(request).await.unwrap();
     crate::system::logger::set_verbose(was_verbose);
     reset();
     assert!(result.raw_text.contains("otter"));

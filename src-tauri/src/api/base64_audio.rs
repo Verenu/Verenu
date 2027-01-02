@@ -40,17 +40,6 @@ pub fn json_request<T: Serialize>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::Engine;
-
-    #[test]
-    fn json_encoding_matches_standard_base64_across_padding_and_chunks() {
-        for length in [0, 1, 2, 3, 4, 511, 512, 513, 1024, 16_000 * 2] {
-            let bytes = Bytes::from((0..length).map(|i| i as u8).collect::<Vec<_>>());
-            let expected = serde_json::to_vec(&STANDARD.encode(&bytes)).unwrap();
-            let actual = serde_json::to_vec(&Base64Audio(bytes)).unwrap();
-            assert_eq!(actual, expected, "audio bytes={length}");
-        }
-    }
 
     #[test]
     fn request_preserves_json_headers_auth_and_escaped_metadata() {

@@ -2,10 +2,6 @@ import { reducedMotionEnabled } from '../motion';
 
 export interface Spring { stop(): void }
 
-/**
- * A critically damped spring that can start from any speed, so a finger can hand its motion over and
- * a new target can interrupt an old one. Under reduced motion it goes to the end at once.
- */
 export function spring(
   from: number,
   to: number,
@@ -24,7 +20,6 @@ export function spring(
   let last = 0;
   let raf = 0;
   const step = (now: number) => {
-    // A long frame is taken in small steps, so a hitch never throws the spring past its end.
     let left = last ? Math.min(0.064, (now - last) / 1000) : 0.008;
     last = now;
     while (left > 0) {

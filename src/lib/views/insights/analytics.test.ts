@@ -7,14 +7,12 @@ import {
   peakWeekday,
   timeSavedMs,
   weekdayStats,
-  weekendShare,
 } from './analytics';
 
 const day = (d: string, words: number) => ({ day: d, words, transcriptions: words ? 1 : 0, speaking_ms: 0 });
 
 describe('timeSavedMs', () => {
   it('compares speaking time with typing at 40 wpm', () => {
-    // 400 words typed at 40 wpm = 10 minutes; spoken in 3 minutes saves 7.
     expect(timeSavedMs(400, 3 * 60_000)).toBe(7 * 60_000);
   });
   it('never goes negative and ignores bad input', () => {
@@ -26,7 +24,6 @@ describe('timeSavedMs', () => {
 });
 
 describe('weekday rhythm', () => {
-  // 2026-11-02 is a Monday.
   const daily = [
     day('2026-11-02', 100), day('2026-11-03', 0), day('2026-11-04', 300),
     day('2026-11-05', 0), day('2026-11-06', 0), day('2026-11-07', 50), day('2026-11-08', 50),
@@ -39,15 +36,13 @@ describe('weekday rhythm', () => {
     expect(stats[3].average).toBe(300);
     expect(stats[2].average).toBe(0);
   });
-  it('picks the busiest weekday and the weekend share', () => {
+  it('picks the busiest weekday', () => {
     expect(peakWeekday(stats)?.weekday).toBe(3);
-    expect(weekendShare(stats)).toBeCloseTo(100 / 800);
   });
   it('handles empty and malformed series', () => {
     const empty = weekdayStats([day('not-a-day', 5)]);
     expect(empty.every((slot) => slot.days === 0)).toBe(true);
     expect(peakWeekday(empty)).toBeNull();
-    expect(weekendShare(empty)).toBeNull();
   });
   it('counts active days', () => {
     expect(activeDayCount(daily)).toBe(5);

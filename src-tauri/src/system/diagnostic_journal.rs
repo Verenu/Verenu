@@ -1,4 +1,3 @@
-//! Nonblocking, metadata-only persistence beside the in-memory diagnostics.
 use crate::data::db::{self, Db};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -45,8 +44,6 @@ pub fn record(event: &super::diagnostics::FailureEvent) {
     let Some(sender) = SENDER.get() else {
         return;
     };
-    // Only fixed categories leave memory. No caller-controlled label, cause,
-    // model name, prompt, path, transcript, or credential is persisted.
     let subsystem = if event.subsystem.contains("cleanup") {
         "cleanup"
     } else if event.subsystem.contains("transcri") {
@@ -69,8 +66,6 @@ pub fn record(event: &super::diagnostics::FailureEvent) {
     }
 }
 
-// Coarse investigation labels, not diagnoses. Only these fixed strings are
-// persisted; arbitrary provider errors and user content remain in memory.
 pub(super) fn failure_category(cause: &str) -> &'static str {
     let cause = cause.to_ascii_lowercase();
     if cause.contains("429") || cause.contains("rate limit") {

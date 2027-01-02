@@ -1,6 +1,3 @@
-//! The pill's words. They are written with the cuts of Inter that the web pill
-//! loads. A character Inter does not have, like an emoji or Chinese in the name of
-//! a Context, is drawn by the system.
 use super::raster::{Canvas, Paint, Place, Rgb};
 use rustybuzz::ttf_parser::{GlyphId, OutlineBuilder, Tag};
 use rustybuzz::{Face, Feature, UnicodeBuffer};
@@ -25,26 +22,20 @@ fn face(at: usize) -> Option<&'static Face<'static>> {
     FACES[at].get_or_init(|| Face::from_slice(FILES[at], 0)).as_ref()
 }
 
-/// Something the system wrote, in the canvas's format and in its pixels.
 #[derive(Clone, Default)]
 pub(super) struct Picture {
-    /// Where the next letter starts.
     pub(super) advance: f64,
-    /// The top left corner, from the start of the baseline.
     pub(super) left: i32,
     pub(super) top: i32,
     pub(super) width: usize,
     pub(super) pixels: Vec<u8>,
 }
 
-/// Writes one line of text in any font that has it. Gets its size in units, and how many
-/// pixels a unit has.
 pub(super) type Foreign = fn(&str, f64, f64, Rgb) -> Option<Picture>;
 
 type Side = [[f32; 2]; 2];
 
 enum Part {
-    /// In units of the canvas, from the start of the baseline.
     Letters(Vec<Side>),
     Foreign { x: f64, text: String },
 }
@@ -54,12 +45,10 @@ pub(super) struct Line {
     parts: Vec<Part>,
 }
 
-/// What a line is written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Style {
     Word,
     Row,
-    /// Every digit is as wide as the others, so a time does not shake while it counts.
     Time,
 }
 
@@ -78,8 +67,6 @@ impl Style {
     }
 }
 
-/// Heights that letters share, in font units, and how far round ones reach past them:
-/// tails, the line they stand on, small letters, capitals and tall letters.
 const HEIGHTS: [(f32, f32); 5] = [(-420.0, 24.0), (0.0, 24.0), (1118.0, 24.0), (1490.0, 24.0), (1550.0, 24.0)];
 
 /// Fits heights to whole pixels, which FreeType does for every other text on Linux.
@@ -88,18 +75,15 @@ const HEIGHTS: [(f32, f32); 5] = [(-420.0, 24.0), (0.0, 24.0), (1118.0, 24.0), (
 struct Fit([(f32, f32); HEIGHTS.len()]);
 
 impl Fit {
-    /// `scale` is how many pixels a font unit has.
     fn new(scale: f32) -> Self {
         Self(HEIGHTS.map(|(height, _)| {
             let pixels = height * scale;
-            // Small letters rather grow than shrink.
             let up = if height == 1118.0 { 0.625 } else { 0.5 };
             (height, (pixels + up).floor() / scale)
         }))
     }
 
     fn map(&self, y: f32) -> f32 {
-        // A round letter ends where a flat one does.
         let flat = HEIGHTS.iter().find(|(height, past)| {
             let over = if *height > 0.0 { y - height } else { height - y };
             (0.0..=*past).contains(&over)
@@ -119,7 +103,6 @@ impl Fit {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const HEAVIER: f64 = 0.009;
 
-/// Moves the sides of one closed outline outwards by this much.
 fn thicken(sides: &mut [Side], by: f32) {
     let ways: Vec<[f32; 2]> = sides
         .iter()
@@ -132,11 +115,9 @@ fn thicken(sides: &mut [Side], by: f32) {
     let real = |way: &[f32; 2]| *way != [0.0; 2];
     let many = sides.len();
     let corner = |i: usize| {
-        // Sides without a length have no direction, so the next one that has counts.
         let before = (1..=many).map(|k| ways[(i + many - k) % many]).find(real).unwrap_or_default();
         let after = (0..many).map(|k| ways[(i + k) % many]).find(real).unwrap_or_default();
         let sum = [before[0] + after[0], before[1] + after[1]];
-        // A sharp corner would otherwise become a spike.
         let share = by * 2.0 / (sum[0] * sum[0] + sum[1] * sum[1]).max(0.8);
         [sum[1] * share, -sum[0] * share]
     };
@@ -154,7 +135,6 @@ fn on_windows(color: Rgb) -> impl Fn(f32) -> f32 {
     const GAMMA: f32 = 2.2;
     let [r, g, b] = color.map(|value| (value / 255.0) as f32);
     let ink = (0.2126 * r.powf(GAMMA) + 0.7152 * g.powf(GAMMA) + 0.0722 * b.powf(GAMMA)).powf(1.0 / GAMMA);
-    // It takes the opposite for what is behind the letters.
     let back = 1.0 - ink;
     let (light, dark) = (ink.powf(GAMMA), back.powf(GAMMA));
     move |covered| {
@@ -189,7 +169,6 @@ impl Writer {
     }
 
     pub(super) fn line(&mut self, style: Style, text: &str) -> Rc<Line> {
-        // Looked up in every frame, so this has to stay cheap.
         let key = (style, text.to_string());
         if let Some(line) = self.lines.get(&key) {
             return line.clone();
@@ -234,12 +213,10 @@ impl Writer {
         line
     }
 
-    /// How far below the top of a line this high its letters stand, on a whole pixel.
     pub(super) fn baseline(&self, style: Style, height: f64) -> f64 {
         super::springs::round(style.baseline(height) * self.ratio) / self.ratio
     }
 
-    /// Writes a line whose letters stand on `x`, `y`.
     pub(super) fn write(&mut self, canvas: &mut Canvas, place: Place, style: Style, text: &str, [x, y]: [f64; 2], paint: Paint) {
         if text.is_empty() || paint.alpha <= 0.0 {
             return;
@@ -260,7 +237,6 @@ impl Writer {
     }
 }
 
-/// Characters that belong to the one before them.
 fn joins(c: char) -> bool {
     matches!(c, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}' | '\u{20e3}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}')
 }
@@ -269,9 +245,7 @@ fn right_to_left(c: char) -> bool {
     matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
 }
 
-/// Splits text into pieces that one font can write. `None` is up to the system.
 fn runs(text: &str) -> Vec<(Option<usize>, &str)> {
-    // Words that run the other way have to be put in order together.
     if text.chars().any(right_to_left) {
         return vec![(None, text)];
     }
@@ -284,7 +258,6 @@ fn runs(text: &str) -> Vec<(Option<usize>, &str)> {
         let has = |at: usize| face(at).is_some_and(|face| face.glyph_index(c).is_some());
         let font = match last {
             Some(last) if joins(c) => last,
-            // A space goes with the words around it.
             Some(None) if c == ' ' => None,
             _ if emoji => None,
             _ => (0..FILES.len()).find(|at| has(*at)),
@@ -323,14 +296,12 @@ fn shape(face: &Face, style: Style, text: &str, from: f64, ratio: f64) -> (Vec<S
     (pen.sides, f64::from(x) * scale)
 }
 
-/// Turns a letter's outline into straight sides. Letters are 12 pixels high, so four per curve do.
 #[derive(Default)]
 struct Pen {
     fit: Option<Fit>,
     origin: [f32; 2],
     scale: f32,
     heavier: f32,
-    /// Where the outline that is being drawn starts, as a place and in `sides`.
     start: [f32; 2],
     first: usize,
     at: [f32; 2],
@@ -403,7 +374,6 @@ mod tests {
     #[test]
     fn letters_are_set_like_a_browser_sets_them() {
         let mut writer = Writer::new(box_for_everything);
-        // "To" is closer together than its letters alone, as Inter asks for.
         let pair = writer.line(Style::Word, "To").width;
         assert!(pair < writer.line(Style::Word, "T").width + writer.line(Style::Word, "o").width - 0.3);
         // Measured in Edge, Windows has them a little higher.
@@ -428,7 +398,6 @@ mod tests {
     #[test]
     fn a_heavier_letter_grows_on_every_side() {
         let around = |points: &[[f32; 2]]| (0..points.len()).map(|i| [points[i], points[(i + 1) % points.len()]]).collect::<Vec<Side>>();
-        // Like the outside of a letter, and like the hole in an "o", which runs the other way.
         let mut square = around(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
         let mut hole = around(&[[2.0, 2.0], [2.0, 8.0], [8.0, 8.0], [8.0, 2.0]]);
         thicken(&mut square, 0.5);

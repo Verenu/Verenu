@@ -38,53 +38,25 @@ mod tests {
     use super::validate_release_config;
 
     #[test]
-    fn local_builds_can_omit_analytics_configuration() {
-        assert_eq!(validate_release_config(false, None, None), Ok(()));
-    }
-
-    #[test]
-    fn release_builds_fail_when_the_ingestion_token_is_missing() {
-        assert_eq!(
-            validate_release_config(true, Some("  "), Some("https://us.i.posthog.com")),
-            Err("release build requires a non-empty POSTHOG_PROJECT_TOKEN")
-        );
-    }
-
-    #[test]
-    fn release_builds_accept_a_configured_ingestion_token_and_https_host() {
-        assert_eq!(
-            validate_release_config(
-                true,
-                Some("test-ingestion-token"),
-                Some("https://us.i.posthog.com")
-            ),
-            Ok(())
-        );
-        assert_eq!(
-            validate_release_config(
-                true,
-                Some("test-ingestion-token"),
-                Some("https://us.i.posthog.com/")
-            ),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn release_builds_reject_invalid_or_insecure_hosts() {
-        for host in [
-            None,
-            Some("http://us.i.posthog.com"),
-            Some("https:// "),
-            Some("https://us.i.posthog.com/path"),
-            Some("https://user@us.i.posthog.com"),
-            Some("https://us.i.posthog.com:bad"),
-            Some("https://us.i.posthog.com:99999"),
+    fn only_release_builds_need_a_token_and_a_plain_https_host() {
+        const HOST: Option<&str> = Some("https://us.i.posthog.com");
+        const NO_TOKEN: Result<(), &str> = Err("release build requires a non-empty POSTHOG_PROJECT_TOKEN");
+        const BAD_HOST: Result<(), &str> = Err("release build requires POSTHOG_HOST to be an HTTPS URL");
+        let token = Some("test-ingestion-token");
+        for (required, token, host, expected) in [
+            (false, None, None, Ok(())),
+            (true, Some("  "), HOST, NO_TOKEN),
+            (true, token, HOST, Ok(())),
+            (true, token, Some("https://us.i.posthog.com/"), Ok(())),
+            (true, token, None, BAD_HOST),
+            (true, token, Some("http://us.i.posthog.com"), BAD_HOST),
+            (true, token, Some("https:// "), BAD_HOST),
+            (true, token, Some("https://us.i.posthog.com/path"), BAD_HOST),
+            (true, token, Some("https://user@us.i.posthog.com"), BAD_HOST),
+            (true, token, Some("https://us.i.posthog.com:bad"), BAD_HOST),
+            (true, token, Some("https://us.i.posthog.com:99999"), BAD_HOST),
         ] {
-            assert_eq!(
-                validate_release_config(true, Some("test-ingestion-token"), host),
-                Err("release build requires POSTHOG_HOST to be an HTTPS URL")
-            );
+            assert_eq!(validate_release_config(required, token, host), expected, "{token:?} {host:?}");
         }
     }
 }

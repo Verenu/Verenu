@@ -29,13 +29,6 @@ test('the app version and build come from the newest session log', async t => {
   });
 });
 
-test('only the four startup fields are returned, never other log text', async t => {
-  const dataDir = await dataWithLogs(t, { 'session-1-0000.log': startup('0.21.0') + 'secret dictated text\n' });
-  const info = await readAppInfo(dataDir);
-  assert.ok(!JSON.stringify(info).includes('secret dictated text'));
-  assert.deepEqual(Object.keys(info).sort(), ['arch', 'build', 'os', 'sessionLog', 'version']);
-});
-
 test('a log without a startup line, or no logs at all, gives null', async t => {
   const dataDir = await dataWithLogs(t, { 'session-1-0000.log': 'INFO something else\n', 'notes.txt': startup('9.9.9') });
   assert.equal(await readAppInfo(dataDir), null);

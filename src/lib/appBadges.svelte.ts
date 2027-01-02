@@ -1,9 +1,5 @@
 import { invoke, listen } from './tauri';
 
-/**
- * Names of apps that only another device has. The backend asks that device for them, and tells
- * when one arrives. `version` goes up then, so icons that were missing can look again.
- */
 export const appBadges = $state({ names: {} as Record<string, string>, version: 0 });
 
 async function load(): Promise<void> {

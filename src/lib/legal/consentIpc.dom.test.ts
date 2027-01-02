@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-// Runs the UI through the real `invoke` in src/lib/tauri.ts and Tauri's IPC layer. Only the Rust side is
-// replaced, by a fake that follows docs/legal-consent-api.md (command names, argument shapes, statuses).
 import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
@@ -22,6 +20,7 @@ let serverVersions = { terms: TERMS_VERSION, privacy: PRIVACY_VERSION };
 let acceptRejects: string | null = null;
 let acceptReturns: ConsentStatus | null = null;
 let deleteMode: 'pending' | 'error' = 'pending';
+let saveRejects = false;
 const INSTALL_ID = 'a1b2c3d4-install';
 
 function st(status: ConsentStatus, over: Partial<ConsentState> = {}): ConsentState {
@@ -36,7 +35,6 @@ function rust(initial: ConsentStatus) {
   mockIPC((cmd, args) => {
     calls.push({ cmd, args: args as Record<string, unknown> | undefined });
     switch (cmd) {
-      // The service reports its current document versions on every read.
       case 'get_consent_state': return { ...current, termsVersion: serverVersions.terms, privacyVersion: serverVersions.privacy };
       case 'get_install_id': return INSTALL_ID;
       case 'skip_legal': return (current = st('skipped'));
@@ -51,7 +49,7 @@ function rust(initial: ConsentStatus) {
       case 'delete_my_data':
         return deleteMode === 'error' ? Promise.reject('Data deletion is not available yet') : (current = st('deletion_pending'));
       case 'get_all_settings': return { analytics_enabled: true, verenu_service_checks_enabled: true };
-      case 'save_setting': return null;
+      case 'save_setting': return saveRejects ? Promise.reject('disk full') : null;
       default: return null;
     }
   }, { shouldMockEvents: true });
@@ -65,7 +63,7 @@ beforeEach(() => {
     return { cancel() {}, effect: null as unknown, set onfinish(fn: () => void) { queueMicrotask(fn); } } as unknown as Animation;
   };
   localStorage.clear();
-  calls = []; acceptRejects = null; acceptReturns = null; deleteMode = 'pending';
+  calls = []; acceptRejects = null; acceptReturns = null; deleteMode = 'pending'; saveRejects = false;
   serverVersions = { terms: TERMS_VERSION, privacy: PRIVACY_VERSION };
   resetConsentStoreForTests();
 });
@@ -157,6 +155,20 @@ describe('re-enabling after Skip requires Accept', () => {
     expect(ran('accept_legal')).toHaveLength(1);
   });
 
+  it('shows the saved value again when saving after Accept fails', async () => {
+    rust('skipped');
+    saveRejects = true;
+    render(ConsentFlowDialog);
+    render(PrivacySection);
+    await loadConsent();
+    const toggle = await screen.findByRole('switch', { name: 'Share usage analytics' });
+    await fireEvent.click(toggle);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
+    await waitFor(() => expect(toggle.classList.contains('error')).toBe(true));
+    expect(savedAnalytics()).toBe(true);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+  });
+
   it('keeps the feature off and sends nothing when the dialog is dismissed', async () => {
     rust('skipped');
     render(ConsentFlowDialog);
@@ -176,7 +188,6 @@ describe('HTTP 409 on acceptance (obsolete versions)', () => {
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
-    // The service moves to newer documents after the dialog was prepared with the old ones.
     serverVersions = { terms: '2026-11-03', privacy: '2026-11-04' };
     await fireEvent.click(await screen.findByRole('switch', { name: 'Share usage analytics' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
@@ -184,13 +195,12 @@ describe('HTTP 409 on acceptance (obsolete versions)', () => {
     const flow = await screen.findByTestId('consent-flow');
     await waitFor(() => expect(within(flow).getByTestId('consent-notice').textContent).toMatch(/changed while this was open.*Nothing was accepted/));
     await waitFor(() => expect(within(flow).getByRole('link', { name: 'Privacy Policy' }).getAttribute('href')).toBe('https://verenu.com/legal/privacy/2026-11-04'));
-    expect(ran('get_consent_state').length).toBeGreaterThanOrEqual(2); // refetched after the 409
+    expect(ran('get_consent_state').length).toBeGreaterThanOrEqual(2);
     expect(consentStore.state?.privacyVersion).toBe('2026-11-04');
-    expect(consentStore.state?.status).toBe('skipped'); // never unlocked locally
+    expect(consentStore.state?.status).toBe('skipped');
     expect(savedAnalytics()).toBe(false);
-    expect(screen.getByTestId('consent-flow')).toBeTruthy(); // still asking
+    expect(screen.getByTestId('consent-flow')).toBeTruthy();
 
-    // Accepting the refreshed versions works and only then enables the feature.
     await fireEvent.click(within(flow).getByRole('button', { name: 'Accept and continue' }));
     await waitFor(() => expect(savedAnalytics()).toBe(true));
     expect(ran('accept_legal')[ran('accept_legal').length - 1]?.args).toEqual({ termsVersion: '2026-11-03', privacyVersion: '2026-11-04' });
@@ -245,7 +255,6 @@ describe('Settings > Privacy over IPC', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Delete my data' }));
     expect(ran('delete_my_data')).toHaveLength(0);
     const dialog = screen.getByRole('dialog', { name: 'Delete your data?' });
-    // The backend wipes local data and restarts the app, so the dialog must say so before it runs.
     expect(dialog.textContent).toMatch(/history, settings, words, API keys, and GitHub login on this device/);
     expect(dialog.textContent).toMatch(/restarts/);
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete my data' }));
@@ -286,7 +295,7 @@ describe('deletion pending screen', () => {
     render(DeletionPendingScreen);
     await loadConsent();
     const before = ran('get_consent_state').length;
-    current = st('unanswered'); // the server confirmed, the backend cleared its marker
+    current = st('unanswered');
     await fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     await waitFor(() => expect(ran('get_consent_state').length).toBeGreaterThan(before));
     await waitFor(() => expect(consentStore.state?.status).toBe('unanswered'));
@@ -296,13 +305,11 @@ describe('deletion pending screen', () => {
   it('tells the user on the next consent screen that deletion was confirmed', async () => {
     rust('deletion_pending');
     await loadConsent();
-    // The server confirms, the backend restarts Verenu: a new process, the same webview storage.
     resetConsentStoreForTests();
     current = st('unanswered');
     await loadConsent();
     render(LegalConsentScreen);
     expect(screen.getByTestId('deletion-confirmed').textContent).toMatch(/Deletion confirmed/);
-    // Shown once: a later launch does not repeat it.
     resetConsentStoreForTests();
     await loadConsent();
     expect(consentStore.deletionConfirmed).toBe(false);

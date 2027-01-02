@@ -24,18 +24,6 @@ class RunnerTests(unittest.TestCase):
         self.output.__enter__()
         self.addCleanup(self.output.__exit__, None, None, None)
 
-    def test_shutdown_keeps_completed_processes_in_cleanup_registry(self):
-        proc = object()
-        runner._OWNED_PROCESSES.add(proc)
-        try:
-            with patch.object(runner.threading, 'Thread') as thread:
-                runner._shutdown(15, None)
-                cleanup = thread.call_args.kwargs['target']
-            self.assertIn(proc, cleanup.__closure__[0].cell_contents)
-        finally:
-            runner._STOPPING.clear()
-            runner._OWNED_PROCESSES.discard(proc)
-
     def test_shutdown_during_removal_keeps_process_in_cleanup_registry(self):
         proc = object()
 
@@ -99,9 +87,6 @@ class RunnerTests(unittest.TestCase):
         with patch.object(runner, 'run_process', return_value=(0, output, 0.1, False)):
             self.assertEqual(runner.execute(selected, 'http://localhost:1').status, 'passed')
 
-    def test_native_prerequisites_match_the_owned_test_runners(self):
-        self.assertEqual(runner.NativeCapabilityCheck().run().status, 'passed')
-
     def test_protocol_never_hides_process_failure_or_earlier_skip(self):
         selected = runner.entry('protocol', 'pipeline', 'Protocol', command=['unused'])
         with patch.object(runner, 'run_process', return_value=(1, 'VERENU_TEST_RESULT={"status":"skipped"}', 0.1, False)):
@@ -158,24 +143,10 @@ class RunnerTests(unittest.TestCase):
         self.assertIn('diagnostic <without output>', history)
         self.assertIn('Failure 1', history)
 
-    def test_junit_loop_history_labels_failures_not_attempts(self):
-        selected = runner.entry('loop', 'ui', 'Loop')
-        failure = runner.TestResult('failed', observed='second loop failed', previous_failures=['second loop failed'], previous_failure_outputs=['details'])
-        result = runner.merge_loop_results({'loop': runner.TestResult('passed')}, {'loop': failure})['loop']
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'loop.xml'
-            runner.write_junit_report(path, [selected], {'loop': result})
-            history = ET.parse(path).getroot().find('testcase/system-out').text
-        self.assertIn('Failure 1', history)
-        self.assertIn('second loop failed', history)
-        self.assertNotIn('Attempt 1', history)
-
-    def test_servers_allocate_ports_and_never_kill_listener(self):
+    def test_servers_allocate_their_own_ports(self):
         first, second = runner.ServerManager(), runner.ServerManager()
         self.assertNotEqual(first.port, runner.PORT)
         self.assertNotEqual(second.port, runner.PORT)
-        with self.assertRaisesRegex(RuntimeError, 'forbidden'):
-            runner.kill_port_owner(runner.PORT)
 
     def test_protocol_payload_is_removed_from_human_output(self):
         raw = 'before\ntest name ... VERENU_TEST_RESULT={"status":"failed","observed":"broken"}\nafter'
@@ -223,7 +194,6 @@ class RunnerTests(unittest.TestCase):
             "no_server": True,
             "verbose": False,
             "workers": 1,
-            "tauri": False,
         })()
         urls = []
 

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-async function runBeforeLaunch(overrides) {
+test('the browser matrix refuses to focus windows without the compositor isolation opt-in', async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'verenu-context-cli-'));
   try {
     await fs.mkdir(path.join(temporary, 'scripts', 'verification'), { recursive: true });
@@ -22,7 +22,7 @@ async function runBeforeLaunch(overrides) {
       const git = spawnSync('git', args, { cwd: temporary, encoding: 'utf8', timeout: 10_000 });
       assert.equal(git.status, 0, git.stderr);
     }
-    const env = { ...process.env, ...overrides };
+    const env = { ...process.env, HYPRLAND_INSTANCE_SIGNATURE: 'fixture-not-a-real-compositor' };
     delete env.VERENU_CONTEXT_TEST_ISOLATED;
     const result = spawnSync(process.execPath, [executable], { env, encoding: 'utf8', timeout: 10_000 });
     assert.equal(result.status, 1, result.stderr);
@@ -33,17 +33,8 @@ async function runBeforeLaunch(overrides) {
     assert.equal(report.checks.length, 1);
     assert.equal(report.checks[0].status, 'failed');
     assert.ok(!result.stderr.includes('ERR_SERVER_NOT_RUNNING'));
-    return report;
+    if (process.platform === 'linux') assert.match(report.checks[0].reason, /disposable Hyprland/);
   } finally {
     await fs.rm(temporary, { recursive: true, force: true });
   }
-}
-
-test('a fresh results directory still records prerequisite failure before the server starts', async () => {
-  await runBeforeLaunch({ HYPRLAND_INSTANCE_SIGNATURE: '' });
-});
-
-test('the browser matrix refuses to focus windows without the compositor isolation opt-in', async () => {
-  const report = await runBeforeLaunch({ HYPRLAND_INSTANCE_SIGNATURE: 'fixture-not-a-real-compositor' });
-  if (process.platform === 'linux') assert.match(report.checks[0].reason, /disposable Hyprland/);
 });

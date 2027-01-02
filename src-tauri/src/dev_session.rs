@@ -35,8 +35,6 @@ fn session_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("VERENU_DEV_SESSION_DIR").expect("session directory"))
 }
 
-/// `tauri dev` compiles each session's config into the binary. A prebuilt
-/// binary reads the same file at startup, so one build can run any session.
 pub(crate) fn apply_config(config: &mut tauri::Config) -> anyhow::Result<()> {
     let Some(path) = std::env::var_os("VERENU_DEV_TAURI_CONFIG") else {
         return Ok(());
@@ -113,6 +111,7 @@ pub(crate) fn prepare() -> anyhow::Result<()> {
 
 fn sanitize_settings(settings: &mut Value) -> anyhow::Result<()> {
     use crate::data::store;
+    clear_legal_settings(settings)?;
     let settings = settings
         .as_object_mut()
         .ok_or_else(|| anyhow::anyhow!("Settings must be an object"))?;
@@ -123,16 +122,7 @@ fn sanitize_settings(settings: &mut Value) -> anyhow::Result<()> {
         store::KEY_ASSEMBLYAI,
         store::KEY_OPENROUTER,
         store::KEY_XAI,
-        // The login stays in the installed app, and so do the private counts it read.
         store::GITHUB_SIGN_IN,
-        crate::legal_consent::INSTALL_ID,
-        crate::legal_consent::SKIPPED,
-        crate::legal_consent::ACCEPTED_TERMS,
-        crate::legal_consent::ACCEPTED_PRIVACY,
-        crate::legal_consent::ACCEPTED_AT,
-        crate::legal_consent::SYNC_PENDING,
-        crate::legal_consent::DELETE_PENDING,
-        crate::legal_consent::EVER_ACCEPTED,
     ] {
         settings.remove(key);
     }
@@ -398,9 +388,6 @@ async fn session(State(bridge): State<Bridge>) -> ApiResult {
         "id": std::env::var("VERENU_DEV_SESSION_ID").unwrap_or_default(),
         "branch": std::env::var("VERENU_DEV_BRANCH").unwrap_or_default(),
         "commit": std::env::var("VERENU_DEV_COMMIT").unwrap_or_default(),
-        // The launcher fingerprints the whole checkout when it starts this worker.
-        // The compiled value covers only Rust inputs, so frontend edits do not
-        // recompile the crate but a stale binary is still detectable.
         "fingerprint": std::env::var("VERENU_DEV_SOURCE_FINGERPRINT").unwrap_or_default(),
         "buildFingerprint": env!("VERENU_BUILD_FINGERPRINT"),
         "worktree": std::env::var("VERENU_DEV_WORKTREE").unwrap_or_default(),
@@ -567,14 +554,12 @@ fn allowed(command: &str) -> bool {
             | "acknowledge_vocabulary_review"
             | "restore_vocabulary_review_payload"
             | "discard_vocabulary_review_payload"
-            | "get_recent_auto_learn_activity"
             | "check_domain_exists"
             | "check_provider_status"
             | "check_verenu_api_health"
             | "check_provider_status_raw"
             | "check_global_message"
             | "sync_get_status"
-            | "sync_get_diagnostics"
             | "check_connectivity"
             | "get_app_mappings"
             | "save_app_mappings"
@@ -593,7 +578,6 @@ fn allowed(command: &str) -> bool {
             | "get_recent_logs"
             | "start_input_recording"
             | "start_setup_try_recording"
-            | "stop_and_transcribe_input"
             | "stop_setup_try_recording"
             | "discard_setup_try_recording"
             | "stop_recording"
@@ -674,7 +658,6 @@ async fn invoke(State(bridge): State<Bridge>, Json(mut command): Json<Command>) 
         command.command.as_str(),
         "stop_setup_try_recording"
             | "discard_setup_try_recording"
-            | "stop_and_transcribe_input"
             | "stop_recording"
     );
     if starts_mic || stops_mic {
@@ -1125,7 +1108,7 @@ mod tests {
             "restart_app",
             "stop_handless_mode",
             "plugin:shell|open",
-            "android_provide_credential",
+            "android_keystore_save",
         ] {
             assert!(!allowed(command), "{command}");
         }

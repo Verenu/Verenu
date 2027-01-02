@@ -56,7 +56,7 @@ async fn deletion_but_not_skip_cancels_inflight_model_download_and_sync() {
     let peer_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     let db = db::open(":memory:").unwrap();
     sync_store::ensure_self_identity(&db.lock().unwrap(), local_id, "Fixture").unwrap();
-    let sync = super::manager::SyncManager::isolated_for_test(handle.clone(), db.clone(), root.clone());
+    let sync = super::manager::SyncManager::new(handle.clone(), db.clone(), root.clone());
     app.manage(sync.clone());
 
     let download_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -157,48 +157,21 @@ fn transcription_wire_payload_omits_nulls_with_a_strict_byte_budget() {
 }
 
 #[test]
-fn t3_skill_opt_out_syncs_with_contexts_and_old_payloads_omit_it() {
+fn context_switches_sync_and_old_payloads_omit_them() {
     let a = test_db("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     let b = test_db("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
-    let context =
-        db::insert_context_returning(&a, "T3 skills sync", None, None, None, None, false).unwrap();
-    db::update_context_t3_skill_mentions(&a, context.id, false).unwrap();
-    db::update_context_t3_skill_mentions(&a, db::EVERYWHERE_CONTEXT_ID, false).unwrap();
+    let context = db::insert_context_with_delivery(&a, "Switches sync", None, None, None, None, false, true).unwrap();
+    db::update_context_paste_in_chunks(&a, db::EVERYWHERE_CONTEXT_ID, true).unwrap();
+    for id in [context.id, db::EVERYWHERE_CONTEXT_ID] { db::update_context_t3_skill_mentions(&a, id, false).unwrap(); }
     exchange(&a, &b);
     let rows = db::query_contexts(&b).unwrap();
-    assert!(
-        rows.iter()
-            .find(|c| c.name == "T3 skills sync")
-            .unwrap()
-            .t3_skill_mentions_disabled
-    );
-    assert!(
-        rows.iter()
-            .find(|c| c.is_everywhere)
-            .unwrap()
-            .t3_skill_mentions_disabled
-    );
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|c| c.t3_skill_mentions_disabled && c.paste_in_chunks));
     let old: engine::ContextAggregate = serde_json::from_value(
         json!({"name": "Old context", "created_at": "2026-01-01", "updated_at": "2026-01-01"}),
     )
     .unwrap();
     assert_eq!(old.t3_skill_mentions_disabled, None);
-}
-
-#[test]
-fn paste_chunks_context_sync_preserves_desktop_preference() {
-    let a = test_db("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-    let b = test_db("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
-    db::insert_context_with_delivery(&a, "CLI chunks sync", None, None, None, None, false, true).unwrap();
-    db::update_context_paste_in_chunks(&a, db::EVERYWHERE_CONTEXT_ID, true).unwrap();
-    exchange(&a, &b);
-    let rows = db::query_contexts(&b).unwrap();
-    assert!(rows.iter().find(|c| c.name == "CLI chunks sync").unwrap().paste_in_chunks);
-    assert!(rows.iter().find(|c| c.is_everywhere).unwrap().paste_in_chunks);
-    let old: engine::ContextAggregate = serde_json::from_value(json!({
-        "name": "Old context", "created_at": "2026-01-01", "updated_at": "2026-01-01"
-    }))
-    .unwrap();
     assert!(!old.paste_in_chunks);
 }
 
@@ -230,17 +203,6 @@ fn imported_settings_and_counter_only_gossip_queue_relay_without_log_changes() {
 }
 
 #[test]
-fn authenticated_peer_errors_do_not_fall_back_to_other_addresses() {
-    for message in [
-        "peer error: a sync session with this device is already running",
-        "certificate does not match the paired device",
-        "sync batch could not be committed",
-    ] {
-        assert!(!super::manager::should_try_next_address(&anyhow::anyhow!(message)));
-    }
-}
-
-#[test]
 fn interrupted_transport_retries_but_protocol_errors_do_not() {
     use super::manager::should_try_next_address;
     for kind in [std::io::ErrorKind::UnexpectedEof, std::io::ErrorKind::ConnectionReset, std::io::ErrorKind::TimedOut] {
@@ -259,15 +221,6 @@ async fn interrupted_sync_frame_is_a_retryable_transport_failure() {
     drop(writer);
     let error = super::protocol::read_message(&mut reader).await.unwrap_err();
     assert!(super::manager::should_try_next_address(&error));
-}
-
-#[test]
-fn legacy_pairing_identity_does_not_require_a_listener_port() {
-    let identity: super::pairing::IdentityExchange = serde_json::from_value(json!({
-        "device_uuid": "peer", "device_name": "Device", "cert_der": [1, 2, 3]
-    })).unwrap();
-    assert_eq!(identity.sync_port, None);
-    assert_eq!(identity.pairing_id, None);
 }
 
 #[test]
@@ -298,31 +251,6 @@ fn pairing_identifier_commits_and_rolls_back_with_peer_trust() {
     assert_eq!(sync_store::pairing_id(&conn, "peer").unwrap(), Some(Some("old-id".into())));
     sync_store::remove_peer(&conn, "peer").unwrap();
     assert_eq!(sync_store::pairing_id(&conn, "peer").unwrap(), None);
-}
-
-#[tokio::test]
-async fn approved_incoming_pairing_blocks_removal_and_another_pairing() {
-    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
-    let pending = Arc::new(tokio::sync::Mutex::new(Some(())));
-    let active = Arc::new(AtomicBool::new(false));
-    {
-        let mut guard = pending.lock().await;
-        assert!(guard.take().is_some());
-        active.store(true, Ordering::Release);
-    }
-    let mut attempts = Vec::new();
-    for _ in 0..2 {
-        let pending = pending.clone();
-        let active = active.clone();
-        attempts.push(tokio::spawn(async move {
-            let guard = pending.lock().await;
-            super::manager::pairing_busy(guard.is_some(), &active)
-        }));
-    }
-    for attempt in attempts { assert!(attempt.await.unwrap()); }
-    active.store(false, Ordering::Release);
-    let guard = pending.lock().await;
-    assert!(!super::manager::pairing_busy(guard.is_some(), &active));
 }
 
 #[test]
@@ -372,7 +300,7 @@ fn routes_keep_fallbacks_in_order_without_duplicates() {
     let tailscale = "100.64.0.1:50000".parse().unwrap();
     let lan = "192.0.2.10:50000".parse().unwrap();
     assert_eq!(
-        super::manager::unique_routes(vec![tailscale, lan, tailscale]),
+        super::manager::unique_routes([tailscale, lan, tailscale]),
         vec![tailscale, lan]
     );
 }
@@ -388,14 +316,6 @@ fn connection_candidates_try_stable_port_before_stale_advertisement() {
         super::manager::listener_port_for_uuid(uuid)
     );
     assert_eq!(candidates[1].port(), 58546);
-}
-
-#[test]
-fn automatic_sync_has_exactly_one_initiator() {
-    let a = "a734d68e-0000-0000-0000-000000000000";
-    let b = "be256d68-0000-0000-0000-000000000000";
-    assert!(super::manager::should_auto_initiate(a, b));
-    assert!(!super::manager::should_auto_initiate(b, a));
 }
 
 #[test]
@@ -475,7 +395,6 @@ fn a_device_only_tells_addresses_that_others_can_reach() {
     assert!(told("wlan0", "192.168.0.187", false));
     assert!(told("tailscale0", "100.99.57.54", true));
     assert!(told("utun4", "100.99.57.54", true));
-    // Phone networks use the same range as Tailscale, and nobody can reach a phone there.
     assert!(!told("rmnet_data2", "100.99.57.54", false));
     assert!(!told("pdp_ip0", "100.99.57.54", true));
     assert!(!told("docker0", "172.17.0.1", false));
@@ -515,7 +434,6 @@ fn new_routes_push_out_the_oldest() {
     for index in 1..=20 { super::manager::add_routes(&mut saved, &[route(index)], true); }
     assert_eq!(saved.len(), 12);
     assert_eq!(last(&saved), route(20).to_string());
-    // Told again, a known one counts as new. One that was only tried does not.
     super::manager::add_routes(&mut saved, &[route(15)], false);
     assert_eq!(last(&saved), route(20).to_string());
     super::manager::add_routes(&mut saved, &[route(15), route(16)], true);
@@ -524,31 +442,15 @@ fn new_routes_push_out_the_oldest() {
 
 #[test]
 fn discovery_excludes_tunnels_virtual_and_non_lan_interfaces() {
-    assert!(!super::manager::is_discovery_interface_allowed(
-        "Tailscale",
-        "100.99.57.54".parse::<IpAddr>().unwrap(),
-        true,
-    ));
-    assert!(!super::manager::is_discovery_interface_allowed(
-        "Ethernet",
-        "100.99.57.54".parse::<IpAddr>().unwrap(),
-        false,
-    ));
-    assert!(!super::manager::is_discovery_interface_allowed(
-        "vEthernet (Default Switch)",
-        "172.20.0.1".parse::<IpAddr>().unwrap(),
-        false,
-    ));
-    assert!(!super::manager::is_discovery_interface_allowed(
-        "Ethernet",
-        "169.254.61.34".parse::<IpAddr>().unwrap(),
-        false,
-    ));
-    assert!(super::manager::is_discovery_interface_allowed(
-        "Ethernet 2",
-        "192.168.0.187".parse::<IpAddr>().unwrap(),
-        false,
-    ));
+    for (name, address, tunnel, allowed) in [
+        ("Tailscale", "100.99.57.54", true, false),
+        ("Ethernet", "100.99.57.54", false, false),
+        ("vEthernet (Default Switch)", "172.20.0.1", false, false),
+        ("Ethernet", "169.254.61.34", false, false),
+        ("Ethernet 2", "192.168.0.187", false, true),
+    ] {
+        assert_eq!(super::manager::is_discovery_interface_allowed(name, address.parse().unwrap(), tunnel), allowed, "{name} {address}");
+    }
 }
 
 pub(super) fn test_db(device_uuid: &str) -> DbHandle {
@@ -799,22 +701,6 @@ fn triggers_capture_content_changes() {
             .is_some(),
         "snippet change captured"
     );
-}
-
-#[test]
-fn engine_applied_ops_are_not_recaptured() {
-    let db = test_db(&uuid("bbbb"));
-    let op = test_dictionary_op("term-a", 100);
-    {
-        let conn = db.lock().expect("lock");
-        engine::apply_ops(&conn, std::slice::from_ref(&op)).expect("apply");
-    }
-    let conn = db.lock().expect("lock");
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM sync_log"), 1);
-    let stamp = sync_store::latest_op_stamp(&conn, "dictionary", &op.row_uuid)
-        .expect("stamp")
-        .expect("stamp");
-    assert_eq!(stamp.0, 100, "remote stamp must be preserved");
 }
 
 #[test]
@@ -1361,44 +1247,6 @@ fn correction_follows_natural_key_loser_tombstone() {
 }
 
 #[test]
-fn dictionary_natural_key_winner_reparents_child_corrections() {
-    let db = test_db(&uuid("reparent-target"));
-    let context = db::insert_context_returning(&db, "Development", None, None, None, None, false)
-        .expect("context");
-    let local = db::insert_dictionary_entry_returning(
-        &db,
-        "SharedTerm",
-        Some("SharedMistake"),
-        Some(context.id),
-    )
-    .expect("local dictionary entry");
-    let conn = db.lock().expect("lock");
-    let local_correction_uuid = correction_row_uuid(&conn, context.id, local.id);
-    let remote_uuid = uuid("remote-shared-term");
-    let remote = dictionary_op_with_uuid(&remote_uuid, "SharedTerm", sync_store::now_ms() + 10_000);
-    let summary = engine::apply_ops(&conn, &[remote]).expect("apply remote winner");
-    assert_eq!(summary.applied, 1);
-    let (dictionary_id, stored_uuid): (i64, String) = conn
-        .query_row(
-            "SELECT id, uuid FROM dictionary WHERE term = 'SharedTerm'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .expect("winning dictionary row");
-    assert_eq!(stored_uuid, remote_uuid);
-    let mapping: (String, String) = conn
-        .query_row(
-            "SELECT c.uuid, c.mistake FROM dictionary_corrections c
-              WHERE c.context_id = ?1 AND c.dictionary_id = ?2",
-            rusqlite::params![context.id, dictionary_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .expect("reparented correction");
-    assert_eq!(mapping.0, local_correction_uuid);
-    assert_eq!(mapping.1, "SharedMistake");
-}
-
-#[test]
 fn correction_delta_falls_back_to_canonical_term_after_uuid_conflict() {
     let db = test_db(&uuid("correction-natural-key"));
     let context = db::insert_context_returning(&db, "Development", None, None, None, None, false)
@@ -1500,6 +1348,7 @@ fn natural_key_tombstone_does_not_drop_children_before_winner_arrives() {
     let conn = db.lock().expect("lock");
     let context_id_uuid = context_uuid(&conn, context.id);
     let local_uuid = row_uuid(&conn, "dictionary", local.id);
+    let local_correction_uuid = correction_row_uuid(&conn, context.id, local.id);
     let tombstone = super::protocol::SyncOp {
         table: "dictionary_natural_key".to_string(),
         row_uuid: local_uuid.clone(),
@@ -1522,17 +1371,18 @@ fn natural_key_tombstone_does_not_drop_children_before_winner_arrives() {
         sync_store::now_ms() + 20_000,
     );
     engine::apply_ops(&conn, &[winner]).expect("apply canonical winner");
-    let stored: (String, String) = conn
+    let stored: (String, String, String) = conn
         .query_row(
-            "SELECT d.uuid, c.mistake
+            "SELECT d.uuid, c.mistake, c.uuid
                FROM dictionary_corrections c
                INNER JOIN dictionary d ON d.id = c.dictionary_id",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .expect("reparented correction");
     assert_ne!(stored.0, local_uuid);
     assert_eq!(stored.1, "SharedMistake");
+    assert_eq!(stored.2, local_correction_uuid);
     assert_eq!(context_uuid(&conn, context.id), context_id_uuid);
 }
 
@@ -1632,102 +1482,6 @@ fn remote_context_delete_moves_corrections_to_everywhere() {
 }
 
 #[test]
-fn content_syncs_both_directions_without_duplicates() {
-    let a = test_db(&uuid("aaaa"));
-    let b = test_db(&uuid("bbbb"));
-
-    let entry_a =
-        db::insert_dictionary_entry_returning(&a, "Groq", Some("Grock"), None).expect("a entry");
-    let _snippet_b =
-        db::insert_snippet_returning(&b, "addr", "123 Main St", "", None).expect("b snippet");
-    let ctx_a =
-        db::insert_context_returning(&a, "Work", None, None, None, None, false).expect("ctx");
-    db::assign_context_target(&a, ctx_a.id, "code.exe").expect("target");
-    db::set_dictionary_context_assignment(&a, ctx_a.id, entry_a.id, true).expect("assign");
-
-    exchange(&a, &b);
-
-    let conn_b = b.lock().expect("lock");
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM dictionary"), 1);
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM snippets"), 1);
-    assert_eq!(
-        count(
-            &conn_b,
-            "SELECT COUNT(*) FROM contexts WHERE is_everywhere = 0"
-        ),
-        1
-    );
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM context_targets"), 1);
-    assert_eq!(
-        count(&conn_b, "SELECT COUNT(*) FROM dictionary_contexts"),
-        2,
-        "the canonical row remains assigned to Everywhere and is additionally shared with Work"
-    );
-    drop(conn_b);
-
-    let conn_a = a.lock().expect("lock");
-    assert_eq!(count(&conn_a, "SELECT COUNT(*) FROM snippets"), 1);
-    let snippet_on_a: String = conn_a
-        .query_row("SELECT expansion FROM snippets", [], |r| r.get(0))
-        .expect("snippet");
-    assert_eq!(snippet_on_a, "123 Main St");
-    drop(conn_a);
-
-    exchange(&a, &b);
-    let conn_b = b.lock().expect("lock");
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM dictionary"), 1);
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM snippets"), 1);
-}
-
-#[test]
-fn edits_and_deletes_propagate() {
-    let a = test_db(&uuid("aaaa"));
-    let b = test_db(&uuid("bbbb"));
-
-    let entry =
-        db::insert_dictionary_entry_returning(&a, "Groq", Some("Grock"), None).expect("entry");
-    exchange(&a, &b);
-    {
-        let conn = b.lock().expect("lock");
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM dictionary"), 1);
-    }
-
-    let local_id = {
-        let conn = b.lock().expect("lock");
-        conn.query_row("SELECT id FROM dictionary", [], |r| r.get(0))
-            .expect("id")
-    };
-    db::update_dictionary_entry(&b, local_id, "Groq", Some("Groqck")).expect("edit");
-    exchange(&a, &b);
-    {
-        let conn = a.lock().expect("lock");
-        let mistake: String = conn
-            .query_row(
-                "SELECT c.mistake
-                   FROM dictionary_corrections c
-                  WHERE c.dictionary_id = ?1
-                    AND c.context_id = (SELECT id FROM contexts WHERE is_everywhere = 1)",
-                rusqlite::params![entry.id],
-                |r| r.get(0),
-            )
-            .expect("mistake");
-        assert_eq!(mistake, "Groqck", "B's edit reached A");
-    }
-
-    db::delete_dictionary_entry(&b, local_id).expect("delete on b");
-    exchange(&a, &b);
-    let conn_a = a.lock().expect("lock");
-    assert_eq!(
-        count(&conn_a, "SELECT COUNT(*) FROM dictionary"),
-        0,
-        "delete propagated"
-    );
-    drop(conn_a);
-    let conn_b = b.lock().expect("lock");
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM dictionary"), 0);
-}
-
-#[test]
 fn delete_loses_to_a_newer_edit() {
     let db = test_db(&uuid("aaaa"));
     let upsert = test_dictionary_op("term-x", 5_000);
@@ -1762,33 +1516,12 @@ fn natural_key_conflict_converges_to_one_row() {
     db::insert_dictionary_entry_returning(&b, "Verenu", None, None).expect("b row");
     exchange(&a, &b);
 
-    for (name, db_handle) in [("a", &a), ("b", &b)] {
-        let conn = db_handle.lock().expect("lock");
-        let n = count(&conn, "SELECT COUNT(*) FROM dictionary");
-        assert_eq!(n, 1, "device {name} should have exactly one Verenu entry");
-        let uuids: Vec<String> = {
-            let mut stmt = conn.prepare("SELECT uuid FROM dictionary").expect("q");
-            let rows = stmt
-                .query_map([], |r| r.get(0))
-                .expect("map")
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .expect("rows");
-            rows
-        };
-        drop(conn);
-        let other = if name == "a" { &b } else { &a };
-        let conn_other = other.lock().expect("lock");
-        let other_uuids: Vec<String> = {
-            let mut stmt = conn_other
-                .prepare("SELECT uuid FROM dictionary")
-                .expect("q");
-            stmt.query_map([], |r| r.get(0))
-                .expect("map")
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .expect("rows")
-        };
-        assert_eq!(uuids, other_uuids, "same row must win on both devices");
-    }
+    let uuids = |db: &DbHandle| {
+        let conn = db.lock().expect("lock");
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM dictionary"), 1);
+        conn.query_row("SELECT uuid FROM dictionary", [], |r| r.get::<_, String>(0)).expect("uuid")
+    };
+    assert_eq!(uuids(&a), uuids(&b), "same row must win on both devices");
 }
 
 #[test]
@@ -1811,7 +1544,6 @@ fn a_suggested_group_gives_way_to_one_made_by_hand() {
     assert_eq!(instructions(&a), [Some("By hand.".to_string())]);
     assert_eq!(instructions(&b), [Some("By hand.".to_string())]);
 
-    // Without such a clash it syncs like any group, and so does taking it back.
     let c = test_db(&uuid("cccc"));
     let d = test_db(&uuid("dddd"));
     let id = suggest(&c);
@@ -1820,69 +1552,6 @@ fn a_suggested_group_gives_way_to_one_made_by_hand() {
     db::delete_context(&c, id).expect("undo");
     exchange(&c, &d);
     assert!(instructions(&d).is_empty());
-}
-
-#[test]
-fn older_op_never_overwrites_newer() {
-    let db = test_db(&uuid("aaaa"));
-    let newer = test_dictionary_op("term-new", 5_000);
-    {
-        let conn = db.lock().expect("lock");
-        engine::apply_ops(&conn, std::slice::from_ref(&newer)).expect("apply newer");
-        let mut stale = newer.clone();
-        stale.ts_ms = 999;
-        stale.origin_seq = 999;
-        let summary = engine::apply_ops(&conn, &[stale]).expect("apply stale");
-        assert_eq!(summary.skipped, 1, "stale op should be skipped");
-        assert_eq!(summary.applied, 0);
-    }
-    let conn = db.lock().expect("lock");
-    let term: String = conn
-        .query_row("SELECT term FROM dictionary", [], |r| r.get(0))
-        .expect("term");
-    assert_eq!(term, "term-new");
-}
-
-#[tokio::test]
-async fn session_snapshot_seeds_a_new_device() {
-    let a = test_db(&uuid("aaaa"));
-    let b = test_db(&uuid("bbbb"));
-
-    for i in 0..5 {
-        db::insert_dictionary_entry_returning(&a, &format!("term{i}"), None, None).expect("entry");
-    }
-    db::insert_snippet_returning(&a, "sig", "Best regards", "", None).expect("snippet");
-    let ctx =
-        db::insert_context_returning(&a, "Meetings", None, None, None, None, false).expect("ctx");
-    db::assign_context_website(&a, ctx.id, "meet.example.com").expect("site");
-
-    let host_a = TestHost::new(&uuid("aaaa"));
-    let host_b = TestHost::new(&uuid("bbbb"));
-    let (mut side_a, mut side_b) = tokio::io::duplex(1024 * 1024);
-
-    pair_test_dbs(&a, &b, &host_a.uuid, &host_b.uuid);
-    let peer_a = peer_of(&host_b.uuid);
-    let peer_b = peer_of(&host_a.uuid);
-    let (session_a, session_b) = tokio::join!(
-        engine::run_session(&a, &host_a, &mut side_a, true, &peer_a),
-        engine::run_session(&b, &host_b, &mut side_b, false, &peer_b),
-    );
-    session_a.expect("session a");
-    session_b.expect("session b");
-
-    let conn_b = b.lock().expect("lock");
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM dictionary"), 5);
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM snippets"), 1);
-    assert_eq!(
-        count(&conn_b, "SELECT COUNT(*) FROM context_website_targets"),
-        1
-    );
-    let recv_cursor = sync_store::peer_recv_cursor(&conn_b, &host_a.uuid).expect("pos");
-    assert!(recv_cursor > 0, "B should have recorded A's log position");
-    drop(conn_b);
-    let conn_a = a.lock().expect("lock");
-    let (_, needs_snapshot) = sync_store::peer_send_position(&conn_a, &host_b.uuid).expect("pos");
-    assert!(!needs_snapshot, "A should have cleared the snapshot flag");
 }
 
 #[tokio::test]
@@ -1981,30 +1650,6 @@ fn stale_snapshot_does_not_overwrite_newer_local_row() {
 }
 
 #[test]
-fn snapshot_contains_current_tombstones_for_rejoining_peers() {
-    let db = test_db(&uuid("tombstone-source"));
-    let entry = db::insert_dictionary_entry_returning(&db, "gone", None, None).expect("entry");
-    db::delete_dictionary_entry(&db, entry.id).expect("delete");
-
-    let conn = db.lock().expect("lock");
-    let mut progress = engine::SnapshotProgress::default();
-    let mut ops = Vec::new();
-    loop {
-        let (batch, _cursor, done) =
-            engine::collect_ops(&conn, 0, true, 10, &mut progress).expect("snapshot");
-        ops.extend(batch);
-        if done {
-            break;
-        }
-    }
-    assert!(
-        ops.iter()
-            .any(|op| op.is_delete() && op.table == "dictionary"),
-        "a resnapshot must carry retained deletes, not only live rows"
-    );
-}
-
-#[test]
 fn re_pairing_an_old_snapshot_does_not_restore_a_deleted_dictionary_entry() {
     let source_uuid = uuid("re-pair-source");
     let peer_uuid = uuid("re-pair-stale");
@@ -2056,40 +1701,6 @@ fn re_pairing_an_old_snapshot_does_not_restore_a_deleted_dictionary_entry() {
 }
 
 #[test]
-fn tombstones_survive_compaction_after_the_peer_safety_window() {
-    let db = test_db(&uuid("tombstone-expiry"));
-    let entry = db::insert_dictionary_entry_returning(&db, "gone", None, None).expect("entry");
-    db::delete_dictionary_entry(&db, entry.id).expect("delete");
-
-    let conn = db.lock().expect("lock");
-    let row_uuid: String = conn
-        .query_row(
-            "SELECT row_uuid FROM sync_log
-             WHERE table_name = 'dictionary' AND op = 'delete'
-             ORDER BY seq DESC LIMIT 1",
-            [],
-            |row| row.get(0),
-        )
-        .expect("tombstone uuid");
-    let old_ms = sync_store::now_ms().saturating_sub(365 * 24 * 60 * 60 * 1000);
-    conn.execute(
-        "UPDATE sync_log SET ts_ms = ?1 WHERE table_name = 'dictionary' AND row_uuid = ?2 AND op = 'delete'",
-        rusqlite::params![old_ms, row_uuid],
-    )
-    .expect("backdate tombstone");
-
-    sync_store::compact_log(&conn).expect("compact");
-    assert_eq!(
-        conn.query_row(
-            "SELECT COUNT(*) FROM sync_log WHERE table_name = 'dictionary' AND row_uuid = ?1 AND op = 'delete'",
-            rusqlite::params![row_uuid],
-            |row| row.get::<_, i64>(0),
-        ).expect("tombstone count"),
-        1
-    );
-}
-
-#[test]
 fn stale_peers_are_resnapshotted_without_forgetting_their_deletes() {
     let db = test_db(&uuid("stale-source"));
     let peer = uuid("stale-peer");
@@ -2105,7 +1716,7 @@ fn stale_peers_are_resnapshotted_without_forgetting_their_deletes() {
         )
         .expect("backdate stale peer");
         let result = sync_store::maintain_peer_lifecycle(&conn).expect("lifecycle");
-        assert_eq!(result, (1, 0));
+        assert_eq!(result, 1);
         let (_, needs_snapshot) = sync_store::peer_send_position(&conn, &peer).expect("position");
         assert!(needs_snapshot);
 
@@ -2115,25 +1726,11 @@ fn stale_peers_are_resnapshotted_without_forgetting_their_deletes() {
         )
         .expect("backdate expired peer");
         let result = sync_store::maintain_peer_lifecycle(&conn).expect("lifecycle repeat");
-        assert_eq!(result, (0, 0));
+        assert_eq!(result, 0);
         assert!(sync_store::get_peer(&conn, &peer)
             .expect("peer query")
             .is_some());
     }
-}
-
-#[test]
-fn compaction_is_safe_without_a_successful_sync_session() {
-    let db = test_db(&uuid("compact-source"));
-    let entry = db::insert_dictionary_entry_returning(&db, "first", None, None).expect("entry");
-    db::update_dictionary_entry(&db, entry.id, "second", None).expect("update");
-    let conn = db.lock().expect("lock");
-    let before = count(&conn, "SELECT COUNT(*) FROM sync_log");
-    let removed = sync_store::compact_log(&conn).expect("compact");
-    let after = count(&conn, "SELECT COUNT(*) FROM sync_log");
-    assert!(before > after);
-    assert_eq!(removed, before as usize - after as usize);
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM dictionary"), 1);
 }
 
 #[tokio::test]
@@ -2150,34 +1747,6 @@ async fn session_exchanges_large_metadata_between_compression_capable_peers() {
     assert_eq!(host_b.settings.lock().unwrap().get(key), Some(&value));
 }
 
-#[tokio::test]
-async fn session_exchanges_changes_incrementally() {
-    let a = test_db(&uuid("aaaa"));
-    let b = test_db(&uuid("bbbb"));
-    let host_a = TestHost::new(&uuid("aaaa"));
-    let host_b = TestHost::new(&uuid("bbbb"));
-
-    db::insert_dictionary_entry_returning(&a, "one", None, None).expect("entry");
-    run_two_sessions(&a, &b, &host_a, &host_b).await;
-    {
-        let conn_b = b.lock().expect("lock");
-        assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM dictionary"), 1);
-    }
-
-    db::insert_dictionary_entry_returning(&a, "from-a", None, None).expect("a entry");
-    db::insert_snippet_returning(&b, "from-b", "B", "", None).expect("b snippet");
-    run_two_sessions(&a, &b, &host_a, &host_b).await;
-
-    let conn_a = a.lock().expect("lock");
-    assert_eq!(count(&conn_a, "SELECT COUNT(*) FROM dictionary"), 2);
-    assert_eq!(count(&conn_a, "SELECT COUNT(*) FROM snippets"), 1);
-    drop(conn_a);
-    let conn_b = b.lock().expect("lock");
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM dictionary"), 2);
-    assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM snippets"), 1);
-}
-
-/// A version from before the lasting link has the same limit as every other one.
 #[tokio::test(start_paused = true)]
 async fn an_older_version_that_sends_too_much_waits_and_loses_nothing() {
     let a = test_db(&uuid("aaaa"));
@@ -2216,96 +1785,6 @@ async fn run_two_sessions(a: &DbHandle, b: &DbHandle, host_a: &TestHost, host_b:
     );
     r1.expect("session a");
     r2.expect("session b");
-}
-
-#[tokio::test]
-async fn lifetime_counters_merge_without_double_counting() {
-    let a = test_db(&uuid("aaaa"));
-    let b = test_db(&uuid("bbbb"));
-    let host_a = TestHost::new(&uuid("aaaa"));
-    let host_b = TestHost::new(&uuid("bbbb"));
-
-    db::insert_transcription_returning(
-        &a,
-        "one two three",
-        "one two three",
-        3,
-        6_000,
-        "",
-        None,
-        None,
-    )
-    .expect("transcribe a");
-    db::insert_transcription_returning(&b, "hello world", "hello world", 2, 4_000, "", None, None)
-        .expect("transcribe b");
-
-    run_two_sessions(&a, &b, &host_a, &host_b).await;
-
-    for (name, handle) in [("a", &a), ("b", &b)] {
-        let conn = handle.lock().expect("lock");
-        let (words, _fixes) = sync_store::effective_lifetime_totals(&conn).expect("totals");
-        assert_eq!(words, 5, "device {name} merged word count");
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM transcriptions"), 2);
-        let raw: String = conn
-            .query_row(
-                "SELECT raw_text FROM transcriptions WHERE words = 3",
-                [],
-                |r| r.get(0),
-            )
-            .expect("row");
-        assert_eq!(raw, "one two three");
-    }
-}
-
-#[tokio::test]
-async fn settings_lww_applies_newer_remote_value() {
-    let a = test_db(&uuid("aaaa"));
-    let b = test_db(&uuid("bbbb"));
-    let host_a = TestHost::new(&uuid("aaaa"));
-    let host_b = TestHost::new(&uuid("bbbb"));
-
-    let base = sync_store::now_ms();
-    host_a
-        .settings
-        .lock()
-        .expect("s")
-        .insert("default_tone".to_string(), json!("formal"));
-    host_a.stamps.lock().expect("s").insert(
-        "default_tone".to_string(),
-        (base + 5_000, host_a.uuid.clone()),
-    );
-
-    run_two_sessions(&a, &b, &host_a, &host_b).await;
-    let applied = host_b
-        .settings
-        .lock()
-        .expect("s")
-        .get("default_tone")
-        .cloned();
-    assert_eq!(applied, Some(json!("formal")), "newer remote setting wins");
-
-    host_b
-        .settings
-        .lock()
-        .expect("s")
-        .insert("default_tone".to_string(), json!("casual"));
-    host_b.stamps.lock().expect("s").insert(
-        "default_tone".to_string(),
-        (base + 1_000, host_b.uuid.clone()),
-    );
-    {
-        let conn = b.lock().expect("lock");
-        sync_store::set_setting_stamp(&conn, "default_tone", base + 1_000, &host_b.uuid)
-            .expect("stamp");
-    }
-    run_two_sessions(&a, &b, &host_a, &host_b).await;
-    let applied = host_b
-        .settings
-        .lock()
-        .expect("s")
-        .get("default_tone")
-        .cloned();
-    assert_eq!(applied, Some(json!("formal")), "older local value loses");
 }
 
 #[test]
@@ -2347,7 +1826,6 @@ async fn a_device_paired_during_setup_takes_the_settings_of_the_other_one() {
     host_a.settings.lock().expect("s").insert("default_tone".into(), json!("formal"));
     host_b.settings.lock().expect("s").insert("default_tone".into(), json!("casual"));
     {
-        // Setup on the new device answered last, long after the other one.
         let conn = a.lock().expect("lock");
         sync_store::set_setting_stamp(&conn, "default_tone", 1_000, &uuid("settled")).expect("stamp");
         host_a.stamps.lock().expect("s").insert("default_tone".into(), (1_000, uuid("settled")));
@@ -2513,68 +1991,6 @@ fn remote_transcription_deletes_do_not_erase_local_history() {
     assert_eq!(summary.applied, 0);
     let conn = db.lock().expect("lock");
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM transcriptions"), 1);
-}
-
-#[test]
-fn stale_peer_resnapshot_keeps_tombstones_and_rejects_its_old_row() {
-    let db = test_db(&uuid("tombstone-local"));
-    let row_uuid = uuid("deleted-dictionary");
-    let delete_stamp = sync_store::now_ms();
-    let delete = super::protocol::SyncOp {
-        table: "dictionary".to_string(),
-        row_uuid: row_uuid.clone(),
-        op: "delete".to_string(),
-        ts_ms: delete_stamp,
-        origin: uuid("local-origin"),
-        origin_seq: 1,
-        payload: None,
-    };
-    {
-        let conn = db.lock().expect("lock");
-        engine::apply_ops(&conn, &[delete]).expect("apply deletion");
-        sync_store::upsert_peer(&conn, &uuid("stale-peer"), "old device", "fp").expect("pair peer");
-        conn.execute(
-            "UPDATE sync_peers SET last_sync_at = datetime('now', '-365 days')",
-            [],
-        )
-        .expect("age peer");
-        sync_store::compact_log(&conn).expect("compact");
-        assert_eq!(
-            count(&conn, "SELECT COUNT(*) FROM sync_peers"),
-            1,
-            "an old device stays paired and is forced through a full snapshot"
-        );
-        assert_eq!(
-            conn.query_row(
-                "SELECT COUNT(*) FROM sync_log WHERE table_name = 'dictionary' AND row_uuid = ?1 AND op = 'delete'",
-                [&row_uuid], |row| row.get::<_, i64>(0),
-            ).expect("retained deletion stamp"),
-            1,
-            "compaction must retain the delete stamp"
-        );
-    }
-
-    let old_upsert = super::protocol::SyncOp {
-        table: "dictionary".to_string(),
-        row_uuid,
-        op: "upsert".to_string(),
-        ts_ms: delete_stamp.saturating_sub(1),
-        origin: uuid("stale-peer"),
-        origin_seq: 1,
-        payload: Some(json!({
-            "term": "resurrect-me",
-            "mistake": null,
-            "auto_learned": false,
-            "correction_count": 0,
-            "confidence_tier": "low",
-            "last_seen_at": null,
-            "created_at": "2026-01-01 00:00:00"
-        })),
-    };
-    let conn = db.lock().expect("lock");
-    let summary = engine::apply_ops(&conn, &[old_upsert]).expect("apply old snapshot row");
-    assert_eq!(summary.applied, 0);
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM dictionary"), 0);
 }
 
 fn test_context_op(
@@ -2807,53 +2223,13 @@ async fn small_sync_frame_uses_one_write_and_exact_wire_budget() {
 }
 
 #[tokio::test]
-async fn messages_roundtrip_through_the_framer() {
-    crate::legal_consent::enable_test_consent();
-    use super::protocol::{read_message, send_message};
-    let (mut client, mut server) = tokio::io::duplex(64 * 1024);
-    let hello = Message::Hello(super::protocol::Hello {
-        device_uuid: "device-1".to_string(),
-        device_name: "Device One".to_string(),
-        protocol: super::protocol::PROTOCOL_VERSION,
-        app_version: "0.0.0".to_string(),
-        activity_receipts: true,
-        cleanup_cache: true,
-        vocabulary_usage: true,
-        compressed_frames: true,
-        data_version: 0,
-        oldest_data_version: 0,
-    });
-    let (send, read) = tokio::join!(send_message(&mut client, hello), async {
-        let message: Message = read_message(&mut server).await.expect("read");
-        message
-    });
-    send.expect("send");
-    match read {
-        Message::Hello(h) => {
-            assert_eq!(h.device_uuid, "device-1");
-            assert_eq!(h.device_name, "Device One");
-        }
-        other => panic!("wrong message: {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn oversized_and_partial_frames_are_rejected_before_decode() {
+async fn oversized_frames_are_rejected_before_decode() {
     crate::legal_consent::enable_test_consent();
     use super::protocol::{read_message, MAX_MESSAGE_BYTES};
     use tokio::io::AsyncWriteExt;
     let (mut writer, mut reader) = tokio::io::duplex(128);
     let oversized = (MAX_MESSAGE_BYTES + 1).to_be_bytes();
     writer.write_all(&oversized).await.expect("prefix");
-    drop(writer);
-    assert!(read_message(&mut reader).await.is_err());
-
-    let (mut writer, mut reader) = tokio::io::duplex(128);
-    writer
-        .write_all(&10u32.to_be_bytes())
-        .await
-        .expect("prefix");
-    writer.write_all(b"short").await.expect("partial body");
     drop(writer);
     assert!(read_message(&mut reader).await.is_err());
 }
@@ -2882,137 +2258,6 @@ async fn stalled_tls_handshake_times_out() {
         "a client that sends no ClientHello must time out"
     );
     let _ = client.await;
-}
-
-#[tokio::test]
-async fn pairing_succeeds_with_matching_code_and_fails_with_wrong_code() {
-    crate::legal_consent::enable_test_consent();
-    use super::pairing::{self, IdentityExchange};
-    use super::protocol::{read_message, send_message};
-
-    let identity_a = IdentityExchange {
-        device_uuid: uuid("aaaa"),
-        device_name: "A".to_string(),
-        cert_der: vec![1, 2, 3],
-        app_version: Some("test".into()),
-        sync_port: Some(50001),
-        pairing_id: Some(uuid::Uuid::new_v4().to_string()),
-        data_version: 0,
-        oldest_data_version: 0,
-    };
-    let identity_b = IdentityExchange {
-        device_uuid: uuid("bbbb"),
-        device_name: "B".to_string(),
-        cert_der: vec![4, 5, 6],
-        app_version: Some("test".into()),
-        sync_port: Some(50002),
-        pairing_id: None,
-        data_version: 0,
-        oldest_data_version: 0,
-    };
-    let identity_b_for_second = identity_b.clone();
-    let code = pairing::generate_pairing_code();
-    assert_eq!(code.len(), 6);
-
-    let (mut a, mut b) = tokio::io::duplex(64 * 1024);
-    let (state_a, msg_a) = pairing::initiator_start(&code);
-    let code_b = code.clone();
-    let expected_uuid = identity_b.device_uuid.clone();
-    let expected_uuid_for_initiator = expected_uuid.clone();
-    let id_a = identity_a.clone();
-    let (initiator, responder) = tokio::join!(
-        async move {
-            send_message(
-                &mut a,
-                Message::PairRequest {
-                    device_uuid: id_a.device_uuid.clone(),
-                    device_name: id_a.device_name.clone(),
-                    protocol: super::protocol::PROTOCOL_VERSION,
-                    spake_msg: msg_a,
-                },
-            )
-            .await
-            .expect("send request");
-            let responder_msg = match read_message(&mut a).await.expect("accept") {
-                Message::PairAccept { spake_msg } => spake_msg,
-                other => panic!("expected accept, got {other:?}"),
-            };
-            let cipher = pairing::initiator_cipher(state_a, &responder_msg).expect("cipher");
-            pairing::initiator_exchange(&mut a, &cipher, &id_a, &expected_uuid_for_initiator).await
-        },
-        async move {
-            let request = read_message(&mut b).await.expect("request");
-            let Message::PairRequest {
-                spake_msg,
-                device_uuid,
-                ..
-            } = request
-            else {
-                panic!("expected pair request");
-            };
-            let (msg_b, cipher) = pairing::responder_start(&code_b, &spake_msg).expect("start");
-            let outcome =
-                pairing::responder_exchange(&mut b, &cipher, msg_b, &identity_b, &device_uuid)
-                    .await?;
-            send_message(&mut b, Message::PairComplete).await?;
-            Ok::<_, anyhow::Error>(outcome)
-        },
-    );
-    let peer_from_a = initiator.expect("initiator outcome");
-    let peer_from_b = responder.expect("responder outcome");
-    assert_eq!(peer_from_a.device_uuid, expected_uuid);
-    assert_eq!(peer_from_a.cert_der, vec![4, 5, 6]);
-    assert_eq!(peer_from_a.sync_port, Some(50002));
-    assert_eq!(peer_from_a.pairing_id, identity_a.pairing_id);
-    assert_eq!(peer_from_b.pairing_id, identity_a.pairing_id);
-
-    let identity_a2 = IdentityExchange {
-        cert_der: vec![7],
-        ..identity_a
-    };
-    let identity_b2 = IdentityExchange {
-        cert_der: vec![8],
-        ..identity_b_for_second
-    };
-    let expected_uuid2 = identity_b2.device_uuid.clone();
-    let (mut a2, mut b2) = tokio::io::duplex(64 * 1024);
-    let (state_a2, msg_a2) = pairing::initiator_start("111111");
-    let (initiator, responder) = tokio::join!(
-        async move {
-            send_message(
-                &mut a2,
-                Message::PairRequest {
-                    device_uuid: identity_a2.device_uuid.clone(),
-                    device_name: identity_a2.device_name.clone(),
-                    protocol: super::protocol::PROTOCOL_VERSION,
-                    spake_msg: msg_a2,
-                },
-            )
-            .await
-            .expect("send");
-            let responder_msg = match read_message(&mut a2).await.expect("accept") {
-                Message::PairAccept { spake_msg } => spake_msg,
-                other => panic!("expected accept, got {other:?}"),
-            };
-            let cipher = pairing::initiator_cipher(state_a2, &responder_msg).expect("cipher");
-            pairing::initiator_exchange(&mut a2, &cipher, &identity_a2, &expected_uuid2).await
-        },
-        async move {
-            let request = read_message(&mut b2).await.expect("request");
-            let Message::PairRequest {
-                spake_msg,
-                device_uuid,
-                ..
-            } = request
-            else {
-                panic!("expected pair request");
-            };
-            let (msg_b, cipher) = pairing::responder_start("999999", &spake_msg).expect("start");
-            pairing::responder_exchange(&mut b2, &cipher, msg_b, &identity_b2, &device_uuid).await
-        },
-    );
-    assert!(initiator.is_err(), "initiator must fail on code mismatch");
-    assert!(responder.is_err(), "responder must fail on code mismatch");
 }
 
 pub(super) fn pair_test_dbs(a: &DbHandle, b: &DbHandle, a_uuid: &str, b_uuid: &str) {

@@ -1,17 +1,12 @@
 import type { ProviderId } from '../../settings';
 import type { BuiltinProviderId } from './builtinProviders';
 
-/** What someone needs to know before they pick a service: what it costs, where their voice goes, and how to connect. */
 export type ProviderFacts = {
-  /** Shown next to the name. */
   cost: string;
-  /** `free` can be started without a payment method, `credit` starts on a gift, `paid` bills from the first use. */
   billing: 'free' | 'credit' | 'paid';
   costDetail: string;
   privacy: string;
-  /** Host shown on the button that opens the key page. */
   site: string;
-  /** What to do on that page. */
   steps: string[];
 };
 
@@ -69,14 +64,12 @@ export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
   },
 };
 
-/** The order people should read them in: the ones that cost nothing to try come first. */
 export const PROVIDER_ORDER: BuiltinProviderId[] = ['groq', 'google', 'assemblyai', 'openai', 'xai', 'openrouter'];
 
 export function providerFacts(id: ProviderId | string): ProviderFacts | null {
   return Object.prototype.hasOwnProperty.call(PROVIDER_FACTS, id) ? PROVIDER_FACTS[id as BuiltinProviderId] : null;
 }
 
-/** One plain sentence for a word most people have never needed. */
 export const API_KEY_EXPLAINED = 'An API key is a long password that lets Verenu use your account with that company.';
 export const KEY_NOTE = `${API_KEY_EXPLAINED} It is kept in this device's secure storage and never shown again.`;
 

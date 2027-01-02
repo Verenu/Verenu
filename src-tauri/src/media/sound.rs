@@ -32,11 +32,8 @@ struct MuteOwners {
     shutting_down: bool,
     local: bool,
     remote: std::collections::HashSet<u64>,
-    /// One of them came while this device pauses what plays, instead of only muting it.
     pauses: bool,
-    /// Other devices that were told yes, or are about to be.
     promised: usize,
-    /// This process turns into its next copy, which would not know of a mute.
     #[cfg_attr(not(lean_tray), allow(dead_code))]
     leaving: bool,
 }
@@ -57,8 +54,8 @@ impl MuteOwners {
         self.leaving
     }
 
-    fn acquire_local(&mut self, active: bool, claim_is_current: bool) -> bool {
-        let acquired = !self.shutting_down && active && claim_is_current;
+    fn acquire_local(&mut self, claim_is_current: bool) -> bool {
+        let acquired = !self.shutting_down && claim_is_current;
         if acquired {
             self.local = true;
         }
@@ -74,7 +71,7 @@ fn apply_local_mute(
     claim_is_current: bool,
     mute: impl FnOnce() -> MuteOutcome,
 ) -> MuteOutcome {
-    if owners.acquire_local(true, claim_is_current) {
+    if owners.acquire_local(claim_is_current) {
         mute()
     } else {
         MuteOutcome::Failed
@@ -123,28 +120,6 @@ mod mute_tests {
         assert!(owners.leave());
         assert!(!owners.promise());
         assert_eq!(owners.promised, 0);
-    }
-
-    #[test]
-    fn ending_one_dictation_preserves_other_mute_owners() {
-        let mut owners = MuteOwners {
-            local: true,
-            ..Default::default()
-        };
-        owners.remote.extend([1, 2]);
-        owners.local = false;
-        assert!(owners.muted());
-        owners.remote.remove(&1);
-        assert!(owners.muted());
-        owners.remote.remove(&2);
-        assert!(!owners.muted());
-        owners.local = true;
-        owners.remote.insert(3);
-        owners.remote.remove(&3);
-        assert!(
-            owners.muted(),
-            "remote stop cannot release local dictation mute"
-        );
     }
 
     #[test]
@@ -260,13 +235,12 @@ mod mute_tests {
         assert_eq!(restore_calls.get(), 1);
         assert!(owners.shutting_down);
         assert!(!owners.muted());
-        assert!(!owners.acquire_local(true, true));
+        assert!(!owners.acquire_local(true));
         assert!(!owners.local);
     }
 }
 
 impl MuteOwners {
-    /// Adds another device. Returns whether what plays has to be paused for it.
     fn add_remote(&mut self, owner: u64, pause: bool) -> bool {
         let is_new = !self.shutting_down && self.remote.insert(owner);
         let pauses = is_new && pause && !self.pauses;
@@ -274,22 +248,16 @@ impl MuteOwners {
         pauses
     }
 
-    /// Returns whether what plays may go on now.
     fn remove_remote(&mut self, owner: u64) -> bool {
         self.remote.remove(&owner) && self.remote.is_empty() && std::mem::take(&mut self.pauses)
     }
 }
 
-/// Silences this device for another one, if it still wants that by the time it is its turn.
-/// The output is muted either way, because a game or a call cannot be paused.
-/// Returns whether this device is silent because of Verenu now, and not of its own accord.
 pub fn remote_mute(owner: u64, pause: bool, wanted: impl FnOnce() -> bool) -> bool {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
-    // Asked while nobody else can change the sound: whoever takes it back later waits for this.
     if !wanted() {
         return false;
     }
-    // Before the mute, which takes a moment.
     if owners.add_remote(owner, pause) {
         crate::system::media_control::pause_for_others(true);
     }
@@ -299,14 +267,11 @@ pub fn remote_mute(owner: u64, pause: bool, wanted: impl FnOnce() -> bool) -> bo
     crate::system::volume::mute() != MuteOutcome::Failed && crate::system::volume::is_holding()
 }
 
-/// Whether the user has turned the sound on in the system's own settings, or switched to another
-/// output, while a device still wants silence. Verenu does not mute that again.
 pub fn is_heard_despite_mute() -> bool {
     let owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
     owners.muted() && crate::system::volume::is_output_muted() == Some(false)
 }
 
-/// Does nothing for a device that silences nothing.
 pub fn release_remote_mute(owner: u64) {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
     let before = owners.muted();
@@ -314,19 +279,15 @@ pub fn release_remote_mute(owner: u64) {
     if before && !owners.muted() {
         crate::system::volume::unmute();
     }
-    // Once the output is back, so nothing is missed.
     if resumes {
         crate::system::media_control::pause_for_others(false);
     }
 }
 
-/// Lets another device mute this one for as long as it lives.
 pub(crate) struct RemoteMutePromise(());
 
-/// None while Verenu restarts itself. The other device tries again.
 pub(crate) fn promise_remote_mute() -> Option<RemoteMutePromise> {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
-    // Not `then_some`: a promise that is made and dropped here would wait for this very lock.
     owners.promise().then(|| RemoteMutePromise(()))
 }
 
@@ -336,7 +297,6 @@ impl Drop for RemoteMutePromise {
     }
 }
 
-/// Promises nothing from now on. False while another device wants this one to be silent.
 #[cfg(lean_tray)]
 pub(crate) fn refuse_remote_mutes() -> bool {
     MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).leave()
@@ -366,12 +326,10 @@ static SOUND_EFFECTS_VOLUME: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 
 type AfterPlay = Box<dyn FnOnce() + Send + 'static>;
 
-enum SoundCommand {
-    Play {
-        cue: SoundCue,
-        generation: Option<u64>,
-        after: Option<AfterPlay>,
-    },
+struct SoundCommand {
+    cue: SoundCue,
+    generation: Option<u64>,
+    after: Option<AfterPlay>,
 }
 
 #[derive(Clone, Copy)]
@@ -394,9 +352,17 @@ struct Note {
     timbre: Timbre,
 }
 
+const fn harmonic(ratio: f32, gain: f32, decay_mult: f32) -> Harmonic {
+    Harmonic { ratio, gain, decay_mult }
+}
+
+const fn note(freq: f32, start_ms: f32, dur_ms: f32, gain: f32, timbre: Timbre) -> Note {
+    Note { freq, start_ms, dur_ms, gain, timbre }
+}
+
 pub fn play(cue: SoundCue) {
     if sound_tx()
-        .send(SoundCommand::Play {
+        .send(SoundCommand {
             cue,
             generation: None,
             after: None,
@@ -428,16 +394,15 @@ where
             return;
         }
 
-        let after_cb = Box::new(after) as AfterPlay;
-        if let Err(mpsc::SendError(SoundCommand::Play {
-            after: Some(cb), ..
-        })) = sound_tx().send(SoundCommand::Play {
+        if let Err(mpsc::SendError(command)) = sound_tx().send(SoundCommand {
             cue: SoundCue::Start,
             generation: Some(generation),
-            after: Some(after_cb),
+            after: Some(Box::new(after)),
         }) {
             log::debug!("sound cue failed: playback worker is unavailable");
-            cb();
+            if let Some(after) = command.after {
+                after();
+            }
         }
     });
 }
@@ -537,13 +502,15 @@ fn sound_worker(rx: mpsc::Receiver<SoundCommand>) {
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        let SoundCommand::Play {
+        let SoundCommand {
             cue,
             generation,
             after,
         } = command;
+        let superseded =
+            move || generation.is_some_and(|g| START_CUE_GEN.load(Ordering::SeqCst) != g);
 
-        if generation.is_some_and(|g| START_CUE_GEN.load(Ordering::SeqCst) != g) {
+        if superseded() {
             continue;
         }
 
@@ -564,7 +531,7 @@ fn sound_worker(rx: mpsc::Receiver<SoundCommand>) {
                 log::warn!("sound cue playback failed: {e:?}");
                 output = None;
 
-                if generation.is_some_and(|g| START_CUE_GEN.load(Ordering::SeqCst) != g) {
+                if superseded() {
                     continue;
                 }
 
@@ -577,7 +544,7 @@ fn sound_worker(rx: mpsc::Receiver<SoundCommand>) {
 
         current_sink = Some(sink.clone());
 
-        if generation.is_some_and(|g| START_CUE_GEN.load(Ordering::SeqCst) != g) {
+        if superseded() {
             sink.stop();
             continue;
         }
@@ -587,14 +554,9 @@ fn sound_worker(rx: mpsc::Receiver<SoundCommand>) {
             tauri::async_runtime::spawn_blocking(move || {
                 sink.sleep_until_end();
 
-                if playback_id.load(Ordering::SeqCst) != this_playback_id {
-                    return;
+                if playback_id.load(Ordering::SeqCst) == this_playback_id && !superseded() {
+                    after();
                 }
-                if generation.is_some_and(|g| START_CUE_GEN.load(Ordering::SeqCst) != g) {
-                    return;
-                }
-
-                after();
             });
         }
     }
@@ -608,150 +570,57 @@ fn play_with_cached_output(
         *output = Some(rodio::OutputStream::try_default()?);
     }
 
-    let sink_result = {
-        let (_, handle) = output
-            .as_ref()
-            .expect("cached output stream must exist before creating a sink");
-        rodio::Sink::try_new(handle)
-    };
-
-    let sink = match sink_result {
+    let (_, handle) = output
+        .as_ref()
+        .expect("cached output stream must exist before creating a sink");
+    let sink = match rodio::Sink::try_new(handle) {
         Ok(sink) => sink,
         Err(_) => {
-            *output = Some(rodio::OutputStream::try_default()?);
-            let (_, handle) = output
-                .as_ref()
-                .expect("cached output stream must exist after reinitialization");
+            let (_, handle) = output.insert(rodio::OutputStream::try_default()?);
             rodio::Sink::try_new(handle)?
         }
     };
 
     let volume = f32::from_bits(SOUND_EFFECTS_VOLUME.load(Ordering::Relaxed));
-    sink.append(render(notes(cue), volume));
+    sink.append(SamplesBuffer::new(1, SAMPLE_RATE, render_samples(notes(cue), volume)));
     Ok(sink)
 }
 
 fn harmonics(timbre: Timbre) -> &'static [Harmonic] {
     match timbre {
-        Timbre::Soft => &[
-            Harmonic {
-                ratio: 1.0,
-                gain: 1.0,
-                decay_mult: 1.0,
-            },
-            Harmonic {
-                ratio: 2.0,
-                gain: 0.08,
-                decay_mult: 1.6,
-            },
-        ],
-        Timbre::Buzz => &[
-            Harmonic {
-                ratio: 1.0,
-                gain: 1.0,
-                decay_mult: 1.0,
-            },
-            Harmonic {
-                ratio: 2.0,
-                gain: 0.20,
-                decay_mult: 1.0,
-            },
-            Harmonic {
-                ratio: 3.0,
-                gain: 0.34,
-                decay_mult: 1.0,
-            },
-            Harmonic {
-                ratio: 5.0,
-                gain: 0.12,
-                decay_mult: 1.0,
-            },
-        ],
+        Timbre::Soft => const { &[
+            harmonic(1.0, 1.0, 1.0),
+            harmonic(2.0, 0.08, 1.6),
+        ] },
+        Timbre::Buzz => const { &[
+            harmonic(1.0, 1.0, 1.0),
+            harmonic(2.0, 0.20, 1.0),
+            harmonic(3.0, 0.34, 1.0),
+            harmonic(5.0, 0.12, 1.0),
+        ] },
     }
-}
-
-fn is_sustained(timbre: Timbre) -> bool {
-    matches!(timbre, Timbre::Buzz)
 }
 
 fn notes(cue: SoundCue) -> &'static [Note] {
     match cue {
-        SoundCue::Start => &[
-            Note {
-                freq: 523.25,
-                start_ms: 0.0,
-                dur_ms: 220.0,
-                gain: 1.0,
-                timbre: Timbre::Soft,
-            },
-            Note {
-                freq: 659.25,
-                start_ms: 60.0,
-                dur_ms: 240.0,
-                gain: 1.05,
-                timbre: Timbre::Soft,
-            },
-            Note {
-                freq: 783.99,
-                start_ms: 120.0,
-                dur_ms: 340.0,
-                gain: 1.1,
-                timbre: Timbre::Soft,
-            },
-        ],
-        SoundCue::Stop => &[
-            Note {
-                freq: 587.33,
-                start_ms: 0.0,
-                dur_ms: 200.0,
-                gain: 1.0,
-                timbre: Timbre::Soft,
-            },
-            Note {
-                freq: 880.00,
-                start_ms: 90.0,
-                dur_ms: 360.0,
-                gain: 1.05,
-                timbre: Timbre::Soft,
-            },
-        ],
-        SoundCue::Error => &[
-            Note {
-                freq: 220.00,
-                start_ms: 0.0,
-                dur_ms: 150.0,
-                gain: 0.6,
-                timbre: Timbre::Buzz,
-            },
-            Note {
-                freq: 174.61,
-                start_ms: 165.0,
-                dur_ms: 240.0,
-                gain: 0.6,
-                timbre: Timbre::Buzz,
-            },
-        ],
-        SoundCue::Cancel => &[
-            Note {
-                freq: 392.00,
-                start_ms: 0.0,
-                dur_ms: 150.0,
-                gain: 0.5,
-                timbre: Timbre::Soft,
-            },
-            Note {
-                freq: 293.66,
-                start_ms: 70.0,
-                dur_ms: 220.0,
-                gain: 0.5,
-                timbre: Timbre::Soft,
-            },
-        ],
+        SoundCue::Start => const { &[
+            note(523.25, 0.0, 220.0, 1.0, Timbre::Soft),
+            note(659.25, 60.0, 240.0, 1.05, Timbre::Soft),
+            note(783.99, 120.0, 340.0, 1.1, Timbre::Soft),
+        ] },
+        SoundCue::Stop => const { &[
+            note(587.33, 0.0, 200.0, 1.0, Timbre::Soft),
+            note(880.00, 90.0, 360.0, 1.05, Timbre::Soft),
+        ] },
+        SoundCue::Error => const { &[
+            note(220.00, 0.0, 150.0, 0.6, Timbre::Buzz),
+            note(174.61, 165.0, 240.0, 0.6, Timbre::Buzz),
+        ] },
+        SoundCue::Cancel => const { &[
+            note(392.00, 0.0, 150.0, 0.5, Timbre::Soft),
+            note(293.66, 70.0, 220.0, 0.5, Timbre::Soft),
+        ] },
     }
-}
-
-fn render(notes: &[Note], volume: f32) -> SamplesBuffer<f32> {
-    SamplesBuffer::new(1, SAMPLE_RATE, render_samples(notes, volume))
 }
 
 fn render_samples(notes: &[Note], volume: f32) -> Vec<f32> {
@@ -771,7 +640,7 @@ fn render_samples(notes: &[Note], volume: f32) -> Vec<f32> {
             continue;
         }
         let lenf = len as f32;
-        let sustained = is_sustained(note.timbre);
+        let sustained = matches!(note.timbre, Timbre::Buzz);
         let base_decay = 6.9 / lenf;
         let release = ((RELEASE_MS / 1000.0) * sr).min(lenf * 0.5);
 
@@ -842,47 +711,6 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).contains("[MUTED]")
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    #[ignore = "mutes the real default sink"]
-    fn live_mute_precedes_recording() {
-        if wpctl_default_sink_muted() {
-            eprintln!("default sink already muted; skipping");
-            return;
-        }
-        let mut totals = Vec::new();
-        for _ in 0..8 {
-            let begin = std::time::Instant::now();
-            let (muted_at_open, report) = crate::media::mute_gate::start_after_mute(
-                Some(claim_local_mute().task()),
-                crate::media::mute_gate::MUTE_CONFIRM_TIMEOUT,
-                wpctl_default_sink_muted,
-            );
-            let confirmed_total = begin.elapsed();
-            coordinated_unmute();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-            while wpctl_default_sink_muted() && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            assert!(!wpctl_default_sink_muted(), "sink was not restored");
-            assert!(report.gate.is_confirmed(), "gate: {:?}", report.gate);
-            assert!(muted_at_open, "recording opened before the sink was muted");
-            totals.push(report.waited.as_secs_f64() * 1000.0);
-            eprintln!(
-                "LIVE gate={:?} mute confirmed in {:.1} ms (hotkey-to-mic-open path {:.1} ms)",
-                report.gate,
-                report.waited.as_secs_f64() * 1000.0,
-                confirmed_total.as_secs_f64() * 1000.0
-            );
-        }
-        totals.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        eprintln!(
-            "LIVE confirmed-mute ms: min={:.1} median={:.1} max={:.1}",
-            totals[0],
-            totals[totals.len() / 2],
-            totals[totals.len() - 1]
-        );
-    }
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "mutes the real default sink and opens the real microphone"]

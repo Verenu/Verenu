@@ -7,16 +7,13 @@ export type InsightsTab = 'habits' | 'places' | 'words' | 'speed';
 export type ChartUnit = 'day' | 'week' | 'month';
 export type ChartMetric = 'words' | 'saved' | 'pace';
 
-/** One bar of the main chart: a day, or a week or month once days get too thin to read. */
 export interface ActivityBucket {
   day: string;
-  /** Last day covered, equal to `day` for a daily bucket. */
   endDay: string;
   days: number;
   words: number;
   transcriptions: number;
   speaking_ms: number;
-  /** GitHub activity, or null where nothing is known. */
   activity: number | null;
 }
 
@@ -60,20 +57,17 @@ export function bucketDays(daily: InsightsDay[], unit: ChartUnit, activity: Arra
   return buckets;
 }
 
-/** Words per minute, or null when nothing was measured. */
 export function paceOf(words: number, speakingMs: number): number | null {
   if (!(words > 0) || !(speakingMs > 0)) return null;
   return words / (speakingMs / 60_000);
 }
 
-/** Words, minutes saved against typing, or words a minute. */
 export function metricValue(bucket: ActivityBucket, metric: ChartMetric, typingWpm: number, kept = 1): number | null {
   if (metric === 'words') return Math.max(0, bucket.words);
   if (metric === 'saved') return timeSavedMs(bucket.words * kept, bucket.speaking_ms, typingWpm) / 60_000;
   return paceOf(bucket.words, bucket.speaking_ms);
 }
 
-/** Axis from a round floor to a round ceiling, for a series that never gets near zero. */
 export function niceBand(values: number[]): { min: number; max: number } {
   const known = values.filter(Number.isFinite);
   if (known.length === 0) return { min: 0, max: 1 };
@@ -85,7 +79,6 @@ export function niceBand(values: number[]): { min: number; max: number } {
   return { min, max: max > min ? max : min + step };
 }
 
-/** Which buckets get a date label, with at least `minGap` pixels between two labels. */
 export function labelIndexes(count: number, width: number, minGap = 68): number[] {
   if (count <= 0) return [];
   const step = Math.max(1, Math.ceil(count / Math.max(1, Math.floor(width / minGap))));
@@ -94,7 +87,6 @@ export function labelIndexes(count: number, width: number, minGap = 68): number[
   return indexes;
 }
 
-/** Bar with both ends rounded, like every other bar in Insights. */
 export function barPath(x: number, y: number, width: number, height: number, radius = 4, round = false): string {
   if (!(height > 0) || !(width > 0)) return '';
   const r = Math.min(radius, width / 2, round ? height / 2 : height);
@@ -104,18 +96,15 @@ export function barPath(x: number, y: number, width: number, height: number, rad
   return `M${x} ${bottom - r}${top}V${bottom - r}Q${right} ${bottom} ${right - r} ${bottom}H${x + r}Q${x} ${bottom} ${x} ${bottom - r}Z`;
 }
 
-/** The share of what was said that is in the finished text. Nobody would have typed the rest. */
 export function keptShare(data: InsightsPayload): number {
   const { raw_words, clean_words } = data.cleanup;
   return raw_words > 0 && clean_words > 0 ? Math.min(1, clean_words / raw_words) : 1;
 }
 
-/** Time saved against typing the finished text. */
 export function savedAgainstTyping(data: InsightsPayload, typingWpm: number): number {
   return timeSavedMs(data.totals.words_in_range * keptShare(data), data.totals.total_speaking_ms, typingWpm);
 }
 
-/** Duration in words: "45 minutes", "1.5 hours", "128 hours". */
 export function fmtSpokenDuration(ms: number): string {
   const minutes = Math.round(Math.max(0, Number.isFinite(ms) ? ms : 0) / 60_000);
   if (minutes < 60) return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
@@ -124,7 +113,6 @@ export function fmtSpokenDuration(ms: number): string {
   return `${value.toLocaleString()} ${value === 1 ? 'hour' : 'hours'}`;
 }
 
-/** A wait, as someone would say it: "0.4 s", "12 s", "2 min 6 s". */
 export function fmtWait(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '0 s';
   if (ms < 9_950) return `${(ms / 1000).toFixed(1)} s`;
@@ -134,7 +122,6 @@ export function fmtWait(ms: number): string {
   return `${Math.floor(seconds / 60).toLocaleString()} min${rest ? ` ${rest} s` : ''}`;
 }
 
-/** "12% more", "40 times", or null when there is nothing fair to compare. */
 export function fmtChange(current: number, previous: number): { text: string; direction: 'up' | 'down' | 'same' } | null {
   const pct = pctDelta(current, previous);
   if (pct === null) return null;
@@ -148,7 +135,6 @@ const MILESTONES = [100, 500, 1_000, 5_000, 10_000, 25_000, 50_000, 100_000, 250
 export interface Milestone {
   next: number;
   progress: number;
-  /** Whole days until `next` at the pace of the last 30 days, or null when idle or far off. */
   daysAway: number | null;
 }
 
@@ -157,7 +143,6 @@ export function nextMilestone(totalWords: number, recentDaily: InsightsDay[]): M
   const recent = recentDaily.slice(-30);
   const active = recent.findIndex((day) => day.words > 0);
   const span = active < 0 ? [] : recent.slice(active);
-  // Two busy days are not a pace yet.
   const perDay = span.filter((day) => day.words > 0).length >= 3 ? span.reduce((sum, day) => sum + day.words, 0) / span.length : 0;
   const daysAway = perDay > 0 ? Math.ceil((next - totalWords) / perDay) : null;
   return {
@@ -167,7 +152,6 @@ export function nextMilestone(totalWords: number, recentDaily: InsightsDay[]): M
   };
 }
 
-/** The date `days` from now, with the year once it is not this one. */
 export function fmtFutureDay(days: number, from = parseLocalDay(localDay())): string {
   const date = new Date(from.getFullYear(), from.getMonth(), from.getDate() + days);
   return date.toLocaleDateString([], {
@@ -175,18 +159,6 @@ export function fmtFutureDay(days: number, from = parseLocalDay(localDay())): st
   });
 }
 
-/** A long novel. Only used to give a word count a size. */
-const NOVEL_WORDS = 80_000;
-
-export function novelsOf(words: number): string | null {
-  const novels = words / NOVEL_WORDS;
-  if (novels < 0.1) return null;
-  if (novels < 0.95) return `${Math.round(novels * 100)}% of a novel`;
-  const value = novels < 10 ? Number(novels.toFixed(1)) : Math.round(novels);
-  return `${value.toLocaleString()} ${value === 1 ? 'novel' : 'novels'}`;
-}
-
-/** Busiest hour, or null when words are spread too thin to call it a habit. */
 export function peakHour(hourly: number[]): { hour: number; share: number } | null {
   const total = hourly.reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
   if (!(total > 0)) return null;

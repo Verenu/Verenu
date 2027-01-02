@@ -1,6 +1,4 @@
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { test, expect, countWords } from './fixtures.mjs';
+import { test, expect, countWords, openDatabase } from './fixtures.mjs';
 
 for (const preference of ['no-preference', 'reduce']) {
   test(`Context dialog motion settles and remains operable with ${preference}`, async ({ page }) => {
@@ -38,8 +36,7 @@ for (const preference of ['no-preference', 'reduce']) {
 }
 
 test('Insights details come in from the right and the overview from the left, one screen at a time', async ({ page }) => {
-  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,app_name) VALUES(?,?,200,200,40000,?,?) RETURNING id')
     .get('Public synthetic motion sample.', 'Public synthetic motion sample.', 'fixture-model', 'Synthetic app');
   try {
@@ -77,7 +74,6 @@ test('Insights details come in from the right and the overview from the left, on
   }
 });
 
-// Records, once per frame, the things that used to jump: window scroll, the rail lists, and the Home header.
 async function watchFrames(page) {
   await page.evaluate(() => {
     const frames = [];
@@ -139,9 +135,7 @@ test('opening and closing Settings never scrolls the window or shifts the rail l
 });
 
 test('returning to Home repaints the previous rows without a loading state or a header change', async ({ page, readySpeech }) => {
-  const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
-  const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
+  const db = openDatabase();
   const text = 'Synthetic row that stays painted across navigation';
   const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used) VALUES(?,?,8,8,3000,?) RETURNING id').get(text, text, 'fixture');
   countWords(db, 8);

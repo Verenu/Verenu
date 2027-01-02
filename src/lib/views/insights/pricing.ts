@@ -21,7 +21,6 @@ export const PRICING: Record<string, Rate> = {
   'distil-whisper-large-v3-en': { kind: 'audio', usd_per_hour: 0.02 },
   'gpt-transcribe': { kind: 'audio', usd_per_hour: 0.27 },
   'universal-3-6-pro': { kind: 'audio', usd_per_hour: 0.3 },
-  // These two cost $0.05 more for a dictation that sends vocabulary, which history does not say.
   'assemblyai-stt-3-7': { kind: 'audio', usd_per_hour: 0.21 },
   'universal-2': { kind: 'audio', usd_per_hour: 0.15 },
   'whisper-1': { kind: 'audio', usd_per_hour: 0.36 },
@@ -60,7 +59,7 @@ const TASK_OVERRIDES: Record<string, Rate> = {
   'gemini-3.5-transcribe#transcription': { kind: 'audio', usd_per_hour: 0.306 },
 };
 
-const CHARS_PER_TOKEN = 4;
+export const CHARS_PER_TOKEN = 4;
 
 function normalizeModelId(model: string | null | undefined): string {
   return String(model ?? '').trim().toLowerCase();

@@ -9,7 +9,6 @@
   let { snapshot, frontend, keepMeasuring, onkeep }: {
     snapshot: DiagnosticsSnapshot;
     frontend: FrontendIpcMetric[];
-    /** Measuring normally stops when this page closes. */
     keepMeasuring: boolean;
     onkeep: (on: boolean) => void;
   } = $props();
@@ -139,7 +138,6 @@
     .charts section + section { border-left: 0; border-top: 1px solid var(--line-soft); }
     .process { grid-template-columns: minmax(0, 1fr) 76px 48px; }
     .process .track { display: none; }
-    /* Total, runs and failures say enough here. The rest needs a wider window. */
     tr > :nth-child(4), tr > :nth-child(5) { display: none; }
     tbody th { min-width: 0; }
   }

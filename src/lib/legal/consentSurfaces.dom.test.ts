@@ -6,7 +6,6 @@ const invoke = vi.fn();
 vi.mock('../tauri', async (original) => ({
   ...(await original<typeof import('../tauri')>()),
   invoke: (...a: unknown[]) => invoke(...a),
-  // The real one loads the browser mock in the background, which can outlast the test.
   listen: async () => () => {},
   isTauriRuntime: () => true,
 }));
@@ -152,7 +151,6 @@ const SURFACES: Surface[] = [
   },
 ];
 
-/** The terms cover only analytics and Verenu's own service, so these never ask for them. */
 describe.each(SURFACES)('$name after Skip', (s) => {
   it('works without asking for the terms', async () => {
     backend('skipped');

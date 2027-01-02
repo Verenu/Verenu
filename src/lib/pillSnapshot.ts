@@ -1,16 +1,13 @@
 export type PillSnapshot = {
   state: string;
   context: string | null;
-  /** The context names an app that is recording, not a Context. */
   context_is_app?: boolean;
   message: string | null;
   stage: string | null;
   cleanup?: string | null;
   monitor_scale?: number | null;
   edge?: string;
-  /** Length of the earlier recording that this one continues. */
   carried_ms?: number;
-  /** What the pipeline has done so far, read by `readSteps`. */
   steps?: unknown;
   revision: number;
   state_revision: number;
@@ -24,9 +21,7 @@ export function createPillSnapshotReceiver(handlers: {
   context: (context: string | null, state: string, isApp: boolean) => void;
   message: (message: string | null) => void;
   stage: (stage: string | null) => void;
-  /** Runs first on every accepted snapshot, before a new state is shown. */
   placement?: (snapshot: PillSnapshot) => void;
-  /** Runs last on every accepted snapshot. */
   details?: (snapshot: PillSnapshot) => void;
 }) {
   let revision = -1;

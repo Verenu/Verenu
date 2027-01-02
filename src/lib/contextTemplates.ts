@@ -9,7 +9,6 @@ export type ContextTemplate = {
   icon: 'pencil' | 'code' | 'chat' | 'book';
   tone: ToneId;
   cleanup: AiCleanup;
-  /** One rule per line. Each line becomes a rule of its own for the cleanup model. */
   instructions: string;
   sites: string[];
 };
@@ -55,12 +54,10 @@ export const CONTEXT_TEMPLATES: ContextTemplate[] = [
 
 const APP_LIMIT = 6;
 
-/** Installed apps a group from this template is usually for. */
 export function templateApps(template: ContextTemplate, installed: InstalledApp[]): InstalledApp[] {
   return installed.filter((app) => (knownApp(app.exe) ?? knownApp(app.name))?.kind === template.id).slice(0, APP_LIMIT);
 }
 
-/** A free name, since two groups cannot share one. */
 export function freeContextName(wanted: string, taken: string[], limit: number): string {
   const used = new Set(taken.map((name) => name.trim().toLowerCase()));
   const clip = (value: string, room: number) => Array.from(value.trim()).slice(0, room).join('').trim();

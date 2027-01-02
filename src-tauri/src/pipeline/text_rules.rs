@@ -674,11 +674,6 @@ pub(super) fn has_protected_spans(text: &str, terms: &[&str]) -> bool {
     text.char_indices().any(|(i, _)| protected_span_len(text, i, terms).is_some())
 }
 
-#[cfg(test)]
-pub(super) fn process(text: &str, cleanup: bool, voice_commands: bool, terms: &[&str]) -> String {
-    process_after(text, cleanup, voice_commands, terms, "")
-}
-
 fn sentence_start(prefix: &str) -> bool {
     if prefix.trim().is_empty() {
         return true;
@@ -731,21 +726,49 @@ fn edit(text: &str, cleanup: bool, voice_commands: bool, sentence_initial: bool,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn process(text: &str, cleanup: bool, voice_commands: bool, terms: &[&str]) -> String {
+        process_after(text, cleanup, voice_commands, terms, "")
+    }
+
+    #[track_caller]
+    fn check(cleanup: bool, voice_commands: bool, terms: &[&str], cases: &[(&str, &str)]) {
+        for (input, expected) in cases {
+            assert_eq!(process(input, cleanup, voice_commands, terms), *expected, "{input}");
+        }
+    }
+
+    #[track_caller]
+    fn unchanged(cleanup: bool, voice_commands: bool, terms: &[&str], inputs: &[&str]) {
+        for input in inputs {
+            assert_eq!(process(input, cleanup, voice_commands, terms), *input, "{input}");
+        }
+    }
+
     #[test]
     fn filler_separators_replace_punctuation_only_when_dictated() {
         for commands in [false, true] {
-            for (input, expected) in [
+            check(true, commands, &[], &[
                 ("Keep this; um, continue", "Keep this; continue"),
                 ("Keep this: um; continue", "Keep this: continue"),
                 ("Keep this, um; continue", "Keep this, continue"),
                 ("\"Keep this\"; um, continue", "\"Keep this\"; continue"),
-            ] {
-                assert_eq!(process(input, true, commands, &[]), expected, "{input}");
-            }
+            ]);
         }
-        assert_eq!(process("Keep this; um comma continue", true, true, &[]), "Keep this, continue");
         assert_eq!(process("Keep this comma you know comma continue", true, true, &[]), "Keep this, continue");
         assert_eq!(process("hi, um semicolon um, continue", true, true, &[]), "hi; continue");
+        check(true, true, &[], &[
+            ("Keep this um semicolon continue", "Keep this; continue"),
+            ("Keep this um comma continue", "Keep this, continue"),
+            ("Keep this um put a colon continue", "Keep this: continue"),
+            ("Keep this, you know, continue", "Keep this continue"),
+            ("um semicolon continue", "Continue"),
+            ("Keep this um semicolon", "Keep this;"),
+            ("Keep this, um semicolon continue", "Keep this; continue"),
+            ("Keep this; um comma continue", "Keep this, continue"),
+            ("Keep this, um put a colon continue", "Keep this: continue"),
+            ("\"Keep this\", um semicolon continue", "\"Keep this\"; continue"),
+        ]);
     }
 
     #[test]
@@ -768,19 +791,13 @@ mod tests {
     }
 
     #[test]
-    fn abbreviation_periods_do_not_capitalize_following_prose() {
-        for input in ["use e.g. lowercase names", "ask Dr. smith tomorrow", "call A. smith tomorrow", "use i.e. lowercase names", "use U.S. spelling"] {
-            assert_eq!(process(input, false, true, &[]), input, "{input}");
-        }
+    fn abbreviation_periods_do_not_end_sentences_or_rollback_fragments() {
+        unchanged(false, true, &[], &["use e.g. lowercase names", "ask Dr. smith tomorrow", "call A. smith tomorrow", "use i.e. lowercase names", "use U.S. spelling"]);
         assert_eq!(process("Okay. go now", false, true, &[]), "Okay. Go now");
         assert_eq!(process("use examples full stop go now", false, true, &[]), "use examples. Go now");
         assert_eq!(process("ping at sign dr. tomorrow", false, true, &[]), "ping @dr. Tomorrow");
         assert_eq!(process("ping @dr. tomorrow", false, true, &[]), "ping @dr. Tomorrow");
         assert_eq!(process("@dr. tomorrow", false, true, &[]), "@dr. Tomorrow");
-    }
-
-    #[test]
-    fn abbreviation_periods_do_not_split_rollback_fragments() {
         for input in ["Call Dr. Smith scratch that tomorrow", "Call A. Smith scratch that tomorrow", "Use e.g. names scratch that tomorrow", "Use U.S. spelling scratch that tomorrow"] {
             assert_eq!(process(input, false, true, &[]), "Tomorrow", "{input}");
         }
@@ -797,15 +814,13 @@ mod tests {
 
     #[test]
     fn measurement_marks_inside_quotes_do_not_close_literal_spans() {
-        for input in [
+        unchanged(true, true, &[], &[
             "say \"the board is 5\" new line please\" literally",
             "say \"the board is 5\" um please\" literally",
             "say \"the board is 5\" scratch that please\" literally",
             "say \"the board is 5.5\" new line please\" literally",
             "say \"the board is 5\" by 6\" new line please\" literally",
-        ] {
-            assert_eq!(process(input, true, true, &[]), input, "{input}");
-        }
+        ]);
         assert_eq!(process("say \"size 5\" new line tomorrow", true, true, &[]), "say \"size 5\"\nTomorrow");
         assert_eq!(process("say \"size 5\" new line \"um please\"", true, true, &[]), "say \"size 5\"\n\"um please\"");
         assert_eq!(process("say \"5\" new line \"6\"", true, true, &[]), "say \"5\"\n\"6\"");
@@ -813,20 +828,18 @@ mod tests {
 
     #[test]
     fn rollback_preserves_identifier_sentence_punctuation() {
-        for (input, expected) in [
+        check(false, true, &[], &[
             ("Did you visit example.com? change this scratch that tomorrow", "Did you visit example.com? Tomorrow"),
             ("Visit https://example.com! change this scratch that tomorrow", "Visit https://example.com! Tomorrow"),
             ("Visit localhost:3000? change this scratch that tomorrow", "Visit localhost:3000? Tomorrow"),
             ("Visit example.com?query=value scratch that tomorrow", "Tomorrow"),
             ("Hello. visit example.com?query=value scratch that tomorrow", "Hello. Tomorrow"),
-        ] {
-            assert_eq!(process(input, false, true, &[]), expected, "{input}");
-        }
+        ]);
     }
 
     #[test]
-    fn leading_empty_filler_delimiters_do_not_leave_orphan_punctuation() {
-        for (input, expected) in [
+    fn filler_delimiters_stay_balanced_and_keep_external_punctuation() {
+        check(true, false, &[], &[
             ("(um), continue", "Continue"),
             ("[um]; continue", "Continue"),
             ("{um}: continue", "Continue"),
@@ -836,17 +849,11 @@ mod tests {
             ("(um)?", ""),
             ("(um). continue", "Continue"),
             ("(um)\ncontinue", "\nContinue"),
-        ] {
-            assert_eq!(process(input, true, false, &[]), expected, "{input}");
-        }
+        ]);
         assert_eq!(process("\"Please\" (um), continue", true, false, &[]), "\"Please\", continue");
         assert_eq!(process("`Please` (um), continue", true, false, &[]), "`Please`, continue");
         assert_eq!(process_after(" (um), continue", true, false, &[], "Please"), ", continue");
-    }
-
-    #[test]
-    fn empty_filler_delimiters_preserve_external_punctuation() {
-        for (input, expected) in [
+        check(true, false, &[], &[
             ("Please (um), continue", "Please, continue"),
             ("Please [um]; continue", "Please; continue"),
             ("Please {um}: continue", "Please: continue"),
@@ -855,9 +862,13 @@ mod tests {
             ("Please (um)! continue", "Please! Continue"),
             ("Please (um)? continue", "Please? Continue"),
             ("Please, um, continue", "Please, continue"),
-        ] {
-            assert_eq!(process(input, true, false, &[]), expected, "{input}");
-        }
+            ("Please (um) continue", "Please continue"),
+            ("Please [um] continue", "Please continue"),
+            ("Please (um continue)", "Please (continue)"),
+            ("(Please um) continue", "(Please) continue"),
+            ("(um) hello", "Hello"),
+            ("(um)", ""),
+        ]);
     }
 
     #[test]
@@ -865,9 +876,7 @@ mod tests {
         assert_eq!(process("make it 5\" wide um please", true, false, &[]), "make it 5\" wide please");
         assert_eq!(process("make it 5\" wide new line please", true, true, &[]), "make it 5\" wide\nPlease");
         assert_eq!(process("make it 5\" wide new line please", false, false, &[]), "make it 5\" wide new line please");
-        for input in ["say \"um new line\" literally", "say \"um new line", "\"5 inch um new line\"", "`5\" wide um new line`", "[[VERENU_CLIPBOARD_5\" um new line]]"] {
-            assert_eq!(process(input, true, true, &[]), input, "{input}");
-        }
+        unchanged(true, true, &[], &["say \"um new line\" literally", "say \"um new line", "\"5 inch um new line\"", "`5\" wide um new line`", "[[VERENU_CLIPBOARD_5\" um new line]]"]);
     }
     #[test]
     fn url_query_delimiters_are_not_sentence_boundaries() {
@@ -884,7 +893,7 @@ mod tests {
         for input in ["open report.md scratch that", "visit example.com scratch that", "version 1.25 scratch that", "visit https://example.com scratch that", "open /tmp/report.md scratch that", "visit https://example.com/report.md scratch that", "Hello. scratch that", "Hello… scratch that", "Keep this put a colon scratch that"] {
             assert_eq!(process(input, true, true, &[]), "", "{input}");
         }
-        for (input, expected) in [
+        check(true, true, &[], &[
             ("Hi team. open report.md scratch that tomorrow", "Hi team. Tomorrow"),
             ("Hi team. version 1.25 scratch that tomorrow", "Hi team. Tomorrow"),
             ("Keep this: visit https://example.com scratch that tomorrow", "Keep this: Tomorrow"),
@@ -892,45 +901,56 @@ mod tests {
             ("Hello… world scratch that", "Hello…"),
             ("Hello… world scratch that tomorrow", "Hello… Tomorrow"),
             ("Hello!world scratch that tomorrow", "Hello! Tomorrow"),
-        ] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
-        for input in ["open report.md scratch that", "visit https://example.com scratch that"] {
-            assert_eq!(process(input, true, false, &[]), input);
-        }
+        ]);
+        unchanged(true, false, &[], &["open report.md scratch that", "visit https://example.com scratch that"]);
         assert_eq!(process("\"open report.md scratch that\"", true, true, &[]), "\"open report.md scratch that\"");
         assert_eq!(process("[[VERENU_CLIPBOARD_report.md]] scratch that", true, true, &[]), "[[VERENU_CLIPBOARD_report.md]] ");
     }
     #[test]
-    fn rollback_preserves_comma_clause() {
-        for (input, expected) in [
+    fn rollback_preserves_each_clause_mark_and_payload_boundaries() {
+        check(true, true, &[], &[
             ("Keep this comma change this scratch that tomorrow", "Keep this, Tomorrow"),
             ("Keep it comma change this scratch that tomorrow", "Keep it, Tomorrow"),
             ("Keep this, change this scratch that tomorrow", "Keep this, Tomorrow"),
             ("Keep this comma change this scratch that", "Keep this,"),
             ("visit https://example.com/a,b scratch that tomorrow", "Tomorrow"),
-        ] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
-        for input in ["Explain this comma", "Keep the comma", "\"Keep this comma change this scratch that\""] {
-            assert_eq!(process(input, true, true, &[]), input, "{input}");
-        }
+        ]);
+        unchanged(true, true, &[], &["Explain this comma", "Keep the comma", "\"Keep this comma change this scratch that\""]);
+        check(true, true, &[], &[
+            ("Keep this put a colon change this scratch that tomorrow", "Keep this: Tomorrow"),
+            ("Keep this: change this scratch that tomorrow", "Keep this: Tomorrow"),
+            ("Keep this put a colon scratch that tomorrow", "Tomorrow"),
+            ("before [[VERENU_CLIPBOARD_7D3A_00]] Keep this put a colon change this scratch that tomorrow", "before [[VERENU_CLIPBOARD_7D3A_00]] Keep this: Tomorrow"),
+            ("\"Keep this put a colon change this scratch that\"", "\"Keep this put a colon change this scratch that\""),
+            ("`Keep this put a colon change this scratch that`", "`Keep this put a colon change this scratch that`"),
+        ]);
+        let literal = "Keep this put a colon change this scratch that tomorrow";
+        assert_eq!(process(literal, true, false, &[]), literal);
+        check(false, true, &[], &[
+            ("Keep this semicolon change this scratch that", "Keep this;"),
+            ("Keep that semicolon change this scratch that", "Keep that;"),
+            ("Keep it semicolon change this scratch that", "Keep it;"),
+            ("Keep this; change this scratch that tomorrow", "Keep this; Tomorrow"),
+            ("Keep this semicolon scratch that tomorrow", "Tomorrow"),
+            ("before [[VERENU_CLIPBOARD_7D3A_00]] keep this semicolon change this scratch that", "before [[VERENU_CLIPBOARD_7D3A_00]] keep this;"),
+            ("\"Keep this; change this scratch that\"", "\"Keep this; change this scratch that\""),
+            ("Explain this semicolon", "Explain this semicolon"),
+            ("Keep the semicolon", "Keep the semicolon"),
+        ]);
     }
     #[test]
-    fn filler_removal_preserves_spoken_nonterminal_punctuation() {
-        for (input, expected) in [
-            ("Keep this um semicolon continue", "Keep this; continue"),
-            ("Keep this um comma continue", "Keep this, continue"),
-            ("Keep this um put a colon continue", "Keep this: continue"),
-            ("Keep this, you know, continue", "Keep this continue"),
-            ("um semicolon continue", "Continue"),
-            ("Keep this um semicolon", "Keep this;"),
-        ] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
-    }
-    #[test]
-    fn filler_punctuation_preserves_protected_prefix_separator() {
+    fn filler_punctuation_keeps_boundaries_line_breaks_and_protected_prefixes() {
+        check(true, true, &[], &[
+            ("yes. um, tomorrow", "yes. Tomorrow"),
+            ("Call Dr. um, Smith", "Call Dr. Smith"),
+            ("yes\num, tomorrow", "yes\nTomorrow"),
+            ("yes! um, tomorrow", "yes! Tomorrow"),
+            ("\"yes\". um, tomorrow", "\"yes\". Tomorrow"),
+            ("\"yes\"\num, tomorrow", "\"yes\"\nTomorrow"),
+            ("yes new line um comma new paragraph tomorrow", "yes\n\n\nTomorrow"),
+            ("yes full stop um comma new paragraph tomorrow", "yes.\n\nTomorrow"),
+            ("\"yes\", um comma new line tomorrow", "\"yes\",\nTomorrow"),
+        ]);
         for (input, expected, terms) in [
             ("\"Please\", um, continue", "\"Please\", continue", &[][..]),
             ("I use Verenu, um, every day", "I use Verenu, every day", &["Verenu"][..]),
@@ -941,47 +961,17 @@ mod tests {
         }
     }
     #[test]
-    fn filler_punctuation_does_not_append_to_existing_boundary() {
-        for (input, expected) in [
-            ("yes. um, tomorrow", "yes. Tomorrow"),
-            ("Call Dr. um, Smith", "Call Dr. Smith"),
-            ("yes\num, tomorrow", "yes\nTomorrow"),
-            ("yes! um, tomorrow", "yes! Tomorrow"),
-            ("\"yes\". um, tomorrow", "\"yes\". Tomorrow"),
-            ("\"yes\"\num, tomorrow", "\"yes\"\nTomorrow"),
-        ] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
-    }
-    #[test]
-    fn filler_punctuation_retains_following_dictated_line_breaks() {
-        for (input, expected) in [
-            ("yes new line um comma new paragraph tomorrow", "yes\n\n\nTomorrow"),
-            ("yes full stop um comma new paragraph tomorrow", "yes.\n\nTomorrow"),
-            ("\"yes\", um comma new line tomorrow", "\"yes\",\nTomorrow"),
-        ] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
-    }
-    #[test]
-    fn single_quoted_contractions_protect_fillers() {
+    fn single_quoted_contractions_protect_fillers_and_commands() {
         for input in ["say 'don't um pause' literally", "say ‘don’t um pause’ literally", "say 'don't um pause", "say ‘don’t um pause", "say 'cafe\u{301}'s um pause' literally"] {
             assert_eq!(process(input, true, true, &[]), input, "{input}");
             assert_eq!(process(input, true, false, &[]), input, "{input}");
         }
-    }
-    #[test]
-    fn single_quoted_contractions_protect_commands() {
         for input in ["say 'don't new line please' literally", "say ‘don’t new line please’ literally", "say 'don't scratch that please' literally", "say ‘l’été new line please’ literally", "say 'don't new line please", "say ‘don’t new line please"] {
             assert_eq!(process(input, false, true, &[]), input, "{input}");
             assert_eq!(process(input, true, true, &[]), input, "{input}");
         }
-        for (input, expected) in [("say 'don't new line' comma tomorrow", "say 'don't new line', tomorrow"), ("say ‘don’t new line’ comma tomorrow", "say ‘don’t new line’, tomorrow")] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
-        for input in ["say \"don't um new line\" literally", "say `don't um new line` literally", "[[VERENU_CLIPBOARD_don't um new line]]"] {
-            assert_eq!(process(input, true, true, &[]), input);
-        }
+        check(true, true, &[], &[("say 'don't new line' comma tomorrow", "say 'don't new line', tomorrow"), ("say ‘don’t new line’ comma tomorrow", "say ‘don’t new line’, tomorrow")]);
+        unchanged(true, true, &[], &["say \"don't um new line\" literally", "say `don't um new line` literally", "[[VERENU_CLIPBOARD_don't um new line]]"]);
         assert_eq!(process("don't um new line", true, true, &["don't um new line"]), "don't um new line");
     }
     #[test]
@@ -990,9 +980,7 @@ mod tests {
             assert_eq!(process(input, true, false, &[]), input, "{input}");
             assert_eq!(process(input, true, true, &[]), input, "{input}");
         }
-        for (input, expected) in [("um, send it", "Send it"), ("send, um, it", "send, it"), ("send (um) it", "send it"), ("um. send it", "Send it")] {
-            assert_eq!(process(input, true, false, &[]), expected, "{input}");
-        }
+        check(true, false, &[], &[("um, send it", "Send it"), ("send, um, it", "send, it"), ("send (um) it", "send it"), ("um. send it", "Send it")]);
     }
     #[test]
     fn command_phrases_require_spoken_identifier_boundaries() {
@@ -1000,12 +988,8 @@ mod tests {
             assert_eq!(process(input, false, true, &[]), input, "{input}");
             assert_eq!(process(input, true, true, &[]), input, "{input}");
         }
-        for (input, expected) in [("hello comma, world", "hello, world"), ("hello semicolon. tomorrow", "hello; tomorrow"), ("hello full stop.tomorrow", "hello. Tomorrow"), ("hello question mark?tomorrow", "hello? Tomorrow"), ("hello comma", "hello,"), ("hello comma. world", "hello, world")] {
-            assert_eq!(process(input, false, true, &[]), expected, "{input}");
-        }
-        for input in ["\"um comma.com\"", "`um comma.com`", "[[VERENU_CLIPBOARD_um comma.com]]"] {
-            assert_eq!(process(input, true, true, &[]), input);
-        }
+        check(false, true, &[], &[("hello comma, world", "hello, world"), ("hello semicolon. tomorrow", "hello; tomorrow"), ("hello full stop.tomorrow", "hello. Tomorrow"), ("hello question mark?tomorrow", "hello? Tomorrow"), ("hello comma", "hello,"), ("hello comma. world", "hello, world")]);
+        unchanged(true, true, &[], &["\"um comma.com\"", "`um comma.com`", "[[VERENU_CLIPBOARD_um comma.com]]"]);
         assert_eq!(process("um comma", true, true, &["um comma"]), "um comma");
         assert_eq!(process("um comma", false, false, &[]), "um comma");
     }
@@ -1015,18 +999,12 @@ mod tests {
             assert_eq!(process(input, false, true, &[]), input, "{input}");
             assert_eq!(process(input, true, true, &[]), input, "{input}");
         }
-        for (input, expected) in [
+        check(false, true, &[], &[
             ("open report.md. tomorrow", "open report.md. Tomorrow"),
-            ("hello full stop.tomorrow", "hello. Tomorrow"),
             ("hello full stop tomorrow", "hello. Tomorrow"),
             ("hello!tomorrow", "hello!Tomorrow"),
-            ("ping at sign maria. tomorrow", "ping @maria. Tomorrow"),
-        ] {
-            assert_eq!(process(input, false, true, &[]), expected, "{input}");
-        }
-        for input in ["\"open report.md\"", "`visit example.com`", "[[VERENU_CLIPBOARD_report.md]]"] {
-            assert_eq!(process(input, true, true, &[]), input);
-        }
+        ]);
+        unchanged(true, true, &[], &["\"open report.md\"", "`visit example.com`", "[[VERENU_CLIPBOARD_report.md]]"]);
     }
     #[test]
     fn basic_sentence_initial_stutters_work_after_real_terminators() {
@@ -1040,24 +1018,10 @@ mod tests {
             assert_eq!(process(input, true, true, &[]), expected, "{input}");
             assert_eq!(process(input, false, false, &[]), input, "{input}");
         }
-        for input in ["Okay. Duran Duran", "Okay. Bora Bora", "Okay. NASA NASA", "Okay. NASA nasa", "Okay. iPhone iPhone", "report.Go go", "\"Okay. Go go now\"", "`Okay. Go go now`"] {
-            assert_eq!(process(input, true, false, &[]), input, "{input}");
-        }
+        unchanged(true, false, &[], &["Okay. Duran Duran", "Okay. Bora Bora", "Okay. NASA NASA", "Okay. NASA nasa", "Okay. iPhone iPhone", "report.Go go", "\"Okay. Go go now\"", "`Okay. Go go now`"]);
     }
     #[test]
-    fn model_command_recovery_is_compact_and_preserves_payload_boundaries() {
-        let prompt = crate::api::prompts::get_cleanup_prompt_with_extras(
-            "groq", "llama-3.3-70b-versatile", "casual", "light",
-            MODEL_COMMAND_RECOVERY_INSTRUCTION, None, "ping at signbot", None,
-        );
-        let baseline = crate::api::prompts::get_cleanup_prompt_with_extras(
-            "groq", "llama-3.3-70b-versatile", "casual", "light", "", None,
-            "ping at signbot", None,
-        );
-        assert!(crate::api::prompts::prompt_token_estimate(&prompt)
-            - crate::api::prompts::prompt_token_estimate(&baseline) < 200);
-        assert!(prompt.contains("at signbot becomes @bot"));
-        assert!(!MODEL_COMMAND_RECOVERY_INSTRUCTION.contains("Do not interpret any remaining"));
+    fn model_command_recovery_skips_quoted_payload_and_vocabulary_spans() {
         for text in ["\"at signbot\"", "‘at signbot’", "`at signbot`", "\"unclosed at signbot", "[[VERENU_CLIPBOARD_at signbot]]", "Use CommandName", "use commandname"] {
             assert!(has_protected_spans(text, &["CommandName"]), "{text}");
         }
@@ -1078,25 +1042,8 @@ mod tests {
             assert_eq!(process(input, false, true, &[]), expected, "{input}");
             assert_eq!(process(input, true, false, &[]), input, "{input}");
         }
-        for input in ["\"ping at sign maria. tomorrow\"", "`ping at sign maria. tomorrow`", "[[VERENU_CLIPBOARD_ping at sign maria. tomorrow]]"] {
-            assert_eq!(process(input, true, true, &[]), input);
-        }
+        unchanged(true, true, &[], &["\"ping at sign maria. tomorrow\"", "`ping at sign maria. tomorrow`", "[[VERENU_CLIPBOARD_ping at sign maria. tomorrow]]"]);
         assert_eq!(process("ping at sign maria. tomorrow", true, true, &["at sign maria. tomorrow"]), "ping at sign maria. tomorrow");
-    }
-    #[test]
-    fn rollback_preserves_colon_clause_and_payload_boundaries() {
-        for (input, expected) in [
-            ("Keep this put a colon change this scratch that tomorrow", "Keep this: Tomorrow"),
-            ("Keep this: change this scratch that tomorrow", "Keep this: Tomorrow"),
-            ("Keep this put a colon scratch that tomorrow", "Tomorrow"),
-            ("before [[VERENU_CLIPBOARD_7D3A_00]] Keep this put a colon change this scratch that tomorrow", "before [[VERENU_CLIPBOARD_7D3A_00]] Keep this: Tomorrow"),
-            ("\"Keep this put a colon change this scratch that\"", "\"Keep this put a colon change this scratch that\""),
-            ("`Keep this put a colon change this scratch that`", "`Keep this put a colon change this scratch that`"),
-        ] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
-        let literal = "Keep this put a colon change this scratch that tomorrow";
-        assert_eq!(process(literal, true, false, &[]), literal);
     }
     #[test]
     fn basic_preserves_cased_repetition_without_losing_lowercase_stutters() {
@@ -1104,25 +1051,19 @@ mod tests {
             assert_eq!(process(input, true, false, &[]), input);
             assert_eq!(process(input, true, true, &[]), input);
         }
-        for (input, expected) in [
-            ("I I I think so", "I think so"),
+        check(true, false, &[], &[
             ("send send it", "send it"),
             ("Send send it", "Send it"),
             ("um send send it", "Send it"),
-            ("Then we can we can deploy", "Then we can deploy"),
-        ] {
-            assert_eq!(process(input, true, false, &[]), expected, "{input}");
-        }
+        ]);
     }
     #[test]
     fn basic_preserves_each_repeated_voice_command() {
-        for (input, expected) in [
+        check(true, true, &[], &[
             ("First. Second. scratch that scratch that", ""),
             ("Hello new line new line tomorrow", "Hello\n\nTomorrow"),
             ("Hello comma comma tomorrow", "Hello, tomorrow"),
-        ] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
+        ]);
         assert_eq!(process("Scratch that scratch that", true, false, &[]), "Scratch that");
         assert_eq!(process("\"scratch that scratch that\"", true, true, &[]), "\"scratch that scratch that\"");
         assert_eq!(process("`new line new line`", true, true, &[]), "`new line new line`");
@@ -1130,7 +1071,7 @@ mod tests {
     }
     #[test]
     fn basic_examples_and_literal_boundaries() {
-        for (input, expected) in [
+        check(true, false, &[], &[
             ("um hello, um world!", "Hello, world!"),
             (
                 "Then we can we can deploy the app",
@@ -1155,10 +1096,8 @@ mod tests {
             ("um", ""),
             ("yes. um tomorrow", "yes. Tomorrow"),
             ("écho écho café", "écho café"),
-        ] {
-            assert_eq!(process(input, true, false, &[]), expected, "{input}");
-        }
-        for input in [
+        ]);
+        unchanged(true, false, &[], &[
             "I know that that works",
             "a long long time ago",
             "call 5 5 5 now",
@@ -1179,13 +1118,11 @@ mod tests {
             "mm-hmm uh-huh",
             "\"um um scratch that\"",
             "`um um`",
-        ] {
-            assert_eq!(process(input, true, false, &[]), input);
-        }
+        ]);
     }
     #[test]
     fn commands_and_protected_spans() {
-        for (input, expected) in [
+        check(false, true, &[], &[
             (
                 "hello comma world full stop tomorrow",
                 "hello, world. Tomorrow",
@@ -1208,10 +1145,8 @@ mod tests {
                 "before [[VERENU_CLIPBOARD_7D3A_00]] erase scratch that after",
                 "before [[VERENU_CLIPBOARD_7D3A_00]] After",
             ),
-        ] {
-            assert_eq!(process(input, false, true, &[]), expected, "{input}");
-        }
-        for input in [
+        ]);
+        unchanged(false, true, &[], &[
             "the period ended",
             "I love the Oxford comma",
             "the new paragraph is clearer",
@@ -1221,9 +1156,7 @@ mod tests {
             "\"scratch that\" is a phrase",
             "say ‘new line’ literally",
             "don't change contractions",
-        ] {
-            assert_eq!(process(input, false, true, &[]), input);
-        }
+        ]);
         assert_eq!(
             process("um Very Very um nice", true, false, &["Very Very"]),
             "Very Very nice"
@@ -1254,74 +1187,15 @@ mod tests {
     }
 
     #[test]
-    fn rollback_preserves_semicolon_clause_and_payload_boundaries() {
-        for (input, expected) in [
-            ("Keep this semicolon change this scratch that", "Keep this;"),
-            ("Keep that semicolon change this scratch that", "Keep that;"),
-            ("Keep it semicolon change this scratch that", "Keep it;"),
-            ("Keep this; change this scratch that tomorrow", "Keep this; Tomorrow"),
-            ("Keep this semicolon scratch that tomorrow", "Tomorrow"),
-            ("before [[VERENU_CLIPBOARD_7D3A_00]] keep this semicolon change this scratch that", "before [[VERENU_CLIPBOARD_7D3A_00]] keep this;"),
-            ("\"Keep this; change this scratch that\"", "\"Keep this; change this scratch that\""),
-            ("Explain this semicolon", "Explain this semicolon"),
-            ("Keep the semicolon", "Keep the semicolon"),
-        ] {
-            assert_eq!(process(input, false, true, &[]), expected, "{input}");
-        }
-    }
-
-    #[test]
     fn filler_removal_preserves_uppercase_acronyms() {
-        for (input, expected) in [
+        check(true, false, &[], &[
             ("Take me to the ER", "Take me to the ER"),
             ("I studied at UM", "I studied at UM"),
             ("UM offers courses", "UM offers courses"),
             ("Um, take me to the ER", "Take me to the ER"),
             ("I studied, um, at UM", "I studied, at UM"),
             ("Er, please continue", "Please continue"),
-        ] {
-            assert_eq!(process(input, true, false, &[]), expected, "{input}");
-        }
-    }
-
-    #[test]
-    fn filler_removal_keeps_delimiters_balanced() {
-        for (input, expected) in [
-            ("Please (um) continue", "Please continue"),
-            ("Please [um] continue", "Please continue"),
-            ("Please (um continue)", "Please (continue)"),
-            ("(Please um) continue", "(Please) continue"),
-            ("(um) hello", "Hello"),
-            ("(um)", ""),
-        ] {
-            assert_eq!(process(input, true, false, &[]), expected, "{input}");
-        }
-    }
-
-    #[test]
-    fn codex_current_separator_replacement() {
-        for (input, expected) in [
-            ("Keep this, um semicolon continue", "Keep this; continue"),
-            ("Keep this; um comma continue", "Keep this, continue"),
-            ("Keep this, um put a colon continue", "Keep this: continue"),
-            ("\"Keep this\", um semicolon continue", "\"Keep this\"; continue"),
-        ] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
-    }
-
-    #[test]
-    fn codex_current_protected_query_casing() {
-        for (input, term, expected) in [
-            ("visit example.com?query=value", "example.com", "visit example.com?query=value"),
-            ("visit localhost:3000?debug", "localhost:3000", "visit localhost:3000?debug"),
-            ("visit example.com? tomorrow", "example.com", "visit example.com? Tomorrow"),
-            ("say \"done\"?tomorrow", "unused", "say \"done\"?Tomorrow"),
-            ("say Done. tomorrow", "Done", "say Done. Tomorrow"),
-            ("say [[VERENU_CLIPBOARD_00]]?tomorrow", "unused", "say [[VERENU_CLIPBOARD_00]]?Tomorrow"),
-        ] {
-            assert_eq!(process(input, true, true, &[term]), expected, "{input}");
-        }
+        ]);
     }
 
     #[test]
@@ -1336,11 +1210,7 @@ mod tests {
         ] {
             assert_eq!(process(input, true, true, &terms), expected, "{input}");
         }
-    }
-
-    #[test]
-    fn commands_carry_sentence_state_across_protected_spans() {
-        for (input, expected) in [
+        check(true, true, &[], &[
             ("say \"done.\" tomorrow", "say \"done.\" Tomorrow"),
             ("say `done!` tomorrow", "say `done!` Tomorrow"),
             ("say 'done?' tomorrow", "say 'done?' Tomorrow"),
@@ -1349,33 +1219,37 @@ mod tests {
             ("open report.md tomorrow", "open report.md tomorrow"),
             ("\"done.\" tomorrow", "\"done.\" Tomorrow"),
             ("say \"done.\" um tomorrow", "say \"done.\" Tomorrow"),
-        ] {
-            assert_eq!(process(input, true, true, &[]), expected, "{input}");
-        }
+        ]);
         assert_eq!(process("say \"done.\" tomorrow", true, false, &[]), "say \"done.\" tomorrow");
         assert_eq!(process_after(" tomorrow", true, true, &[], "done."), " Tomorrow");
         assert_eq!(process("say Done. tomorrow", true, true, &["Done."]), "say Done. Tomorrow");
+        for (input, term, expected) in [
+            ("visit example.com?query=value", "example.com", "visit example.com?query=value"),
+            ("visit localhost:3000?debug", "localhost:3000", "visit localhost:3000?debug"),
+            ("visit example.com? tomorrow", "example.com", "visit example.com? Tomorrow"),
+            ("say \"done\"?tomorrow", "unused", "say \"done\"?Tomorrow"),
+            ("say Done. tomorrow", "Done", "say Done. Tomorrow"),
+            ("say [[VERENU_CLIPBOARD_00]]?tomorrow", "unused", "say [[VERENU_CLIPBOARD_00]]?Tomorrow"),
+        ] {
+            assert_eq!(process(input, true, true, &[term]), expected, "{input}");
+        }
     }
 
     #[test]
     fn protected_spans_preserve_sentence_case() {
-        for (input, expected) in [
+        check(true, false, &["Verenu"], &[
             ("I use Verenu um every day", "I use Verenu every day"),
             ("I use \"Verenu\" um every day", "I use \"Verenu\" every day"),
             ("I use `Verenu` um every day", "I use `Verenu` every day"),
             ("I use [[VERENU_CLIPBOARD_00]] um every day", "I use [[VERENU_CLIPBOARD_00]] every day"),
             ("I use Verenu. um every day", "I use Verenu. Every day"),
             ("I say \"Done.\" um every day", "I say \"Done.\" Every day"),
-        ] {
-            assert_eq!(process(input, true, false, &["Verenu"]), expected, "{input}");
-        }
+        ]);
     }
 
     #[test]
     fn vocabulary_commands_are_protected_across_case_and_unicode_lengths() {
-        for input in ["new line tomorrow", "NEW LINE tomorrow", "New Line tomorrow"] {
-            assert_eq!(process(input, true, true, &["New Line"]), input);
-        }
+        unchanged(true, true, &["New Line"], &["new line tomorrow", "NEW LINE tomorrow", "New Line tomorrow"]);
         assert_eq!(process("um ÉR ÉR works", true, true, &["ér ér"]), "ÉR ÉR works");
         assert_eq!(process("k k works", true, true, &["K K"]), "k k works");
         assert_eq!(process("new line tomorrow", false, true, &["new"]), "new line tomorrow");

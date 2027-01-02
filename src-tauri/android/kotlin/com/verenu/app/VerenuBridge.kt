@@ -9,12 +9,6 @@ import java.net.URL
 
 data class BridgeConnection(val port: Int, val token: String)
 
-data class BridgeOverlay(
-    val state: String,
-    val visible: Boolean,
-    val dictationActive: Boolean,
-)
-
 data class BridgePendingInsertion(
     val seq: Long,
     val text: String,
@@ -34,16 +28,13 @@ data class BridgeStateSnapshot(
     val audioEnvelope: FloatArray = FloatArray(0),
     val keystorePending: Boolean,
     val lastError: BridgeErrorSnapshot?,
-    val overlay: BridgeOverlay,
     val pendingInsertion: BridgePendingInsertion?,
-    val targetPackage: String,
     val pillPosition: String = VerenuPillPlacement.DEFAULT_POSITION,
     val pillDockPosition: String = VerenuPillPlacement.DEFAULT_DOCK_POSITION,
     val coverKeyboardMic: Boolean = true,
     val hidePillOffline: Boolean = true,
     val appearanceMode: String = "system",
     val audioMuteRequested: Boolean = false,
-    /** The devices whose dictation keeps this one silent, or null. */
     val mutedBy: String? = null,
     val syncMutingEnabled: Boolean = false,
 )
@@ -128,7 +119,6 @@ class VerenuBridge(appContext: Context) {
     fun getState(): BridgeStateSnapshot? {
         val json = request("GET", "/v1/state") ?: return null
         if (!json.optBoolean("ok")) return null
-        val overlay = json.optJSONObject("overlay")
         val pending = json.optJSONObject("pendingInsertion")
         return BridgeStateSnapshot(
             lifecycle = json.optString("lifecycle", "unknown"),
@@ -145,7 +135,6 @@ class VerenuBridge(appContext: Context) {
                     ageMs = error.optLong("ageMs", 0L),
                 )
             },
-            targetPackage = json.optString("targetPackage", ""),
             pillPosition = VerenuPillPlacement.sanitizePosition(json.optString("pillPosition")),
             pillDockPosition = VerenuPillPlacement.sanitizeDockPosition(json.optString("pillDockPosition")),
             coverKeyboardMic = json.optBoolean("coverKeyboardMic", true),
@@ -154,11 +143,6 @@ class VerenuBridge(appContext: Context) {
             audioMuteRequested = json.optBoolean("audioMuteRequested", false),
             mutedBy = if (json.isNull("mutedBy")) null else json.optString("mutedBy").ifBlank { null },
             syncMutingEnabled = json.optBoolean("syncMutingEnabled", false),
-            overlay = BridgeOverlay(
-                state = overlay?.optString("state", "hidden") ?: "hidden",
-                visible = overlay?.optBoolean("visible", false) ?: false,
-                dictationActive = overlay?.optBoolean("dictationActive", false) ?: false,
-            ),
             pendingInsertion = if (pending != null) BridgePendingInsertion(
                 seq = pending.optLong("seq", 0L),
                 text = pending.optString("text", ""),
@@ -167,7 +151,6 @@ class VerenuBridge(appContext: Context) {
         )
     }
 
-    /** [cover] also switches "on the keyboard's mic button", or leaves it alone when null. */
     fun savePillPosition(target: String, position: String, cover: Boolean? = null): Boolean =
         request(
             "POST",
@@ -198,7 +181,6 @@ class VerenuBridge(appContext: Context) {
                 .put("supportsSetText", supportsSetText),
         )
 
-    /** Turns the sound back on for the rest of the dictations that kept this device silent at [uptimeMs]. */
     fun unmute(uptimeMs: Long): Boolean = request("POST", "/v1/unmute", JSONObject().put("uptimeMs", uptimeMs))?.optBoolean("ok") == true
 
     fun reportServiceFailure(): JSONObject? = request("POST", "/v1/recording/service-failed")
@@ -232,7 +214,6 @@ class VerenuBridge(appContext: Context) {
     fun stopAppDictation(digest: String, session: String): JSONObject? =
         request("POST", "/v1/app-dictation/stop", JSONObject().put("app", digest).put("session", session))
 
-    /** Cancels whatever this app has running, so it also covers a start that was not answered. */
     fun cancelAppDictation(digest: String): JSONObject? =
         request("POST", "/v1/app-dictation/cancel", JSONObject().put("app", digest))
 
@@ -259,7 +240,6 @@ class VerenuBridge(appContext: Context) {
                 .put("copied", copied),
         )
 
-    /** Text around the caret. It is only used to format the pending insertion and is never stored. */
     class CaretText(
         val left: String,
         val right: String,
@@ -269,7 +249,6 @@ class VerenuBridge(appContext: Context) {
         val field: FieldNames,
     )
 
-    /** What the app calls the field. Only used to recognise a search box. */
     class FieldNames(
         val viewId: String,
         val webRole: String,

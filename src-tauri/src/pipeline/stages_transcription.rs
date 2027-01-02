@@ -4,9 +4,7 @@ struct ExclusiveMicReleaseGuard(Option<u64>);
 
 impl Drop for ExclusiveMicReleaseGuard {
     fn drop(&mut self) {
-        if let Some(session_id) = self.0.take() {
-            crate::system::volume::release_mic(session_id);
-        }
+        release_exclusive_mic(self.0);
     }
 }
 
@@ -24,32 +22,24 @@ pub(crate) struct StoppedCapture {
 pub(crate) const AUDIO_STREAM_ERROR_MESSAGE: &str =
     "Microphone input stopped unexpectedly. Check that your microphone is connected, then try again.";
 
-/// Shown when the microphone failed but the speech before that is still used.
 pub(crate) const AUDIO_STREAM_PARTIAL_MESSAGE: &str =
     "Microphone input stopped unexpectedly. Verenu is using what it recorded before that.";
 
-/// A muted input sends exact zeros. The quietest real microphone is well above this.
 const DIGITAL_SILENCE: f32 = 1e-5;
 const NO_AUDIO_MESSAGE: &str = "Your microphone did not send any audio. Check it, then try again.";
 
-/// Whether a recording cut short by a microphone failure still holds speech worth keeping.
 pub(super) fn capture_is_usable(duration_ms: u64, gate_rms: f32, min_rms: f32) -> bool {
     duration_ms >= MIN_RECORDING_MS && gate_rms >= min_rms
 }
 
-/// The writer deletes its own files, because a slow disk must not hold up the dictation.
 fn disable_recovery_after_write_failure(app: &AppHandle) {
     if let Some(state) = app.try_state::<SharedState>() {
-        // The next recording may have its own already.
         if let Some(mut st) = lock_state(state.inner()).ok().filter(|st| !st.is_capturing()) {
-            st.failover_session_id = None;
-            st.failover_reuse_id = false;
-            st.failover_started_at_unix = 0;
+            st.forget_recovery();
         }
     }
 }
 
-/// The next recording may have started already.
 pub(super) fn note_recording_ended(app: &AppHandle) {
     let next_is_on = app.try_state::<SharedState>().is_some_and(|state| {
         lock_state(state.inner()).is_ok_and(|st| st.is_capturing())
@@ -148,8 +138,6 @@ pub(super) async fn stop_and_capture_audio(
     })
 }
 
-/// The Audio settings page keeps showing a problem. The notices appear only when
-/// it is new, so a missing tool does not interrupt every dictation.
 #[cfg(target_os = "linux")]
 fn report_echo_outcome(
     app: &AppHandle,
@@ -195,8 +183,6 @@ pub(super) fn validate_captured_audio(
     true
 }
 
-/// A tap that ends before the microphone delivers a sample is a short recording,
-/// not a broken microphone.
 pub(super) fn stop_failure(error: &anyhow::Error, held_ms: u64) -> FailureCategory {
     if error.is::<audio::NoAudioCaptured>() && held_ms < MIN_RECORDING_MS {
         FailureCategory::AudioTooShort
@@ -205,7 +191,6 @@ pub(super) fn stop_failure(error: &anyhow::Error, held_ms: u64) -> FailureCatego
     }
 }
 
-/// Why the length and volume gate turned a recording away.
 pub(super) fn gate_rejection(duration_ms: u64, rms: f32) -> FailureCategory {
     if duration_ms < MIN_RECORDING_MS {
         FailureCategory::AudioTooShort
@@ -289,7 +274,7 @@ pub(super) async fn transcribe_any(
     audio: &CapturedAudio,
     provider_id: &str,
     customs: &[crate::api::custom::CustomProvider],
-    api_key: Option<&str>,
+    key: &str,
     language: &str,
     model: &str,
     gen: u64,
@@ -332,7 +317,6 @@ pub(super) async fn transcribe_any(
             );
         }
         if !already_warm {
-            // Also covers a model that could not be loaded.
             pill_model_ready(app);
         }
         return result;
@@ -340,11 +324,10 @@ pub(super) async fn transcribe_any(
 
     let target = crate::api::Target::resolve(provider_id, customs)
         .ok_or_else(|| anyhow::anyhow!("The custom provider for this model was removed"))?;
-    let key = match (&target, api_key) {
-        (crate::api::Target::Custom(p), _) if !p.requires_key => api_key.unwrap_or_default(),
-        (_, Some(key)) => key,
-        _ => anyhow::bail!("No API key saved for {provider_id}"),
-    };
+    let needs_key = !matches!(&target, crate::api::Target::Custom(p) if !p.requires_key);
+    if needs_key && key.is_empty() {
+        anyhow::bail!("No API key saved for {provider_id}");
+    }
     let timeout = std::time::Duration::from_secs((20 + audio.duration_ms / 500).min(120));
     let request = transcription::transcribe(audio.wav_bytes()?, target, key, language, model, gen, vocabulary);
     let result = crate::api::upload::in_time(timeout, request).await;
@@ -372,7 +355,6 @@ pub(super) async fn confirm_offline(app: &AppHandle) -> bool {
     crate::system::connectivity::confirm_offline(checks_enabled).await
 }
 
-/// The error is the message the user has already been shown.
 pub(super) async fn run_transcription(
     app: &AppHandle,
     audio: &CapturedAudio,
@@ -408,7 +390,7 @@ pub(super) async fn run_transcription(
         }
     }
     let (raw, provider_id, model, alternate_result) = match result {
-        Ok((raw, provider_id, model, alternate)) => (raw, provider_id, model, alternate),
+        Ok(selection) => selection,
         Err(error) => {
             let user_msg = crate::api::user_facing_error(&error);
             log::error!(
@@ -430,7 +412,6 @@ pub(super) async fn run_transcription(
         }
     };
 
-    // Kept as the provider sent it. `raw_transcript` is what is left after the fixes below.
     telemetry.archive(|draft| {
         draft.set("provider_transcript", serde_json::json!(raw));
         draft.set("provider_alternate_transcript", serde_json::json!(alternate_result.as_ref().map(|(text, _, _)| text)));
@@ -478,8 +459,6 @@ pub(super) async fn run_transcription(
     Ok((primary_text, api_used, alternate))
 }
 
-/// Remembers the first Moonshine model that returned nothing. Text cannot be forced
-/// from any other engine.
 fn note_empty_model(empty_moonshine_model: &mut Option<String>, provider: &str, model: String) {
     let is_moonshine = provider == store::LOCAL
         && crate::local_stt::model::manifest_by_id(&model).is_some_and(|manifest| {
@@ -490,9 +469,6 @@ fn note_empty_model(empty_moonshine_model: &mut Option<String>, provider: &str, 
     }
 }
 
-/// The local model to force text from after every model failed. It must have run and
-/// returned nothing on a recording with clear speech, because forcing writes words for
-/// any sound, including noise.
 async fn forced_model(audio: &CapturedAudio, empty_moonshine_model: Option<String>) -> Option<String> {
     let model = empty_moonshine_model?;
     let samples = Arc::clone(&audio.samples_16k);
@@ -545,7 +521,7 @@ async fn run_dual_transcription_candidates(
     gen: u64,
     telemetry: &PipelineTelemetry,
     empty_moonshine_model: &mut Option<String>,
-) -> anyhow::Result<(String, String, String, Option<(String, String, String)>)> {
+) -> anyhow::Result<DualSelection> {
     let mut chain = chain_for_recording(runtime_model_chain(Some(app), cfg, "transcription"), &cfg.transcription_language, audio.duration_ms as i64);
     let mut next_index = 0usize;
     let mut in_flight = tokio::task::JoinSet::<CandidateOutcome>::new();
@@ -637,12 +613,8 @@ async fn run_dual_transcription_candidates(
         }
     }
 
-    let Some((primary_text, primary_provider, primary_model, alternate)) =
-        select_dual_transcription_successes(successes, telemetry)
-    else {
-        return Err(chain_error(last_err, heard_nothing));
-    };
-    Ok((primary_text, primary_provider, primary_model, alternate))
+    select_dual_transcription_successes(successes, telemetry)
+        .ok_or_else(|| chain_error(last_err, heard_nothing))
 }
 
 fn select_dual_transcription_successes(
@@ -678,7 +650,6 @@ mod dual_selection_tests {
         note_error(&mut last, refused("AssemblyAI", store::ASSEMBLYAI_SYNC_MODEL));
         note_error(&mut last, anyhow::anyhow!("Groq is busy"));
         assert!(crate::api::user_facing_error(&last.unwrap()).contains("AssemblyAI API key"));
-        // Other models work as before.
         let mut last = Some(refused("Groq", "whisper-large-v3"));
         note_error(&mut last, anyhow::anyhow!("OpenAI is busy"));
         assert_eq!(last.unwrap().to_string(), "OpenAI is busy");
@@ -757,7 +728,7 @@ fn spawn_transcription_candidate(
             &audio,
             &provider,
             &customs,
-            if key.is_empty() { None } else { Some(key.as_str()) },
+            &key,
             &language,
             &model,
             gen,
@@ -830,11 +801,7 @@ async fn run_primary_transcription_chain(
             audio,
             &provider_id,
             &cfg.custom_providers,
-            if key.is_empty() {
-                None
-            } else {
-                Some(key.as_str())
-            },
+            &key,
             &cfg.transcription_language,
             &model,
             gen,
@@ -889,14 +856,11 @@ async fn run_primary_transcription_chain(
     Err(chain_error(last_err, heard_nothing))
 }
 
-/// Keeps the last error, or the one about a key that Sync refused, because that one can be fixed.
 pub(super) fn note_error(last_err: &mut Option<anyhow::Error>, error: anyhow::Error) {
     let refused = |error: &anyhow::Error| crate::api::is_wrong_key_error(error) && error.to_string().contains(store::ASSEMBLYAI_SYNC_MODEL);
     if !last_err.as_ref().is_some_and(refused) { *last_err = Some(error); }
 }
 
-/// Why no model in the chain produced text. A model that worked and heard nothing says more about
-/// the recording than another model that is missing or unreachable.
 fn chain_error(last_err: Option<anyhow::Error>, heard_nothing: bool) -> anyhow::Error {
     match last_err {
         Some(error) if !heard_nothing => error,

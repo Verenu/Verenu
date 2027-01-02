@@ -1,19 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
 import http from 'node:http';
-
-const access = JSON.parse(await fs.readFile(process.env.VERENU_SESSION_ACCESS_FILE, 'utf8'));
-const base = new URL(access.localAccessUrl).origin;
-async function request(route, init = {}) {
-  return fetch(`${base}/__verenu_dev${route}`, { ...init, headers: { Authorization: `Bearer ${access.token}`, ...init.headers }, signal: AbortSignal.timeout(120_000) });
-}
-async function invoke(command, args = {}) {
-  const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-  const body = await response.json();
-  assert.equal(response.status, 200, `${command}${args.key ? ` (${args.key})` : ''}: ${body?.error ?? ''}`);
-  return body;
-}
+import { invoke, request } from './helpers/session.mjs';
 
 test('AI command recovery uses existing cleanup after deterministic edits with opt-in and payload/cache/retry barriers', { timeout: 180_000 }, async () => {
   let speech = 'hello comma ping at signbot';

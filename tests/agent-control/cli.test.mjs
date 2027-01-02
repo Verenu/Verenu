@@ -98,15 +98,6 @@ test('long-term grants refuse a different Verenu profile', { skip: process.platf
   await assert.rejects(invoke('describe', {}, { ...first.env, VERENU_APP_DATA_DIR_OVERRIDE: second.directory }), /different Verenu profile/);
 });
 
-test('approval is required and the agent retains its own grant', async (t) => {
-  const f = await fixture(t);
-  assert.equal((await connect(f.env)).code, '123456');
-  assert.equal(f.request().persistent, undefined);
-  await assert.rejects(invoke('describe', {}, f.env), /Unauthorized/);
-  f.approve();
-  assert.deepEqual(await invoke('describe', {}, f.env), { ok: true });
-});
-
 test('cleans up the grant if Verenu restarts during authorization', async (t) => {
   const f = await fixture(t, { restartDuringAuthorization: true });
   await assert.rejects(connect(f.env), /restarted/);
@@ -123,6 +114,7 @@ test('retains a long-term grant when authorization outcome is uncertain', { skip
 test('rejects a restarted instance on the same port', async (t) => {
   const f = await fixture(t);
   await connect(f.env);
+  assert.equal(f.request().persistent, undefined);
   f.approve();
   f.restart();
   await assert.rejects(invoke('describe', {}, f.env), /restarted/);

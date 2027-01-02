@@ -77,7 +77,6 @@
   let shown = '';
 
   $effect(() => {
-    // Another device may have sent an icon that was missing. One that is there stays.
     void appBadges.version;
     if (exe !== shown) {
       shown = exe;

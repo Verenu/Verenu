@@ -1,7 +1,3 @@
-//! Port of `src/lib/pill/springs.ts`. Every moving value lives in one flat field
-//! of springs, and a new state only writes new targets.
-
-/// How a value moves: angular frequency in rad/s, and damping. 1 settles without overshoot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Feel {
     Grow, Shrink, Fold, Open, Ink0, Ink1, Ink2, Ink3, Voice, Glow, Enter, Leave, FadeIn, FadeOut, Move, Tint, Fly, Flip,
@@ -19,9 +15,7 @@ pub(super) struct Springs<const N: usize> {
     pub(super) position: [f64; N],
     pub(super) velocity: [f64; N],
     pub(super) target: [f64; N],
-    /// How close counts as arrived.
     pub(super) near: [f64; N],
-    /// Values that never stop on their own, like the voice, do not keep the pill "moving".
     pub(super) ambient: [bool; N],
     feel: [Feel; N],
 }
@@ -49,7 +43,6 @@ impl<const N: usize> Springs<N> {
         self.velocity[i] = 0.0;
     }
 
-    /// Moves everything by `dt` seconds with the exact solution. Returns whether the pill is at rest.
     pub(super) fn advance(&mut self, dt: f64) -> bool {
         let steps = FEELS.map(|(omega, damping)| {
             let decay = (-damping * omega * dt).exp();

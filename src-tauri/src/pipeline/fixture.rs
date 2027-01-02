@@ -1,7 +1,7 @@
+use super::gates::MIN_RECORDING_RMS;
 use super::*;
 use crate::core::window_geometry::WindowTarget;
 
-#[cfg(any(test, debug_assertions))]
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct PipelineTestSnippet {
@@ -10,7 +10,6 @@ pub struct PipelineTestSnippet {
     pub instructions: String,
 }
 
-#[cfg(any(test, debug_assertions))]
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct PipelineTestDictionaryEntry {
@@ -18,7 +17,6 @@ pub struct PipelineTestDictionaryEntry {
     pub mistake: Option<String>,
 }
 
-#[cfg(any(test, debug_assertions))]
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct PipelineTestRequest {
@@ -27,7 +25,6 @@ pub struct PipelineTestRequest {
     pub rms: f32,
     pub config: store::PipelineConfig,
     pub profile: String,
-    pub target_hwnd: usize,
     pub target: WindowTarget,
     pub app_context: Option<String>,
     pub snippets: Vec<PipelineTestSnippet>,
@@ -35,7 +32,6 @@ pub struct PipelineTestRequest {
     pub caps_lock_on: bool,
 }
 
-#[cfg(any(test, debug_assertions))]
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct PipelineTestResult {
@@ -49,7 +45,6 @@ pub struct PipelineTestResult {
     pub stats: db::Stats,
 }
 
-#[cfg(any(test, debug_assertions))]
 async fn transcribe_fixture_provider(
     audio: &CapturedAudio,
     config: &store::PipelineConfig,
@@ -57,7 +52,6 @@ async fn transcribe_fixture_provider(
     model: &str,
 ) -> anyhow::Result<String> {
     if provider_id == store::LOCAL {
-        #[cfg(any(test, debug_assertions))]
         if let Some(result) =
             crate::testing::resolve_provider_fixture("transcription", provider_id, model)
         {
@@ -80,7 +74,6 @@ async fn transcribe_fixture_provider(
     .await
 }
 
-#[cfg(any(test, debug_assertions))]
 #[allow(dead_code)]
 pub async fn run_pipeline_fixture(
     request: PipelineTestRequest,
@@ -179,15 +172,14 @@ pub async fn run_pipeline_fixture(
     } else {
         injected_text
     };
-    let injected_text = request.config.t3_skill_catalog.as_ref().map_or_else(
-        || injected_text.clone(),
-        |catalog| catalog.normalize_mentions(&injected_text),
-    );
-    let clean_for_insert = injected_text.clone();
+    let injected_text = match &request.config.t3_skill_catalog {
+        Some(catalog) => catalog.normalize_mentions(&injected_text),
+        None => injected_text,
+    };
     let history_entry = db::insert_transcription_with_metrics(
         &db_handle,
         &raw_text,
-        &clean_for_insert,
+        &injected_text,
         0,
         request.audio.duration_ms as i64,
         &api_used,

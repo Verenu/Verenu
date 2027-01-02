@@ -34,7 +34,6 @@
   let saving = $state(false);
   let error = $state('');
   let labelInput = $state<HTMLInputElement | null>(null);
-  /** Set once the sub-app exists, so a second try only repeats the part that failed. Its name and rule are fixed by then. */
   let created = $state.raw<ContextSubApp | null>(null);
   const locked = $derived(saving || created !== null);
 
@@ -71,7 +70,6 @@
     void save();
   }
 
-  /** Escape closes an open menu first. */
   function close() {
     if (!document.querySelector('.sub-app-sheet [aria-expanded="true"]')) onClose();
   }

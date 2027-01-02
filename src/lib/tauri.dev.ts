@@ -2,6 +2,7 @@ import { DEV_LOCAL_STT_MANIFESTS, DEV_LOCAL_LLM_MANIFESTS } from './tauri.dev.mo
 import { devInsights, devInsightsPricing } from './tauri.dev.insights';
 import { defaultHotkey } from './platform';
 import type { BrowserApps } from './appAccess';
+import type { Context as DevContext, Snippet as DevSnippet } from './stores.svelte';
 import type {
   CommandArgs,
   EventHandler,
@@ -17,22 +18,11 @@ import type {
   LocalLlmDownloadProgressPayload,
   LocalLlmModelEventPayload,
   LocalLlmVerificationProgressPayload,
-  LocalLlmRuntimeInfo,
   LocalLlmRuntimeDownloadProgressPayload,
   LocalLlmRuntimeEventPayload,
 } from './tauri.types';
 
 type CreatedRecordMeta = { id: number; created_at: string };
-type DevSnippet = {
-  id: number;
-  trigger: string;
-  expansion: string;
-  instructions: string;
-  use_count: number;
-  created_at: string;
-  inherited_from_everywhere?: boolean;
-  assigned_to_context?: boolean;
-};
 type DevDictionaryEntry = {
   id: number;
   term: string;
@@ -62,24 +52,6 @@ type DevDictionaryCorrection = {
   confidence_tier: 'manual' | 'low' | 'medium' | 'high';
   last_seen_at: string | null;
   created_at: string;
-};
-type DevContext = {
-  id: number;
-  name: string;
-  is_everywhere: boolean;
-  icon: string | null;
-  tone: string | null;
-  cleanup_intensity: string | null;
-  color: string | null;
-  custom_instructions: string | null;
-  contextual_formatting_disabled: boolean;
-  paste_in_chunks: boolean;
-  t3_skill_mentions_disabled?: boolean;
-  contextual_formatting_override: boolean | null;
-  send_phrase_override?: boolean | null;
-  pinned_at: string | null;
-  created_at: string;
-  updated_at: string;
 };
 type DevContextTarget = {
   id: number;
@@ -112,7 +84,6 @@ const DEV_LOCAL_STT_STATE_KEY = 'verenu:dev-local-stt-state';
 const DEV_LOCAL_LLM_MODELS_KEY = 'verenu:dev-local-llm-models';
 const DEV_LOCAL_LLM_STATE_KEY = 'verenu:dev-local-llm-state';
 const DEV_LOCAL_LLM_RUNTIME_KEY = 'verenu:dev-local-llm-runtime';
-/** Optional synthetic history for the browser preview. Set this localStorage key to an array of rows, newest first. */
 const DEV_HISTORY_KEY = 'verenu:dev-history';
 type DevHistoryEntry = { id: number; clean_text: string; words: number; created_at: string; app_name?: string | null; website_domain?: string | null };
 
@@ -700,7 +671,6 @@ type DevConsentStatus = 'unanswered' | 'skipped' | 'accepted' | 'update_required
 const DEV_CONSENT_KEY = 'verenu-dev-consent';
 const DEV_CONSENT_VERSION = '2026-11-03';
 
-/** Set localStorage `verenu-dev-consent` to a status to exercise the prompts. */
 function devConsentState(next?: DevConsentStatus) {
   if (next) localStorage.setItem(DEV_CONSENT_KEY, next);
   const status = (localStorage.getItem(DEV_CONSENT_KEY) as DevConsentStatus | null) ?? 'unanswered';
@@ -713,7 +683,6 @@ function devConsentState(next?: DevConsentStatus) {
   };
 }
 
-/** Opt-in state for screenshots and tests: `verenu:dev-<name>` in localStorage replaces a mock response. */
 function devPreview<T>(name: string): T | null {
   try { return JSON.parse(localStorage.getItem(`verenu:dev-${name}`) ?? 'null') as T | null; } catch { return null; }
 }
@@ -730,7 +699,6 @@ const devMicrophones = [
 ];
 
 let devMicrophoneTimer: ReturnType<typeof setInterval> | undefined;
-/** Speech-shaped levels, without a microphone. */
 function devMicrophoneTest(): void {
   clearInterval(devMicrophoneTimer);
   let tick = 0;
@@ -743,7 +711,6 @@ function devMicrophoneTest(): void {
   }, 50);
 }
 
-/** Set these localStorage keys to preview access requests, granted apps and browsers. */
 const DEV_PAIRING_KEY = 'verenu-dev-pairing';
 const DEV_ACCESS_KEY = 'verenu-dev-access';
 const DEV_BROWSER_APPS_KEY = 'verenu-dev-browser-apps';
@@ -1270,8 +1237,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'android_show_pill':
       writeDevSetting('__android_pill_hidden_ms', 0);
       return 0 as T;
-    case 'android_evaluate_permissions':
-      return { functional: true } as T;
     case 'android_request_permission': {
       const saved = getDevSetting('__android_permissions') as Record<string, string> | null;
       if (saved) writeDevSetting('__android_permissions', { ...saved, [String(args?.permission)]: 'granted' });
@@ -1361,8 +1326,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'stop_microphone_test':
       clearInterval(devMicrophoneTimer);
       return undefined as T;
-    case 'get_recent_auto_learn_activity':
-    case 'get_recent_logs':
     case 'get_installed_apps':
       return [
         { name: 'Google Chrome', exe: 'chrome.exe', developer: 'Google LLC' },
@@ -1558,7 +1521,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     }
     case 'download_local_llm_model': {
       const modelId = String(args?.modelId ?? '');
-      // The backend installs its engine along with the first cleanup model.
       if (!readDevLocalLlmRuntimeState().installed) writeDevLocalLlmRuntimeState({ installed: true, is_downloading: false });
       const state = readDevLocalLlmModelsState();
       const loadState = readDevLocalLlmState();
@@ -1775,9 +1737,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'request_accessibility_permission':
       writeDevSetting('accessibility_permission_status', 'authorized');
       return devPermissionSnapshot(args?.provider) as T;
-    case 'request_microphone_permission':
-      writeDevSetting('microphone_permission_status', 'authorized');
-      return 'authorized' as T;
     case 'request_microphone_permission_snapshot':
       writeDevSetting('microphone_permission_status', 'authorized');
       return devPermissionSnapshot(args?.provider) as T;
@@ -1841,8 +1800,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return 0 as T;
     case 'check_hotkey':
       return true as T;
-    case 'stop_and_transcribe_input':
-      return '' as T;
     case 'save_api_key':
     case 'delete_api_key': {
       const provider = String(args?.provider ?? '');
@@ -1876,7 +1833,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'open_microphone_settings':
     case 'open_notifications_settings':
     case 'restart_app':
-    case 'start_input_recording':
     case 'stop_setup_try_recording':
     case 'discard_setup_try_recording':
     case 'retry_transcription':
@@ -1905,9 +1861,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         targetContext &&
         snippetAssignments.snippets[String(DEV_EVERYWHERE_CONTEXT_ID)] === undefined
       ) {
-        // An absent Everywhere bucket represents the legacy default where
-        // existing snippets are global. Snapshot that set before creating a
-        // context-only snippet so it does not become global by accident.
         snippetAssignments.snippets[String(DEV_EVERYWHERE_CONTEXT_ID)] = rows.map((row) => row.id);
       }
       if (existing) {
@@ -2207,8 +2160,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'sync_respond_to_pairing':
       devSyncPairing = null;
       return undefined as T;
-    case 'sync_get_diagnostics':
-      return { log_entries: 0, peers: [] } as T;
     default:
       throw new Error(`Tauri command "${command}" is unavailable in browser dev mode.`);
   }

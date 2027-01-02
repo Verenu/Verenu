@@ -1,10 +1,7 @@
-//! Tests of the `verenu-echo-canceller` crate, kept here so the app's test run covers them.
-
 use verenu_echo_canceller::EchoCanceller;
 
 const RATE: u32 = 48_000;
 
-/// Bursts of low-passed noise, loud for a syllable and quieter between.
 fn voice(seed: u32, seconds: f64, level: f32, rate: u32) -> Vec<f32> {
     let mut state = seed;
     let mut smooth = 0.0;
@@ -23,7 +20,6 @@ fn stereo(mono: &[f32]) -> Vec<f32> {
     mono.iter().flat_map(|&s| [s, 0.8 * s]).collect()
 }
 
-/// A direct path and a few reflections, `delay` milliseconds after playback.
 fn echo_of(played: &[f32], delay: f64, rate: u32) -> Vec<f32> {
     let mut echo = vec![0.0; played.len()];
     for (extra, gain) in [
@@ -49,13 +45,10 @@ struct Session<'a> {
     rate: u32,
     microphone: &'a [f32],
     reference: &'a [f32],
-    /// The reference stream begins this much before the microphone.
     lead: f64,
 }
 
 impl Session<'_> {
-    /// Feeds both streams in 20 ms chunks as they would arrive. Returns the
-    /// output and the most audio that was waiting at any time.
     fn run(&self) -> (Vec<f32>, f64) {
         let rate = f64::from(self.rate);
         let chunk = self.rate as usize / 50;
@@ -86,7 +79,6 @@ fn power(samples: &[f32]) -> f32 {
     samples.iter().map(|s| s * s).sum()
 }
 
-/// How many decibels of `echo` are gone from `output`, where `voice` should remain.
 fn removed(echo: &[f32], voice: &[f32], output: &[f32], from: f64, to: f64, rate: u32) -> f32 {
     let range = (from * f64::from(rate)) as usize..(to * f64::from(rate)) as usize;
     let left: Vec<f32> = output[range.clone()]
@@ -100,7 +92,6 @@ fn removed(echo: &[f32], voice: &[f32], output: &[f32], from: f64, to: f64, rate
 #[test]
 fn the_first_words_have_no_echo() {
     for (rate, seconds) in [(RATE, 3.4), (RATE, 1.2), (44_100, 1.5), (16_000, 1.5)] {
-        // Playback was already running when the recording began.
         let played = voice(7, seconds + 0.1, 1.0, rate);
         let lead = (0.1 * f64::from(rate)) as usize;
         let echo = &echo_of(&played, 60.0, rate)[lead..];
@@ -114,7 +105,6 @@ fn the_first_words_have_no_echo() {
         .run();
         assert_eq!(output.len(), talking[..].len().min(echo.len()));
         let first = removed(echo, &talking, &output, 0.0, 0.5, rate);
-        // A short recording gives the filter less to learn from.
         let least = if seconds > 2.0 { 15.0 } else { 8.0 };
         assert!(
             first > least,
@@ -198,7 +188,6 @@ fn losing_the_speaker_audio_midway_keeps_every_sample() {
     assert_eq!(output.len(), echo.len());
     let silence = vec![0.0; echo.len()];
     assert!(removed(&echo, &silence, &output, 0.5, 2.8, RATE) > 15.0);
-    // Past the end the echo is back, but the recording is still there.
     let tail = removed(&echo, &silence, &output, 3.6, 4.4, RATE);
     assert!(tail.abs() < 1.0, "{tail:.1} dB");
 }
@@ -227,7 +216,6 @@ fn follows_an_echo_that_moves_out_of_reach() {
 
 #[test]
 fn lost_microphone_samples_do_not_bring_the_echo_back() {
-    // A busy computer drops buffers. Each drop moves the echo by 11 ms.
     let played = voice(7, 6.0, 1.0, RATE);
     let mut echo = echo_of(&played, 60.0, RATE);
     let mut talking = voice(11, 6.0, 0.2, RATE);
@@ -251,7 +239,6 @@ fn lost_microphone_samples_do_not_bring_the_echo_back() {
 
 #[test]
 fn recovers_after_a_gap_in_the_speaker_audio() {
-    // The output changes 3.5 s in. Nothing plays or arrives for 0.4 s.
     let chunk = RATE as usize / 50;
     let gap = 175..195;
     let mut played = voice(7, 6.0, 1.0, RATE);

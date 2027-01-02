@@ -7,7 +7,6 @@ import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import { Verenu } from '../index.js';
 
-// A stand-in for Verenu that follows docs/DICTATION_API.md.
 const instance = '11111111-1111-4111-8111-111111111111';
 const secret = 'ab'.repeat(32);
 let grants, answer, session, starts, seen, requests, exitsAfterProof;
@@ -79,7 +78,6 @@ test('returns the text after stop', async () => {
   await verenu.connect();
   const states = [];
   let dictation;
-  // Each status call reports only the latest state, so stop once the first one has arrived.
   await new Promise((resolve) => { dictation = verenu.start({ onState: (state) => { states.push(state); resolve(); } }); });
   dictation = await dictation;
   assert.equal(await dictation.stop(), 'Hello, world.');

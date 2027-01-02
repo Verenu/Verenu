@@ -1,5 +1,3 @@
-//! `/v1/dictation/*`. Handlers stay outside the agent request gate, so a long poll
-//! never holds up a stop.
 use super::{AppSession, CancelReason, StartError};
 use crate::{agent_api::Agent, app_access::Grant, media::audio::MAX_RECORDING_SECONDS};
 use axum::{
@@ -151,7 +149,6 @@ async fn start(State(agent): State<Agent>, headers: HeaderMap, body: Bytes) -> R
             "The site must be a bare host name",
         ));
     }
-    // Spawned, so a client that disconnects now still gets a supervised session.
     let session = tokio::spawn(super::start(agent.app().clone(), grant, request.site))
         .await
         .map_err(|_| StartError::Internal)??;

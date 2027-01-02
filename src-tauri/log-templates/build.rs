@@ -52,7 +52,6 @@ fn literals(source: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Length of the plain string literal at the start of `text`, with its quotes.
 fn string_end(text: &str) -> Option<usize> {
     let mut escaped = false;
     for (index, c) in text.strip_prefix('"')?.char_indices() {

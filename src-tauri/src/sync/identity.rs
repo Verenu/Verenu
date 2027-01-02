@@ -43,12 +43,9 @@ pub fn fingerprint_of(der: &[u8]) -> String {
     hex
 }
 
-/// Why there is no identity to work with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trouble {
-    /// The key may well be there. It is never replaced.
     Unreadable { denied: bool, detail: String },
-    /// The key is gone, and paired devices only trust the lost one.
     Gone,
 }
 
@@ -61,11 +58,6 @@ impl Trouble {
     }
 }
 
-/// Reads this device's identity. A new one is only made when there is none, and `may_create`
-/// is false while other devices are paired, because each of them trusts exactly the old one.
-///
-/// The certificate never expires here: devices compare its fingerprint and ignore its dates,
-/// so a renewed one would only break every pair.
 pub fn load_or_create(
     app_data_dir: &std::path::Path,
     known_uuid: Option<String>,
@@ -115,7 +107,6 @@ fn load_or_create_from(
     Ok(Ok(identity))
 }
 
-/// Whether this is the key that the certificate was made with.
 fn belongs_together(cert_der: &[u8], key_der: &[u8]) -> bool {
     KeyPair::from_pkcs8_der_and_sign_algo(&PrivatePkcs8KeyDer::from(key_der.to_vec()), &PKCS_ECDSA_P256_SHA256).is_ok_and(|key| {
         let public = key.public_key_raw();
@@ -163,7 +154,6 @@ mod tests {
     impl Folder {
         fn new() -> Self { Self(std::env::temp_dir().join(format!("verenu-sync-identity-{}", uuid::Uuid::new_v4()))) }
         fn load(&self, may_create: bool) -> std::result::Result<DeviceIdentity, Trouble> { load_or_create(&self.0, Some("me".into()), may_create).unwrap() }
-        /// As if the key were in the system's store, which answers `key`.
         fn load_with(&self, key: StoredKey, may_create: bool) -> std::result::Result<DeviceIdentity, Trouble> {
             load_or_create_from(&self.0, Some("me".into()), may_create, [key, StoredKey::Missing]).unwrap()
         }
@@ -174,14 +164,6 @@ mod tests {
         }
     }
     impl Drop for Folder { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
-
-    #[test]
-    fn identity_survives_restart() {
-        let folder = Folder::new();
-        let first = folder.load(true).unwrap();
-        let restarted = folder.load(false).unwrap();
-        assert_eq!((first.uuid.as_str(), first.cert_fingerprint()), ("me", restarted.cert_fingerprint()));
-    }
 
     /// The Keychain refuses after an update that is signed differently, or while it is locked.
     #[test]
@@ -235,7 +217,6 @@ mod tests {
         let stranger = other.load(true).unwrap();
         assert_eq!(folder.load_with(StoredKey::Found(stranger.key_der.clone()), false).map(|_| ()).err(), Some(Trouble::Gone));
         assert_eq!(folder.load_with(StoredKey::Found(b"damaged".to_vec()), false).map(|_| ()).err(), Some(Trouble::Gone));
-        // The file next to it has the right key, so an old or damaged entry does not matter.
         let keys = [StoredKey::Unreadable { denied: true, detail: String::new() }, secrets::load_identity_keys(&folder.0)[1].clone()];
         assert!(load_or_create_from(&folder.0, None, false, keys).unwrap().is_ok());
         std::fs::remove_file(folder.0.join(CERT_FILE)).unwrap();

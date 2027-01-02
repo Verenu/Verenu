@@ -9,6 +9,11 @@ import { stalePidFiles } from './probes.js';
 const result = (name, status, message) => ({ name, status, message });
 const exists = p => access(p, constants.X_OK).then(() => true, () => false);
 const names = p => readdir(p).catch(() => []);
+async function sha256(p) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(p)) hash.update(chunk);
+  return hash.digest('hex');
+}
 
 export async function nativeChecks({ dataDir, settings, env = process.env, platform = process.platform, run = spawnSync }) {
   const paths = (env.PATH || '').split(delimiter).filter(Boolean);
@@ -22,7 +27,7 @@ export async function nativeChecks({ dataDir, settings, env = process.env, platf
       const content = await readFile(p, 'utf8');
       crash ||= /(?:panic(?:ked)? at|fatal startup|frontend watchdog|segmentation fault)/i.test(content);
       keyringError ||= /(?:secret service|keyring|keychain|credential manager).{0,100}(?:unavailable|locked|failed|error)/i.test(content);
-    } catch { /* A non-readable log cannot establish an error. */ }
+    } catch { }
   }
   const launch = result('launch', !binary ? 'warn' : crash ? 'fail' : 'pass', !binary ? 'Executable not found on PATH. Set VERENU_BINARY to the installed binary.' : crash ? 'Executable found; logs contain a crash marker. Inspect local logs.' : 'Executable is present and executable; no crash markers found in inspected logs.');
   let keyring;
@@ -58,9 +63,7 @@ export async function nativeChecks({ dataDir, settings, env = process.env, platf
         if (/\.(partial|tmp)$/i.test(entry) || (info.isFile() && info.size === 0)) partial = true;
         if (info.isFile()) inspected++;
         if (info.isFile() && expectedHashes.has(entry)) {
-          const hash = createHash('sha256');
-          for await (const chunk of createReadStream(p)) hash.update(chunk);
-          if (hash.digest('hex') !== expectedHashes.get(entry)) partial = true;
+          if (await sha256(p) !== expectedHashes.get(entry)) partial = true;
           else verified++;
         }
         if (info.isFile() && entry === 'manifest.json' && info.size < 1_000_000) {
@@ -69,9 +72,7 @@ export async function nativeChecks({ dataDir, settings, env = process.env, platf
             if (typeof file.name !== 'string' || basename(file.name) !== file.name || !/^[a-f0-9]{64}$/i.test(file.sha256)) { partial = true; continue; }
             const artifact = join(dir, file.name), artifactInfo = await lstat(artifact);
             if (!artifactInfo.isFile() || artifactInfo.isSymbolicLink() || (Number.isSafeInteger(file.size) && artifactInfo.size !== file.size)) { partial = true; continue; }
-            const hash = createHash('sha256');
-            for await (const chunk of createReadStream(artifact)) hash.update(chunk);
-            if (hash.digest('hex') !== file.sha256.toLowerCase()) partial = true;
+            if (await sha256(artifact) !== file.sha256.toLowerCase()) partial = true;
             else verified++;
           }
         }
@@ -117,9 +118,7 @@ export async function nativeChecks({ dataDir, settings, env = process.env, platf
         const path = join(root, file.path);
         const artifactInfo = await lstat(path);
         if (!artifactInfo.isFile() || artifactInfo.isSymbolicLink() || artifactInfo.size !== file.size) { partial = true; continue; }
-        const hash = createHash('sha256');
-        for await (const chunk of createReadStream(path)) hash.update(chunk);
-        if (hash.digest('hex') !== file.sha256) partial = true;
+        if (await sha256(path) !== file.sha256) partial = true;
         else verified++;
       }
     } catch { partial = true; }

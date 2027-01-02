@@ -16,7 +16,7 @@
   import SiteIcon from '../../components/SiteIcon.svelte';
   import SubAppIcon from '../../components/SubAppIcon.svelte';
   import TargetChip from './TargetChip.svelte';
-  import TargetPicker, { appKey, siteKey, type TargetPick } from './TargetPicker.svelte';
+  import TargetPicker, { appKey, type TargetPick } from './TargetPicker.svelte';
 
   let { onclose, onerror }: { onclose: () => void; onerror: (message: string) => void } = $props();
 
@@ -39,7 +39,6 @@
   };
   const moving = $derived(picks.map((pick) => ({ label: pick.label, owner: ownerOf(pick) })).filter((item) => item.owner));
 
-  /** Apps a template added, so switching templates swaps those and keeps what the person picked. */
   let fromTemplate = new Set<string>();
 
   function useTemplate(next: ContextTemplate) {
@@ -61,7 +60,6 @@
   }
 
   async function create() {
-    // Enter in either field can arrive again while the group is being made.
     if (busy) return;
     const finalName = name.trim();
     if (!finalName) { error = 'Give this group a name.'; nameInput?.focus(); return; }

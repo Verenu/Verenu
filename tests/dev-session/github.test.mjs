@@ -70,7 +70,6 @@ test('updates and contributions ask GitHub rarely, and only the stand-in', { tim
         await assert.rejects(check(false), (error) => error.message.includes(text));
       }
       github.requests();
-      // A channel that nothing is known about yet.
       await invoke('save_setting', { key: 'beta_updates_enabled', value: false });
       await assert.rejects(check(true), (error) => error.message.includes('Try again in 40 minutes.'));
       assert.deepEqual(github.requests(), [], 'no request while GitHub refuses');

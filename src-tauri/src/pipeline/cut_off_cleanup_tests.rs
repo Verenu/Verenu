@@ -1,7 +1,6 @@
 use super::*;
 use std::io::{Read, Write};
 
-/// A stand-in provider's cleanup reply. `CutOff` holds the reported reason.
 #[derive(Clone, Copy)]
 enum Reply {
     CutOff(&'static str),
@@ -37,9 +36,6 @@ fn chinese(sentences: usize) -> Dictation {
     }
 }
 
-/// Serves transcription, Anthropic cleanup, and the local model server. A
-/// cut-off reply stops at the request's own `max_tokens`, or halfway if that
-/// would fit the whole reply. The last reply repeats.
 fn provider(dictation: &Dictation, replies: Vec<Reply>) -> (String, Arc<Mutex<Vec<String>>>) {
     crate::legal_consent::enable_test_consent();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -109,8 +105,6 @@ fn provider(dictation: &Dictation, replies: Vec<Reply>) -> (String, Arc<Mutex<Ve
     (url, models)
 }
 
-/// Dictates through transcription, cleanup, history, and insertion on Medium.
-/// Returns the pasted text and the model of every cleanup call.
 async fn dictate(dictation: &Dictation, on_device: bool, replies: Vec<Reply>) -> (String, Vec<String>) {
     let _local_models = install_local_cleanup_models(&["gemma-4-e2b"]);
     reset();
@@ -147,7 +141,7 @@ async fn dictate(dictation: &Dictation, on_device: bool, replies: Vec<Reply>) ->
 
 #[tokio::test(flavor = "current_thread")]
 async fn cut_off_cleanup_replies_paste_the_whole_dictation() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let anthropic: &[&str] = &["first", "second", "third"];
     let on_device: &[&str] = &["gemma-4-e2b", "gemma-4-e2b"];
     let cases = [
@@ -160,12 +154,6 @@ async fn cut_off_cleanup_replies_paste_the_whole_dictation() {
     let mut failures = Vec::new();
     for (name, dictation, local, reason, expected_calls) in cases {
         let (pasted, calls) = dictate(&dictation, local, vec![Reply::CutOff(reason)]).await;
-        println!(
-            "{name}: spoken={} pasted={} calls={}",
-            dictation.spoken.chars().count(),
-            pasted.chars().count(),
-            calls.len()
-        );
         if pasted != dictation.spoken || calls != expected_calls {
             failures.push(name);
         }
@@ -175,7 +163,7 @@ async fn cut_off_cleanup_replies_paste_the_whole_dictation() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn complete_cleanup_replies_are_still_pasted() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     let cut = Reply::CutOff;
     let done = Reply::Complete;
     let cases: [(&str, bool, Vec<Reply>, &[&str]); 4] = [
@@ -187,7 +175,6 @@ async fn complete_cleanup_replies_are_still_pasted() {
     for (name, local, replies, expected_calls) in cases {
         let dictation = english(75);
         let (pasted, calls) = dictate(&dictation, local, replies).await;
-        println!("{name}: pasted={} calls={}", pasted.chars().count(), calls.len());
         assert!(pasted == dictation.cleaned, "{name}: cleaned text was not pasted");
         assert_eq!(calls, expected_calls, "{name}");
     }

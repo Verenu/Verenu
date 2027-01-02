@@ -10,46 +10,26 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 #[cfg(windows)]
-const BROWSER_EXES: &[(&str, &str)] = &[
-    ("chrome.exe", "Google Chrome"),
-    ("msedge.exe", "Microsoft Edge"),
-    ("firefox.exe", "Firefox"),
-    ("brave.exe", "Brave"),
-    ("opera.exe", "Opera"),
-    ("vivaldi.exe", "Vivaldi"),
-    ("arc.exe", "Arc"),
-    ("waterfox.exe", "Waterfox"),
-    ("librewolf.exe", "LibreWolf"),
+const BROWSER_EXES: &[&str] = &[
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "arc.exe",
+    "waterfox.exe", "librewolf.exe",
 ];
 
 #[cfg(target_os = "macos")]
-const BROWSER_EXES: &[(&str, &str)] = &[
-    ("google chrome.app", "Google Chrome"),
-    ("safari.app", "Safari"),
-    ("microsoft edge.app", "Microsoft Edge"),
-    ("firefox.app", "Firefox"),
-    ("brave browser.app", "Brave"),
-    ("arc.app", "Arc"),
+const BROWSER_EXES: &[&str] = &[
+    "google chrome.app", "safari.app", "microsoft edge.app", "firefox.app", "brave browser.app",
+    "arc.app",
 ];
 
 #[cfg(target_os = "linux")]
-const BROWSER_EXES: &[(&str, &str)] = &[
-    ("google-chrome", "Google Chrome"), ("google-chrome-stable", "Google Chrome"),
-    ("chromium", "Chromium"), ("brave-browser", "Brave"), ("firefox", "Firefox"),
-    ("librewolf", "LibreWolf"), ("microsoft-edge", "Microsoft Edge"),
-    ("vivaldi-stable", "Vivaldi"), ("zen", "Zen Browser"),
-    ("chrome", "Google Chrome"), ("chromium-browser", "Chromium"),
-    ("brave", "Brave"), ("brave-browser-beta", "Brave"),
-    ("brave-browser-nightly", "Brave"), ("firefox-esr", "Firefox"),
-    ("firefox-bin", "Firefox"), ("waterfox", "Waterfox"),
-    ("microsoft-edge-stable", "Microsoft Edge"), ("microsoft-edge-beta", "Microsoft Edge"),
-    ("microsoft-edge-dev", "Microsoft Edge"), ("vivaldi", "Vivaldi"),
-    ("vivaldi-snapshot", "Vivaldi"), ("opera", "Opera"),
-    ("google-chrome-beta", "Google Chrome"), ("google-chrome-unstable", "Google Chrome"),
-    ("org.mozilla.firefox", "Firefox"), ("org.chromium.chromium", "Chromium"),
-    ("com.google.chrome", "Google Chrome"), ("com.brave.browser", "Brave"),
-    ("io.gitlab.librewolf-community", "LibreWolf"),
-    ("app.zen_browser.zen", "Zen Browser"),
+const BROWSER_EXES: &[&str] = &[
+    "google-chrome", "google-chrome-stable", "chromium", "brave-browser", "firefox", "librewolf",
+    "microsoft-edge", "vivaldi-stable", "zen", "chrome", "chromium-browser", "brave",
+    "brave-browser-beta", "brave-browser-nightly", "firefox-esr", "firefox-bin", "waterfox",
+    "microsoft-edge-stable", "microsoft-edge-beta", "microsoft-edge-dev", "vivaldi",
+    "vivaldi-snapshot", "opera", "google-chrome-beta", "google-chrome-unstable",
+    "org.mozilla.firefox", "org.chromium.chromium", "com.google.chrome", "com.brave.browser",
+    "io.gitlab.librewolf-community", "app.zen_browser.zen",
 ];
 
 pub fn get_foreground_hwnd() -> usize {
@@ -76,7 +56,7 @@ pub fn get_foreground_hwnd() -> usize {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn is_browser_exe(process_name: &str) -> bool {
-    BROWSER_EXES.iter().any(|(exe, _)| exe.eq_ignore_ascii_case(process_name))
+    BROWSER_EXES.iter().any(|exe| exe.eq_ignore_ascii_case(process_name))
 }
 
 pub fn is_browser_target(process_name: &str, target_id: usize) -> bool {

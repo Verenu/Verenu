@@ -1,21 +1,12 @@
-// Chooses the checks a nightly still needs. The nightly is one commit on top of
-// master that only changes the version. Lints and dependency audits do not read the
-// version, so one that passed in PR Checks for exactly that master commit is not run
-// again. The Mac tests are not either, because Macs are scarce and the same tests run
-// on Linux and Windows with the nightly version. All other tests always run: some
-// parts of Verenu, and some mistakes in tests, only show in a nightly version.
-// If the results cannot be read, everything runs.
 import { fileURLToPath } from 'node:url';
 import { githubClient, setOutput } from './github.mjs';
 
-// `covers` is the name of the PR Checks job that runs the same check.
 export const checks = {
   audits: [{ covers: 'Dependency audits' }],
   linux: [{ covers: 'Linux native regressions' }],
   rust: [
     { row: { os: 'windows-latest', check: 'test' }, covers: null },
     { row: { os: 'windows-latest', check: 'clippy' }, covers: 'Rust lint (windows-latest)' },
-    // One Mac does both, which leaves runners free for the installer build.
     { row: { os: 'macos-latest', check: 'all' }, covers: 'Rust and native checks (macos-latest)' },
   ],
 };
@@ -29,7 +20,6 @@ export function planNightly(passed) {
   };
 }
 
-/** Names of the PR Checks jobs that passed for a push of exactly this commit to master. */
 export async function passedOnMaster(github, sha) {
   const { workflow_runs: runs } = await github.json(`actions/workflows/pr-checks.yml/runs?event=push&branch=master&head_sha=${sha}`);
   const passed = new Set();

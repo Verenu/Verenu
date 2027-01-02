@@ -23,7 +23,6 @@ const SESSION_VERSION: u32 = 1;
 const TARGET_RATE: u32 = 16_000;
 const LIVE_DIR: &str = "live";
 const COMMITTED_DIR: &str = "committed";
-/// Dictations that a newer one overtook. The rest of the name puts them in order.
 const WAITING_PREFIX: &str = "waiting-";
 const SESSION_FILE: &str = "session.json";
 const AUDIO_FILE: &str = "audio.pcm";
@@ -60,23 +59,8 @@ pub struct LoadedTake {
 }
 
 impl LoadedTake {
-    fn usable_samples(&self) -> u64 {
-        self.samples_16k.len() as u64
-    }
-
-    fn duration_ms(&self) -> u64 {
-        if self.meta.sample_rate == 0 {
-            0
-        } else {
-            self.usable_samples() * 1000 / u64::from(self.meta.sample_rate)
-        }
-    }
-
     fn passes_gates(&self) -> bool {
-        if self.duration_ms() < MIN_RECORDING_MS {
-            return false;
-        }
-        audio::rms_f32(&self.samples_16k) >= MIN_RECORDING_RMS
+        self.meta.duration_ms >= MIN_RECORDING_MS && audio::rms_f32(&self.samples_16k) >= MIN_RECORDING_RMS
     }
 
     fn origin(&self) -> CaptureOrigin {
@@ -97,7 +81,7 @@ pub fn failover_dir() -> PathBuf {
     crate::app_data_dir().join("dictation-failover")
 }
 
-fn now_unix() -> i64 {
+pub(super) fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -121,13 +105,9 @@ fn slot_dir(root: &Path, live: bool) -> PathBuf {
     root.join(if live { LIVE_DIR } else { COMMITTED_DIR })
 }
 
-/// The recordings that are being closed. Their files are not in their final place yet.
 static CLOSING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-/// How long the files of the next recording wait for that.
 const CLOSING_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Held from the end of a recording until its copy is stored or thrown away. The next
-/// recording can start meanwhile, but writes its own files only afterwards.
 pub(crate) struct Closing(u64);
 
 impl Closing {
@@ -145,8 +125,6 @@ impl Drop for Closing {
     }
 }
 
-/// The ones a recording that starts now has to wait for. Its own closing comes later, and must
-/// not count, because that waits for its files.
 fn closing_now() -> Vec<u64> {
     CLOSING.lock().unwrap_or_else(|error| error.into_inner()).clone()
 }
@@ -157,7 +135,6 @@ fn any_still_closing(before: &[u64]) -> bool {
 
 static IN_USE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Held while a dictation is worked on, so that a newer one does not delete its copy.
 pub(super) struct InUse(String);
 
 impl InUse {
@@ -184,7 +161,6 @@ fn dir_id(dir: &Path) -> Option<String> {
     load_session(&dir.join(SESSION_FILE)).map(|meta| meta.id)
 }
 
-/// The overtaken dictations, oldest first.
 fn waiting_dirs(root: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<(u128, PathBuf)> = fs::read_dir(root)
         .into_iter()
@@ -200,8 +176,6 @@ fn waiting_dirs(root: &Path) -> Vec<PathBuf> {
     dirs.into_iter().map(|(_, dir)| dir).collect()
 }
 
-/// Frees the committed slot. A dictation that is still being worked on moves aside, unless it
-/// is the one the slot is freed for. Nothing else is needed any more.
 fn make_room(root: &Path, for_id: Option<&str>) {
     let keep = |id: &Option<String>| id.as_deref().is_some_and(|id| Some(id) != for_id && is_in_use(id));
     for dir in waiting_dirs(root) {
@@ -261,11 +235,7 @@ fn write_session_atomic(path: &Path, meta: &SessionMeta) -> anyhow::Result<()> {
     let json = serde_json::to_vec_pretty(meta)?;
     let tmp = path.with_extension("json.tmp");
     {
-        let mut f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&tmp)?;
+        let mut f = File::create(&tmp)?;
         f.write_all(&json)?;
         f.sync_all()?;
     }
@@ -404,7 +374,6 @@ pub fn abandon_live() {
     delete_live(&failover_dir());
 }
 
-/// Deletes everything except what a running dictation still needs.
 pub fn discard_durable() {
     discard_unused(&failover_dir());
 }
@@ -417,7 +386,6 @@ fn discard_unused(root: &Path) {
     let _ = fs::remove_dir(root);
 }
 
-/// Deletes the unfinished files of one recording, and leaves those of another alone.
 pub fn abandon_live_of(id: &str) {
     abandon_live_in(&failover_dir(), id);
 }
@@ -429,7 +397,6 @@ fn abandon_live_in(root: &Path, id: &str) {
     }
 }
 
-/// Deletes what is on disk for one recording, and nothing that belongs to another.
 pub fn discard_recording_with(id: &str) {
     discard_with(&failover_dir(), id);
 }
@@ -453,18 +420,6 @@ fn write_pcm(writer: &mut impl Write, samples: &[f32]) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-fn write_slot(
-    root: &Path,
-    live: bool,
-    id: &str,
-    kind: FailoverKind,
-    started_at_unix: i64,
-    samples_16k: &[f32],
-) -> anyhow::Result<()> {
-    write_slot_with_context(root, live, id, kind, started_at_unix, None, samples_16k)
-}
-
 fn write_slot_with_context(
     root: &Path,
     live: bool,
@@ -485,11 +440,7 @@ fn write_slot_with_context(
     let tmp = dir.join("audio.pcm.tmp");
     let dest = dir.join(AUDIO_FILE);
     {
-        let mut f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&tmp)?;
+        let mut f = File::create(&tmp)?;
         write_pcm(&mut f, samples_16k)?;
         f.sync_all()?;
     }
@@ -508,17 +459,6 @@ fn write_slot_with_context(
     };
     write_session_atomic(&dir.join(SESSION_FILE), &meta)?;
     Ok(())
-}
-
-#[cfg(test)]
-pub fn write_committed(
-    root: &Path,
-    id: &str,
-    kind: FailoverKind,
-    started_at_unix: i64,
-    samples_16k: &[f32],
-) -> anyhow::Result<()> {
-    write_committed_with_context(root, id, kind, started_at_unix, None, samples_16k)
 }
 
 pub fn write_committed_with_context(
@@ -549,28 +489,29 @@ pub fn write_committed_with_context(
     Ok(())
 }
 
+fn sum_of_squares(samples: &[f32]) -> f64 {
+    samples.iter().map(|s| f64::from(*s) * f64::from(*s)).sum()
+}
+
 fn id_prefix(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-/// What to offer after a crash. Dictations that were being worked on at the same time come
-/// back as one, in the order they were spoken.
+fn is_current(meta: &SessionMeta, now_unix: i64) -> bool {
+    meta.started_at_unix <= now_unix && meta.started_at_unix.saturating_add(TTL_SECS) > now_unix
+}
+
 pub fn restore_choice(root: &Path, now_unix: i64) -> Option<LoadedTake> {
     let mut takes: Vec<LoadedTake> = waiting_dirs(root)
         .iter()
         .filter_map(|dir| load_dir(dir))
-        .filter(|take| {
-            take.meta.started_at_unix <= now_unix
-                && take.meta.started_at_unix.saturating_add(TTL_SECS) > now_unix
-                && take.passes_gates()
-        })
+        .filter(|take| is_current(&take.meta, now_unix) && take.passes_gates())
         .collect();
     if takes.is_empty() {
         let newest = restore_newest(root, now_unix);
         waiting_dirs(root).iter().for_each(|dir| delete_dir(dir));
         return newest;
     }
-    // The user threw a cancelled one away. The others were never delivered.
     takes.extend(restore_newest(root, now_unix).filter(|take| take.meta.kind != FailoverKind::Cancelled));
     let mut room = MAX_RECOVERY_SAMPLES as usize;
     let kept = takes.iter().rev().take_while(|take| {
@@ -590,26 +531,14 @@ pub fn restore_choice(root: &Path, now_unix: i64) -> Option<LoadedTake> {
 }
 
 fn restore_newest(root: &Path, now_unix: i64) -> Option<LoadedTake> {
-    let live = inspect_slot(root, true);
-    let committed = inspect_slot(root, false);
-    let live = live.filter(|slot| {
-        slot.meta.started_at_unix <= now_unix
-            && slot.meta.started_at_unix.saturating_add(TTL_SECS) > now_unix
-            && inspection_passes_gates(slot)
-    });
-    let committed = committed.filter(|slot| {
-        slot.meta.started_at_unix <= now_unix
-            && slot.meta.started_at_unix.saturating_add(TTL_SECS) > now_unix
-            && inspection_passes_gates(slot)
-    });
+    let candidate = |live| {
+        inspect_slot(root, live).filter(|slot| is_current(&slot.meta, now_unix) && inspection_passes_gates(slot))
+    };
+    let (live, committed) = (candidate(true), candidate(false));
 
     let winner_live = match (&live, &committed) {
         (Some(l), Some(c)) if l.meta.id == c.meta.id => {
-            if c.meta.kind == FailoverKind::Processing {
-                false
-            } else {
-                l.usable_samples >= c.usable_samples
-            }
+            c.meta.kind != FailoverKind::Processing && l.usable_samples >= c.usable_samples
         }
         (Some(l), Some(c)) => l.meta.started_at_unix >= c.meta.started_at_unix,
         (Some(_), None) => true,
@@ -625,14 +554,9 @@ fn restore_newest(root: &Path, now_unix: i64) -> Option<LoadedTake> {
     }
 
     delete_slot(root, winner_live);
-    let alternative_live = !winner_live;
-    let alternative_is_valid_candidate = if alternative_live {
-        live.is_some()
-    } else {
-        committed.is_some()
-    };
-    if alternative_is_valid_candidate {
-        if let Some(take) = load_slot(root, alternative_live).filter(LoadedTake::passes_gates) {
+    let alternative = if winner_live { committed } else { live };
+    if alternative.is_some() {
+        if let Some(take) = load_slot(root, !winner_live).filter(LoadedTake::passes_gates) {
             return Some(take);
         }
     }
@@ -642,7 +566,7 @@ fn restore_newest(root: &Path, now_unix: i64) -> Option<LoadedTake> {
 }
 
 fn loaded_to_capture(take: LoadedTake) -> CancelledCapture {
-    let duration_ms = take.duration_ms();
+    let duration_ms = take.meta.duration_ms;
     let origin = take.origin();
     let started_at_unix = take.meta.started_at_unix;
     let id = take.meta.id;
@@ -677,7 +601,7 @@ pub fn restore_into_state(state: &SharedState) {
         return;
     };
     let origin = take.origin();
-    let samples = take.usable_samples();
+    let samples = take.samples_16k.len();
     let capture = loaded_to_capture(take);
     match lock_state(state) {
         Ok(mut st) => {
@@ -806,17 +730,6 @@ pub struct LiveWriter {
 }
 
 impl LiveWriter {
-    #[cfg(test)]
-    pub fn open(
-        root: PathBuf,
-        id: String,
-        prepend_16k: Option<&[f32]>,
-        app: Option<AppHandle>,
-        state: Option<SharedState>,
-    ) -> anyhow::Result<Self> {
-        Self::open_with_context(root, id, prepend_16k, None, app, state)
-    }
-
     pub fn open_with_context(
         root: PathBuf,
         id: String,
@@ -828,6 +741,19 @@ impl LiveWriter {
         if prepend_16k.is_some_and(|samples| samples.len() as u64 > MAX_RECOVERY_SAMPLES) {
             anyhow::bail!("recovery audio exceeds the recording duration cap");
         }
+        let writer = |root, file, meta, rms_sum_sq| Self {
+            root,
+            file,
+            meta,
+            pending: Vec::with_capacity(TARGET_RATE as usize),
+            rms_sum_sq,
+            failed: false,
+            storage_full: false,
+            last_checkpoint: Instant::now(),
+            superseded: false,
+            app,
+            state,
+        };
         let dir = slot_dir(&root, true);
         if let Some(prepend) = prepend_16k {
             let committed_dir = slot_dir(&root, false);
@@ -852,21 +778,8 @@ impl LiveWriter {
                         .create(true)
                         .append(true)
                         .open(dir.join(AUDIO_FILE))?;
-                    return Ok(Self {
-                        root,
-                        file,
-                        pending: Vec::with_capacity(TARGET_RATE as usize),
-                        rms_sum_sq: f64::from(meta.rms)
-                            * f64::from(meta.rms)
-                            * meta.sample_count as f64,
-                        last_checkpoint: Instant::now(),
-                        superseded: false,
-                        app,
-                        state,
-                        meta,
-                        failed: false,
-                        storage_full: false,
-                    });
+                    let rms_sum_sq = f64::from(meta.rms) * f64::from(meta.rms) * meta.sample_count as f64;
+                    return Ok(writer(root, file, meta, rms_sum_sq));
                 }
             }
         }
@@ -874,11 +787,7 @@ impl LiveWriter {
         fs::create_dir_all(&dir)?;
         let pcm_path = dir.join(AUDIO_FILE);
         let _ = fs::remove_file(&pcm_path);
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&pcm_path)?;
+        let mut file = File::create(&pcm_path)?;
         let started_at_unix = now_unix();
         let mut meta = SessionMeta {
             version: SESSION_VERSION,
@@ -902,25 +811,14 @@ impl LiveWriter {
             }
         }
         write_session_atomic(&dir.join(SESSION_FILE), &meta)?;
-        Ok(Self {
-            root,
-            file,
-            meta,
-            pending: Vec::with_capacity(TARGET_RATE as usize),
-            rms_sum_sq: prepend_16k
-                .map(|samples| samples.iter().map(|s| f64::from(*s) * f64::from(*s)).sum())
-                .unwrap_or(0.0),
-            failed: false,
-            last_checkpoint: Instant::now(),
-            superseded: false,
-            app,
-            state,
-            storage_full: false,
-        })
+        let rms_sum_sq = prepend_16k.map_or(0.0, sum_of_squares);
+        Ok(writer(root, file, meta, rms_sum_sq))
     }
 
-    fn mark_storage_full(&mut self, error: &impl std::fmt::Display) {
+    fn fail(&mut self, step: &str, error: &impl std::fmt::Display) {
+        log::warn!("failover: {step} failed: {error}");
         self.storage_full |= store::is_storage_full_error(&error.to_string());
+        self.failed = true;
     }
 
     fn checkpoint(&mut self, finish: bool) {
@@ -928,32 +826,19 @@ impl LiveWriter {
             return;
         }
         if !self.pending.is_empty() {
-            if let Err(e) = write_pcm(&mut self.file, &self.pending).and_then(|_| self.file.flush())
-            {
-                log::warn!("failover: live pcm write failed: {e}");
-                self.mark_storage_full(&e);
-                self.failed = true;
-                return;
+            if let Err(e) = write_pcm(&mut self.file, &self.pending).and_then(|_| self.file.flush()) {
+                return self.fail("live pcm write", &e);
             }
             if let Err(e) = self.file.sync_data() {
-                log::warn!("failover: live pcm sync failed: {e}");
-                self.mark_storage_full(&e);
-                self.failed = true;
-                return;
+                return self.fail("live pcm sync", &e);
             }
             self.meta.sample_count += self.pending.len() as u64;
-            self.rms_sum_sq += self
-                .pending
-                .iter()
-                .map(|s| f64::from(*s) * f64::from(*s))
-                .sum::<f64>();
+            self.rms_sum_sq += sum_of_squares(&self.pending);
             self.meta.duration_ms = self.meta.sample_count * 1000 / u64::from(TARGET_RATE);
             self.meta.rms = (self.rms_sum_sq / self.meta.sample_count as f64).sqrt() as f32;
             let session_path = slot_dir(&self.root, true).join(SESSION_FILE);
             if let Err(e) = write_session_atomic(&session_path, &self.meta) {
-                log::warn!("failover: live sidecar write failed: {e}");
-                self.mark_storage_full(&e);
-                self.failed = true;
+                self.fail("live sidecar write", &e);
             }
             self.pending.clear();
         }
@@ -993,25 +878,20 @@ impl LiveWriter {
         delete_live(&self.root);
         if let Some(state) = &self.state {
             if let Some(mut st) = lock_state(state).ok().filter(|st| st.failover_session_id.as_ref() == Some(&self.meta.id)) {
-                st.failover_session_id = None;
-                st.failover_reuse_id = false;
-                st.failover_started_at_unix = 0;
+                st.forget_recovery();
             }
         }
     }
 }
 
+fn disk_result(failed: bool) -> DurableSinkResult {
+    if failed { Err(DurableSinkError::Disk) } else { Ok(()) }
+}
+
 impl DurableSink for LiveWriter {
     fn extend(&mut self, samples_16k: &[f32]) -> DurableSinkResult {
-        if samples_16k.is_empty() {
-            return if self.failed {
-                Err(DurableSinkError::Disk)
-            } else {
-                Ok(())
-            };
-        }
-        if self.failed {
-            return Err(DurableSinkError::Disk);
+        if samples_16k.is_empty() || self.failed {
+            return disk_result(self.failed);
         }
         let buffered = self
             .meta
@@ -1032,25 +912,15 @@ impl DurableSink for LiveWriter {
         {
             self.checkpoint(false);
         }
-        if self.failed {
-            Err(DurableSinkError::Disk)
-        } else {
-            Ok(())
-        }
+        disk_result(self.failed)
     }
 
     fn finish(&mut self) -> DurableSinkResult {
         self.checkpoint(true);
         if let Err(e) = self.file.flush().and_then(|_| self.file.sync_all()) {
-            log::warn!("failover: final live pcm sync failed: {e}");
-            self.mark_storage_full(&e);
-            self.failed = true;
+            self.fail("final live pcm sync", &e);
         }
-        if self.failed {
-            Err(DurableSinkError::Disk)
-        } else {
-            Ok(())
-        }
+        disk_result(self.failed)
     }
 }
 
@@ -1059,7 +929,6 @@ enum WriterMessage {
     Finish,
 }
 
-/// How long a dictation waits for a slow disk before it goes on without its recovery copy.
 const FINISH_TIMEOUT: Duration = Duration::from_millis(500);
 
 struct AsyncLiveWriter {
@@ -1072,34 +941,19 @@ struct AsyncLiveWriter {
 
 impl DurableSink for AsyncLiveWriter {
     fn extend(&mut self, samples_16k: &[f32]) -> DurableSinkResult {
-        if samples_16k.is_empty() {
-            return if self.failed.load(Ordering::Acquire) {
-                Err(DurableSinkError::Disk)
-            } else {
-                Ok(())
-            };
+        if samples_16k.is_empty() || self.failed.load(Ordering::Acquire) {
+            return disk_result(self.failed.load(Ordering::Acquire));
         }
-        if self.failed.load(Ordering::Acquire) {
-            return Err(DurableSinkError::Disk);
-        }
-        if let Some(tx) = &self.tx {
-            match tx.try_send(WriterMessage::Samples(samples_16k.to_vec())) {
-                Ok(()) => {}
-                Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                    log::warn!("failover: recovery writer queue is full");
-                    self.failed.store(true, Ordering::Release);
-                    return Err(DurableSinkError::Backpressure);
-                }
-                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                    self.failed.store(true, Ordering::Release);
-                    return Err(DurableSinkError::Disk);
-                }
+        let error = match self.tx.as_ref().map(|tx| tx.try_send(WriterMessage::Samples(samples_16k.to_vec()))) {
+            Some(Ok(())) => return Ok(()),
+            Some(Err(std::sync::mpsc::TrySendError::Full(_))) => {
+                log::warn!("failover: recovery writer queue is full");
+                DurableSinkError::Backpressure
             }
-        } else {
-            self.failed.store(true, Ordering::Release);
-            return Err(DurableSinkError::Disk);
-        }
-        Ok(())
+            _ => DurableSinkError::Disk,
+        };
+        self.failed.store(true, Ordering::Release);
+        Err(error)
     }
 
     fn finish(&mut self) -> DurableSinkResult {
@@ -1108,7 +962,6 @@ impl DurableSink for AsyncLiveWriter {
         }
         if let Some(handle) = self.handle.take() {
             let started = Instant::now();
-            // After a failure there is no copy left to wait for.
             while !handle.is_finished() && !self.failed.load(Ordering::Acquire) && started.elapsed() < FINISH_TIMEOUT {
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -1117,22 +970,16 @@ impl DurableSink for AsyncLiveWriter {
             } else {
                 log::warn!("failover: the disk is too slow, so the dictation goes on without a recovery copy");
                 self.failed.store(true, Ordering::Release);
-                // The next recording keeps its files back until these are gone.
                 let closing = Closing::begin();
                 let (root, id) = (self.root.clone(), self.id.clone());
                 std::thread::spawn(move || {
                     let _ = handle.join();
-                    // The writer may have finished just before it was given up.
                     abandon_live_in(&root, &id);
                     drop(closing);
                 });
             }
         }
-        if self.failed.load(Ordering::Acquire) {
-            Err(DurableSinkError::Disk)
-        } else {
-            Ok(())
-        }
+        disk_result(self.failed.load(Ordering::Acquire))
     }
 }
 
@@ -1142,15 +989,12 @@ impl Drop for AsyncLiveWriter {
     }
 }
 
-/// What a recording sent before its files could be opened.
 #[derive(Default)]
 struct Early {
     samples: Vec<Vec<f32>>,
     finished: bool,
 }
 
-/// Collects the new recording in memory until the files of the recordings that were closing
-/// when it started are in place. Returns nothing when that takes too long.
 fn wait_for_previous(
     rx: &std::sync::mpsc::Receiver<WriterMessage>,
     before: &[u64],
@@ -1217,9 +1061,7 @@ fn report_open_failure(app: &AppHandle, state: &SharedState, id: &str, error: &a
     log::warn!("failover: live writer open failed: {error}");
     abandon_live_of(id);
     if let Some(mut st) = lock_state(state).ok().filter(|st| st.failover_session_id.as_deref() == Some(id)) {
-        st.failover_session_id = None;
-        st.failover_reuse_id = false;
-        st.failover_started_at_unix = 0;
+        st.forget_recovery();
     }
     if store::is_storage_full_error(&error.to_string()) {
         app.emit("verenu:storage-full", ()).ok();
@@ -1278,7 +1120,7 @@ pub fn flush_on_exit(app: &AppHandle) {
         return;
     };
     let Some((session, mic_id, _prepend_audio, recording_context)) =
-        state::take_recording_plain_with_prepend(state.inner())
+        state::take_recording_plain(state.inner())
     else {
         return;
     };
@@ -1314,37 +1156,67 @@ pub fn flush_on_exit(app: &AppHandle) {
         }
         Err(e) => log::warn!("failover: exit flush stop failed: {e}"),
     }
-    if let Some(session_id) = mic_id {
-        crate::system::volume::release_mic(session_id);
-    }
+    super::session::release_exclusive_mic(mic_id);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn test_root() -> PathBuf {
+    struct Root(PathBuf);
+
+    impl std::ops::Deref for Root {
+        type Target = PathBuf;
+
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn test_root() -> Root {
         let p = std::env::temp_dir().join(format!("verenu-failover-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&p).unwrap();
-        p
+        Root(p)
+    }
+
+    fn live(root: &Path, id: &str, at: i64, samples: &[f32]) {
+        write_slot_with_context(root, true, id, FailoverKind::Recording, at, None, samples).unwrap();
+    }
+
+    fn commit(root: &Path, id: &str, kind: FailoverKind, at: i64, samples: &[f32]) {
+        write_committed_with_context(root, id, kind, at, None, samples).unwrap();
+    }
+
+    fn open(root: &Path, id: &str, prepend: Option<&[f32]>) -> LiveWriter {
+        LiveWriter::open_with_context(root.to_path_buf(), id.into(), prepend, None, None, None).unwrap()
+    }
+
+    fn append(root: &Path, bytes: &[u8]) {
+        let path = slot_dir(root, false).join(AUDIO_FILE);
+        OpenOptions::new().append(true).open(path).unwrap().write_all(bytes).unwrap();
     }
 
     #[test]
     fn a_finished_dictation_only_removes_its_own_recording() {
         let root = test_root();
-        write_slot(&root, false, "older", FailoverKind::Processing, now_unix(), &tone(16_000, 0.2)).unwrap();
-        write_slot(&root, true, "newer", FailoverKind::Recording, now_unix(), &tone(16_000, 0.2)).unwrap();
+        commit(&root, "older", FailoverKind::Processing, now_unix(), &tone(16_000, 0.2));
+        live(&root, "newer", now_unix(), &tone(16_000, 0.2));
         discard_with(&root, "older");
         assert!(load_slot(&root, false).is_none());
         assert!(load_slot(&root, true).is_some(), "the newer dictation can still be recovered");
-        delete_all(&root);
     }
 
     #[test]
     fn an_overtaken_dictation_stays_on_disk_until_it_is_delivered() {
         let root = test_root();
         let commit = |id: &str| {
-            write_slot(&root, true, id, FailoverKind::Recording, now_unix(), &loud_ms(1000)).unwrap();
+            live(&root, id, now_unix(), &loud_ms(1000));
             promote_live(&root, id, FailoverKind::Processing, now_unix(), None).unwrap();
         };
         let waiting = || waiting_dirs(&root).iter().filter_map(|dir| dir_id(dir)).collect::<Vec<_>>();
@@ -1367,16 +1239,15 @@ mod tests {
     fn unfinished_dictations_come_back_together_after_a_crash() {
         let root = test_root();
         let now = now_unix();
-        for (id, live) in [("crash-1", false), ("crash-2", false), ("crash-3", true)] {
+        for (id, still_recording) in [("crash-1", false), ("crash-2", false), ("crash-3", true)] {
             let _in_use = InUse::new(id);
             let samples = loud_ms(1000 + 100 * id.as_bytes()[6] as u64);
-            write_slot(&root, true, id, FailoverKind::Recording, now, &samples).unwrap();
-            if !live {
+            live(&root, id, now, &samples);
+            if !still_recording {
                 let _others = [InUse::new("crash-1"), InUse::new("crash-2")];
                 promote_live(&root, id, FailoverKind::Processing, now, Some(4)).unwrap();
             }
         }
-        // The third was still being recorded.
         let committed = load_slot(&root, false).unwrap();
         fs::rename(slot_dir(&root, false), root.join(format!("{WAITING_PREFIX}{}", u64::MAX))).unwrap();
         let mut expected: Vec<f32> = load_dir(&waiting_dirs(&root)[0]).unwrap().samples_16k;
@@ -1388,7 +1259,6 @@ mod tests {
         assert_eq!(take.origin(), CaptureOrigin::Interrupted);
         assert!(waiting_dirs(&root).is_empty());
         assert_eq!(restore_choice(&root, now).unwrap().samples_16k.len(), expected.len(), "still there after another crash");
-        delete_all(&root);
     }
 
     #[test]
@@ -1397,14 +1267,12 @@ mod tests {
         let previous = Closing::begin();
         let before = vec![previous.0];
         let waiting = std::thread::spawn(move || wait_for_previous(&rx, &before, Duration::from_secs(10)));
-        // More than the queue holds.
         for sample in [0.1, 0.2, 0.3] {
             tx.send(WriterMessage::Samples(vec![sample])).unwrap();
         }
         tx.send(WriterMessage::Finish).unwrap();
         drop(tx);
         assert!(!waiting.is_finished());
-        // This one is over already as well, and its own closing waits for its files.
         let own = Closing::begin();
         drop(previous);
         let started = Instant::now();
@@ -1427,22 +1295,8 @@ mod tests {
 
     #[test]
     fn pcm_writer_preserves_encoding_across_chunk_boundaries() {
-        let values = [
-            -2.0,
-            -1.0,
-            -0.5,
-            0.0,
-            0.5,
-            1.0,
-            2.0,
-            f32::NAN,
-            f32::INFINITY,
-        ];
-        let samples: Vec<f32> = values
-            .into_iter()
-            .cycle()
-            .take(TARGET_RATE as usize + 7)
-            .collect();
+        let values = [-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0, f32::NAN, f32::INFINITY];
+        let samples: Vec<f32> = values.into_iter().cycle().take(TARGET_RATE as usize + 7).collect();
         let mut bytes = Vec::new();
         write_pcm(&mut bytes, &samples).unwrap();
         assert_eq!(bytes.len(), samples.len() * 2);
@@ -1466,7 +1320,7 @@ mod tests {
         tx.send(WriterMessage::Samples(vec![0.1])).unwrap();
         let failed = Arc::new(AtomicBool::new(false));
         let mut writer = AsyncLiveWriter {
-            root: test_root(),
+            root: PathBuf::new(),
             id: "full".into(),
             tx: Some(tx),
             handle: None,
@@ -1484,7 +1338,7 @@ mod tests {
         for already_failed in [true, false] {
             let root = test_root();
             let id = format!("stuck-{already_failed}");
-            write_slot(&root, true, &id, FailoverKind::Recording, now_unix(), &loud_ms(1000)).unwrap();
+            live(&root, &id, now_unix(), &loud_ms(1000));
             let (disk, stuck) = std::sync::mpsc::channel::<()>();
             let mut writer = AsyncLiveWriter {
                 root: root.clone(),
@@ -1503,14 +1357,12 @@ mod tests {
             let held: Vec<u64> = closing_now().into_iter().filter(|number| !before.contains(number)).collect();
             assert!(!held.is_empty(), "the next recording has to wait with its files");
             assert!(load_slot(&root, true).is_some());
-            // Once the disk answers, the copy that nobody needs goes away.
             drop(disk);
             let started = Instant::now();
             while slot_dir(&root, true).exists() && started.elapsed() < Duration::from_secs(5) {
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert!(load_slot(&root, true).is_none(), "it would come back as an unfinished recording");
-            delete_all(&root);
         }
     }
 
@@ -1518,122 +1370,57 @@ mod tests {
     fn live_writer_keeps_durable_prefix_after_disk_failure() {
         let root = test_root();
         let prefix = loud_ms(1000);
-        let mut writer = LiveWriter::open(
-            root.clone(),
-            "disk-failure".into(),
-            Some(&prefix),
-            None,
-            None,
-        )
-        .unwrap();
+        let mut writer = open(&root, "disk-failure", Some(&prefix));
         fs::create_dir(slot_dir(&root, true).join("session.json.tmp")).unwrap();
         assert_eq!(writer.extend(&loud_ms(1000)), Err(DurableSinkError::Disk));
         let _ = writer.finish();
         let loaded = load_slot(&root, true).expect("published prefix survives");
         assert_eq!(loaded.samples_16k.len(), prefix.len());
-        delete_all(&root);
     }
 
     #[test]
     fn fresh_take_does_not_overwrite_previous_live_prefix() {
         let root = test_root();
         let prefix = loud_ms(1000);
-        let mut previous =
-            LiveWriter::open(root.clone(), "previous".into(), Some(&prefix), None, None).unwrap();
-        let _ = previous.finish();
-        assert!(
-            load_slot(&root, true).is_some(),
-            "previous live take exists"
-        );
-        drop(previous);
-
-        let mut current =
-            LiveWriter::open(root.clone(), "current".into(), None, None, None).unwrap();
-        let _ = current.finish();
+        let _ = open(&root, "previous", Some(&prefix)).finish();
+        assert!(load_slot(&root, true).is_some(), "previous live take exists");
+        let _ = open(&root, "current", None).finish();
         let preserved = load_slot(&root, false).expect("previous live prefix is preserved");
         assert_eq!(preserved.meta.id, "previous");
         assert_eq!(preserved.samples_16k.len(), prefix.len());
-        delete_all(&root);
-    }
-
-    #[test]
-    fn round_trip_write_read() {
-        let root = test_root();
-        let samples = loud_ms(800);
-        write_committed(
-            &root,
-            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-            FailoverKind::Cancelled,
-            1_700_000_000,
-            &samples,
-        )
-        .unwrap();
-        let loaded = load_slot(&root, false).unwrap();
-        assert_eq!(loaded.samples_16k.len(), samples.len());
-        assert!(loaded.passes_gates());
-        delete_all(&root);
     }
 
     #[test]
     fn recovered_take_retains_originating_context_id() {
         let root = test_root();
-        let samples = loud_ms(800);
-        write_committed_with_context(
-            &root,
-            "contextual-recovery",
-            FailoverKind::Cancelled,
-            now_unix(),
-            Some(42),
-            &samples,
-        )
-        .unwrap();
+        write_committed_with_context(&root, "contextual-recovery", FailoverKind::Cancelled, now_unix(), Some(42), &loud_ms(800))
+            .unwrap();
         let loaded = restore_choice(&root, now_unix()).unwrap();
+        assert_eq!(loaded.meta.kind, FailoverKind::Cancelled);
         assert_eq!(loaded.meta.context_id, Some(42));
-        let capture = loaded_to_capture(loaded);
-        assert_eq!(capture.context.id, 42);
-        delete_all(&root);
+        assert_eq!(loaded_to_capture(loaded).context.id, 42);
     }
 
     #[test]
-    fn pcm_ahead_of_sidecar_uses_published_count() {
-        let root = test_root();
+    fn audio_and_sidecar_that_disagree_load_what_both_have() {
+        type Damage = fn(&Path);
         let samples = loud_ms(800);
-        write_committed(
-            &root,
-            "id-published",
-            FailoverKind::Recording,
-            now_unix(),
-            &samples,
-        )
-        .unwrap();
-        let pcm_path = slot_dir(&root, false).join(AUDIO_FILE);
-        let mut f = OpenOptions::new().append(true).open(&pcm_path).unwrap();
-        write_pcm(&mut f, &loud_ms(200)).unwrap();
-        f.sync_all().unwrap();
-        drop(f);
-        let loaded = load_slot(&root, false).unwrap();
-        assert_eq!(loaded.samples_16k.len(), samples.len());
-        delete_all(&root);
-    }
-
-    #[test]
-    fn sidecar_ahead_of_pcm_clamps_to_file() {
-        let root = test_root();
-        let samples = loud_ms(800);
-        write_committed(
-            &root,
-            "id-clamp",
-            FailoverKind::Recording,
-            now_unix(),
-            &samples,
-        )
-        .unwrap();
-        let mut meta = load_session(&slot_dir(&root, false).join(SESSION_FILE)).unwrap();
-        meta.sample_count = samples.len() as u64 + 4000;
-        write_session_atomic(&slot_dir(&root, false).join(SESSION_FILE), &meta).unwrap();
-        let loaded = load_slot(&root, false).unwrap();
-        assert_eq!(loaded.samples_16k.len(), samples.len());
-        delete_all(&root);
+        let cases: [(&str, Damage); 3] = [
+            ("more audio than the sidecar says", |root| append(root, &[0x11; 6_400])),
+            ("an odd trailing byte", |root| append(root, &[0x7f])),
+            ("less audio than the sidecar says", |root| {
+                let path = slot_dir(root, false).join(SESSION_FILE);
+                let mut meta = load_session(&path).unwrap();
+                meta.sample_count += 4000;
+                write_session_atomic(&path, &meta).unwrap();
+            }),
+        ];
+        for (case, damage) in cases {
+            let root = test_root();
+            commit(&root, "damaged", FailoverKind::Recording, now_unix(), &samples);
+            damage(&root);
+            assert_eq!(load_slot(&root, false).unwrap().samples_16k.len(), samples.len(), "{case}");
+        }
     }
 
     #[test]
@@ -1661,244 +1448,79 @@ mod tests {
         let loaded = load_slot(&root, false).expect("valid PCM prefix remains recoverable");
         assert_eq!(loaded.samples_16k.len(), 1);
         assert_eq!(loaded.meta.sample_count, 1);
-        delete_all(&root);
     }
 
     #[test]
-    fn odd_trailing_byte_is_dropped() {
-        let root = test_root();
-        let samples = loud_ms(800);
-        write_committed(
-            &root,
-            "id-odd",
-            FailoverKind::Recording,
-            now_unix(),
-            &samples,
-        )
-        .unwrap();
-        let pcm_path = slot_dir(&root, false).join(AUDIO_FILE);
-        let mut f = OpenOptions::new().append(true).open(&pcm_path).unwrap();
-        f.write_all(&[0x7f]).unwrap();
-        f.sync_all().unwrap();
-        drop(f);
-        let loaded = load_slot(&root, false).unwrap();
-        assert_eq!(loaded.samples_16k.len(), samples.len());
-        delete_all(&root);
+    fn expired_and_quiet_takes_are_not_restored() {
+        for (case, age, samples) in [("expired", TTL_SECS + 10, loud_ms(800)), ("quiet", 0, vec![0.0; 12_800])] {
+            let root = test_root();
+            commit(&root, case, FailoverKind::Cancelled, 1_000, &samples);
+            assert!(restore_choice(&root, 1_000 + age).is_none(), "{case}");
+            assert!(load_slot(&root, false).is_none(), "{case}");
+        }
     }
 
     #[test]
-    fn expired_sidecar_is_not_restored() {
-        let root = test_root();
-        let samples = loud_ms(800);
-        write_committed(&root, "id-old", FailoverKind::Cancelled, 1_000, &samples).unwrap();
-        assert!(restore_choice(&root, 1_000 + TTL_SECS + 10).is_none());
-        assert!(load_slot(&root, false).is_none());
-        delete_all(&root);
+    fn a_longer_live_copy_of_the_same_take_wins_unless_it_was_being_processed() {
+        for (kind, expected_ms) in [(FailoverKind::Processing, 1200), (FailoverKind::Cancelled, 2000)] {
+            let root = test_root();
+            let t = now_unix();
+            commit(&root, "same-id", kind, t, &loud_ms(1200));
+            live(&root, "same-id", t, &loud_ms(2000));
+            let restored = restore_choice(&root, t).unwrap();
+            assert_eq!(restored.samples_16k.len(), loud_ms(expected_ms).len(), "{kind:?}");
+        }
     }
 
     #[test]
-    fn processing_committed_beats_same_id_live() {
-        let root = test_root();
-        let committed = loud_ms(1200);
-        let live = loud_ms(2000);
-        let t = now_unix();
-        write_committed(&root, "same-id", FailoverKind::Processing, t, &committed).unwrap();
-        write_slot(&root, true, "same-id", FailoverKind::Recording, t, &live).unwrap();
-        let restored = restore_choice(&root, t).unwrap();
-        assert_eq!(restored.meta.kind, FailoverKind::Processing);
-        assert_eq!(restored.samples_16k.len(), committed.len());
-        delete_all(&root);
-    }
-
-    #[test]
-    fn short_new_live_keeps_old_committed() {
-        let root = test_root();
-        let old = loud_ms(1200);
-        write_committed(&root, "old-id", FailoverKind::Cancelled, now_unix(), &old).unwrap();
-        let short = loud_ms(200);
-        let mut w =
-            LiveWriter::open(root.clone(), "new-id".into(), Some(&short), None, None).unwrap();
-        let _ = w.finish();
-        drop(w);
-        let restored = restore_choice(&root, now_unix()).unwrap();
-        assert_eq!(restored.meta.id, "old-id");
-        delete_all(&root);
-    }
-
-    #[test]
-    fn long_new_live_wins_over_committed() {
-        let root = test_root();
-        let old = loud_ms(1200);
-        write_committed(&root, "old-id", FailoverKind::Cancelled, now_unix(), &old).unwrap();
-        let neu = loud_ms(900);
-        let mut w =
-            LiveWriter::open(root.clone(), "new-id".into(), Some(&neu), None, None).unwrap();
-        let _ = w.finish();
-        drop(w);
-        let restored = restore_choice(&root, now_unix()).unwrap();
-        assert_eq!(restored.meta.id, "new-id");
-        assert!(load_slot(&root, false).is_none());
-        delete_all(&root);
+    fn a_new_take_replaces_the_committed_one_once_it_is_long_enough() {
+        for (new_ms, expected) in [(200, "old-id"), (900, "new-id")] {
+            let root = test_root();
+            commit(&root, "old-id", FailoverKind::Cancelled, now_unix(), &loud_ms(1200));
+            let mut writer = open(&root, "new-id", None);
+            writer.extend(&loud_ms(new_ms)).unwrap();
+            writer.finish().unwrap();
+            assert_eq!(slot_dir(&root, false).exists(), expected == "old-id", "{new_ms} ms");
+            assert_eq!(restore_choice(&root, now_unix()).unwrap().meta.id, expected);
+        }
     }
 
     #[test]
     fn failed_winner_validation_keeps_alternative_for_recovery() {
         let root = test_root();
         let t = now_unix();
-        let committed = loud_ms(1200);
-        write_committed(
-            &root,
-            "committed-winner",
-            FailoverKind::Cancelled,
-            t,
-            &committed,
-        )
-        .unwrap();
-        let live = loud_ms(1600);
-        write_slot(
-            &root,
-            true,
-            "damaged-winner",
-            FailoverKind::Recording,
-            t + 1,
-            &live,
-        )
-        .unwrap();
-
-        fs::write(
-            slot_dir(&root, true).join(AUDIO_FILE),
-            vec![0_u8; live.len() * 2],
-        )
-        .unwrap();
+        commit(&root, "committed-winner", FailoverKind::Cancelled, t, &loud_ms(1200));
+        let damaged = loud_ms(1600);
+        live(&root, "damaged-winner", t + 1, &damaged);
+        fs::write(slot_dir(&root, true).join(AUDIO_FILE), vec![0_u8; damaged.len() * 2]).unwrap();
 
         let restored = restore_choice(&root, t + 1).expect("alternative should survive");
         assert_eq!(restored.meta.id, "committed-winner");
         assert!(!slot_dir(&root, true).exists());
-        delete_all(&root);
-    }
-
-    #[test]
-    fn live_writer_publish_after_sync() {
-        let root = test_root();
-        let mut w = LiveWriter::open(root.clone(), "live-1".into(), None, None, None).unwrap();
-        let _ = DurableSink::extend(&mut w, &loud_ms(1000));
-        let _ = w.finish();
-        drop(w);
-        let loaded = load_slot(&root, true).unwrap();
-        assert!(loaded.samples_16k.len() >= 15_000);
-        delete_all(&root);
     }
 
     #[test]
     fn live_spool_is_promoted_without_rewriting_pcm() {
         let root = test_root();
-        let samples = loud_ms(1000);
-        write_slot(
-            &root,
-            true,
-            "promote-id",
-            FailoverKind::Recording,
-            now_unix(),
-            &samples,
-        )
-        .unwrap();
+        live(&root, "promote-id", now_unix(), &loud_ms(1000));
         let before = fs::read(slot_dir(&root, true).join(AUDIO_FILE)).unwrap();
-        promote_live(
-            &root,
-            "promote-id",
-            FailoverKind::Processing,
-            now_unix(),
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            fs::read(slot_dir(&root, false).join(AUDIO_FILE)).unwrap(),
-            before
-        );
+        promote_live(&root, "promote-id", FailoverKind::Processing, now_unix(), None).unwrap();
+        let committed = slot_dir(&root, false);
+        assert_eq!(fs::read(committed.join(AUDIO_FILE)).unwrap(), before);
         assert!(!slot_dir(&root, true).exists());
-        assert_eq!(
-            load_session(&slot_dir(&root, false).join(SESSION_FILE))
-                .unwrap()
-                .kind,
-            FailoverKind::Processing
-        );
-        delete_all(&root);
+        assert_eq!(load_session(&committed.join(SESSION_FILE)).unwrap().kind, FailoverKind::Processing);
     }
 
     #[test]
     fn continuation_reuses_matching_committed_spool() {
         let root = test_root();
         let previous = loud_ms(1000);
-        write_committed(
-            &root,
-            "continue-id",
-            FailoverKind::Cancelled,
-            now_unix(),
-            &previous,
-        )
-        .unwrap();
-        let mut writer = LiveWriter::open(
-            root.clone(),
-            "continue-id".into(),
-            Some(&previous),
-            None,
-            None,
-        )
-        .unwrap();
-        let _ = DurableSink::extend(&mut writer, &loud_ms(250));
+        commit(&root, "continue-id", FailoverKind::Cancelled, now_unix(), &previous);
+        let mut writer = open(&root, "continue-id", Some(&previous));
+        let _ = writer.extend(&loud_ms(250));
         let _ = writer.finish();
         let live = load_slot(&root, true).unwrap();
         assert_eq!(live.samples_16k.len(), previous.len() + 4_000);
         assert!(!slot_dir(&root, false).exists());
-        delete_all(&root);
-    }
-
-    #[test]
-    fn resume_seed_without_supersede_keeps_committed() {
-        let root = test_root();
-        let original = loud_ms(1000);
-        let t = now_unix();
-        write_committed(&root, "resume-id", FailoverKind::Cancelled, t, &original).unwrap();
-        write_slot(
-            &root,
-            true,
-            "resume-id",
-            FailoverKind::Recording,
-            t,
-            &original,
-        )
-        .unwrap();
-        assert!(load_slot(&root, false).is_some());
-        assert!(load_slot(&root, true).is_some());
-        let restored = restore_choice(&root, t).unwrap();
-        assert_eq!(restored.meta.id, "resume-id");
-        delete_all(&root);
-    }
-
-    #[test]
-    fn crash_before_seed_keeps_committed() {
-        let root = test_root();
-        let original = loud_ms(1000);
-        write_committed(
-            &root,
-            "resume-id",
-            FailoverKind::Cancelled,
-            now_unix(),
-            &original,
-        )
-        .unwrap();
-        let restored = restore_choice(&root, now_unix()).unwrap();
-        assert_eq!(restored.meta.id, "resume-id");
-        assert_eq!(restored.meta.kind, FailoverKind::Cancelled);
-        delete_all(&root);
-    }
-
-    #[test]
-    fn too_quiet_is_not_restored() {
-        let root = test_root();
-        let quiet = vec![0.0f32; (TARGET_RATE as u64 * 800 / 1000) as usize];
-        write_committed(&root, "quiet", FailoverKind::Cancelled, now_unix(), &quiet).unwrap();
-        assert!(restore_choice(&root, now_unix()).is_none());
-        delete_all(&root);
     }
 }

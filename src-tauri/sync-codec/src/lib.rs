@@ -8,20 +8,16 @@ pub use model::Model;
 use model::Chance;
 
 const SMALL: usize = 1 << 14;
-/// Changes that [`Coder::forget`] can undo.
 const TRAIL: usize = 1024;
 
-/// Turns predictions into bytes. Well-predicted bits cost almost nothing.
 enum Tape { Write(Vec<u8>), Read { bytes: Vec<u8>, at: usize, code: u32 }, Practice }
 
-/// A message put aside by [`Coder::practice`].
 pub struct Paused(Tape);
 
 /// One direction of one connection. The model remembers across messages.
 pub struct Coder {
     model: Model,
     small: Vec<Chance>,
-    /// What this message changed in `small`, oldest first, while it is short.
     trail: Vec<(u16, Chance)>,
     tape: Tape,
     low: u32,
@@ -74,7 +70,6 @@ impl Coder {
     /// Everything written from here to [`Coder::resume`] trains the model and goes nowhere.
     pub fn practice(&mut self) -> Paused { Paused(std::mem::replace(&mut self.tape, Tape::Practice)) }
 
-    /// Continues the message that was being written or read.
     pub fn resume(&mut self, paused: Paused) { self.tape = paused.0; }
 
     /// Undoes everything this message taught, so later ones cost what they would have cost
@@ -92,7 +87,6 @@ impl Coder {
     /// True once a reader has used far more than it was given, which only damage can cause.
     pub fn overrun(&self) -> bool { matches!(&self.tape, Tape::Read { bytes, at, .. } if *at > bytes.len() + 8) }
 
-    /// Bits written so far in this message, for measurements.
     pub fn written(&self) -> f64 {
         let Tape::Write(bytes) = &self.tape else { return 0.0 };
         bytes.len() as f64 * 8.0 + 32.0 - (f64::from(self.high - self.low) + 1.0).log2()
@@ -205,7 +199,6 @@ mod tests {
         let mut packed = start();
         packed.rest(&Coder::new());
         assert!(size(&packed) < 1_900_000, "{} bytes", size(&packed));
-        // Packed and opened again, it is still the same start.
         let start = || { let mut coder = packed.clone(); coder.wake(Coder::new()); coder };
         let (mut steady, mut rested) = (start(), start());
         for text in ["A first message about the weather in the mountains.", "A second one, which is about lunch."] {

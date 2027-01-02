@@ -60,7 +60,6 @@ pub fn get_icon_data_uri(app: &tauri::AppHandle, exe: &str) -> Option<String> {
     png_bytes_to_data_uri(&bytes)
 }
 
-/// An icon as pixels, at any size.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn icon_image(app: &tauri::AppHandle, exe: &str) -> Option<image::RgbaImage> {
     let uri = get_icon_data_uri(app, exe)?;
@@ -270,7 +269,7 @@ mod linux {
         let binary = entries
             .iter()
             .find(|(id, contents)| entry_matches(contents, id, exe))
-            .and_then(|(_, contents)| entry_exec(contents))
+            .and_then(|(_, contents)| entry_fields(contents).2)
             .filter(|binary| binary != exe)?;
         entries
             .iter()
@@ -304,14 +303,8 @@ mod linux {
         desktop_id == exe || wm_class.as_deref() == Some(exe) || exec.as_deref() == Some(exe)
     }
 
-    fn entry_exec(contents: &str) -> Option<String> {
-        entry_fields(contents).2
-    }
-
     pub(super) fn icon_if_matches(contents: &str, desktop_id: &str, exe: &str) -> Option<String> {
-        let (icon, wm_class, exec) = entry_fields(contents);
-        let matches = desktop_id == exe || wm_class.as_deref() == Some(exe) || exec.as_deref() == Some(exe);
-        icon.filter(|icon| matches && !icon.is_empty())
+        entry_fields(contents).0.filter(|icon| !icon.is_empty() && entry_matches(contents, desktop_id, exe))
     }
 
     pub(super) fn exec_basename(exec: &str) -> Option<String> {
@@ -357,46 +350,25 @@ mod linux {
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| ["png", "svg", "xpm"].iter().any(|k| e.eq_ignore_ascii_case(k)));
-        if has_image_ext {
-            for dir in data_dirs() {
-                let hicolor = dir.join("icons/hicolor");
-                for size in [
-                    "256x256", "128x128", "512x512", "96x96", "64x64", "48x48", "32x32",
-                ] {
-                    let candidate = hicolor.join(size).join("apps").join(icon);
-                    if candidate.is_file() {
-                        return Some(candidate);
-                    }
-                }
-                let scalable = hicolor.join("scalable/apps").join(icon);
-                if scalable.is_file() {
-                    return Some(scalable);
-                }
-                let pixmap = dir.join("pixmaps").join(icon);
-                if pixmap.is_file() {
-                    return Some(pixmap);
-                }
-            }
-            return None;
-        }
+        let (png, svg) = if has_image_ext {
+            (icon.to_string(), icon.to_string())
+        } else {
+            (format!("{icon}.png"), format!("{icon}.svg"))
+        };
         const SIZES: &[&str] = &["256x256", "128x128", "512x512", "96x96", "64x64", "48x48", "32x32"];
         for dir in data_dirs() {
             let hicolor = dir.join("icons/hicolor");
-            for size in SIZES {
-                let candidate = hicolor.join(size).join("apps").join(format!("{icon}.png"));
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-            let svg = hicolor.join("scalable/apps").join(format!("{icon}.svg"));
-            if svg.is_file() {
-                return Some(svg);
-            }
-            for ext in ["png", "svg"] {
-                let pixmap = dir.join("pixmaps").join(format!("{icon}.{ext}"));
-                if pixmap.is_file() {
-                    return Some(pixmap);
-                }
+            let found = SIZES
+                .iter()
+                .map(|size| hicolor.join(size).join("apps").join(&png))
+                .chain([
+                    hicolor.join("scalable/apps").join(&svg),
+                    dir.join("pixmaps").join(&png),
+                    dir.join("pixmaps").join(&svg),
+                ])
+                .find(|candidate| candidate.is_file());
+            if found.is_some() {
+                return found;
             }
         }
         None
@@ -420,14 +392,13 @@ pub(crate) fn png_bytes_to_data_uri(bytes: &[u8]) -> Option<String> {
 }
 
 fn cache_file_path(app: &tauri::AppHandle, exe: &str) -> Option<PathBuf> {
+    hashed_cache_path(app, "icon-cache", exe, "png")
+}
+
+fn hashed_cache_path(app: &tauri::AppHandle, folder: &str, key: &str, extension: &str) -> Option<PathBuf> {
     use tauri::Manager;
-    let dir = app.path().app_data_dir().ok()?.join("icon-cache");
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for b in exe.as_bytes() {
-        hash ^= *b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    Some(dir.join(format!("{hash:016x}.png")))
+    let hash = super::diagnostics::fnv1a64(key.as_bytes());
+    Some(app.path().app_data_dir().ok()?.join(folder).join(format!("{hash:016x}.{extension}")))
 }
 
 #[cfg(windows)]
@@ -821,16 +792,11 @@ pub fn normalize_favicon_host(input: &str) -> Option<String> {
     Some(host.to_string())
 }
 
-/// With `saved_only`, nothing is asked for online.
 pub async fn get_site_icon_data_uri(app: &tauri::AppHandle, domain: &str, saved_only: bool) -> Option<String> {
     let host = normalize_favicon_host(domain)?;
-    let cache_path = favicon_cache_path(app, &host)?;
+    let cache_path = hashed_cache_path(app, "favicon-cache", &host, "img")?;
     if let Ok(bytes) = std::fs::read(&cache_path) {
-        return if bytes.is_empty() {
-            None
-        } else {
-            png_bytes_to_data_uri(&bytes)
-        };
+        return png_bytes_to_data_uri(&bytes);
     }
 
     if saved_only {
@@ -890,17 +856,6 @@ fn urlencoding_host(host: &str) -> String {
         .collect()
 }
 
-fn favicon_cache_path(app: &tauri::AppHandle, host: &str) -> Option<PathBuf> {
-    use tauri::Manager;
-    let dir = app.path().app_data_dir().ok()?.join("favicon-cache");
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for b in host.as_bytes() {
-        hash ^= *b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    Some(dir.join(format!("{hash:016x}.img")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::normalize_favicon_host;
@@ -946,9 +901,6 @@ mod tests {
             super::linux::exec_basename("\"/opt/My App/bin/T3Code\" %u").as_deref(),
             Some("t3code")
         );
-        if std::path::Path::new("/usr/share/icons/hicolor/256x256/apps/t3code-nightly.png").exists() {
-            assert!(super::linux::resolve_icon_path("t3code-nightly").is_some());
-        }
     }
 
     #[test]

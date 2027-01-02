@@ -1,26 +1,19 @@
-//! The checks the main page does while it is open, for the time it is not:
-//! looking for updates, and service notices after a dictation.
 use crate::data::store;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Listener};
 
-/// Most of these do not ask GitHub, see `look_for_update` in `commands/updater.rs`.
 const UPDATE_EVERY: Duration = Duration::from_secs(30 * 60);
 const SERVICE_EVERY: Duration = Duration::from_secs(30 * 60);
 const TICK: Duration = Duration::from_secs(60);
 
-/// A dictation worked, so a notice about its service is worth a look at the next turn.
 static DICTATED: AtomicBool = AtomicBool::new(false);
-/// A dictation failed in a way that makes an outage likely, so look at once.
 static RECHECK: AtomicBool = AtomicBool::new(false);
 
-/// When the page or this module last looked. A new page asks less often because it is told too.
 static UPDATES: Mutex<Option<Instant>> = Mutex::new(None);
 static SERVICES: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// How long ago each look was, for a fresh copy of the process. Times do not compare across copies.
 #[cfg(lean_tray)]
 #[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
@@ -67,7 +60,6 @@ fn note(last: &Mutex<Option<Instant>>) {
     *last.lock().unwrap_or_else(|error| error.into_inner()) = Some(Instant::now());
 }
 
-/// Nothing is due before the first page has looked.
 fn due(last: &Mutex<Option<Instant>>, every: Duration) -> bool {
     last.lock().unwrap_or_else(|error| error.into_inner()).is_some_and(|at| at.elapsed() >= every)
 }
@@ -94,7 +86,6 @@ pub(crate) fn start(app: &AppHandle) {
 }
 
 async fn look_for_update(app: &AppHandle) {
-    // The next page should ask again, because this answer does not reach it.
     crate::main_window::keep_page_memory("updates".into(), serde_json::Value::Null);
     let Ok(Some(update)) = crate::commands::check_for_update(app.clone(), Some(true)).await else { return };
     let Ok(settings) = store::settings_handle(app) else { return };

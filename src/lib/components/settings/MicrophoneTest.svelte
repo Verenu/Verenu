@@ -6,7 +6,6 @@
   import Icon from '../Icon.svelte';
   import { testVerdict } from './microphones';
 
-  /** Shows the voice as it comes in, so choosing a microphone and setting its gain has something to go by. */
   let { gain, device }: { gain: number; device: string } = $props();
 
   const BARS = 56;
@@ -14,13 +13,11 @@
   let message = $state('');
   let failed = $state(false);
   let strip = $state<HTMLElement | null>(null);
-  /** The level arrives with the gain the test started at. The slider moves the bars at once. */
   let startGain = 1;
   let peak = 0;
   let next = 0;
   const listeners = createListenerScope();
 
-  // Straight to the elements: 20 levels a second should not run the page's rendering.
   function draw(level: number) {
     if (phase !== 'listening' || !strip) return;
     const loud = Math.min(1, (level * gain) / startGain);
@@ -69,7 +66,6 @@
     void invoke('stop_microphone_test').catch(() => {});
   }
 
-  // Another microphone means another test.
   let tested = '';
   $effect(() => {
     if (device === tested) return;
@@ -100,10 +96,8 @@
   .strip i { flex: 0 0 3px; height: 100%; border-radius: 2px; background: var(--line-strong); transform: scaleY(0.08); transition: transform 90ms linear; }
   .live .strip :global(i[data-at='said']) { background: var(--voice); }
   .live .strip :global(i[data-at='now']) { background: var(--ink); }
-  /* The result takes the place of the resting strip, so the row keeps one height. */
   .strip.quiet { visibility: hidden; }
   .said { grid-area: 1 / 2; margin: 0; pointer-events: none; color: var(--ink-mute); font-size: var(--fs-small); line-height: 18px; }
   .said.failed { color: var(--danger); }
-  /* The strip falls back to rest when a test ends, from the first bar to the last. */
   .mic-test:not(.live) .strip i { transition: transform var(--ui-duration-panel) var(--ui-ease-out); }
 </style>

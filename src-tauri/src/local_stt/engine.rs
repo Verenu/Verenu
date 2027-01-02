@@ -57,7 +57,6 @@ mod tests {
         let mut engine = load_engine(&manifest, Path::new(&model)).unwrap();
         let vocabulary = super::super::vocabulary::Vocabulary::from_terms([]);
         let cancellation = std::sync::atomic::AtomicBool::new(false);
-        // Steady hiss, for which the model picks end-of-text at once.
         let mut seed = 1u32;
         let hiss: Vec<f32> = (0..32_000)
             .map(|_| {
@@ -197,17 +196,11 @@ impl LoadedLocalSttEngine {
         vocabulary: &super::vocabulary::Vocabulary,
         cancellation: &std::sync::atomic::AtomicBool,
     ) -> anyhow::Result<String> {
-        #[cfg(not(target_os = "macos"))]
-        let _ = cancellation;
         #[cfg(target_os = "android")]
         let _ = vocabulary;
         validate_audio(samples, sample_rate, cancellation)?;
         let options = TranscribeOptions {
-            language: if language.trim().is_empty() {
-                None
-            } else {
-                Some(language.to_string())
-            },
+            language: (!language.trim().is_empty()).then(|| language.to_string()),
             ..Default::default()
         };
         let result = match self {

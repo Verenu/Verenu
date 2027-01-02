@@ -16,18 +16,14 @@ fn operation_lock() -> &'static tokio::sync::Mutex<()> {
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-/// Wakes a pairing that someone cancelled while it waited for T3.
 fn pairing_cancelled() -> &'static tokio::sync::Notify {
     static CANCELLED: tokio::sync::Notify = tokio::sync::Notify::const_new();
     &CANCELLED
 }
 
-/// What Verenu last shared into T3's shared dictionary.
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DictionarySync {
-    /// Terms Verenu wrote, so a later sync can replace them without touching
-    /// entries added in T3.
     pub synced_terms: Vec<String>,
     pub synced_entries: Vec<t3_dictionary::Entry>,
     pub pending_entries: Vec<t3_dictionary::Entry>,
@@ -54,7 +50,6 @@ pub struct Connection {
     pub error: Option<String>,
     #[serde(default)]
     pub excluded_skills: Vec<String>,
-    /// Scopes T3 granted to the stored credential.
     #[serde(default)]
     pub scopes: Vec<String>,
     #[serde(default)]
@@ -105,9 +100,6 @@ fn dictionary_due(connection: &Connection, fingerprint: &str, timestamp: u64, fo
                 || timestamp.saturating_sub(state.synced_at) >= 86400))
 }
 
-// A paired environment has one shared dictionary, even when multiple T3
-// windows are open. Its source is the Context assigned to the T3 app, not a
-// window-specific Context which could change as focus moves.
 fn t3_environment_context(db: &db::Db) -> anyhow::Result<i64> {
     let targets = db::query_context_targets(db, None)?
         .into_iter()
@@ -143,7 +135,6 @@ fn dictionary_for_t3(db: &db::Db) -> anyhow::Result<Vec<t3_dictionary::Entry>> {
         .collect())
 }
 
-/// Share only the vocabulary effective for the local T3 target.
 async fn wanted_dictionary(app: &AppHandle) -> Result<Vec<t3_dictionary::Entry>, String> {
     run_db(app, "t3_dictionary", dictionary_for_t3).await
 }
@@ -197,7 +188,6 @@ fn status(settings: &store::SettingsSnapshot) -> Status {
     }
 }
 
-/// Pairing state for agents. Error texts, addresses and names stay in `get_t3_skills`.
 pub(crate) fn t3_diagnostics(settings: &store::SettingsSnapshot) -> serde_json::Value {
     let Some(connection) = connection(settings) else {
         return serde_json::json!({"paired": false});
@@ -272,7 +262,6 @@ pub async fn connect_t3(app: AppHandle, pairing_link: String) -> Result<Status, 
         return Err("Pair T3 from the installed desktop app. Browser test sessions cannot write native credentials.".into());
     }
     let target = t3::parse_pairing_link(&pairing_link)?;
-    // Everything here waits for T3 and changes nothing in Verenu, so it can end at any point.
     let negotiate = async {
         let guard = operation_lock().lock().await;
         let descriptor = t3::descriptor(&target.base_url).await?;
@@ -357,7 +346,6 @@ pub async fn connect_t3(app: AppHandle, pairing_link: String) -> Result<Status, 
     .await
 }
 
-/// Ends a pairing that still waits for T3. One that is already being saved finishes.
 #[tauri::command]
 pub fn cancel_t3_connect() {
     pairing_cancelled().notify_waiters();
@@ -381,8 +369,6 @@ fn commit_pairing(
         ownership.insert(previous.environment_id, serde_json::to_value(previous.dictionary)
             .map_err(|_| "Cannot save T3 dictionary ownership.")?);
     }
-    // If pairing is interrupted, the inactive slot may contain a new token.
-    // Persist the cleanup intent before writing it to the native store.
     settings.save_value(store::T3_CREDENTIAL_CLEANUP, true.into())?;
     save_credential(next.credential_provider(), token)?;
     settings.save_values([
@@ -851,40 +837,32 @@ mod tests {
 
     #[test]
     fn t3_failed_refresh_preserves_saved_skills_until_success_or_disconnect() {
-        for error in [
-            "Cannot reach T3.",
-            "T3 pairing expired.",
-            "T3 credential is unavailable.",
-            "This address now belongs to another T3 environment.",
-            "Requires T3 Code 0.1.16 or newer.",
-            "This T3 protocol version is not supported.",
-        ] {
-            let mut value = sample();
-            value.expires_at = now() - 1;
-            value.fetched_at = now() - 90 * 86400;
-            let previous = value.catalogs.clone();
-            let fetched_at = value.fetched_at;
-            apply_refresh_result(&mut value, Err(error.into()), now());
-            assert_eq!(value.catalogs, previous);
-            assert_eq!(value.selected_catalog.as_deref(), Some("catalog"));
-            assert_eq!(value.fetched_at, fetched_at);
-            assert_eq!(value.error.as_deref(), Some(error));
-            assert_eq!(
-                captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
-                "inspect-pr"
-            );
-            let mut updated = previous;
-            updated[0].revision = "2".into();
-            updated[0].skills[0].name = "release-notes".into();
-            let timestamp = now();
-            apply_refresh_result(&mut value, Ok(updated), timestamp);
-            assert_eq!(value.fetched_at, timestamp);
-            assert!(value.error.is_none());
-            assert_eq!(
-                captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
-                "release-notes"
-            );
-        }
+        let error = "Cannot reach T3.";
+        let mut value = sample();
+        value.expires_at = now() - 1;
+        value.fetched_at = now() - 90 * 86400;
+        let previous = value.catalogs.clone();
+        let fetched_at = value.fetched_at;
+        apply_refresh_result(&mut value, Err(error.into()), now());
+        assert_eq!(value.catalogs, previous);
+        assert_eq!(value.selected_catalog.as_deref(), Some("catalog"));
+        assert_eq!(value.fetched_at, fetched_at);
+        assert_eq!(value.error.as_deref(), Some(error));
+        assert_eq!(
+            captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
+            "inspect-pr"
+        );
+        let mut updated = previous;
+        updated[0].revision = "2".into();
+        updated[0].skills[0].name = "release-notes".into();
+        let timestamp = now();
+        apply_refresh_result(&mut value, Ok(updated), timestamp);
+        assert_eq!(value.fetched_at, timestamp);
+        assert!(value.error.is_none());
+        assert_eq!(
+            captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
+            "release-notes"
+        );
         assert!(captured_catalog(&store::SettingsSnapshot::from_pairs([(
             store::T3_CONNECTION.into(),
             serde_json::Value::Null

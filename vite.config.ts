@@ -70,7 +70,6 @@ export default defineConfig({
   build: {
     target: ['es2020', 'chrome100'],
     minify: !process.env.TAURI_DEBUG,
-    // Always built, because the crash map is made from them. They are not shipped.
     sourcemap: process.env.TAURI_DEBUG ? true : 'hidden',
     rollupOptions: {
       input: {

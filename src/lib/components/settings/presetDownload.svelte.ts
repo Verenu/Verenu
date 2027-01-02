@@ -9,40 +9,25 @@ import { modelSnapshot, presetValues } from './modelChoice';
 import type { Preset, RequiredLocalModel } from './modelPresets';
 import { migrateCleanupModelId, migrateSpeechModelId } from './models';
 
-/**
- * `chosen` is what was in use when the download started, to notice a newer choice made elsewhere. `missing` and
- * `engineMb` are what still had to be downloaded then.
- */
 type Pending = { preset: Preset; cleanupWas: boolean; chosen: Chosen; missing: RequiredLocalModel[]; engineMb: number };
 export type Chosen = { speech: string; cleanup: string };
-/** `saved` ends when everything the page has asked to save so far is done. */
 type Page = { saved: () => Promise<void> };
 
-/**
- * An on-device preset that is used as soon as its files are here. It lives outside the Models & providers page, so
- * leaving that page does not lose the choice. The page takes over when it is open, because it may hold newer edits.
- */
 class PresetDownload {
-  /** Downloading now. */
   pending = $state.raw<Pending | null>(null);
-  /** Downloaded, and waiting for the open page to use it. */
   ready = $state.raw<Pending | null>(null);
-  /** The last download stopped before its files were here, and nobody stopped it. */
   failed = $state(false);
-  /** Saves that outlive a page that closed. Whoever saves next waits for them, so two never save at once. */
   saving: Promise<void> = Promise.resolve();
   #page: Page | null = null;
 
   get preset(): Preset | null { return (this.pending ?? this.ready)?.preset ?? null; }
 
-  /** How far the download is, from 0 to 1, weighted by how large each file is. */
   get progress(): number {
     if (!this.pending) return this.ready ? 1 : 0;
     const { missing, engineMb } = this.pending;
     const parts = missing.map(model => {
       const store = model.task === 'transcription' ? localSttStore : localLlmStore;
       const here = store.models.some(entry => entry.id === model.id && entry.is_downloaded);
-      // Checking and unpacking start counting again from nothing.
       const unpacking = (store.downloadStage[model.id] ?? 'downloading') !== 'downloading';
       return [model.sizeMb, here ? 1 : unpacking ? 0.99 : store.downloadProgress[model.id]?.progress ?? 0];
     });
@@ -51,7 +36,6 @@ class PresetDownload {
     return total ? parts.reduce((sum, [size, done]) => sum + size * done, 0) / total : 0;
   }
 
-  /** The open page calls this and picks up `ready` itself. The returned function gives the work back. */
   attach(page: Page): () => void {
     if (this.#page) this.#after(this.#page.saved);
     this.#page = page;
@@ -69,25 +53,18 @@ class PresetDownload {
     this.saving = this.saving.then(work).catch(() => {});
   }
 
-  /** False for a page that is still animating out after a newer one opened. */
   belongsTo(page: Page): boolean { return this.#page === page; }
 
   clear(): void { this.pending = this.ready = null; this.failed = false; }
 
-  /**
-   * The page changed these itself, for example because a model was deleted. That does not count as a newer choice.
-   * `preset` is what to use in the end, when that changed with it.
-   */
   rebase(chosen: Chosen, preset?: Preset): void {
     for (const waiting of [this.pending, this.ready]) if (waiting) Object.assign(waiting, { chosen }, preset && { preset });
   }
 
-  /** Whether a finished download may still be used: nothing newer was chosen, and none of its models were deleted since. */
   usable(pending: Pending, now: Chosen): boolean {
     return !isOutdated(pending, now) && pending.preset.target!.requiredLocalModels.every(isInstalled);
   }
 
-  /** The page read the saved models again. A difference it did not make itself is a newer choice. */
   compare(now: Chosen): void {
     const waiting = this.pending ?? this.ready;
     if (waiting && isOutdated(waiting, now)) this.clear();
@@ -133,7 +110,6 @@ class PresetDownload {
     try {
       for (let attempt = 0; ; attempt += 1) {
         const all = await loadSettingsSnapshot();
-        // The page resolves older names of a model the same way.
         const now = { speech: migrateSpeechModelId(all.transcription_default_model ?? chosen.speech), cleanup: migrateCleanupModelId(all.cleanup_default_model ?? chosen.cleanup) };
         if (!await onDisk(preset.target!.requiredLocalModels) || !this.usable(left, now)) return;
         const values = presetValues(preset, all, cleanupWas);
@@ -141,7 +117,6 @@ class PresetDownload {
         try {
           await invoke('save_model_settings_if_unchanged', { expected: modelSnapshot(all), values });
         } catch (error) {
-          // Something else was saved between reading and writing. Its result is the new starting point.
           if (attempt < 2 && String(error).includes('changed while you were editing')) continue;
           throw error;
         }
@@ -158,14 +133,12 @@ class PresetDownload {
   }
 }
 
-/** The offline backup goes with any choice. */
 function isOutdated({ preset, chosen }: Pending, now: Chosen): boolean {
   return !preset.id.startsWith('fallback-') && (now.speech !== chosen.speech || now.cleanup !== chosen.cleanup);
 }
 
 export const presetDownload = new PresetDownload();
 
-/** Files can also be removed outside Verenu, so this asks the backend. No answer counts as missing. */
 async function onDisk(required: RequiredLocalModel[]): Promise<boolean> {
   const needs = (task: RequiredLocalModel['task']) => required.some(model => model.task === task);
   try {

@@ -181,7 +181,6 @@ pub fn strip_filler_hesitations(text: &str) -> String {
         if !is_you || !matches!(&tokens[index + 1], FillerTok::Other(_)) || !is_know {
             continue;
         }
-        // Without a comma before it, "you know" can be the verb: "I'll let you know."
         let set_off = index > 0
             && matches!(&tokens[index - 1], FillerTok::Other(separator) if separator.contains(','));
         if !set_off {
@@ -216,6 +215,10 @@ pub fn strip_filler_hesitations(text: &str) -> String {
         return text.to_string();
     }
 
+    join_kept(tokens, &drop, text.len())
+}
+
+fn join_kept(tokens: Vec<FillerTok>, drop: &[bool], capacity: usize) -> String {
     let kept: Vec<FillerTok> = tokens
         .into_iter()
         .enumerate()
@@ -239,7 +242,7 @@ pub fn strip_filler_hesitations(text: &str) -> String {
         merged.push(tok);
     }
 
-    let mut out = String::with_capacity(text.len());
+    let mut out = String::with_capacity(capacity);
     for tok in &merged {
         match tok {
             FillerTok::Word(w) => out.push_str(w),
@@ -273,7 +276,6 @@ pub fn collapse_degenerate_word_runs(text: &str) -> String {
                 FillerTok::Word(w) => w.to_lowercase(),
                 FillerTok::Other(_) => unreachable!("word_positions only indexes Word tokens"),
             };
-            // A number between repeats makes a list ("step 1, step 2"), not a stuck word.
             let numbered = tokens[word_positions[run_end - 1]..word_positions[run_end]]
                 .iter()
                 .any(|t| matches!(t, FillerTok::Other(s) if s.chars().any(char::is_numeric)));
@@ -295,37 +297,7 @@ pub fn collapse_degenerate_word_runs(text: &str) -> String {
         return text.to_string();
     }
 
-    let kept: Vec<FillerTok> = tokens
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, tok)| (!drop[i]).then_some(tok))
-        .collect();
-
-    let mut merged: Vec<FillerTok> = Vec::with_capacity(kept.len());
-    let mut recapitalize_next_word = false;
-    for tok in kept {
-        if let (Some(FillerTok::Other(prev)), FillerTok::Other(cur)) = (merged.last_mut(), &tok) {
-            recapitalize_next_word = merge_adjacent_separators(prev, cur);
-            continue;
-        }
-        if recapitalize_next_word {
-            if let FillerTok::Word(w) = &tok {
-                merged.push(FillerTok::Word(capitalize_first_char(w)));
-                recapitalize_next_word = false;
-                continue;
-            }
-        }
-        merged.push(tok);
-    }
-
-    let mut out = String::with_capacity(text.len());
-    for tok in &merged {
-        match tok {
-            FillerTok::Word(w) => out.push_str(w),
-            FillerTok::Other(s) => out.push_str(s),
-        }
-    }
-    out.trim_matches([' ', ',']).to_string()
+    join_kept(tokens, &drop, text.len())
 }
 
 pub fn is_number_word_token(token: &str) -> bool {
@@ -406,211 +378,83 @@ mod tests {
     };
 
     #[test]
-    fn strips_an_em_dash_the_model_introduced_mid_sentence() {
-        let raw = "wait actually I changed my mind";
-        let cleaned = "Wait\u{2014}actually, I changed my mind.";
-        assert_eq!(
-            strip_unspoken_em_dashes(raw, cleaned),
-            "Wait, actually, I changed my mind."
-        );
+    fn replaces_only_em_dashes_the_speaker_did_not_use() {
+        for (raw, cleaned, expected) in [
+            ("wait actually I changed my mind", "Wait\u{2014}actually, I changed my mind.", "Wait, actually, I changed my mind."),
+            ("something", "Something\u{2014}", "Something"),
+            ("my brother john called", "My brother\u{2014}John\u{2014}called.", "My brother, John, called."),
+            (
+                "the meeting\u{2014}if it happens\u{2014}is at noon",
+                "The meeting\u{2014}if it happens\u{2014}is at noon.",
+                "The meeting\u{2014}if it happens\u{2014}is at noon.",
+            ),
+            ("hello there", "Hello there.", "Hello there."),
+        ] {
+            assert_eq!(strip_unspoken_em_dashes(raw, cleaned), expected);
+        }
     }
 
     #[test]
-    fn drops_a_dangling_em_dash_at_the_end_instead_of_a_trailing_comma() {
-        let raw = "something";
-        let cleaned = "Something\u{2014}";
-        assert_eq!(strip_unspoken_em_dashes(raw, cleaned), "Something");
+    fn strips_hesitations_and_their_orphaned_punctuation() {
+        for (text, expected) in [
+            ("Just have um basically sync users", "Just have basically sync users"),
+            ("So uh I think, ah, we should go um now", "So I think, we should go now"),
+            ("Um, I think we should leave", "I think we should leave"),
+            ("There will be traffic, you know", "There will be traffic"),
+            ("There will be traffic, you know, because it is raining", "There will be traffic, because it is raining"),
+            ("Um, I'll let you know.", "I'll let you know."),
+            ("That's it. Um, next point.\nNew line here.", "That's it. Next point.\nNew line here."),
+        ] {
+            assert_eq!(strip_filler_hesitations(text), expected);
+        }
     }
 
     #[test]
-    fn joins_a_parenthetical_pair_of_em_dashes_into_commas() {
-        let raw = "my brother john called";
-        let cleaned = "My brother\u{2014}John\u{2014}called.";
-        assert_eq!(
-            strip_unspoken_em_dashes(raw, cleaned),
-            "My brother, John, called."
-        );
-    }
-
-    #[test]
-    fn leaves_cleaned_text_unchanged_when_the_speaker_already_used_an_em_dash() {
-        let raw = "the meeting\u{2014}if it happens\u{2014}is at noon";
-        let cleaned = "The meeting\u{2014}if it happens\u{2014}is at noon.";
-        assert_eq!(strip_unspoken_em_dashes(raw, cleaned), cleaned);
-    }
-
-    #[test]
-    fn leaves_text_without_any_em_dash_unchanged() {
-        let raw = "hello there";
-        let cleaned = "Hello there.";
-        assert_eq!(strip_unspoken_em_dashes(raw, cleaned), cleaned);
-    }
-
-    #[test]
-    fn strips_a_bare_um_left_in_by_the_model() {
-        assert_eq!(
-            strip_filler_hesitations("Just have um basically sync users"),
-            "Just have basically sync users"
-        );
-    }
-
-    #[test]
-    fn strips_multiple_filler_words_in_one_pass() {
-        assert_eq!(
-            strip_filler_hesitations("So uh I think, ah, we should go um now"),
-            "So I think, we should go now"
-        );
-    }
-
-    #[test]
-    fn strips_a_leading_filler_and_the_orphaned_comma() {
-        assert_eq!(
-            strip_filler_hesitations("Um, I think we should leave"),
-            "I think we should leave"
-        );
-    }
-
-    #[test]
-    fn does_not_touch_words_that_merely_contain_a_filler_as_a_substring() {
-        assert_eq!(
-            strip_filler_hesitations("The umbrella and the album are here"),
-            "The umbrella and the album are here"
-        );
-    }
-
-    #[test]
-    fn does_not_strip_like_since_it_has_common_non_filler_meanings() {
-        assert_eq!(
-            strip_filler_hesitations("I like pizza and things like that"),
-            "I like pizza and things like that"
-        );
-    }
-
-    #[test]
-    fn strips_you_know_only_as_a_clear_discourse_filler() {
-        assert_eq!(
-            strip_filler_hesitations("There will be traffic, you know"),
-            "There will be traffic"
-        );
-        assert_eq!(
-            strip_filler_hesitations("There will be traffic, you know, because it is raining"),
-            "There will be traffic, because it is raining"
-        );
-    }
-
-    #[test]
-    fn preserves_you_know_when_it_belongs_to_the_sentence() {
+    fn keeps_words_that_only_look_like_hesitations() {
         for text in [
+            "The umbrella and the album are here",
+            "I like pizza and things like that",
             "I'll let you know.",
             "I'll let you know. Then we can go.",
             "I'll let you know, but not today.",
             "Do you know",
             "It is later than you know because the clock stopped.",
+            "You know the answer",
+            "You know?",
+            "Please let them know tomorrow",
+            "This sentence has no hesitation words at all.",
         ] {
             assert_eq!(strip_filler_hesitations(text), text);
         }
-        assert_eq!(
-            strip_filler_hesitations("Um, I'll let you know."),
-            "I'll let you know."
-        );
     }
 
     #[test]
-    fn preserves_semantic_you_know_phrases() {
-        assert_eq!(
-            strip_filler_hesitations("You know the answer"),
-            "You know the answer"
-        );
-        assert_eq!(strip_filler_hesitations("You know?"), "You know?");
-        assert_eq!(
-            strip_filler_hesitations("Please let them know tomorrow"),
-            "Please let them know tomorrow"
-        );
-    }
-
-    #[test]
-    fn never_collapses_sentence_ending_punctuation_or_newlines() {
-        assert_eq!(
-            strip_filler_hesitations("That's it. Um, next point.\nNew line here."),
-            "That's it. Next point.\nNew line here."
-        );
-    }
-
-    #[test]
-    fn returns_input_unchanged_when_no_filler_words_present() {
-        let text = "This sentence has no hesitation words at all.";
-        assert_eq!(strip_filler_hesitations(text), text);
-    }
-
-    #[test]
-    fn collapses_a_stuck_asr_run_of_a_single_letter_word() {
-        assert_eq!(
-            collapse_degenerate_word_runs(
-                "Make sure if you see any d d d d d d d d d dictation with this you tell me"
+    fn collapses_stuck_word_runs() {
+        for (text, expected) in [
+            (
+                "Make sure if you see any d d d d d d d d d dictation with this you tell me",
+                "Make sure if you see any d dictation with this you tell me",
             ),
-            "Make sure if you see any d dictation with this you tell me"
-        );
+            ("啊啊啊啊啊啊", "啊"),
+            ("the The the THE the the ok", "the ok"),
+            ("no no no no no no no way that happened", "no way that happened"),
+            ("that is so weird stop stop stop stop stop stop stop", "that is so weird stop"),
+            ("go go go go go go left then stop stop stop stop stop stop right", "go left then stop right"),
+        ] {
+            assert_eq!(collapse_degenerate_word_runs(text), expected);
+        }
     }
 
     #[test]
-    fn collapses_repeated_cjk_characters() {
-        assert_eq!(collapse_degenerate_word_runs("啊啊啊啊啊啊"), "啊");
-    }
-
-    #[test]
-    fn collapses_a_run_regardless_of_case() {
-        assert_eq!(
-            collapse_degenerate_word_runs("the The the THE the the ok"),
-            "the ok"
-        );
-    }
-
-    #[test]
-    fn leaves_a_short_run_below_threshold_untouched() {
-        let text = "the the the cat sat down";
-        assert_eq!(collapse_degenerate_word_runs(text), text);
-    }
-
-    #[test]
-    fn returns_input_unchanged_when_no_run_present() {
-        let text = "This is a perfectly normal dictation with no repeats.";
-        assert_eq!(collapse_degenerate_word_runs(text), text);
-    }
-
-    #[test]
-    fn collapses_a_run_at_the_very_start_of_the_text() {
-        assert_eq!(
-            collapse_degenerate_word_runs("no no no no no no no way that happened"),
-            "no way that happened"
-        );
-    }
-
-    #[test]
-    fn collapses_a_run_at_the_very_end_of_the_text() {
-        assert_eq!(
-            collapse_degenerate_word_runs("that is so weird stop stop stop stop stop stop stop"),
-            "that is so weird stop"
-        );
-    }
-
-    #[test]
-    fn keeps_numbered_lists_that_repeat_the_same_word() {
+    fn keeps_short_runs_and_numbered_lists() {
         for text in [
+            "the the the cat sat down",
+            "This is a perfectly normal dictation with no repeats.",
             "step 1, step 2, step 3, step 4, step 5, step 6",
             "1 apple 2 apple 3 apple 4 apple 5 apple 6 apple",
             "Step 1\nStep 2\nStep 3\nStep 4\nStep 5\nStep 6",
         ] {
             assert_eq!(collapse_degenerate_word_runs(text), text);
         }
-    }
-
-    #[test]
-    fn collapses_two_separate_runs_in_the_same_text() {
-        assert_eq!(
-            collapse_degenerate_word_runs(
-                "go go go go go go left then stop stop stop stop stop stop right"
-            ),
-            "go left then stop right"
-        );
     }
 }

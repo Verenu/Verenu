@@ -1,6 +1,5 @@
 package com.verenu.app
 
-/** What an accessibility node tells about the text around its caret. */
 internal class VerenuFieldText(
     text: String?,
     hint: String?,
@@ -31,7 +30,6 @@ internal class VerenuFieldText(
      */
     val canRewrite: Boolean = readable && !truncated
 
-    /** Without a known caret the text goes to the end, but only a rewrite can promise that. */
     fun edgesKnown(willRewrite: Boolean): Boolean = readable && (selectionKnown || willRewrite)
 
     fun left(limit: Int): String =

@@ -2,7 +2,6 @@
   import type { Snippet } from 'svelte';
   import Icon from '../Icon.svelte';
 
-  /** A pasted key: hidden while it is typed, with a button to look at it. */
   let {
     id,
     value = $bindable(''),
@@ -18,7 +17,6 @@
   }: {
     id: string;
     value?: string;
-    /** What a screen reader calls the field, such as "Groq API key". */
     name: string;
     label: string;
     placeholder?: string;
@@ -26,9 +24,7 @@
     invalid?: boolean;
     describedby?: string;
     input?: HTMLInputElement | null;
-    /** Runs when the field appears, for focus. */
     attach?: (node: HTMLInputElement) => void | { destroy: () => void };
-    /** Buttons on the same line. */
     after?: Snippet;
   } = $props();
 

@@ -54,11 +54,9 @@ it('never lets a slow "open" overtake the "closed" after it', async () => {
 });
 
 it('shows what to do when the other device refuses', () => {
-  // PAGE_CLOSED in src-tauri/src/sync/nearby.rs. Older versions put a word in front of it.
   const text = 'The other device is not open for pairing. Open Settings > Sync on it, then try again.';
   expect(formatSyncError(text)).toContain('Open Settings > Sync on it');
   expect(formatSyncError(`rejected: ${text}`)).toContain('Open Settings > Sync on it');
-  // From src-tauri/src/sync/limits.rs.
   for (const reason of ['Too many tries. Wait a minute, then pair again.', 'Too many wrong codes. Wait five minutes, then pair again.']) {
     expect(formatSyncError(reason)).toContain(reason);
   }

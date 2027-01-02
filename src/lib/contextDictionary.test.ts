@@ -4,7 +4,6 @@ const ipc = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('./tauri', () => ipc);
 
 import {
-  dictionaryEntryCorrectionId,
   dictionaryEntryId,
   dictionaryUpdateContextId,
   editContextDictionaryEntry,
@@ -50,7 +49,6 @@ describe('Context dictionary DTO compatibility', () => {
       confidence_tier: 'high',
     });
     expect(dictionaryEntryId(entry)).toBe(41);
-    expect(dictionaryEntryCorrectionId(entry)).toBe(902);
   });
 
   it('accepts the pre-migration flat row without inventing a mapping id', () => {

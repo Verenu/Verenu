@@ -1,10 +1,7 @@
-/** What happens to music, videos and everything else that plays while you dictate. */
 export type OtherSound = 'keep' | 'pause' | 'lower' | 'mute';
 
-/** The saved settings behind the choice. `volume` is 0 to 100, and 100 leaves the sound alone. */
 export type OtherSoundState = { volume: number; pauses: boolean };
 
-/** What this computer or phone can do. Lowering needs Linux. Pausing needs Linux or Windows. */
 export type OtherSoundSupport = { canLower: boolean; canPause: boolean };
 
 export function otherSoundChoice({ volume, pauses }: OtherSoundState, { canPause }: OtherSoundSupport): OtherSound {
@@ -22,7 +19,6 @@ export function otherSoundOptions({ canLower, canPause }: OtherSoundSupport): { 
   ];
 }
 
-/** The settings to save for a choice. "Play" turns pausing off too, so nothing touches the music. */
 export function otherSoundSettings(choice: OtherSound, current: OtherSoundState, lastLowered: number): OtherSoundState {
   switch (choice) {
     case 'keep': return { volume: 100, pauses: false };

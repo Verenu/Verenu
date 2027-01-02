@@ -73,7 +73,6 @@ fn show(
     Ok(())
 }
 
-/// Someone clicked a notification.
 #[cfg(desktop)]
 fn open(app: &AppHandle, destination: NotificationDestination) {
     crate::show_main_window(app);
@@ -87,7 +86,6 @@ fn show_macos(app: &AppHandle, title: &str, body: &str, destination: Notificatio
     let mut notification = notify_rust::Notification::new();
     notification.summary(title).body(body).auto_icon();
     let app = app.clone();
-    // Waits until someone clicks it or closes it.
     std::thread::spawn(move || {
         let waited = notification.show().and_then(|handle| handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
             if response.is_default_action() { open(&app, destination); }
@@ -96,7 +94,6 @@ fn show_macos(app: &AppHandle, title: &str, body: &str, destination: Notificatio
     });
 }
 
-/// How long a click on a notification still opens the page it is about.
 #[cfg(target_os = "linux")]
 const CLICKABLE: std::time::Duration = std::time::Duration::from_secs(3600);
 
@@ -138,8 +135,6 @@ fn show_linux(notification: notify_rust::Notification, clicked: Option<Clicked>)
                 Ok(())
             })
         });
-        // Without a click to wait for, the connection is closed by now. After an early answer
-        // nobody listens here any more.
         if !waits || result.is_err() { let _ = tell.send(result); }
     });
     told.recv().map_err(|_| "Linux notification delivery thread failed.".to_owned())?
@@ -304,8 +299,6 @@ pub fn notify_cleanup_failed(app: &AppHandle) {
 
 #[cfg(target_os = "linux")]
 pub fn notify_echo_cancellation_problem(app: &AppHandle, message: &'static str) {
-    // The dictation is still on its way to transcription, and `show` waits for
-    // the notification daemon to answer.
     let app = app.clone();
     std::thread::spawn(move || {
         let _ = show(
@@ -326,7 +319,6 @@ pub fn notify_model_download_complete(app: &AppHandle, model_name: &str) {
     );
 }
 
-/// The window is hidden, so the question it asks would go unseen.
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub fn notify_update_waiting(app: &AppHandle) {
     let shown = show(
@@ -340,15 +332,12 @@ pub fn notify_update_waiting(app: &AppHandle) {
     }
 }
 
-/// Another device waits for an answer on the Sync page.
 pub fn notify_link_request(app: &AppHandle, name: &str, via: &str) {
     let (app, body) = (app.clone(), format!("{name} is paired with {via} too. Open Settings > Sync in Verenu to answer."));
     let title = format!("Link with {name}?");
-    // Linux waits for the notification service to answer.
     std::thread::spawn(move || { let _ = show(&app, &title, body, NotificationDestination::Home); });
 }
 
-/// A sync with `name` has started that is much bigger than normal.
 pub fn notify_catch_up(app: &AppHandle, name: &str) {
     let name = if name.is_empty() { "your other device" } else { name };
     let title = format!("Catching up with {name}");
@@ -363,7 +352,6 @@ pub fn notify_catch_up(app: &AppHandle, name: &str) {
     #[cfg(not(target_os = "android"))]
     {
         let app = app.clone();
-        // Linux waits for the notification service to answer.
         std::thread::spawn(move || { let _ = show(&app, &title, body, NotificationDestination::Sync); });
     }
 }
@@ -386,13 +374,11 @@ pub fn notify_provider_and_global_message(
         (false, false) => format!("{provider_summary}\n\n{global_message}"),
         (false, true) => provider_summary.to_owned(),
         (true, false) => global_message.to_owned(),
-        // Everything works again, so the next notice is news even if it says the same.
         (true, true) => {
             *last_service_notice() = None;
             return Ok(());
         }
     };
-    // The page may be a new one that does not know what was already said.
     if last_service_notice().as_ref() == Some(&body) {
         return Ok(());
     }

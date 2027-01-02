@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::{delete_dictionary_entry_conn, delete_snippet_conn, invalidate_snippet_cache, lock_conn, Db};
+use super::{delete_dictionary_entry_conn, delete_snippet_conn, invalidate_snippet_cache, lock_conn, query_all, row_exists, Db};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
@@ -67,13 +67,11 @@ fn read_entries(conn: &Connection, items: &[LibraryItem]) -> Result<Vec<Entry>> 
             params![item.kind, item.uuid], |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let (table, column) = if item.kind == "dictionary" { ("dictionary_contexts", "dictionary_id") } else { ("snippet_contexts", "snippet_id") };
-        entry.assignments = conn.prepare(&format!("SELECT c.uuid,c.name,c.is_everywhere FROM contexts c JOIN {table} a ON a.context_id=c.id WHERE a.{column}=?1 ORDER BY c.uuid"))?
-            .query_map([entry.id], |r| Ok(Assignment { uuid:r.get(0)?, name:r.get(1)?, everywhere:r.get(2)? }))?
-            .collect::<rusqlite::Result<_>>()?;
+        entry.assignments = query_all(conn, &format!("SELECT c.uuid,c.name,c.is_everywhere FROM contexts c JOIN {table} a ON a.context_id=c.id WHERE a.{column}=?1 ORDER BY c.uuid"),
+            [entry.id], |r| Ok(Assignment { uuid:r.get(0)?, name:r.get(1)?, everywhere:r.get(2)? }))?;
         if item.kind == "dictionary" {
-            entry.corrections = conn.prepare("SELECT dc.uuid,c.uuid,dc.mistake,dc.auto_learned,dc.correction_count,dc.confidence_tier,dc.last_seen_at,dc.created_at FROM dictionary_corrections dc JOIN contexts c ON c.id=dc.context_id WHERE dc.dictionary_id=?1 ORDER BY dc.uuid")?
-                .query_map([entry.id], |r| Ok(Correction { uuid:r.get(0)?, context_uuid:r.get(1)?, mistake:r.get(2)?, auto_learned:r.get(3)?, correction_count:r.get(4)?, confidence_tier:r.get(5)?, last_seen_at:r.get(6)?, created_at:r.get(7)? }))?
-                .collect::<rusqlite::Result<_>>()?;
+            entry.corrections = query_all(conn, "SELECT dc.uuid,c.uuid,dc.mistake,dc.auto_learned,dc.correction_count,dc.confidence_tier,dc.last_seen_at,dc.created_at FROM dictionary_corrections dc JOIN contexts c ON c.id=dc.context_id WHERE dc.dictionary_id=?1 ORDER BY dc.uuid",
+                [entry.id], |r| Ok(Correction { uuid:r.get(0)?, context_uuid:r.get(1)?, mistake:r.get(2)?, auto_learned:r.get(3)?, correction_count:r.get(4)?, confidence_tier:r.get(5)?, last_seen_at:r.get(6)?, created_at:r.get(7)? }))?;
         }
         entries.push(entry);
     }
@@ -81,15 +79,13 @@ fn read_entries(conn: &Connection, items: &[LibraryItem]) -> Result<Vec<Entry>> 
 }
 
 fn basis(entries: &[Entry]) -> Result<String> {
-    // Counters are intentionally included: any changed state invalidates a preview.
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(entries)?)))
 }
 
 pub fn list_library_items(db: &Db) -> Result<Value> {
     let conn = lock_conn(db)?;
-    let mut stmt = conn.prepare("SELECT 'dictionary',d.id,d.uuid,d.term FROM dictionary d WHERE NOT EXISTS (SELECT 1 FROM vocabulary_expiration_marks m LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=m.item_uuid WHERE m.item_uuid=d.uuid AND MAX(d.created_at,COALESCE(u.last_used_at,'')) <= m.cutoff) UNION ALL SELECT 'snippet',id,uuid,trigger FROM snippets ORDER BY 1,4")?;
-    let items = stmt.query_map([], |r| Ok(json!({"kind":r.get::<_,String>(0)?,"id":r.get::<_,i64>(1)?,"uuid":r.get::<_,String>(2)?,"name":r.get::<_,String>(3)?})))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let items = query_all(&conn, "SELECT 'dictionary',d.id,d.uuid,d.term FROM dictionary d WHERE NOT EXISTS (SELECT 1 FROM vocabulary_expiration_marks m LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=m.item_uuid WHERE m.item_uuid=d.uuid AND MAX(d.created_at,COALESCE(u.last_used_at,'')) <= m.cutoff) UNION ALL SELECT 'snippet',id,uuid,trigger FROM snippets ORDER BY 1,4",
+        [], |r| Ok(json!({"kind":r.get::<_,String>(0)?,"id":r.get::<_,i64>(1)?,"uuid":r.get::<_,String>(2)?,"name":r.get::<_,String>(3)?})))?;
     Ok(json!({"items":items}))
 }
 
@@ -147,10 +143,10 @@ pub fn undo_library_delete(db: &Db, request_id: &str) -> Result<Value> {
 fn restore_entries(tx: &Connection, entries: &[Entry], log_seq: i64) -> Result<()> {
     for e in entries {
         let table = if e.kind == "dictionary" { "dictionary" } else { "snippets" };
-        let changed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sync_log WHERE seq > ?1 AND table_name=?2 AND row_uuid=?3)", params![log_seq,table,e.uuid], |r| r.get(0))?;
+        let changed = row_exists(tx, "SELECT 1 FROM sync_log WHERE seq > ?1 AND table_name=?2 AND row_uuid=?3", params![log_seq,table,e.uuid])?;
         ensure!(!changed, "Cannot restore an item that changed after deletion");
         for c in &e.corrections {
-            let changed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sync_log WHERE seq > ?1 AND table_name='dictionary_corrections' AND row_uuid=?2)", params![log_seq,c.uuid], |r| r.get(0))?;
+            let changed = row_exists(tx, "SELECT 1 FROM sync_log WHERE seq > ?1 AND table_name='dictionary_corrections' AND row_uuid=?2", params![log_seq,c.uuid])?;
             ensure!(!changed, "Cannot restore a correction that changed after deletion");
         }
         if e.kind == "dictionary" {
@@ -175,7 +171,7 @@ fn restore_entries(tx: &Connection, entries: &[Entry], log_seq: i64) -> Result<(
 }
 
 fn expiration_sync_pending(conn: &Connection) -> Result<bool> {
-    let direct: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sync_peers p LEFT JOIN sync_peer_capabilities c ON c.device_uuid=p.device_uuid LEFT JOIN vocabulary_policy_peer a ON a.device_uuid=p.device_uuid LEFT JOIN sync_setting_meta s ON s.key='vocabulary_expiration_policy' WHERE COALESCE(c.vocabulary_usage,0)=0 OR p.last_sync_at IS NULL OR p.needs_snapshot != 0 OR a.ts_ms IS NULL OR a.ts_ms!=COALESCE(s.ts_ms,0) OR a.origin!=COALESCE(s.origin,''))", [], |r| r.get(0))?;
+    let direct = row_exists(conn, "SELECT 1 FROM sync_peers p LEFT JOIN sync_peer_capabilities c ON c.device_uuid=p.device_uuid LEFT JOIN vocabulary_policy_peer a ON a.device_uuid=p.device_uuid LEFT JOIN sync_setting_meta s ON s.key='vocabulary_expiration_policy' WHERE COALESCE(c.vocabulary_usage,0)=0 OR p.last_sync_at IS NULL OR p.needs_snapshot != 0 OR a.ts_ms IS NULL OR a.ts_ms!=COALESCE(s.ts_ms,0) OR a.origin!=COALESCE(s.origin,'')", [])?;
     Ok(direct || crate::sync::engine::vocabulary_topology_pending(conn)?)
 }
 
@@ -192,12 +188,14 @@ pub fn expire_vocabulary(db: &Db) -> Result<usize> {
         tx.commit()?;
         return Ok(0);
     }
-    let uuids = tx.prepare(
+    let uuids: Vec<String> = query_all(
+        &tx,
         "SELECT d.uuid FROM dictionary d LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=d.uuid
          WHERE d.uuid IS NOT NULL AND MAX(d.created_at, ?1, COALESCE(u.last_used_at, ?1)) <= datetime('now', ?2)
          AND NOT EXISTS (SELECT 1 FROM vocabulary_expiration_marks m WHERE m.item_uuid=d.uuid AND MAX(d.created_at,COALESCE(u.last_used_at,'')) <= m.cutoff)",
-    )?.query_map(params![since, format!("-{days} days")], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        params![since, format!("-{days} days")],
+        |r| r.get(0),
+    )?;
     let policy = crate::sync::engine::vocabulary_policy(&tx)?;
     for uuid in &uuids {
         tx.execute("INSERT INTO vocabulary_expiration_marks(item_uuid,cutoff,deleted_at,request_id,policy_ts,policy_origin) VALUES (?1,datetime('now',?2),datetime('now'),?3,?4,?5) ON CONFLICT(item_uuid) DO UPDATE SET cutoff=excluded.cutoff, deleted_at=excluded.deleted_at, request_id=excluded.request_id,policy_ts=excluded.policy_ts,policy_origin=excluded.policy_origin", params![uuid,format!("-{days} days"),uuid::Uuid::new_v4().to_string(),policy.ts_ms,policy.origin])?;
@@ -221,29 +219,32 @@ pub fn set_vocabulary_expiration(db: &Db, days: Option<i64>) -> Result<()> {
     Ok(())
 }
 
+fn review_context_id(conn: &Connection, uuid: &str) -> Result<Option<i64>> {
+    Ok(conn.query_row("SELECT id FROM contexts WHERE uuid=?1 OR (is_everywhere=1 AND ?1='everywhere-0000-0000-0000-000000000001') OR uuid=(SELECT local_uuid FROM backup_context_aliases WHERE source_uuid=?1) ORDER BY (uuid=?1) DESC LIMIT 1", [uuid], |r| r.get(0)).optional()?)
+}
+
 pub fn vocabulary_expiration_status(db: &Db) -> Result<Value> {
     let conn = lock_conn(db)?;
     let (days, since): (Option<i64>, String) = conn.query_row("SELECT days,tracking_since FROM vocabulary_expiration_settings WHERE id=1", [], |r| Ok((r.get(0)?,r.get(1)?)))?;
     let paused = expiration_sync_pending(&conn)?;
-    let mut stmt = conn.prepare("SELECT m.request_id,d.term,m.deleted_at FROM vocabulary_expiration_marks m JOIN dictionary d ON d.uuid=m.item_uuid LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=m.item_uuid WHERE MAX(d.created_at,COALESCE(u.last_used_at,'')) <= m.cutoff ORDER BY m.deleted_at DESC,m.request_id")?;
-    let entries = stmt.query_map([], |r| Ok(json!({"request_id":r.get::<_,String>(0)?,"term":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut reviews_stmt = conn.prepare("SELECT r.context_uuid,r.dictionary_uuid,r.dictionary_term,r.reason,
+    let entries = query_all(&conn, "SELECT m.request_id,d.term,m.deleted_at FROM vocabulary_expiration_marks m JOIN dictionary d ON d.uuid=m.item_uuid LEFT JOIN vocabulary_expiration_usage u ON u.item_uuid=m.item_uuid WHERE MAX(d.created_at,COALESCE(u.last_used_at,'')) <= m.cutoff ORDER BY m.deleted_at DESC,m.request_id",
+        [], |r| Ok(json!({"request_id":r.get::<_,String>(0)?,"term":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?})))?;
+    let mut reviews = query_all(&conn, "SELECT r.context_uuid,r.dictionary_uuid,r.dictionary_term,r.reason,
         (SELECT c.name FROM contexts c WHERE c.uuid=r.context_uuid OR (c.is_everywhere=1 AND r.context_uuid='everywhere-0000-0000-0000-000000000001') LIMIT 1)
-        FROM vocabulary_membership_reviews r ORDER BY r.dictionary_term,r.context_uuid")?;
-    let mut reviews = reviews_stmt.query_map([], |r| Ok(json!({"context_uuid":r.get::<_,String>(0)?,"dictionary_uuid":r.get::<_,String>(1)?,"term":r.get::<_,String>(2)?,"reason":r.get::<_,String>(3)?,"context_name":r.get::<_,Option<String>>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        FROM vocabulary_membership_reviews r ORDER BY r.dictionary_term,r.context_uuid",
+        [], |r| Ok(json!({"context_uuid":r.get::<_,String>(0)?,"dictionary_uuid":r.get::<_,String>(1)?,"term":r.get::<_,String>(2)?,"reason":r.get::<_,String>(3)?,"context_name":r.get::<_,Option<String>>(4)?})))?;
     for review in &mut reviews {
         let dictionary_uuid = review["dictionary_uuid"].as_str().context("Missing review identity")?;
         let review_context = review["context_uuid"].as_str().context("Missing review Context")?;
-        let mut stmt = conn.prepare("SELECT kind,row_uuid,origin,origin_seq,payload FROM vocabulary_review_payloads WHERE dictionary_uuid=?1 ORDER BY kind DESC,ts_ms,origin,origin_seq")?;
-        let rows = stmt.query_map([dictionary_uuid], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let rows = query_all(&conn, "SELECT kind,row_uuid,origin,origin_seq,payload FROM vocabulary_review_payloads WHERE dictionary_uuid=?1 ORDER BY kind DESC,ts_ms,origin,origin_seq",
+            [dictionary_uuid], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?)))?;
         let mut candidates = Vec::new();
         for (kind, row_uuid, origin, origin_seq, payload) in rows {
             let value: Value = serde_json::from_str(&payload)?;
             if kind == "correction" {
                 let correction_context = value["context_uuid"].as_str().context("Missing correction Context")?;
-                let resolve = |uuid: &str| -> rusqlite::Result<Option<i64>> { conn.query_row("SELECT id FROM contexts WHERE uuid=?1 OR (is_everywhere=1 AND ?1='everywhere-0000-0000-0000-000000000001') OR uuid=(SELECT local_uuid FROM backup_context_aliases WHERE source_uuid=?1) ORDER BY (uuid=?1) DESC LIMIT 1", [uuid], |r| r.get(0)).optional() };
-                let context_id = resolve(review_context)?;
-                if context_id.is_none() || context_id != resolve(correction_context)? { continue; }
+                let context_id = review_context_id(&conn, review_context)?;
+                if context_id.is_none() || context_id != review_context_id(&conn, correction_context)? { continue; }
             }
             candidates.push(json!({"kind":kind,"row_uuid":row_uuid,"origin":origin,"origin_seq":origin_seq,"value":value}));
         }
@@ -254,7 +255,7 @@ pub fn vocabulary_expiration_status(db: &Db) -> Result<Value> {
 
 pub fn acknowledge_vocabulary_review(db: &Db, context_uuid: &str, dictionary_uuid: &str) -> Result<()> {
     let conn = lock_conn(db)?;
-    let has_archived_edit: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM vocabulary_review_payloads WHERE dictionary_uuid=?1)", [dictionary_uuid], |r| r.get(0))?;
+    let has_archived_edit = row_exists(&conn, "SELECT 1 FROM vocabulary_review_payloads WHERE dictionary_uuid=?1", [dictionary_uuid])?;
     ensure!(!has_archived_edit, "An archived vocabulary edit must be resolved before dismissing this review");
     let changed = conn.execute("DELETE FROM vocabulary_membership_reviews WHERE context_uuid=?1 AND dictionary_uuid=?2", params![context_uuid,dictionary_uuid])?;
     anyhow::ensure!(changed == 1, "This vocabulary review is no longer pending");
@@ -269,9 +270,9 @@ pub fn restore_vocabulary_review_payload(db: &Db, context_uuid: &str, kind: &str
         "SELECT dictionary_uuid,payload FROM vocabulary_review_payloads WHERE kind=?1 AND row_uuid=?2 AND origin=?3 AND origin_seq=?4",
         params![kind,row_uuid,origin,origin_seq], |r| Ok((r.get(0)?,r.get(1)?)),
     ).optional()?.context("This vocabulary review item is no longer available")?;
-    let pending: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM vocabulary_membership_reviews WHERE context_uuid=?1 AND dictionary_uuid=?2)", params![context_uuid,dictionary_uuid], |r| r.get(0))?;
+    let pending = row_exists(&tx, "SELECT 1 FROM vocabulary_membership_reviews WHERE context_uuid=?1 AND dictionary_uuid=?2", params![context_uuid,dictionary_uuid])?;
     ensure!(pending, "This vocabulary item is no longer awaiting review");
-    let review_context_id: i64 = tx.query_row("SELECT id FROM contexts WHERE uuid=?1 OR (is_everywhere=1 AND ?1='everywhere-0000-0000-0000-000000000001') OR uuid=(SELECT local_uuid FROM backup_context_aliases WHERE source_uuid=?1) ORDER BY (uuid=?1) DESC LIMIT 1", [context_uuid], |r| r.get(0)).optional()?.context("Cannot restore an assignment because its Context no longer exists")?;
+    let review_context: i64 = review_context_id(&tx, context_uuid)?.context("Cannot restore an assignment because its Context no longer exists")?;
     if kind == "dictionary" {
         let row: crate::sync::engine::DictionaryRow = serde_json::from_str(&payload)?;
         let existing: Option<(i64,bool)> = tx.query_row("SELECT id,term=?2 AND auto_learned=?3 AND correction_count=?4 AND confidence_tier=?5 AND last_seen_at IS ?6 AND created_at=?7 AND replacement_confidence=?8 FROM dictionary WHERE uuid=?1", params![row_uuid,row.term,row.auto_learned,row.correction_count,row.confidence_tier,row.last_seen_at,row.created_at,row.replacement_confidence.as_deref().unwrap_or("default")], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
@@ -283,12 +284,12 @@ pub fn restore_vocabulary_review_payload(db: &Db, context_uuid: &str, kind: &str
             params![row_uuid,row.term,row.auto_learned,row.correction_count,row.confidence_tier,row.last_seen_at,row.created_at,row.replacement_confidence.as_deref().unwrap_or("default")])
             .context("Cannot restore this item because its name or identity is already in use")?;
         tx.last_insert_rowid() };
-        tx.execute("INSERT OR IGNORE INTO dictionary_contexts(context_id,dictionary_id) VALUES (?1,?2)", params![review_context_id,dictionary_id])?;
+        tx.execute("INSERT OR IGNORE INTO dictionary_contexts(context_id,dictionary_id) VALUES (?1,?2)", params![review_context,dictionary_id])?;
     } else {
         let row: crate::sync::protocol::DictionaryCorrectionRow = serde_json::from_str(&payload)?;
         let dictionary_id: i64 = tx.query_row("WITH RECURSIVE ids(uuid) AS (SELECT ?1 UNION SELECT CASE WHEN l.left_uuid=ids.uuid THEN l.right_uuid ELSE l.left_uuid END FROM vocabulary_identity_links l JOIN ids ON l.left_uuid=ids.uuid OR l.right_uuid=ids.uuid) SELECT id FROM dictionary WHERE uuid IN (SELECT uuid FROM ids) ORDER BY (uuid=?1) DESC LIMIT 1", [&dictionary_uuid], |r| r.get(0)).optional()?.context("Restore the vocabulary item before its correction")?;
-        let context_id: i64 = tx.query_row("SELECT id FROM contexts WHERE uuid=?1 OR (is_everywhere=1 AND ?1='everywhere-0000-0000-0000-000000000001') OR uuid=(SELECT local_uuid FROM backup_context_aliases WHERE source_uuid=?1) ORDER BY (uuid=?1) DESC LIMIT 1", [&row.context_uuid], |r| r.get(0)).optional()?.context("Cannot restore a correction because its Context no longer exists")?;
-        ensure!(context_id == review_context_id, "This correction belongs to another Context");
+        let context_id: i64 = review_context_id(&tx, &row.context_uuid)?.context("Cannot restore a correction because its Context no longer exists")?;
+        ensure!(context_id == review_context, "This correction belongs to another Context");
         super::dictionary::check_dictionary_mistake_conflicts(&tx, context_id, Some(dictionary_id), Some(&row.mistake))?;
         tx.execute("INSERT OR IGNORE INTO dictionary_contexts(context_id,dictionary_id) VALUES (?1,?2)", params![context_id,dictionary_id])?;
         tx.execute("UPDATE vocabulary_correction_versions SET retired=1 WHERE correction_uuid=?1 AND retired=0", [row_uuid])?;
@@ -311,8 +312,8 @@ pub fn discard_vocabulary_review_payload(db: &Db, kind: &str, row_uuid: &str, or
 }
 
 pub(super) fn ensure_expired_corrections_available(conn: &Connection, item_uuid: &str) -> Result<()> {
-    let mut stmt = conn.prepare("SELECT d.id,c.context_id,c.mistake FROM dictionary d JOIN dictionary_corrections c ON c.dictionary_id=d.id WHERE d.uuid=?1")?;
-    let corrections = stmt.query_map([item_uuid], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let corrections = query_all(conn, "SELECT d.id,c.context_id,c.mistake FROM dictionary d JOIN dictionary_corrections c ON c.dictionary_id=d.id WHERE d.uuid=?1",
+        [item_uuid], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)))?;
     for (id, context_id, mistake) in corrections {
         super::dictionary::check_dictionary_mistake_conflicts(conn, context_id, Some(id), Some(&mistake))
             .map_err(|err| anyhow::anyhow!("Cannot restore: {err}"))?;

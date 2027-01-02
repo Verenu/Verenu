@@ -31,7 +31,6 @@ internal class VerenuMediaPause(
         }
     }
 
-    /** Someone pressed play. It is theirs until the next dictation. */
     @Synchronized
     fun lost() {
         if (!holding) return

@@ -1,6 +1,3 @@
-//! Linux output-volume primitives. Levels are kept per channel so that fading
-//! never changes the user's channel balance or the separate mute property.
-
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -110,8 +107,6 @@ struct PendingRestore {
     after: Vec<u32>,
 }
 
-/// The next write is journaled before it reaches the audio server. Both the
-/// old and new values are recoverable if the guardian dies during the write.
 fn write_journal(path: &Path, entries: &[PendingRestore]) -> Result<()> {
     let temporary = path.with_extension("tmp");
     let mut file = std::fs::OpenOptions::new()
@@ -151,7 +146,6 @@ fn recover_entry(entry: &PendingRestore) -> Result<bool> {
         write_sink(&restore)?;
         Ok(read_sink(&entry.original.name)?.channels == entry.original.channels)
     } else {
-        // A volume change made after our last write belongs to the user.
         Ok(true)
     }
 }
@@ -240,8 +234,6 @@ impl ActiveFade {
     }
 }
 
-/// Write only while the device still holds our last value. The caller owns the
-/// journal lock and must keep the record if the device becomes unavailable.
 fn fade_step(
     active: &mut ActiveFade,
     journal: &Path,
@@ -346,7 +338,6 @@ impl Drop for DuckGuard {
 const RECOVERY_RETRY_MIN: Duration = Duration::from_secs(2);
 const RECOVERY_RETRY_MAX: Duration = Duration::from_secs(60);
 
-/// Each retry starts a process, and an unplugged output may never come back.
 fn next_recovery_delay(delay: Duration) -> Duration {
     (delay * 2).min(RECOVERY_RETRY_MAX)
 }
@@ -388,15 +379,19 @@ pub(crate) fn start_recovery() {
     });
 }
 
-fn recover_stale() -> Result<()> {
-    use fs2::FileExt;
-    let directory = state_directory()?;
-    let lock = std::fs::OpenOptions::new()
+fn open_lock(directory: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(directory.join("lock"))?;
+        .open(directory.join("lock"))
+}
+
+fn recover_stale() -> Result<()> {
+    use fs2::FileExt;
+    let directory = state_directory()?;
+    let lock = open_lock(&directory)?;
     if lock.try_lock_exclusive().is_err() {
         return Ok(());
     }
@@ -452,20 +447,13 @@ pub(crate) fn internal_entry() -> bool {
 fn run_guardian(settings: DuckSettings) -> Result<()> {
     use fs2::FileExt;
     let directory = state_directory()?;
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(directory.join("lock"))?;
+    let lock = open_lock(&directory)?;
     let (stop_tx, stop_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = std::io::stdin().read_to_end(&mut Vec::new());
         let _ = stop_tx.send(());
     });
     while lock.try_lock_exclusive().is_err() {
-        // Wake an earlier guardian from a long fade-up so this recording can
-        // take ownership promptly after the original level is restored.
         let _ = std::fs::write(directory.join("interrupt-restore"), b"");
         if stop_rx.recv_timeout(Duration::from_millis(40)).is_ok() {
             return Ok(());
@@ -546,8 +534,6 @@ fn run_guardian(settings: DuckSettings) -> Result<()> {
                     active = None;
                 }
                 Err(_) => {
-                    // The output may have disappeared before the default
-                    // changes. Keep its journal entry and watch for a new one.
                     active = None;
                 }
             }

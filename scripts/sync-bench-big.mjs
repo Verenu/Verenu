@@ -1,10 +1,7 @@
-// Syncs that are much bigger than normal, for `sync-bench.mjs`: what the Sync page shows of them on
-// both devices, through a dropped connection, a restart and another route.
 import path from 'node:path';
 
 const HOME = ['192.168.50.1', '192.168.50.2'];
 
-/** Reads what the pages show, again and again, and checks it when asked. */
 function watch(devices, sleep) {
   const seen = devices.map(() => []);
   let on = true;
@@ -32,7 +29,6 @@ function watch(devices, sleep) {
         return [peer, {
           knows: samples.some((sample) => sample.knows), shown: shown.length > 0, unknown: shown.filter((view) => view.percent === null).length, from: percents[0], to: percents.at(-1), values: new Set(percents).size,
           backwards: percents.filter((percent, index) => percent < percents[index - 1]).length, done: shown.some((view) => view.done), most: Math.max(0, ...shown.map((view) => view.records)),
-          // Moments without a bar between the first and the last one with it.
           gaps: firsts < 0 ? 0 : samples.slice(firsts, samples.findLastIndex((sample) => sample.peers[peer]?.records !== undefined)).filter((sample) => sample.peers[peer]?.records === undefined).length,
           routes: [...new Set(shown.map((view) => view.route))],
         }];
@@ -52,7 +48,6 @@ export async function big(lab, { ADDRESSES, args, history, sleep, sh, LINKS }) {
   const [a, b] = lab.pair;
   let all = await a.query(`SELECT ${RECORDS}`);
   const until = async (share) => { while (await b.query(`SELECT ${RECORDS}`) < all * share) await sleep(50); };
-  /** One bar that only grows, says that it is done, and stays while anything is left. */
   const fine = ({ knows, shown, backwards, done, unknown }, gaps) => older && !knows || shown && !backwards && done && (older || !unknown) && (gaps ?? 0) === 0;
 
   let stop = watch(lab.pair, sleep);
@@ -60,7 +55,6 @@ export async function big(lab, { ADDRESSES, args, history, sleep, sh, LINKS }) {
   if (args.break === 'cut') { await until(0.3); lab.cut(); await sleep(8000); lab.restore(); }
   if (args.break === 'restart') { await until(0.4); await b.crash(); await b.again(); }
   if (args.break === 'route') {
-    // The first sync stays on the connection that paired the two. After that they move freely.
     await lab.converge(60_000);
     await sleep(5000);
     sh(`ip link add eth0 type veth peer name eth0 netns ${lab.peer.pid}`);
@@ -85,12 +79,10 @@ export async function big(lab, { ADDRESSES, args, history, sleep, sh, LINKS }) {
   const equal = await lab.converge(300_000);
   await sleep(3000);
   let seen = (await stop()).map((peers) => Object.values(peers)[0]);
-  // A restarted app has nothing to show until it is linked again.
   record(`first sync${args.break ? `, ${args.break}` : ''}`, equal && seen.every((views) => fine(views, args.break ? 0 : views.gaps)), { records: all, seen });
   if (args.break || args.first) return;
 
   const away = async (step, dictations, wanted) => {
-    // The last "All caught up" leaves first.
     await sleep(6500);
     await b.stop();
     await a.send('dictate', { count: dictations });
@@ -117,7 +109,6 @@ export async function big(lab, { ADDRESSES, args, history, sleep, sh, LINKS }) {
   record('paired again, both have everything', same && seen.every((views) => !views?.shown), { seen });
 }
 
-/** A phone that was away gets the same from a laptop and a PC at once. */
 export async function bigthree(lab, kit, join) {
   const { sleep } = kit;
   const [laptop, pc, phone] = await join(lab, kit, 400, [0, 1, 2].map(() => lab.binaries[0]));

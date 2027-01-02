@@ -11,10 +11,8 @@
   import { phone } from './phone.svelte';
   import { voiceName, voiceSentence, voiceServices } from './voice';
 
-  /** The first page of Settings: what writes your words, then every section with what it is set to. */
   let { groups, section, onopen, onpreload }: {
     groups: ReturnType<typeof visibleSettingsSections>;
-    /** The section beside this list, on a screen wide enough for both. */
     section: SettingsSectionId | null;
     onopen: (id: SettingsSectionId) => void;
     onpreload: (id: SettingsSectionId) => void;
@@ -39,7 +37,6 @@
     return '';
   }
 
-  // Read again each time the list comes back into view, because a page may have changed them.
   $effect(() => {
     if (!appStore.settingsOpen || (section !== null && !phone.wide)) return;
     void input;

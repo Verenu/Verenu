@@ -36,7 +36,7 @@ function fingerprint(folders) {
   }
   return hash.digest('hex');
 }
-export function readRows(target) {
+function readRows(target) {
   const file = fs.statSync(target).isDirectory() ? path.join(target, 'results.jsonl') : target;
   return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }

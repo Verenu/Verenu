@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { nativeChecks } from './native.js';
 
-// Every check here is read-only. Nothing in this file changes a file or sends a request.
 const result = (name, status, message) => ({ name, status, message });
 const exists = p => stat(p).then(() => true, () => false);
 const list = async p => readdir(p).catch(() => []);

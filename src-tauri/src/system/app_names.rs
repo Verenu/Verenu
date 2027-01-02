@@ -1,9 +1,6 @@
-//! What an app calls itself, from the window class or program name it runs as.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-/// Reads the list of installed apps once per app, so call it off the main path.
 pub(crate) fn friendly(process: &str) -> String {
     static KNOWN: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
     let id = process.trim().to_lowercase();
@@ -22,7 +19,6 @@ fn listed(id: &str) -> Option<String> {
     apps.iter().find(|app| app.exe == id).map(|app| app.name.clone())
 }
 
-/// The name of an app that is installed here, and no guess for any other.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn installed(id: &str) -> Option<String> {
     let id = id.trim().to_lowercase();
@@ -32,7 +28,6 @@ pub(crate) fn installed(id: &str) -> Option<String> {
     listed(&id)
 }
 
-/// A readable guess for an app that is not listed anywhere.
 fn tidy(id: &str) -> String {
     let id = id.strip_suffix(".app").or_else(|| id.strip_suffix(".exe")).unwrap_or(id);
     // Chromium names an installed site `chrome-example.com__-Default`.

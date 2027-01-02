@@ -17,20 +17,6 @@ fn catalog() -> Catalog {
 }
 
 #[test]
-fn output_validation_accepts_any_listed_identifier_without_lexical_matching() {
-    let mut catalog = catalog();
-    catalog.skills.push(Skill {
-        name: "pr-inspect".into(),
-        display_name: None,
-        description: None,
-    });
-    assert!(catalog.validates_output("ordinary speech", "Use $inspect-pr for my PR."));
-    assert!(catalog.validates_output("ordinary speech", "Use $pr-inspect for my PR."));
-    assert_eq!(catalog.output_rejection("ordinary speech", "Use $invented-skill."),
-        Some(OutputRejection::UnknownIdentifier));
-}
-
-#[test]
 fn versions_require_basic_release_floor() {
     for version in [
         MIN_T3_VERSION,

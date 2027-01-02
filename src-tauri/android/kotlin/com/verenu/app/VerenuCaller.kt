@@ -6,7 +6,6 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import java.security.MessageDigest
 
-/** The app that will receive the result, as Android reports it. */
 internal class VerenuCaller(
     val packageName: String,
     val label: String,
@@ -49,7 +48,6 @@ internal class VerenuCaller(
             return signatures.orEmpty().map { it.toByteArray() }
         }
 
-        /** Identifies a grant. Another package or another signing certificate gives another value. */
         fun digest(packageName: String, certificates: List<ByteArray>): String? {
             if (packageName.isEmpty() || certificates.isEmpty()) return null
             val hash = MessageDigest.getInstance("SHA-256")

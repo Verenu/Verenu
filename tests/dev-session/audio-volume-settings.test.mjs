@@ -1,22 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-
-const accessFile = process.env.VERENU_SESSION_ACCESS_FILE;
-if (!accessFile) throw new Error('Set VERENU_SESSION_ACCESS_FILE to a running dev session access.json.');
-const access = JSON.parse(await fs.readFile(accessFile, 'utf8'));
-const base = new URL(access.localAccessUrl).origin;
-
-async function invoke(command, args = {}) {
-  const response = await fetch(`${base}/__verenu_dev/invoke`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command, args }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  assert.equal(response.status, 200, command);
-  return response.json();
-}
+import { invoke, request } from './helpers/session.mjs';
 
 test('changing dictation volume replaces legacy mute and persists the new choice', { skip: process.platform !== 'linux' }, async () => {
   const original = await invoke('get_all_settings');
@@ -43,11 +27,9 @@ test('changing dictation volume replaces legacy mute and persists the new choice
     assert.equal(saved.duck_target, 45);
     assert.equal(saved.duck_audio, true);
     assert.equal(saved.mute_audio, false);
-    const stale = await fetch(`${base}/__verenu_dev/invoke`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' },
+    const stale = await request('/invoke', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ command: 'save_setting_if_unchanged', args: { key: 'duck_target', value: 20, expected } }),
-      signal: AbortSignal.timeout(10_000),
     });
     assert.notEqual(stale.status, 200);
     assert.equal((await invoke('get_all_settings')).duck_target, 45);

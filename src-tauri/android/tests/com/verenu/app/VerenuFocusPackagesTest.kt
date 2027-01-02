@@ -19,33 +19,13 @@ class VerenuFocusPackagesTest {
     }
 
     @Test fun keyboardAndOverlayFocusPreserveAppTarget() {
-        for (owner in listOf(ime, app, "android", "com.android.systemui")) {
+        for (owner in listOf(ime, app, "android", "com.android.systemui", "")) {
             assertTrue(VerenuFocusPackages.eventTarget(launcher, owner, true, app, ime) == launcher)
         }
     }
 
-    @Test fun privacyIndicatorCannotReplaceLauncherTarget() {
-        var foreground = launcher
-        for (eventOwner in listOf("com.android.systemui", ime, app, "android", "")) {
-            if (VerenuFocusPackages.isAppWindow(eventOwner, app, ime)) foreground = eventOwner
-        }
-        assertTrue(foreground == launcher)
-    }
-
-    @Test fun focusedSearchCanReceiveTextAfterSystemUiWindowEvents() {
-        assertTrue(VerenuFocusPackages.isInsertionField(launcher, ime))
-        assertFalse(VerenuFocusPackages.isInsertionField("com.android.systemui", ime))
-    }
-
-    @Test fun keyboardSearchIsNotAnAppInsertionTarget() {
-        assertFalse(VerenuFocusPackages.isInsertionField(ime, ime))
-    }
-
-    @Test fun appWindowChangeStillUpdatesTheContextTarget() {
-        assertTrue(VerenuFocusPackages.isAppWindow("com.example.editor", app, ime))
-    }
-
-    @Test fun ownEditableFieldsRemainAvailableForInsertion() {
-        assertTrue(VerenuFocusPackages.isInsertionField(app, ime))
+    @Test fun onlyAppsIncludingVerenuReceiveText() {
+        for (owner in listOf(launcher, app)) assertTrue(owner, VerenuFocusPackages.isInsertionField(owner, ime))
+        for (owner in listOf("com.android.systemui", ime)) assertFalse(owner, VerenuFocusPackages.isInsertionField(owner, ime))
     }
 }

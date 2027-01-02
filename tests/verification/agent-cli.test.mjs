@@ -111,7 +111,6 @@ test('a saved skill reuses one long-term grant until it is revoked', { skip: pro
     const env = { HOME: home, VERENU_APP_DATA_DIR_OVERRIDE: home };
     const grantFile = path.join(home, '.verenu-agent-state/agent-grants/claude.json');
 
-    // Only a saved copy remembers a grant, and temporary access never uses it.
     await assert.rejects(connect(env, { persistent: true }), /VERENU_AGENT_GRANT_FILE/);
     await assert.rejects(saved.connect(env), /VERENU_AGENT_GRANT_FILE/);
     await assert.rejects(saved.invoke('describe', {}, env), /No agent grant/);

@@ -48,17 +48,14 @@ test('only the signing step can read the Android key', () => {
 
 test('neither a missing key nor a failed Android build blocks the desktop nightly', () => {
   const condition = nightly.jobs.publish.if.replace(/^\$\{\{|\}\}$/g, '').replaceAll('arch-package', 'arch');
-  const publishes = (android, key, build = 'success') => new Function('needs', 'cancelled', `return ${condition}`)({
+  const publishes = (android, key, desktop = {}) => new Function('needs', 'cancelled', `return ${condition}`)({
     prepare: { outputs: { should_release: 'true', android: key } },
-    build: { result: build }, verify: { result: 'success' }, arch: { result: 'success' }, android: { result: android },
+    build: { result: 'success' }, verify: { result: 'success' }, arch: { result: 'success' }, ...desktop, android: { result: android },
   }, () => false);
   assert.equal(publishes('skipped', 'false'), true);
   assert.equal(publishes('success', 'true'), true);
   assert.equal(publishes('failure', 'true'), true);
   assert.equal(publishes('cancelled', 'true'), true);
-  assert.equal(publishes('success', 'true', 'cancelled'), false);
-});
-
-test('stable releases have no Android build yet', () => {
-  assert.ok(!JSON.stringify(workflow('build-installers.yml')).toLowerCase().includes('android'));
+  for (const job of ['build', 'verify', 'arch']) for (const result of ['failure', 'cancelled']) assert.equal(publishes('success', 'true', { [job]: { result } }), false, `${job}: ${result}`);
+  assert.ok(!nightly.jobs['arch-package'].needs.includes('android'));
 });

@@ -1,6 +1,5 @@
 export type ScrollEdgeCallback = (top: boolean, bottom: boolean, node: HTMLElement) => void;
 
-/** Tells whether there is more above or below. Content that loads or opens later counts too, not only scrolling. */
 export function scrollEdges(node: HTMLElement, onChange: ScrollEdgeCallback) {
   let callback = onChange;
   const update = () => {
@@ -11,7 +10,6 @@ export function scrollEdges(node: HTMLElement, onChange: ScrollEdgeCallback) {
   node.addEventListener('scroll', update, { passive: true });
   const sizes = new ResizeObserver(update);
   sizes.observe(node);
-  // The content is replaced when the page changes, so watch whatever is in there now.
   const watchContent = () => { for (const child of node.children) sizes.observe(child); };
   watchContent();
   const content = new MutationObserver((changes) => {

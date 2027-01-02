@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nativePageIsReady, runNativePhase, waitForNativePage, waitUntil } from '../../scripts/verification/native-page.mjs';
+import { runNativePhase, waitForNativePage, waitUntil } from '../../scripts/verification/native-page.mjs';
 
 test('native phases identify timed-out operations and preserve incomplete status', async () => {
   assert.equal(await runNativePhase('Refresh native WebView', async () => 42), 42);
@@ -17,16 +17,11 @@ test('strict recovery waits propagate driver errors but poll false conditions', 
   assert.equal(calls, 2);
 });
 
-test('native page readiness requires a complete app document and the Tauri IPC bridge', () => {
-  assert.equal(nativePageIsReady({ readyState: 'complete', app: true, bridge: false }), false);
-  assert.equal(nativePageIsReady({ readyState: 'interactive', app: true, bridge: true }), false);
-  assert.equal(nativePageIsReady({ readyState: 'complete', app: true, bridge: true }), true);
-});
-
 test('native refresh waits for a new document before allowing follow-up IPC', async () => {
   const snapshots = [
     { readyState: 'complete', app: true, bridge: true, markerPresent: true },
-    { readyState: 'interactive', app: true, bridge: false, markerPresent: false },
+    { readyState: 'complete', app: true, bridge: false, markerPresent: false },
+    { readyState: 'interactive', app: true, bridge: true, markerPresent: false },
     { readyState: 'complete', app: true, bridge: true, markerPresent: false },
   ];
   let reads = 0;
@@ -37,8 +32,8 @@ test('native refresh waits for a new document before allowing follow-up IPC', as
 
   const ready = await waitForNativePage(browser, { navigationMarker: '__before_refresh', sleep: async () => {} });
 
-  assert.deepEqual(ready, snapshots[2]);
-  assert.equal(reads, 3);
+  assert.deepEqual(ready, snapshots[3]);
+  assert.equal(reads, 4);
 });
 
 test('a refresh survives one lost probe reply but still reports other failures', async () => {

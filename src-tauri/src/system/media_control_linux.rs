@@ -14,7 +14,6 @@ const PLAYER_INTERFACE: &str = "org.mpris.MediaPlayer2.Player";
 struct DesiredState {
     generation: u64,
     active: bool,
-    /// Another device asked this one to be quiet.
     others: bool,
 }
 
@@ -24,7 +23,6 @@ impl DesiredState {
     }
 }
 
-/// A player that was playing when Verenu paused it.
 struct Held {
     owner: OwnedUniqueName,
     seen: Arc<Mutex<PausedMedia>>,
@@ -45,7 +43,6 @@ impl Drop for Held {
 
 struct Controller {
     desired: Mutex<DesiredState>,
-    // Serialize D-Bus work so cancellation cannot lose an in-flight pause.
     paused: tokio::sync::Mutex<Vec<Held>>,
 }
 
@@ -87,7 +84,6 @@ impl Controller {
         .map_err(|_| zbus::Error::Failure("Media bus connection timed out".into()))??;
 
         if self.desired().wants_silence() {
-            // Only what another device asked for looks for calls. A dictation here keeps its own rules.
             let mut recorders = None;
             let bus = zbus::fdo::DBusProxy::new(&connection).await?;
             for name in bus.list_names().await? {
@@ -137,7 +133,6 @@ impl Controller {
                 }
                 if let Err(err) = resume_player(&connection, &held.owner).await {
                     log::debug!("media pause: could not resume Linux player: {err}");
-                    // Retain ownership for a later restoration attempt.
                     retry.push(held);
                 }
             }
@@ -172,7 +167,6 @@ async fn pause_player(connection: &Connection, owner: &OwnedUniqueName) -> zbus:
     {
         return Ok(None);
     }
-    // Watched from before the pause, so nothing the person does after it is missed.
     let seen = Arc::new(Mutex::new(PausedMedia::default()));
     let held = Held { owner: owner.clone(), watch: watch(connection, owner, seen.clone()).await?, seen };
     player.call::<_, _, ()>("Pause", &()).await?;
@@ -205,14 +199,11 @@ async fn watch(
     }))
 }
 
-/// Which programs listen to a microphone. A browser playing a video while it does is probably in a call.
 mod recorders {
     use std::{path::Path, time::Duration};
 
-    /// `None` when a recorder cannot be told apart, such as one in a sandbox.
     pub(super) type Recorder = Option<u32>;
 
-    /// `None` when nothing could say.
     pub(super) async fn find() -> Option<Vec<Recorder>> {
         let dump = tokio::process::Command::new("pw-dump").kill_on_drop(true).output();
         let output = tokio::time::timeout(Duration::from_secs(1), dump).await.ok()?.ok()?;
@@ -257,7 +248,6 @@ mod recorders {
         std::iter::successors(Some(pid), |pid| parent(*pid)).take(64).any(|pid| pid == ancestor)
     }
 
-    /// Says yes whenever it is not sure, because a call must never be paused.
     pub(super) fn may_be_a_call(found: Option<&[Recorder]>, player: Option<u32>) -> bool {
         let (Some(found), Some(player)) = (found, player) else { return true };
         found.iter().any(|recorder| match recorder {
@@ -287,7 +277,6 @@ mod recorders {
             assert_eq!(parse(&dump, |_, binary| binary == "app"), [Some(41), Some(42), None]);
 
             let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
-            // Process 1 started everything, and nothing else here is related to it by `parent`.
             assert!(may_be_a_call(Some(&[Some(1)]), Some(1)));
             assert!(!may_be_a_call(Some(&[Some(1)]), Some(other.id())), "another program records");
             assert!(!may_be_a_call(Some(&[Some(other.id())]), Some(other.id())), "Verenu itself records");
@@ -514,7 +503,6 @@ mod tests {
         assert_eq!(idle.plays.load(Ordering::SeqCst), 0);
         assert_eq!(rejected.plays.load(Ordering::SeqCst), 0);
 
-        // A new recording inherits the paused players without briefly resuming.
         controller.set_active(true, None);
         controller.reconcile().await.unwrap();
         controller.set_active(true, None);
@@ -525,7 +513,6 @@ mod tests {
         controller.reconcile().await.unwrap();
         assert_eq!(playing.plays.load(Ordering::SeqCst), 1);
 
-        // A replacement process with the same MPRIS name is not ours to resume.
         *playing.status.lock().unwrap() = "Playing".into();
         controller.set_active(true, None);
         controller.reconcile().await.unwrap();
@@ -543,7 +530,6 @@ mod tests {
         assert_eq!(replacement.plays.load(Ordering::SeqCst), 0);
         assert!(controller.paused.lock().await.is_empty());
 
-        // Someone plays it and pauses it again. The player says so, and stays paused.
         let by_hand = async |bus: &Connection, player: &TestPlayer, status: &str| {
             *player.status.lock().unwrap() = status.into();
             let service = bus.object_server().interface::<_, Service>(PLAYER_PATH).await.unwrap();
@@ -561,7 +547,6 @@ mod tests {
         controller.reconcile().await.unwrap();
         assert_eq!((touched.pauses.load(Ordering::SeqCst), touched.plays.load(Ordering::SeqCst)), (1, 0));
 
-        // The end of a dictation here does not resume what another device still wants quiet.
         *touched.status.lock().unwrap() = "Playing".into();
         controller.set_active(true, None);
         controller.reconcile().await.unwrap();
@@ -573,7 +558,6 @@ mod tests {
         controller.reconcile().await.unwrap();
         assert_eq!(touched.plays.load(Ordering::SeqCst), 1);
 
-        // Cancellation while Pause is in flight must still restore that player.
         let release = Arc::new(tokio::sync::Notify::new());
         let (_slow_bus, slow) = serve(
             "org.mpris.MediaPlayer2.verenu_slow",

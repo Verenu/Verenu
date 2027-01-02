@@ -30,10 +30,7 @@ class VerenuKeystore(appContext: Context) {
 
         private const val GITHUB_LOGIN = "github_login"
 
-        /**
-         * The names the GitHub login may use. It is no provider: it is not in [KNOWN_PROVIDERS],
-         * so [readAll] and [pushAll] never hand it on.
-         */
+        /** Not in [KNOWN_PROVIDERS], so [pushAll] never hands the login on. */
         fun isGithubLoginName(name: String): Boolean = name == GITHUB_LOGIN || name == "${GITHUB_LOGIN}_check"
 
         fun keyFor(provider: String): String =
@@ -110,7 +107,6 @@ class VerenuKeystore(appContext: Context) {
         store.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
     }
 
-    /** Only for Rust, through [VerenuSecurityPlugin]. Null means that nothing is saved. */
     fun readGithubLogin(name: String): String? {
         check(isGithubLoginName(name)) { "Unknown name" }
         return prefs.getString(name, null)
@@ -127,19 +123,7 @@ class VerenuKeystore(appContext: Context) {
         check(prefs.edit().remove(name).commit()) { "Could not remove" }
     }
 
-    fun readAll(): Map<String, String> =
-        KNOWN_PROVIDERS.associateWith(::read).filterValues { it.isNotEmpty() }
-
-    fun delete(provider: String) {
-        check(prefs.edit().remove(keyFor(provider)).commit()) {
-            "Could not remove credential for $provider"
-        }
-    }
-
     fun pushAll(bridge: VerenuBridge) {
-        for (provider in KNOWN_PROVIDERS) {
-            val key = read(provider)
-            bridge.pushCredential(provider, key)
-        }
+        for (provider in KNOWN_PROVIDERS) bridge.pushCredential(provider, read(provider))
     }
 }

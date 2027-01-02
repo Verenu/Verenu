@@ -5,7 +5,6 @@
   let { left, right, children }: { left?: Snippet; right?: Snippet; children: Snippet } = $props();
 </script>
 
-<!-- A full-window page over the app for terms and deletion, which nothing may be reached behind. -->
 <div class="legal-shell">
   {#if isMac}<div class="drag" data-tauri-drag-region aria-hidden="true"></div>{/if}
   <div class="content scroll-styled"><div class="page">{@render children()}</div></div>

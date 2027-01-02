@@ -51,7 +51,6 @@ impl Connection {
         block_on(builder.build()).map(Self)
     }
 
-    /// A connection and the other end of it, without a bus.
     #[cfg(test)]
     pub(super) fn pair(timeout: Duration) -> zbus::Result<(Self, zbus::Connection)> {
         block_on(async {

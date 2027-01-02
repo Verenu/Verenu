@@ -38,21 +38,17 @@ struct Bundle {
 }
 #[derive(Deserialize)]
 struct Artifact {
-    /// Local file name, relative to the installed model folder.
     path: String,
     sha256: String,
     size: u64,
-    /// Path inside the Hugging Face repo, when it differs from `path`.
     #[serde(default)]
     source: Option<String>,
-    /// Repo and revision for this file, when it differs from the bundle.
     #[serde(default)]
     repo: Option<String>,
     #[serde(default)]
     revision: Option<String>,
 }
 
-/// Bundles for FluidAudio (CoreML) models and for speech models hosted on Hugging Face.
 fn load_bundles() -> anyhow::Result<Vec<Bundle>> {
     let mut bundles: Vec<Bundle> = serde_json::from_str(include_str!("fluid_assets.json"))?;
     bundles.extend(serde_json::from_str::<Vec<Bundle>>(include_str!(
@@ -61,9 +57,15 @@ fn load_bundles() -> anyhow::Result<Vec<Bundle>> {
     Ok(bundles)
 }
 
-/// True when a model is installed from pinned Hugging Face files instead of an archive.
+fn bundle_by_id(id: &str) -> anyhow::Result<Bundle> {
+    load_bundles()?
+        .into_iter()
+        .find(|bundle| bundle.id == id)
+        .ok_or_else(|| anyhow::anyhow!("unknown CoreML bundle"))
+}
+
 pub fn has_bundle(id: &str) -> bool {
-    load_bundles().is_ok_and(|bundles| bundles.iter().any(|bundle| bundle.id == id))
+    bundle_by_id(id).is_ok()
 }
 
 pub async fn download(
@@ -73,11 +75,7 @@ pub async fn download(
     cancel: Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
     let _consent = crate::legal_consent::network_permit().await?;
-    let bundles = load_bundles()?;
-    let bundle = bundles
-        .into_iter()
-        .find(|bundle| bundle.id == manifest.id)
-        .ok_or_else(|| anyhow::anyhow!("unknown CoreML bundle"))?;
+    let bundle = bundle_by_id(manifest.id)?;
     let staging = manifest.extracting_path(root);
     let total = prepare_staging(&bundle, root, &staging, |root, total| {
         crate::api::model_download::ensure_disk_space(root, 0, Some(total))
@@ -274,15 +272,11 @@ mod tests {
         let staging = root.join("model.extracting");
         std::fs::create_dir_all(&staging).unwrap();
         std::fs::write(staging.join("existing"), b"retained").unwrap();
-        let bundle = super::Bundle {
-            id: "synthetic".into(),
-            repo: String::new(),
-            revision: String::new(),
-            files: vec![
-                super::Artifact { path: "synthetic".into(), sha256: String::new(), size: 40, source: None, repo: None, revision: None },
-                super::Artifact { path: "second".into(), sha256: String::new(), size: 60, source: None, repo: None, revision: None },
-            ],
-        };
+        let bundle = serde_json::from_value(serde_json::json!({
+            "id": "synthetic", "repo": "", "revision": "",
+            "files": [{"path": "synthetic", "sha256": "", "size": 40}, {"path": "second", "sha256": "", "size": 60}],
+        }))
+        .unwrap();
         let error = super::prepare_staging(&bundle, &root, &staging, |checked_root, total| {
             assert_eq!(checked_root, root);
             assert_eq!(total, 100);
@@ -343,38 +337,21 @@ mod tests {
 
     #[test]
     fn fluid_download_progress_stays_fractional_and_chunk_updates_are_bounded() {
-        let payload =
-            crate::api::model_download::DownloadProgress::new("fluid-parakeet-110m", 1, Some(100));
-        let wire = serde_json::to_value(payload).unwrap();
-        assert!((wire["progress"].as_f64().unwrap() * 100.0 - 1.0).abs() < 0.0001);
+        let progress = |done| crate::api::model_download::DownloadProgress::new("fluid", done, Some(100)).progress;
+        assert!((progress(1) * 100.0 - 1.0).abs() < 0.0001);
+        assert_eq!((progress(100), progress(200)), (1.0, 1.0));
         let mut throttle = super::ProgressThrottle::default();
         let start = std::time::Instant::now();
         let emitted = (0..10_000)
-            .filter(|chunk| {
-                throttle.due(
-                    start + std::time::Duration::from_micros(*chunk * 100),
-                    false,
-                )
-            })
+            .filter(|chunk| throttle.due(start + std::time::Duration::from_micros(*chunk * 100), false))
             .count();
         assert_eq!(emitted, 7);
         assert!(throttle.due(start + std::time::Duration::from_secs(1), true));
-        assert_eq!(
-            crate::api::model_download::DownloadProgress::new("fluid", 100, Some(100)).progress,
-            1.0
-        );
-        assert_eq!(
-            crate::api::model_download::DownloadProgress::new("fluid", 200, Some(100)).progress,
-            1.0
-        );
     }
 }
 
 pub fn installed(manifest: &super::model::LocalSttModelManifest, root: &Path) -> bool {
-    let Ok(bundles) = load_bundles() else {
-        return false;
-    };
-    let Some(bundle) = bundles.iter().find(|bundle| bundle.id == manifest.id) else {
+    let Ok(bundle) = bundle_by_id(manifest.id) else {
         return false;
     };
     let path = manifest.final_path(root);
@@ -393,11 +370,7 @@ pub(super) fn verify_cached_integrity(
     path: &Path,
     cache: &mut super::integrity_cache::IntegrityCache,
 ) -> anyhow::Result<()> {
-    let bundles = load_bundles()?;
-    let bundle = bundles
-        .iter()
-        .find(|bundle| bundle.id == id)
-        .ok_or_else(|| anyhow::anyhow!("unknown CoreML bundle"))?;
+    let bundle = bundle_by_id(id)?;
     let mut paths = bundle
         .files
         .iter()
@@ -409,11 +382,7 @@ pub(super) fn verify_cached_integrity(
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub fn verify_integrity(id: &str, path: &Path) -> anyhow::Result<()> {
-    let bundles = load_bundles()?;
-    let bundle = bundles
-        .iter()
-        .find(|bundle| bundle.id == id)
-        .ok_or_else(|| anyhow::anyhow!("unknown CoreML bundle"))?;
+    let bundle = bundle_by_id(id)?;
     for file in &bundle.files {
         let mut input = std::fs::File::open(path.join(&file.path))?;
         let mut hash = Sha256::new();

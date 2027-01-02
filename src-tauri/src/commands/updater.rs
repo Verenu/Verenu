@@ -6,8 +6,6 @@ use tauri_plugin_shell::ShellExt;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InstallOutcome {
-    /// The new version is in place, or on Windows ready to go in, and Verenu
-    /// restarts by itself.
     #[cfg(desktop)]
     Installed,
     #[cfg(target_os = "android")]
@@ -48,7 +46,6 @@ pub async fn check_for_update(
         Err(e) => {
             log::warn!("Update check failed: {e}");
             let category = crate::analytics::FailureCategory::from_provider_error("github", &e);
-            // Being offline is not an app error.
             if !matches!(category, crate::analytics::FailureCategory::Network | crate::analytics::FailureCategory::Timeout) {
                 crate::analytics::with(&app, |analytics| {
                     analytics.capture_failure(
@@ -64,7 +61,6 @@ pub async fn check_for_update(
     }
 }
 
-/// The last look of this process, with what this device can install.
 #[derive(Clone)]
 struct Look { at: i64, channel: crate::api::updater::UpdateChannel, newest: Option<String>, update: Option<crate::api::updater::UpdateInfo> }
 
@@ -72,7 +68,6 @@ static LAST_LOOK: std::sync::Mutex<Option<Look>> = std::sync::Mutex::new(None);
 
 struct Found { update: Option<crate::api::updater::UpdateInfo>, asked: bool }
 
-/// What a check that nobody asked for can tell without GitHub. `None` means it has to ask.
 fn known_already(answer: Option<&Answer>, look: Option<&Look>, current: &str, now: i64) -> Option<Option<crate::api::updater::UpdateInfo>> {
     use crate::api::updater::may_be_newer;
     if answer.is_some_and(|answer| answer.is_enough(current, now)) { return Some(None); }
@@ -89,24 +84,18 @@ fn known_now(settings: &store::SettingsHandle, channel: crate::api::updater::Upd
 
 static ANSWERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Saves what `change` makes of the known answers. Tells whether there was anything new.
 fn change_answers(settings: &store::SettingsHandle, change: impl FnOnce(serde_json::Value) -> Option<serde_json::Value>) -> bool {
     let _one_at_a_time = ANSWERS.lock().unwrap_or_else(|error| error.into_inner());
     let Some(answers) = change(settings.get(store::UPDATE_ANSWERS).unwrap_or_default()) else { return false };
     settings.save_value(store::UPDATE_ANSWERS, answers).inspect_err(|error| log::warn!("could not remember the newest version: {error}")).is_ok()
 }
 
-/// Another device says which version is the newest.
 pub(crate) fn hear_about_updates(settings: &store::SettingsHandle, key: &str, value: &serde_json::Value) -> bool {
     change_answers(settings, |saved| update_answers::heard(saved, key, value, chrono::Utc::now().timestamp()))
 }
 
-/// Right after the start, paired devices need a moment to say what they know.
 const OTHERS_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The update for this device. An automatic check asks GitHub only when nothing recent is known,
-/// here or on a paired device, and not while GitHub refuses this network. A button press always
-/// asks. `app` is missing when Android checks without the app.
 async fn look_for_update(app: Option<&AppHandle>, settings: &store::SettingsHandle, automatic: bool) -> anyhow::Result<Found> {
     use crate::api::github_access;
     let channel = channel_from_settings(settings);
@@ -139,8 +128,6 @@ pub async fn stable_updates_available() -> Result<bool, String> {
         .map_err(|e| crate::api::user_facing_error(&e))
 }
 
-/// The version the daily Android check should announce. Marks it as announced,
-/// so neither that check nor the in-app one announces it again.
 #[cfg(target_os = "android")]
 pub(crate) async fn update_to_announce(
     settings: &store::SettingsHandle,
@@ -162,7 +149,6 @@ pub(crate) async fn update_to_announce(
     Ok(Some(update.version))
 }
 
-/// Same rule as the in-app check in `src/lib/updates.ts`.
 #[cfg(any(target_os = "android", test))]
 fn should_announce(version: &str, dismissed: Option<&str>, notified: Option<&str>) -> bool {
     dismissed != Some(version) && notified != Some(version)
@@ -185,7 +171,6 @@ pub async fn reinstall_latest_update(app: AppHandle) -> Result<ReinstallResult, 
     Ok(ReinstallResult { version, outcome })
 }
 
-/// Nothing to show is not an error: offline, or a build without a release.
 #[tauri::command]
 pub async fn get_release_highlights() -> Option<crate::api::updater::ReleaseHighlights> {
     crate::api::updater::current_highlights()
@@ -217,7 +202,6 @@ fn update_channel(preference: Option<bool>, version: &str) -> crate::api::update
     }
 }
 
-/// The version in an official release download address, such as `v0.21.0`.
 fn version_from_download_url(url: &str) -> Option<&str> {
     let tag = url.split("/releases/download/").nth(1)?.split('/').next()?;
     Some(tag.strip_prefix('v').unwrap_or(tag))
@@ -288,8 +272,6 @@ async fn run_update_install(app: AppHandle, download_url: String) -> Result<Inst
     #[cfg(target_os = "linux")]
     {
         let channel = selected_update_channel(&app)?;
-        // Keep the installation lock until the work finishes, even if the
-        // invoking webview disconnects.
         tokio::spawn(async move {
             let _attempt = _attempt;
             crate::system::linux_updater::install(&app, &download_url, channel).await
@@ -354,8 +336,6 @@ async fn run_update_install(app: AppHandle, download_url: String) -> Result<Inst
     }
 }
 
-/// Hands the checked installer to a helper that runs it once this process has
-/// ended, and then opens Verenu again if `open_after` is set.
 #[cfg(windows)]
 pub(crate) fn spawn_update_helper(installer: &crate::relaunch::StagedInstaller, open_after: bool) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
@@ -395,7 +375,6 @@ pub(crate) fn spawn_update_helper(installer: &crate::relaunch::StagedInstaller, 
     Ok(())
 }
 
-/// Setup takes seconds. Past this, one that hangs must not keep Verenu shut.
 #[cfg(windows)]
 const INSTALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 #[cfg(windows)]
@@ -414,7 +393,6 @@ pub(crate) fn run_update_helper_if_requested() -> bool {
     if let Err(err) = apply_downloaded_update(&args, &mut install) {
         early_update_helper_warn(&err);
     }
-    // After a setup that hung, Verenu may be open again and in use.
     let already_open = install.launches_are_allowed() && crate::single_instance::is_held();
     install.allow_launches();
     let asked_for = install.launch_was_asked_for();
@@ -495,7 +473,6 @@ fn apply_downloaded_update(
         return Err(error);
     }
 
-    // It may have waited here for hours since the download was checked.
     if !crate::system::update_download::has_checksum(&args.installer, &args.sha256) {
         let _ = std::fs::remove_file(&args.installer);
         return Err("The downloaded update changed after it was checked, so it was not installed.".into());
@@ -613,7 +590,6 @@ fn private_update_folder() -> Result<std::path::PathBuf, String> {
 #[cfg(windows)]
 pub(crate) const UPDATE_FOLDER_PREFIX: &str = "verenu-update-";
 
-/// Removes folders of updates that went in, or never did.
 #[cfg(windows)]
 pub(crate) fn remove_update_folders() {
     for entry in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {

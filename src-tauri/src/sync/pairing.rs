@@ -87,8 +87,6 @@ fn decrypt_identity(
     Ok(serde_json::from_slice(&plaintext)?)
 }
 
-pub type PairingOutcome = IdentityExchange;
-
 pub fn initiator_start(code: &str) -> (Spake2<Ed25519Group>, Vec<u8>) {
     Spake2::<Ed25519Group>::start_a(
         &Password::new(code.as_bytes()),
@@ -126,7 +124,7 @@ pub async fn initiator_exchange<S>(
     cipher: &ChaCha20Poly1305,
     self_identity: &IdentityExchange,
     expected_peer_uuid: &str,
-) -> Result<PairingOutcome>
+) -> Result<IdentityExchange>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -160,7 +158,7 @@ pub async fn responder_exchange<S>(
     responder_msg: Vec<u8>,
     self_identity: &IdentityExchange,
     expected_peer_uuid: &str,
-) -> Result<PairingOutcome>
+) -> Result<IdentityExchange>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {

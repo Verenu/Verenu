@@ -1,5 +1,3 @@
-/** What the browser tests of Models & providers share. The settings are saved by the real backend, and everything that needs a key or a download is made up. */
-
 export const provider = {
   id: 'custom:12345678-1234-1234-8234-1234567890f1', name: 'Flow test endpoint',
   protocol: 'openai', base_url: 'http://127.0.0.1:1/v1', requires_key: false,
@@ -11,26 +9,14 @@ const base = {
   custom_providers: [], transcription_fallback_models: [], cleanup_fallback_models: [], dual_transcription_enabled: false, cleanup_enabled: true,
   model_selection_mode: 'manual', advanced_model_ui: false, model_picker: null,
 };
-export const defaults = { ...base, provider_model_cache: {}, transcription_provider: 'groq', cleanup_provider: 'groq', transcription_models_by_provider: {}, cleanup_models_by_provider: {} };
-export const keys = [...Object.keys(defaults), 'transcription_default_model', 'cleanup_default_model', 'transcription_model', 'cleanup_model', 'provider_model_cache'];
 
-/** Saves made-up models. `values` wins over the defaults. */
-export async function setup(session, values) {
-  for (const [key, value] of Object.entries({ ...base, ...values })) await session.invoke('save_setting', { key, value });
-}
+export const setup = (session, values) => session.save({ ...base, ...values });
 
-/**
- * Answers every key, provider and download command in the page itself.
- * `downloaded` lists the on-device models that count as here. Without it the real answer is used.
- */
 export async function fakeKeys(page, keyed, { downloaded = null } = {}) {
   const state = {
     keyed: new Set(keyed), downloaded: downloaded && new Set(downloaded), benchmarks: [], catalogs: 0, checked: [],
-    /** Set these to change what the next answers are. */
     failSaves: false, failDownload: false, validating: null, validity: { status: 'valid', message: '' }, saving: null, downloading: null,
   };
-  // An unanswered request would go on to the real backend at the end, and a real download with it.
-  page.heldReplies = [];
   await page.route('**/__verenu_dev/invoke', async route => {
     const { command, args } = route.request().postDataJSON();
     const reply = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -69,18 +55,8 @@ export async function fakeKeys(page, keyed, { downloaded = null } = {}) {
   return state;
 }
 
-/** Puts the settings back. Always call it at the end, also after a failure. */
-export async function restore(page, session, before) {
-  for (const { release } of page.heldReplies ?? []) release();
-  // The page may still be refreshing its model lists. Those replies no longer matter.
-  await page.unrouteAll({ behavior: 'ignoreErrors' });
-  for (const key of keys) await session.invoke('save_setting', { key, value: before[key] ?? defaults[key] ?? null });
-}
-
-/** A promise and the function that ends it, for a reply the test holds back. */
 export function held(page) {
-  let release;
-  const wait = new Promise(resolve => { release = resolve; });
-  page.heldReplies.push({ release });
+  const { promise: wait, resolve: release } = Promise.withResolvers();
+  page.heldCommands.push(release);
   return { wait, release };
 }

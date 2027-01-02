@@ -12,32 +12,26 @@ use super::Quiet;
 use std::{future::Future, time::Duration};
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Start, and the search that takes over when somebody types in it: Windows 11, Windows 10, and older Windows 10.
 const PROCESSES: &[&str] = &["startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe", "searchui.exe"];
 
 pub fn is_start(process_name: &str) -> bool {
     PROCESSES.iter().any(|process| process.eq_ignore_ascii_case(process_name))
 }
 
-/// Start needs a moment to open, above all when it was not used for a while. Somebody who presses the shortcut before
-/// it is there still means Start, and not the window behind it, which has no focus anymore.
 pub const OPENS_WITHIN: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Turn {
     ToStart,
-    /// Start was closed again while the user still spoke.
     Back,
 }
 
-/// Watches what is in front while a dictation is recorded that began in another window.
 #[derive(Default)]
 pub struct LateStart {
     in_start: bool,
 }
 
 impl LateStart {
-    /// What changes now. `began` is how long ago the recording started.
     pub fn look(&mut self, start_is_in_front: bool, began: Duration) -> Option<Turn> {
         if start_is_in_front == self.in_start || start_is_in_front && began > OPENS_WITHIN {
             return None;
@@ -52,9 +46,7 @@ impl LateStart {
 }
 
 const POLL: Duration = Duration::from_millis(30);
-/// A shortcut with Ctrl or the Windows key turns typed letters into commands.
 const KEYS_UP: Duration = Duration::from_millis(1000);
-/// How long the search may take to appear after the first character, and how long it has to hold still then.
 const HANDOFF: Duration = Duration::from_millis(1500);
 const HANDOFF_LEAST: Duration = Duration::from_millis(300);
 const HANDOFF_STILL: u32 = 4;
@@ -63,24 +55,19 @@ const PIECE_GAP: Duration = Duration::from_millis(12);
 const LANDING_TRIES: u32 = 8;
 const LANDING_RETRY: Duration = Duration::from_millis(100);
 
-/// Does the box show `text`? It may have a completion behind it, and its own idea of spaces.
 pub(super) fn shows(box_text: &str, text: &str) -> bool {
     let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     plain(box_text).contains(&plain(text))
 }
 
 pub(super) trait Start {
-    /// The window in front, when it is Start or its search.
     fn front(&self) -> Option<usize>;
-    /// Ctrl, Alt, Shift or the Windows key.
     fn keys_held(&self) -> bool;
     fn release_keys(&mut self);
     fn type_text(&mut self, text: &str) -> anyhow::Result<()>;
-    /// Whether the box holds `text` now. `None` when it does not say.
     fn holds(&self, text: &str) -> impl Future<Output = Option<bool>> + Send;
 }
 
-/// A line break would open the first result.
 fn one_line(text: &str) -> String {
     text.split(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         .filter(|part| !part.is_empty())
@@ -112,7 +99,6 @@ fn ensure_open(start: &impl Start) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The first character can bring up another window. Text that is typed while neither has the focus is lost.
 async fn wait_for_handoff(start: &impl Start) -> anyhow::Result<()> {
     let began = tokio::time::Instant::now();
     let (mut last, mut still) = (None, 0);
@@ -128,8 +114,6 @@ async fn wait_for_handoff(start: &impl Start) -> anyhow::Result<()> {
     ensure_open(start)
 }
 
-/// Types `text`. Returns whether it was seen in the box. An error means that the text is not there, because Start
-/// forgets what was typed when it closes.
 pub(super) async fn write(start: &mut impl Start, text: &str, quiet: &Quiet<'_>) -> anyhow::Result<bool> {
     let text = one_line(text);
     quiet.check()?;
@@ -178,7 +162,6 @@ mod tests {
         for process in ["StartMenuExperienceHost.exe", "SearchHost.exe", "SearchApp.exe", "SearchUI.exe"] {
             assert!(is_start(process), "{process}");
         }
-        // The same shell, but not Start, and apps with a search of their own.
         for process in ["ShellExperienceHost.exe", "explorer.exe", "Everything.exe", "chrome.exe", ""] {
             assert!(!is_start(process), "{process}");
         }
@@ -194,7 +177,6 @@ mod tests {
         assert!(!late.is_over(at(9_000)), "it can still be closed");
         assert_eq!(late.look(false, at(9_100)), Some(Turn::Back));
         assert!(late.is_over(at(9_100)));
-        // Somebody who opens Start in the middle of a long dictation does not move it there.
         assert_eq!(late.look(true, at(9_200)), None);
     }
 
@@ -220,10 +202,8 @@ mod tests {
 
     struct Fake {
         text: String,
-        /// The window in front before the n-th piece. The last one stays.
         fronts: Vec<Option<usize>>,
         typed: usize,
-        /// Polls for which a key is held, and whether releasing it helps.
         held: AtomicU32,
         release_works: bool,
         readable: bool,
@@ -300,7 +280,6 @@ mod tests {
             let mut fronts = vec![Some(1); closes_after];
             fronts.push(None);
             let mut start = Fake { fronts, ..Fake::new() };
-            // The caller then offers the whole text, as after any failed paste.
             assert!(run(&mut start).await.is_err());
             assert_eq!(start.typed, closes_after);
         }

@@ -63,11 +63,9 @@ test('pinned context rows stay one line, and the menu button takes the place of 
 });
 
 test('the keyboard reaches content in a few stops and moves through groups with arrow keys', async ({ page }, testInfo) => {
-  // A phone has no rail.
   if (testInfo.project.name !== 'desktop') return;
   const rows = page.locator('.ctx-row');
   await expect(rows.first()).toBeVisible();
-  // The test session puts its own button before the app. Start from it, where the app's first stop comes next.
   await page.getByRole('button', { name: /^Dev tests/ }).focus();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Skip to content', exact: true })).toBeFocused();

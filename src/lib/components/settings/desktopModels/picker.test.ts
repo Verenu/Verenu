@@ -152,7 +152,6 @@ describe('settings from before the picker', () => {
         expect(picker.picked).toEqual([]);
         expect(picker.priority).toBe(priority);
         expect(plan('transcription', lists(providers).transcription, picker, { compare })).toEqual(order);
-        // Going back to automatic is asking for it.
         expect(plan('transcription', lists(providers).transcription, released('transcription', picker), { compare })).toContain(SYNC);
       }
     }
@@ -191,7 +190,6 @@ describe('settings from before the picker', () => {
   it('stays as it was after something else on the page was saved', () => {
     const chains = { transcription: ['groq/whisper-large-v3'], cleanup: ['groq/qwen/qwen3.8-27b'] };
     const before = read(['groq'], chains.transcription, chains.cleanup);
-    // The picker has not put either step in order, so it saves none.
     expect(before.saved).toEqual({ transcription: [], cleanup: [] });
     expect(read(['groq'], chains.transcription, chains.cleanup, before)).toEqual(before);
     const other = read(['groq', 'openai'], chains.transcription, chains.cleanup, { ...before, saved: { transcription: [], cleanup: chains.cleanup } });

@@ -2,22 +2,12 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { decode } from '@jridgewell/sourcemap-codec';
 
-export const CRASH_MAP_FILE = 'crash-map.json';
+const CRASH_MAP_FILE = 'crash-map.json';
 
-/** `path` if it is an interface source, relative to the repository, or '' for anything else. */
 function repoSource(path = '') {
   return /^src\/[\w./-]+$/.test(path) && !path.includes('..') ? path : '';
 }
 
-/**
- * Reduces source maps to what a crash report may carry: which source file and
- * line a position in a built chunk came from. No source text, names, or paths
- * outside `src/` are kept. Each map's `sources` are relative to the repository.
- *
- * Each chunk is a flat list of steps: line, column, file, and source line, each
- * relative to the step before it. Columns restart on a new line. File 0 means
- * "not Verenu source".
- */
 export function buildCrashMap(maps) {
   const files = [''];
   const chunks = {};
@@ -41,7 +31,6 @@ export function buildCrashMap(maps) {
   return { files, chunks };
 }
 
-/** Emits the crash map and, unless `keepMaps` is set, deletes the source maps it was built from. */
 export function crashMapPlugin({ keepMaps = false } = {}) {
   let root;
   return {

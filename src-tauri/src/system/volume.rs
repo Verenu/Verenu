@@ -226,7 +226,6 @@ fn restore_windows_endpoint(endpoint: &str) -> Result<(), String> {
     unsafe { volume.SetMute(false, std::ptr::null()) }.map_err(|e| e.to_string())
 }
 
-/// Between 0 and 1, whether or not it is muted.
 #[cfg(windows)]
 fn windows_endpoint_volume(endpoint: &str) -> Result<f32, String> {
     let volume = open_windows_endpoint(endpoint)?;
@@ -489,7 +488,6 @@ mod macos {
         Ok(None)
     }
 
-    /// Whether something could be heard before this mute. Not every output says how loud it is.
     pub fn was_audible(before: MacRestoreState) -> bool {
         match before {
             MacRestoreState::Idle => false,
@@ -821,7 +819,6 @@ mod linux {
         }
     }
 
-    /// Whether it would be heard without its mute.
     pub fn is_turned_up(sink: &Sink) -> bool {
         let volume = match sink {
             Sink::PipeWire(id) => run("wpctl", &["get-volume", id]),
@@ -923,7 +920,6 @@ pub(crate) struct DefaultInputFormat {
     pub(crate) channels: u16,
 }
 
-/// How the default microphone gives its sound, if that is ordinary 32-bit floats.
 #[cfg(target_os = "macos")]
 pub(crate) fn default_input_format() -> Option<DefaultInputFormat> {
     macos::default_input_format()
@@ -1141,6 +1137,23 @@ mod linux_tests {
     use std::cell::{Cell, RefCell};
 
     #[test]
+    #[ignore = "mutes the real default sink"]
+    fn live_default_sink_is_muted_and_restored() {
+        let muted = || {
+            let out = std::process::Command::new("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().expect("wpctl");
+            assert!(out.status.success(), "no default sink");
+            String::from_utf8_lossy(&out.stdout).contains("[MUTED]")
+        };
+        assert!(!muted(), "turn the default sink on first");
+        let outcome = super::mute();
+        let silent = muted();
+        super::unmute();
+        assert_eq!(outcome, MuteOutcome::Muted);
+        assert!(silent, "mute() returned but the sink is not muted");
+        assert!(!muted(), "unmute() did not restore");
+    }
+
+    #[test]
     fn an_output_that_is_turned_all_the_way_down_is_silent_already() {
         use super::linux::says_turned_up;
         assert!(says_turned_up("Volume: 0.40 [MUTED]\n"));
@@ -1279,45 +1292,6 @@ mod linux_tests {
             Some("52".to_string())
         );
         assert_eq!(super::linux::parse_wpctl_id("Object not found"), None);
-    }
-
-    fn wpctl_default_sink_muted() -> bool {
-        let out = std::process::Command::new("wpctl")
-            .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
-            .output()
-            .expect("wpctl");
-        String::from_utf8_lossy(&out.stdout).contains("[MUTED]")
-    }
-
-    #[test]
-    #[ignore = "mutes the real default sink"]
-    fn live_mute_latency() {
-        if wpctl_default_sink_muted() {
-            eprintln!("default sink already muted; skipping");
-            return;
-        }
-        let mut samples = Vec::new();
-        for _ in 0..8 {
-            let start = std::time::Instant::now();
-            let _ = super::mute();
-            let elapsed = start.elapsed();
-            let muted = wpctl_default_sink_muted();
-            super::unmute();
-            assert!(muted, "mute() returned but the sink is not muted");
-            assert!(!wpctl_default_sink_muted(), "unmute() did not restore");
-            samples.push(elapsed.as_secs_f64() * 1000.0);
-        }
-        samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        eprintln!(
-            "LIVE mute() latency ms: min={:.1} median={:.1} max={:.1} all={:?}",
-            samples[0],
-            samples[samples.len() / 2],
-            samples[samples.len() - 1],
-            samples
-                .iter()
-                .map(|s| format!("{s:.1}"))
-                .collect::<Vec<_>>()
-        );
     }
 }
 
@@ -1611,8 +1585,6 @@ mod windows_mute_state_tests {
     }
 }
 
-/// Whether something could be heard here if Verenu had not silenced this device. Not if it was
-/// muted before, or turned all the way down.
 pub(crate) fn is_holding() -> bool {
     #[cfg(windows)]
     {
@@ -1627,14 +1599,12 @@ pub(crate) fn is_holding() -> bool {
     {
         LINUX_MUTED_SINKS.lock().unwrap_or_else(|err| err.into_inner()).iter().any(linux::is_turned_up)
     }
-    // Android decides on its own what there is to mute.
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         android_mute_requested()
     }
 }
 
-/// Whether the current output is silent, or `None` if it does not say.
 pub(crate) fn is_output_muted() -> Option<bool> {
     #[cfg(windows)]
     let muted = confirm_current_windows_mute();
@@ -1642,7 +1612,6 @@ pub(crate) fn is_output_muted() -> Option<bool> {
     let muted = macos::confirm_current_mute();
     #[cfg(target_os = "linux")]
     let muted = linux::default_sink().map(|(_, muted)| muted);
-    // The service that shows the pill on Android looks at this itself.
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let muted = Err::<bool, String>("not asked here".into());
     muted.ok()

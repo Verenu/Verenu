@@ -9,7 +9,6 @@
   import { animateWidth, menuPop } from '../../motion';
   import { currentMicrophone, NO_MICROPHONES, pickableMicrophones, type MicrophoneChoices } from './microphones';
 
-  /** The microphone row appears on General and on Microphone & sound, so both render this. */
   let { value, target, onselect }: { value: string; target: string; onselect: (device: string) => void } = $props();
 
   const DEFAULT_DEVICE = 'System default';
@@ -24,7 +23,6 @@
   const current = $derived(currentMicrophone(choices, value, loaded));
   const name = $derived(value ? current.name : DEFAULT_DEVICE);
 
-  // Asking again on open means a headset plugged in while Settings is open is listed.
   async function refresh() {
     try {
       choices = (await invoke<MicrophoneChoices | null>('get_microphone_choices')) ?? NO_MICROPHONES;

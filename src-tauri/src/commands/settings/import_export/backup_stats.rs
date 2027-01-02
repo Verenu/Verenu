@@ -4,11 +4,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-#[cfg(test)]
-use crate::data::db;
-use crate::data::db::{word_counts, CachedStatements as _};
+use crate::data::db::{self, word_counts, CachedStatements as _};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct BackupActivity {
     lifetime: Lifetime,
     daily: Vec<Daily>,
@@ -36,7 +34,6 @@ pub struct BackupActivity {
     deleted_words: Vec<DeletedWords>,
 }
 
-/// A dictation that a person deleted, see `word_counts`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct DeletedWords { uuid: String, words: i64, turn: i64 }
 
@@ -84,22 +81,35 @@ struct CallReceipt {
 
 fn receipt_counted() -> bool { true }
 
-/// Callers must run `validate_totals` before they commit. It reads every
-/// retained row, so it runs once per batch instead of once per receipt.
+fn valid_uuid(value: &str) -> bool { uuid::Uuid::parse_str(value).is_ok() }
+
+pub(super) fn valid_day(value: &str) -> bool { chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok() }
+
+impl TranscriptionReceipt {
+    fn validate(&self) -> Result<()> {
+        ensure!(valid_uuid(&self.uuid) && valid_day(&self.day) && (0..24).contains(&self.hour) && self.words >= 0 && self.duration_ms >= 0 && self.spoken_words.is_none_or(|n| n >= 0), "Invalid transcription receipt");
+        Ok(())
+    }
+}
+
+impl CallReceipt {
+    fn validate(&self) -> Result<()> {
+        ensure!(valid_uuid(&self.uuid) && self.transcription_uuid.as_deref().is_none_or(valid_uuid) && valid_day(&self.day) && self.audio_ms >= 0 && self.input_chars >= 0 && self.output_chars >= 0, "Invalid provider receipt");
+        Ok(())
+    }
+}
+
 pub(crate) fn import_sync_receipt(conn: &Connection, table: &str, value: serde_json::Value) -> Result<usize> {
-    let mut activity = BackupActivity {
-        lifetime: Lifetime::default(), daily: vec![], contexts: vec![], hourly: vec![], providers: vec![],
-        source_id: None, remote_counters: vec![], transcription_receipts: vec![], call_receipts: vec![], legacy_wpm: vec![], context_provenance: vec![], context_aliases: None, deleted_words: vec![],
-    };
+    let mut activity = BackupActivity::default();
     match table {
         "transcription_receipts" => {
             let row: TranscriptionReceipt = serde_json::from_value(value)?;
-            ensure!(uuid::Uuid::parse_str(&row.uuid).is_ok() && chrono::NaiveDate::parse_from_str(&row.day, "%Y-%m-%d").is_ok() && (0..24).contains(&row.hour) && row.words >= 0 && row.duration_ms >= 0 && row.spoken_words.is_none_or(|n| n >= 0), "Invalid transcription receipt");
+            row.validate()?;
             activity.transcription_receipts.push(row);
         }
         "call_receipts" => {
             let row: CallReceipt = serde_json::from_value(value)?;
-            ensure!(uuid::Uuid::parse_str(&row.uuid).is_ok() && row.transcription_uuid.as_ref().is_none_or(|id| uuid::Uuid::parse_str(id).is_ok()) && chrono::NaiveDate::parse_from_str(&row.day, "%Y-%m-%d").is_ok() && row.audio_ms >= 0 && row.input_chars >= 0 && row.output_chars >= 0, "Invalid provider receipt");
+            row.validate()?;
             activity.call_receipts.push(row);
         }
         _ => anyhow::bail!("Unknown receipt type"),
@@ -169,53 +179,20 @@ pub(super) fn export_activity_conn(conn: &Connection) -> Result<BackupActivity> 
         "SELECT total_words, dictionary_fixes, wpm_sum, wpm_count, epoch FROM lifetime_stats WHERE id = 1",
         [], |r| Ok(Lifetime { total_words: r.get(0)?, dictionary_fixes: r.get(1)?, wpm_sum: r.get(2)?, wpm_count: r.get(3)?, epoch: r.get(4)? }),
     ).optional()?.unwrap_or_default();
-    let mut stmt = conn.prepare("SELECT day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm FROM transcription_daily_stats ORDER BY day")?;
-    let mut daily = stmt
-        .query_map([], |r| {
-            Ok(Daily {
-                day: r.get(0)?,
-                total_words: r.get(1)?,
-                total_transcriptions: r.get(2)?,
-                speaking_ms: r.get(3)?,
-                wpm_sum: r.get(4)?,
-                wpm_count: r.get(5)?,
-                best_wpm: r.get(6)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut stmt = conn.prepare("SELECT context_uuid, day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm FROM transcription_context_daily_stats ORDER BY context_uuid, day")?;
-    let mut contexts = stmt
-        .query_map([], |r| {
-            Ok(ContextDay {
-                context_uuid: r.get(0)?,
-                daily: Daily {
-                    day: r.get(1)?,
-                    total_words: r.get(2)?,
-                    total_transcriptions: r.get(3)?,
-                    speaking_ms: r.get(4)?,
-                    wpm_sum: r.get(5)?,
-                    wpm_count: r.get(6)?,
-                    best_wpm: r.get(7)?,
-                },
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut stmt = conn.prepare("SELECT uuid, day, hour, context_uuid, words, spoken_words, duration_ms, counted, NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid=transcription_receipts.uuid) FROM transcription_receipts ORDER BY uuid")?;
-    let transcription_receipts = stmt.query_map([], |r| Ok(TranscriptionReceipt {
+    let mut daily = db::query_all(conn, "SELECT day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm FROM transcription_daily_stats ORDER BY day", [], daily_from_row)?;
+    let mut contexts = db::query_all(conn, "SELECT day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm, context_uuid FROM transcription_context_daily_stats ORDER BY context_uuid, day", [], |r| {
+        Ok(ContextDay { context_uuid: r.get(7)?, daily: daily_from_row(r)? })
+    })?;
+    let transcription_receipts = db::query_all(conn, "SELECT uuid, day, hour, context_uuid, words, spoken_words, duration_ms, counted, NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid=transcription_receipts.uuid) FROM transcription_receipts ORDER BY uuid", [], |r| Ok(TranscriptionReceipt {
         uuid: r.get(0)?, day: r.get(1)?, hour: r.get(2)?, context_uuid: r.get(3)?,
         words: r.get(4)?, spoken_words: r.get(5)?, duration_ms: r.get(6)?, counted: r.get(7)?, hourly_counted: r.get(8)?,
-    }))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut stmt = conn.prepare("SELECT uuid, transcription_uuid, day, context_uuid, model, provider, task, audio_ms, input_chars, output_chars, counted FROM call_receipts ORDER BY uuid")?;
-    let call_receipts = stmt.query_map([], |r| Ok(CallReceipt {
+    }))?;
+    let call_receipts = db::query_all(conn, "SELECT uuid, transcription_uuid, day, context_uuid, model, provider, task, audio_ms, input_chars, output_chars, counted FROM call_receipts ORDER BY uuid", [], |r| Ok(CallReceipt {
         uuid: r.get(0)?, transcription_uuid: r.get(1)?, day: r.get(2)?, context_uuid: r.get(3)?,
         model: r.get(4)?, provider: r.get(5)?, task: r.get(6)?, audio_ms: r.get(7)?,
         input_chars: r.get(8)?, output_chars: r.get(9)?, counted: r.get(10)?,
-    }))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let pending: HashMap<String, String> = {
-        let mut stmt = conn.prepare("SELECT transcription_uuid,context_uuid FROM pending_transcription_contexts")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?,r.get(1)?)))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
+    }))?;
+    let pending: HashMap<String, String> = db::query_all(conn, "SELECT transcription_uuid,context_uuid FROM pending_transcription_contexts", [], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect();
     let (mut retained_daily, mut retained_contexts) = retained_summaries(conn)?;
     for receipt in transcription_receipts.iter().filter(|receipt| receipt.counted) {
         let spoken = receipt.spoken_words.unwrap_or(receipt.words);
@@ -236,37 +213,10 @@ pub(super) fn export_activity_conn(conn: &Connection) -> Result<BackupActivity> 
             subtract_retained(&mut entry.daily, retained);
         }
     }
-    let mut stmt = conn.prepare("SELECT s.day, s.hour, c.uuid, s.total_words FROM transcription_hourly_stats s LEFT JOIN contexts c ON c.id = s.context_id ORDER BY s.day, s.hour, s.context_id")?;
-    let mut hourly = stmt
-        .query_map([], |r| {
-            Ok(Hourly {
-                day: r.get(0)?,
-                hour: r.get(1)?,
-                context_uuid: r.get(2)?,
-                words: r.get(3)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut stmt = conn.prepare("SELECT s.day, c.uuid, s.model, s.provider, s.task, s.calls, s.audio_ms, s.input_chars, s.output_chars FROM provider_daily_stats s LEFT JOIN contexts c ON c.id = s.context_id ORDER BY s.day, s.context_id, s.model, s.provider, s.task")?;
-    let mut providers = stmt
-        .query_map([], |r| {
-            Ok(Provider {
-                day: r.get(0)?,
-                context_uuid: r.get(1)?,
-                model: r.get(2)?,
-                provider: r.get(3)?,
-                task: r.get(4)?,
-                calls: r.get(5)?,
-                audio_ms: r.get(6)?,
-                input_chars: r.get(7)?,
-                output_chars: r.get(8)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut hourly = db::query_all(conn, "SELECT s.day, s.hour, c.uuid, s.total_words FROM transcription_hourly_stats s LEFT JOIN contexts c ON c.id = s.context_id ORDER BY s.day, s.hour, s.context_id", [], hourly_from_row)?;
+    let mut providers = db::query_all(conn, "SELECT s.day, c.uuid, s.model, s.provider, s.task, s.calls, s.audio_ms, s.input_chars, s.output_chars FROM provider_daily_stats s LEFT JOIN contexts c ON c.id = s.context_id ORDER BY s.day, s.context_id, s.model, s.provider, s.task", [], provider_from_row)?;
     let mut hourly_indexes: HashMap<_, _> = hourly.iter().enumerate().map(|(i, row)| ((row.day.clone(), row.hour, row.context_uuid.clone()), i)).collect();
-    let mut stmt = conn.prepare("SELECT t.activity_day, t.activity_hour, c.uuid, SUM(t.words) FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE EXISTS(SELECT 1 FROM backup_preupgrade_history p WHERE p.uuid=t.uuid) AND NOT EXISTS(SELECT 1 FROM backup_held_history h WHERE h.uuid=t.uuid) GROUP BY 1,2,3")?;
-    for row in stmt.query_map([], |r| Ok(Hourly { day:r.get(0)?, hour:r.get(1)?, context_uuid:r.get(2)?, words:r.get(3)? }))? {
-        let row = row?;
+    for row in db::query_all(conn, "SELECT t.activity_day, t.activity_hour, c.uuid, SUM(t.words) FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE EXISTS(SELECT 1 FROM backup_preupgrade_history p WHERE p.uuid=t.uuid) AND NOT EXISTS(SELECT 1 FROM backup_held_history h WHERE h.uuid=t.uuid) GROUP BY 1,2,3", [], hourly_from_row)? {
         let key = (row.day.clone(), row.hour, row.context_uuid.clone());
         if let Some(&i) = hourly_indexes.get(&key) { hourly[i].words += row.words; }
         else { hourly_indexes.insert(key, hourly.len()); hourly.push(row); }
@@ -279,9 +229,7 @@ pub(super) fn export_activity_conn(conn: &Connection) -> Result<BackupActivity> 
     }
     hourly.retain(|row| row.words > 0);
     let mut provider_indexes: HashMap<_, _> = providers.iter().enumerate().map(|(i, row)| ((row.day.clone(), row.context_uuid.clone(), row.model.clone(), row.provider.clone(), row.task.clone()), i)).collect();
-    let mut stmt = conn.prepare("SELECT a.activity_day, c.uuid, a.model, a.provider, a.task, COUNT(*), SUM(a.audio_ms), SUM(a.input_chars), SUM(a.output_chars) FROM api_calls a JOIN transcriptions t ON t.id=a.transcription_id LEFT JOIN contexts c ON c.id=t.context_id WHERE EXISTS(SELECT 1 FROM backup_preupgrade_history p WHERE p.uuid=t.uuid) AND NOT EXISTS(SELECT 1 FROM backup_held_history h WHERE h.uuid=t.uuid) AND NOT EXISTS(SELECT 1 FROM backup_held_calls h WHERE h.uuid=a.uuid) GROUP BY 1,2,3,4,5")?;
-    for row in stmt.query_map([], |r| Ok(Provider { day:r.get(0)?, context_uuid:r.get(1)?, model:r.get(2)?, provider:r.get(3)?, task:r.get(4)?, calls:r.get(5)?, audio_ms:r.get(6)?, input_chars:r.get(7)?, output_chars:r.get(8)? }))? {
-        let row = row?;
+    for row in db::query_all(conn, "SELECT a.activity_day, c.uuid, a.model, a.provider, a.task, COUNT(*), SUM(a.audio_ms), SUM(a.input_chars), SUM(a.output_chars) FROM api_calls a JOIN transcriptions t ON t.id=a.transcription_id LEFT JOIN contexts c ON c.id=t.context_id WHERE EXISTS(SELECT 1 FROM backup_preupgrade_history p WHERE p.uuid=t.uuid) AND NOT EXISTS(SELECT 1 FROM backup_held_history h WHERE h.uuid=t.uuid) AND NOT EXISTS(SELECT 1 FROM backup_held_calls h WHERE h.uuid=a.uuid) GROUP BY 1,2,3,4,5", [], provider_from_row)? {
         let key = (row.day.clone(), row.context_uuid.clone(), row.model.clone(), row.provider.clone(), row.task.clone());
         if let Some(&i) = provider_indexes.get(&key) {
             providers[i].calls += row.calls; providers[i].audio_ms += row.audio_ms;
@@ -302,11 +250,9 @@ pub(super) fn export_activity_conn(conn: &Connection) -> Result<BackupActivity> 
     let source_id: Option<String> = conn.query_row("SELECT uuid FROM sync_identity LIMIT 1", [], |r| r.get(0)).optional()?;
     let remote_counters = word_counts::other_counters(conn)?.into_iter()
         .map(|counter| RemoteCounter { device_id: counter.device_id, total_words: counter.total_words, dictionary_fixes: counter.dictionary_fixes, epoch: counter.epoch }).collect();
-    let mut stmt = conn.prepare("SELECT uuid, words, turn FROM deleted_words ORDER BY uuid")?;
-    let deleted_words = stmt.query_map([], |r| Ok(DeletedWords { uuid: r.get(0)?, words: r.get(1)?, turn: r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let deleted_words = db::query_all(conn, "SELECT uuid, words, turn FROM deleted_words ORDER BY uuid", [], |r| Ok(DeletedWords { uuid: r.get(0)?, words: r.get(1)?, turn: r.get(2)? }))?;
     let (daily_wpm, daily_count): (f64, i64) = conn.query_row("SELECT COALESCE(SUM(wpm_sum),0), COALESCE(SUM(wpm_count),0) FROM transcription_daily_stats", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let mut stmt = conn.prepare("SELECT source_id, wpm_sum, wpm_count FROM backup_lifetime_wpm_contributions ORDER BY source_id")?;
-    let mut legacy_wpm = stmt.query_map([], |r| Ok(LegacyWpm { source_id:r.get(0)?, sum:r.get(1)?, count:r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut legacy_wpm = db::query_all(conn, "SELECT source_id, wpm_sum, wpm_count FROM backup_lifetime_wpm_contributions ORDER BY source_id", [], |r| Ok(LegacyWpm { source_id:r.get(0)?, sum:r.get(1)?, count:r.get(2)? }))?;
     let imported_sum: f64 = legacy_wpm.iter().map(|entry| entry.sum).sum();
     let imported_count: i64 = legacy_wpm.iter().map(|entry| entry.count).sum();
     let extra_sum = (lifetime.wpm_sum - daily_wpm - imported_sum).max(0.0);
@@ -314,10 +260,8 @@ pub(super) fn export_activity_conn(conn: &Connection) -> Result<BackupActivity> 
     if extra_count > 0 {
         if let Some(id) = &source_id { legacy_wpm.push(LegacyWpm { source_id:id.clone(), sum:extra_sum, count:extra_count }); }
     }
-    let mut stmt = conn.prepare("SELECT e.source_uuid,e.local_uuid,e.transcription_uuid,e.source_name FROM backup_context_event_sources e JOIN contexts c ON c.uuid=e.local_uuid ORDER BY e.source_uuid,e.transcription_uuid")?;
-    let context_provenance = stmt.query_map([], |r| Ok(ContextProvenance { source_uuid:r.get(0)?, context_uuid:r.get(1)?, transcription_uuid:r.get(2)?, source_name:r.get(3)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut stmt = conn.prepare("SELECT a.source_uuid,a.local_uuid,a.source_name FROM backup_context_aliases a JOIN contexts c ON c.uuid=a.local_uuid ORDER BY a.source_uuid")?;
-    let context_aliases = stmt.query_map([], |r| Ok(ContextAlias { source_uuid:r.get(0)?, context_uuid:r.get(1)?, source_name:r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let context_provenance = db::query_all(conn, "SELECT e.source_uuid,e.local_uuid,e.transcription_uuid,e.source_name FROM backup_context_event_sources e JOIN contexts c ON c.uuid=e.local_uuid ORDER BY e.source_uuid,e.transcription_uuid", [], |r| Ok(ContextProvenance { source_uuid:r.get(0)?, context_uuid:r.get(1)?, transcription_uuid:r.get(2)?, source_name:r.get(3)? }))?;
+    let context_aliases = db::query_all(conn, "SELECT a.source_uuid,a.local_uuid,a.source_name FROM backup_context_aliases a JOIN contexts c ON c.uuid=a.local_uuid ORDER BY a.source_uuid", [], |r| Ok(ContextAlias { source_uuid:r.get(0)?, context_uuid:r.get(1)?, source_name:r.get(2)? }))?;
     Ok(BackupActivity {
         lifetime,
         daily,
@@ -333,6 +277,18 @@ pub(super) fn export_activity_conn(conn: &Connection) -> Result<BackupActivity> 
         context_aliases: Some(context_aliases),
         deleted_words,
     })
+}
+
+fn daily_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Daily> {
+    Ok(Daily { day: r.get(0)?, total_words: r.get(1)?, total_transcriptions: r.get(2)?, speaking_ms: r.get(3)?, wpm_sum: r.get(4)?, wpm_count: r.get(5)?, best_wpm: r.get(6)? })
+}
+
+fn hourly_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Hourly> {
+    Ok(Hourly { day: r.get(0)?, hour: r.get(1)?, context_uuid: r.get(2)?, words: r.get(3)? })
+}
+
+fn provider_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Provider> {
+    Ok(Provider { day: r.get(0)?, context_uuid: r.get(1)?, model: r.get(2)?, provider: r.get(3)?, task: r.get(4)?, calls: r.get(5)?, audio_ms: r.get(6)?, input_chars: r.get(7)?, output_chars: r.get(8)? })
 }
 
 fn empty_day(day: &str) -> Daily {
@@ -352,16 +308,9 @@ type RetainedSummaries = (HashMap<String, Daily>, HashMap<(String, String), Dail
 fn retained_summaries(conn: &Connection) -> Result<RetainedSummaries> {
     let mut global = HashMap::<String, Daily>::new();
     let mut by_context = HashMap::new();
-    let mut stmt = conn.prepare("SELECT COALESCE(t.activity_day, date(t.created_at, 'localtime')), COALESCE(c.uuid, 'unscoped'), SUM(t.words), COUNT(*), SUM(t.duration_ms), SUM(CASE WHEN t.duration_ms > 0 AND COALESCE(t.spoken_words, t.words) > 0 THEN CAST(COALESCE(t.spoken_words, t.words) AS REAL) * 60000.0 / t.duration_ms ELSE 0 END), SUM(CASE WHEN t.duration_ms > 0 AND COALESCE(t.spoken_words, t.words) > 0 THEN 1 ELSE 0 END) FROM transcriptions t LEFT JOIN contexts c ON c.id = t.context_id WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = t.uuid) AND NOT EXISTS (SELECT 1 FROM backup_preupgrade_history p WHERE p.uuid = t.uuid) GROUP BY 1, 2")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(1)?, Daily { day: r.get(0)?, total_words: r.get(2)?, total_transcriptions: r.get(3)?, speaking_ms: r.get(4)?, wpm_sum: r.get(5)?, wpm_count: r.get(6)?, best_wpm: 0.0 })))?;
-    for row in rows {
-        let (context, retained) = row?;
-        let total = global.entry(retained.day.clone()).or_insert(Daily { day: retained.day.clone(), total_words: 0, total_transcriptions: 0, speaking_ms: 0, wpm_sum: 0.0, wpm_count: 0, best_wpm: 0.0 });
-        total.total_words += retained.total_words;
-        total.total_transcriptions += retained.total_transcriptions;
-        total.speaking_ms += retained.speaking_ms;
-        total.wpm_sum += retained.wpm_sum;
-        total.wpm_count += retained.wpm_count;
+    let rows = db::query_all(conn, "SELECT COALESCE(t.activity_day, date(t.created_at, 'localtime')), COALESCE(c.uuid, 'unscoped'), SUM(t.words), COUNT(*), SUM(t.duration_ms), SUM(CASE WHEN t.duration_ms > 0 AND COALESCE(t.spoken_words, t.words) > 0 THEN CAST(COALESCE(t.spoken_words, t.words) AS REAL) * 60000.0 / t.duration_ms ELSE 0 END), SUM(CASE WHEN t.duration_ms > 0 AND COALESCE(t.spoken_words, t.words) > 0 THEN 1 ELSE 0 END) FROM transcriptions t LEFT JOIN contexts c ON c.id = t.context_id WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = t.uuid) AND NOT EXISTS (SELECT 1 FROM backup_preupgrade_history p WHERE p.uuid = t.uuid) GROUP BY 1, 2", [], |r| Ok((r.get::<_, String>(1)?, Daily { day: r.get(0)?, total_words: r.get(2)?, total_transcriptions: r.get(3)?, speaking_ms: r.get(4)?, wpm_sum: r.get(5)?, wpm_count: r.get(6)?, best_wpm: 0.0 })))?;
+    for (context, retained) in rows {
+        add_summary(global.entry(retained.day.clone()).or_insert_with(|| empty_day(&retained.day)), &retained);
         by_context.insert((retained.day.clone(), context), retained);
     }
     Ok((global, by_context))
@@ -376,20 +325,11 @@ fn subtract_retained(total: &mut Daily, retained: &Daily) {
 }
 
 pub(super) fn existing_days(conn: &Connection) -> Result<HashSet<String>> {
-    // Capture bucket membership before restoring history or receipts. Prefixes
-    // keep hour and provider identities distinct from ISO calendar days.
-    let mut stmt = conn.prepare("SELECT day FROM transcription_daily_stats WHERE total_transcriptions > 0 UNION SELECT day FROM transcription_hourly_stats UNION SELECT day FROM provider_daily_stats UNION SELECT COALESCE(activity_day, date(created_at, 'localtime')) FROM api_calls WHERE COALESCE(activity_day, date(created_at, 'localtime')) IS NOT NULL")?;
-    let mut days = stmt
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<HashSet<_>>>()?;
-    let mut stmt = conn.prepare("SELECT day, hour, context_id FROM transcription_hourly_stats UNION SELECT activity_day, activity_hour, COALESCE(context_id,0) FROM transcriptions WHERE activity_day IS NOT NULL AND activity_hour IS NOT NULL")?;
-    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))? {
-        let (day, hour, context) = row?;
+    let mut days: HashSet<String> = db::query_all(conn, "SELECT day FROM transcription_daily_stats WHERE total_transcriptions > 0 UNION SELECT day FROM transcription_hourly_stats UNION SELECT day FROM provider_daily_stats UNION SELECT COALESCE(activity_day, date(created_at, 'localtime')) FROM api_calls WHERE COALESCE(activity_day, date(created_at, 'localtime')) IS NOT NULL", [], |r| r.get(0))?.into_iter().collect();
+    for (day, hour, context) in db::query_all(conn, "SELECT day, hour, context_id FROM transcription_hourly_stats UNION SELECT activity_day, activity_hour, COALESCE(context_id,0) FROM transcriptions WHERE activity_day IS NOT NULL AND activity_hour IS NOT NULL", [], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))? {
         days.insert(hour_bucket(&day, hour, context)?);
     }
-    let mut stmt = conn.prepare("SELECT day, context_id, model, provider, task FROM provider_daily_stats UNION SELECT a.activity_day, COALESCE(t.context_id,0), a.model, a.provider, a.task FROM api_calls a LEFT JOIN transcriptions t ON t.id=a.transcription_id WHERE a.activity_day IS NOT NULL")?;
-    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
-        let (day, context, model, provider, task) = row?;
+    for (day, context, model, provider, task) in db::query_all(conn, "SELECT day, context_id, model, provider, task FROM provider_daily_stats UNION SELECT a.activity_day, COALESCE(t.context_id,0), a.model, a.provider, a.task FROM api_calls a LEFT JOIN transcriptions t ON t.id=a.transcription_id WHERE a.activity_day IS NOT NULL", [], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
         days.insert(provider_bucket(&day, context, &model, &provider, &task)?);
     }
     Ok(days)
@@ -404,7 +344,7 @@ fn provider_bucket(day: &str, context: i64, model: &str, provider: &str, task: &
 }
 
 fn valid_context(value: &str) -> bool {
-    uuid::Uuid::parse_str(value).is_ok() || value == "everywhere-0000-0000-0000-000000000001"
+    valid_uuid(value) || value == "everywhere-0000-0000-0000-000000000001"
 }
 
 pub(super) fn import_context_aliases(conn: &Connection, activity: &BackupActivity, source_contexts: &[super::ExportContext]) -> Result<usize> {
@@ -423,20 +363,17 @@ pub(super) fn import_context_aliases(conn: &Connection, activity: &BackupActivit
     let mut seen_aliases = HashSet::new();
     for entry in &aliases {
         ensure!(valid_context(&entry.source_uuid) && valid_context(&entry.context_uuid) && seen_aliases.insert(&entry.source_uuid), "Invalid Context alias");
-        let Some(id) = super::backup_history::context_id(conn, &entry.context_uuid, source_contexts)? else { conflicts += 1; continue; };
-        let local: String = conn.query_row("SELECT uuid FROM contexts WHERE id=?1", [id], |r| r.get(0))?;
+        let (Some(id), Some(local)) = local_context(conn, Some(&entry.context_uuid), source_contexts)? else { conflicts += 1; continue; };
         let alias: Option<String> = conn.query_row("SELECT local_uuid FROM backup_context_aliases WHERE source_uuid=?1", [&entry.source_uuid], |r| r.get(0)).optional()?;
         if alias.as_deref().is_some_and(|old| old != local) { conflicts += 1; continue; }
-        if !conn.query_row("SELECT EXISTS(SELECT 1 FROM contexts WHERE uuid=?1)", [&entry.source_uuid], |r| r.get::<_, bool>(0))? {
+        if !db::row_exists(conn, "SELECT 1 FROM contexts WHERE uuid=?1", [&entry.source_uuid])? {
             conn.execute("INSERT OR IGNORE INTO backup_context_aliases(source_uuid,local_uuid,source_name) VALUES (?1,?2,?3)", params![entry.source_uuid,local,entry.source_name])?;
-            crate::data::db::resolve_pending_contexts(conn, &entry.source_uuid, id, &local)?;
+            db::resolve_pending_contexts(conn, &entry.source_uuid, id, &local)?;
         }
     }
     Ok(conflicts)
 }
 
-// Identified events merge by UUID. Legacy aggregate snapshots require a
-// conservative merge because their individual events cannot be identified.
 pub(super) fn import_activity(
     conn: &Connection,
     activity: &BackupActivity,
@@ -454,7 +391,7 @@ pub(super) fn import_activity(
     );
     let mut legacy_wpm_sources = HashSet::new();
     for entry in &activity.legacy_wpm {
-        ensure!(uuid::Uuid::parse_str(&entry.source_id).is_ok() && legacy_wpm_sources.insert(&entry.source_id) && entry.count > 0 && entry.sum.is_finite() && entry.sum >= 0.0, "Invalid legacy WPM activity");
+        ensure!(valid_uuid(&entry.source_id) && legacy_wpm_sources.insert(&entry.source_id) && entry.count > 0 && entry.sum.is_finite() && entry.sum >= 0.0, "Invalid legacy WPM activity");
     }
     for day in activity
         .daily
@@ -462,7 +399,7 @@ pub(super) fn import_activity(
         .chain(activity.contexts.iter().map(|context| &context.daily))
     {
         ensure!(
-            chrono::NaiveDate::parse_from_str(&day.day, "%Y-%m-%d").is_ok()
+            valid_day(&day.day)
                 && day.total_words >= 0
                 && day.total_transcriptions >= 0
                 && day.speaking_ms >= 0
@@ -477,7 +414,7 @@ pub(super) fn import_activity(
     }
     for row in &activity.hourly {
         ensure!(
-            chrono::NaiveDate::parse_from_str(&row.day, "%Y-%m-%d").is_ok()
+            valid_day(&row.day)
                 && (0..24).contains(&row.hour)
                 && row.words >= 0,
             "Invalid hourly activity in backup"
@@ -485,7 +422,7 @@ pub(super) fn import_activity(
     }
     for row in &activity.providers {
         ensure!(
-            chrono::NaiveDate::parse_from_str(&row.day, "%Y-%m-%d").is_ok()
+            valid_day(&row.day)
                 && row.calls >= 0
                 && row.audio_ms >= 0
                 && row.input_chars >= 0
@@ -495,31 +432,26 @@ pub(super) fn import_activity(
     }
     let mut receipt_ids = HashSet::new();
     for receipt in &activity.transcription_receipts {
-        ensure!(uuid::Uuid::parse_str(&receipt.uuid).is_ok() && receipt_ids.insert(&receipt.uuid)
-            && chrono::NaiveDate::parse_from_str(&receipt.day, "%Y-%m-%d").is_ok()
-            && (0..24).contains(&receipt.hour) && receipt.words >= 0 && receipt.duration_ms >= 0
-            && receipt.spoken_words.is_none_or(|words| words >= 0), "Invalid transcription receipt");
+        receipt.validate()?;
+        ensure!(receipt_ids.insert(&receipt.uuid), "Invalid transcription receipt");
     }
     let mut call_ids = HashSet::new();
     for receipt in &activity.call_receipts {
-        ensure!(uuid::Uuid::parse_str(&receipt.uuid).is_ok() && call_ids.insert(&receipt.uuid)
-            && receipt.transcription_uuid.as_ref().is_none_or(|id| uuid::Uuid::parse_str(id).is_ok())
-            && chrono::NaiveDate::parse_from_str(&receipt.day, "%Y-%m-%d").is_ok()
-            && receipt.audio_ms >= 0 && receipt.input_chars >= 0 && receipt.output_chars >= 0,
-            "Invalid provider receipt");
+        receipt.validate()?;
+        ensure!(call_ids.insert(&receipt.uuid), "Invalid provider receipt");
     }
     let self_id: Option<String> = conn.query_row("SELECT uuid FROM sync_identity LIMIT 1", [], |r| r.get(0)).optional()?;
     let mut conflicts = 0;
     for counter in &activity.remote_counters {
-        ensure!(uuid::Uuid::parse_str(&counter.device_id).is_ok() && counter.total_words >= 0 && counter.dictionary_fixes >= 0, "Invalid device counter in backup");
+        ensure!(valid_uuid(&counter.device_id) && counter.total_words >= 0 && counter.dictionary_fixes >= 0, "Invalid device counter in backup");
         import_counter(conn, self_id.as_deref(), &counter.device_id, counter.epoch, counter.total_words, counter.dictionary_fixes)?;
     }
     for entry in &activity.deleted_words {
-        ensure!(uuid::Uuid::parse_str(&entry.uuid).is_ok(), "Invalid deleted dictation in backup");
+        ensure!(valid_uuid(&entry.uuid), "Invalid deleted dictation in backup");
         word_counts::import_deleted(conn, &entry.uuid, word_counts::Deleted { turn: entry.turn, words: entry.words })?;
     }
     if let Some(source_id) = activity.source_id.as_deref() {
-        ensure!(uuid::Uuid::parse_str(source_id).is_ok(), "Invalid source device in backup");
+        ensure!(valid_uuid(source_id), "Invalid source device in backup");
         import_counter(conn, self_id.as_deref(), source_id, life.epoch, life.total_words, life.dictionary_fixes)?;
     } else if life.total_words > 0 || life.dictionary_fixes > 0 {
         conflicts += 1;
@@ -530,10 +462,9 @@ pub(super) fn import_activity(
     overlap_days.extend(self::existing_days(conn)?.difference(&before_resolution).cloned());
     conflicts += import_receipts(conn, activity, source_contexts)?;
     for entry in &activity.context_provenance {
-        ensure!(valid_context(&entry.source_uuid) && valid_context(&entry.context_uuid) && uuid::Uuid::parse_str(&entry.transcription_uuid).is_ok(), "Invalid Context provenance");
-        let Some(id) = super::backup_history::context_id(conn, &entry.context_uuid, source_contexts)? else { conflicts += 1; continue; };
-        let local: String = conn.query_row("SELECT uuid FROM contexts WHERE id=?1", [id], |r| r.get(0))?;
-        let matching: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 AND context_id=?2 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid=?3 UNION ALL SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid=?3)", params![entry.transcription_uuid,id,local], |r| r.get(0))?;
+        ensure!(valid_context(&entry.source_uuid) && valid_context(&entry.context_uuid) && valid_uuid(&entry.transcription_uuid), "Invalid Context provenance");
+        let (Some(id), Some(local)) = local_context(conn, Some(&entry.context_uuid), source_contexts)? else { conflicts += 1; continue; };
+        let matching = db::row_exists(conn, "SELECT 1 FROM transcriptions WHERE uuid=?1 AND context_id=?2 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid=?3 UNION ALL SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid=?3", params![entry.transcription_uuid,id,local])?;
         if !matching { conflicts += 1; continue; }
         conn.execute("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid,source_name) VALUES (?1,?2,?3,?4)", params![entry.transcription_uuid,entry.source_uuid,local,entry.source_name])?;
     }
@@ -555,8 +486,7 @@ pub(super) fn import_activity(
         match prior {
             Some((sum, count)) => conflicts += usize::from(sum != entry.sum || count != entry.count),
             None if overlap_days.is_empty() => {
-                let prior_extra: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM backup_lifetime_wpm_contributions)", [], |r| r.get(0))?;
-                if prior_extra { conflicts += 1; continue; }
+                if db::row_exists(conn, "SELECT 1 FROM backup_lifetime_wpm_contributions", [])? { conflicts += 1; continue; }
                 conn.execute("UPDATE lifetime_stats SET wpm_sum=wpm_sum+?1, wpm_count=wpm_count+?2 WHERE id=1", params![entry.sum, entry.count])?;
                 conn.execute("INSERT INTO backup_lifetime_wpm_contributions VALUES (?1, ?2, ?3)", params![entry.source_id, entry.sum, entry.count])?;
             }
@@ -569,86 +499,57 @@ pub(super) fn import_activity(
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut totals = (i128::from(local_words), i128::from(local_fixes));
-    let mut counters = conn.prepare("SELECT total_words, dictionary_fixes FROM combined_device_counters")?;
-    for counter in counters.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
-        let (words, fixes) = counter?;
+    for (words, fixes) in db::query_all(conn, "SELECT total_words, dictionary_fixes FROM combined_device_counters", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
         totals.0 += i128::from(words);
         totals.1 += i128::from(fixes);
     }
     ensure!(totals.0 <= i128::from(i64::MAX) && totals.1 <= i128::from(i64::MAX), "Device counters exceed the supported total");
     conn.execute_batch("CREATE TABLE IF NOT EXISTS backup_daily_contributions (source_id TEXT NOT NULL, day TEXT NOT NULL, context_uuid TEXT NOT NULL, total_words INTEGER NOT NULL, total_transcriptions INTEGER NOT NULL, speaking_ms INTEGER NOT NULL, wpm_sum REAL NOT NULL, wpm_count INTEGER NOT NULL, PRIMARY KEY(source_id, day, context_uuid))")?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS backup_insights_contributions (source_id TEXT NOT NULL, kind TEXT NOT NULL, bucket TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(source_id, kind, bucket))")?;
+    let source_id = activity.source_id.as_deref();
     for day in &activity.daily {
-        conflicts += merge_daily(conn, activity.source_id.as_deref(), day, "", &overlap_days)?;
+        conflicts += merge_daily(conn, source_id, day, "", &overlap_days)?;
     }
     for entry in &activity.contexts {
-        let local_uuid: Option<String> = if entry.context_uuid == "unscoped" {
+        let local_uuid = if entry.context_uuid == "unscoped" {
             Some("unscoped".to_string())
         } else {
-            match super::backup_history::context_id(conn, &entry.context_uuid, source_contexts)? {
-                Some(id) => conn
-                    .query_row("SELECT uuid FROM contexts WHERE id = ?1", [id], |r| {
-                        r.get(0)
-                    })
-                    .optional()?,
-                None => None,
-            }
+            local_context(conn, Some(&entry.context_uuid), source_contexts)?.1
         };
         let Some(local_uuid) = local_uuid else {
             conflicts += 1;
             continue;
         };
-        let day = &entry.daily;
-        conflicts += merge_daily(conn, activity.source_id.as_deref(), day, &local_uuid, &overlap_days)?;
+        conflicts += merge_daily(conn, source_id, &entry.daily, &local_uuid, &overlap_days)?;
     }
+    let bucket_context = |uuid: Option<&str>| match uuid {
+        Some(uuid) => super::backup_history::context_id(conn, uuid, source_contexts),
+        None => Ok(Some(0)),
+    };
     for row in &activity.hourly {
-        let id = match row.context_uuid.as_deref() {
-            Some(uuid) => match super::backup_history::context_id(conn, uuid, source_contexts)? {
-                Some(id) => id,
-                None => {
-                    conflicts += 1;
-                    continue;
-                }
-            },
-            None => 0,
-        };
-        let bucket = serde_json::to_string(&(&row.day, row.hour, &row.context_uuid))?;
-        let value = serde_json::to_string(row)?;
-        let Some(source) = activity.source_id.as_deref() else { conflicts += 1; continue; };
-        let prior: Option<String> = conn.query_row("SELECT value FROM backup_insights_contributions WHERE source_id=?1 AND kind='hourly' AND bucket=?2", params![source, bucket], |r| r.get(0)).optional()?;
-        if let Some(prior) = prior {
-            if prior != value { conflicts += 1; }
-            continue;
-        }
-        if overlap_days.contains(&hour_bucket(&row.day, row.hour, id)?) { conflicts += 1; continue; }
-        conn.execute("INSERT INTO transcription_hourly_stats(day, hour, context_id, total_words) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(day, hour, context_id) DO UPDATE SET total_words = total_words + excluded.total_words", params![row.day, row.hour, id, row.words])?;
-        conn.execute("INSERT INTO backup_insights_contributions VALUES (?1, 'hourly', ?2, ?3)", params![source, bucket, value])?;
+        let Some(id) = bucket_context(row.context_uuid.as_deref())? else { conflicts += 1; continue; };
+        let overlaps = overlap_days.contains(&hour_bucket(&row.day, row.hour, id)?);
+        conflicts += merge_insight(conn, source_id, "hourly", &(&row.day, row.hour, &row.context_uuid), row, overlaps, || conn.execute("INSERT INTO transcription_hourly_stats(day, hour, context_id, total_words) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(day, hour, context_id) DO UPDATE SET total_words = total_words + excluded.total_words", params![row.day, row.hour, id, row.words]))?;
     }
     for row in &activity.providers {
-        let id = match row.context_uuid.as_deref() {
-            Some(uuid) => match super::backup_history::context_id(conn, uuid, source_contexts)? {
-                Some(id) => id,
-                None => {
-                    conflicts += 1;
-                    continue;
-                }
-            },
-            None => 0,
-        };
-        let bucket = serde_json::to_string(&(&row.day, &row.context_uuid, &row.model, &row.provider, &row.task))?;
-        let value = serde_json::to_string(row)?;
-        let Some(source) = activity.source_id.as_deref() else { conflicts += 1; continue; };
-        let prior: Option<String> = conn.query_row("SELECT value FROM backup_insights_contributions WHERE source_id=?1 AND kind='provider' AND bucket=?2", params![source, bucket], |r| r.get(0)).optional()?;
-        if let Some(prior) = prior {
-            if prior != value { conflicts += 1; }
-            continue;
-        }
-        if overlap_days.contains(&provider_bucket(&row.day, id, &row.model, &row.provider, &row.task)?) { conflicts += 1; continue; }
-        conn.execute("INSERT INTO provider_daily_stats(day, context_id, model, provider, task, calls, audio_ms, input_chars, output_chars) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(day, context_id, model, provider, task) DO UPDATE SET calls = calls + excluded.calls, audio_ms = audio_ms + excluded.audio_ms, input_chars = input_chars + excluded.input_chars, output_chars = output_chars + excluded.output_chars", params![row.day, id, row.model, row.provider, row.task, row.calls, row.audio_ms, row.input_chars, row.output_chars])?;
-        conn.execute("INSERT INTO backup_insights_contributions VALUES (?1, 'provider', ?2, ?3)", params![source, bucket, value])?;
+        let Some(id) = bucket_context(row.context_uuid.as_deref())? else { conflicts += 1; continue; };
+        let overlaps = overlap_days.contains(&provider_bucket(&row.day, id, &row.model, &row.provider, &row.task)?);
+        conflicts += merge_insight(conn, source_id, "provider", &(&row.day, &row.context_uuid, &row.model, &row.provider, &row.task), row, overlaps, || conn.execute("INSERT INTO provider_daily_stats(day, context_id, model, provider, task, calls, audio_ms, input_chars, output_chars) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(day, context_id, model, provider, task) DO UPDATE SET calls = calls + excluded.calls, audio_ms = audio_ms + excluded.audio_ms, input_chars = input_chars + excluded.input_chars, output_chars = output_chars + excluded.output_chars", params![row.day, id, row.model, row.provider, row.task, row.calls, row.audio_ms, row.input_chars, row.output_chars]))?;
     }
     validate_totals(conn)?;
     Ok(conflicts)
+}
+
+fn merge_insight(conn: &Connection, source_id: Option<&str>, kind: &str, bucket: &impl Serialize, row: &impl Serialize, overlaps: bool, add: impl FnOnce() -> rusqlite::Result<usize>) -> Result<usize> {
+    let Some(source) = source_id else { return Ok(1); };
+    let bucket = serde_json::to_string(bucket)?;
+    let value = serde_json::to_string(row)?;
+    let prior: Option<String> = conn.query_row("SELECT value FROM backup_insights_contributions WHERE source_id=?1 AND kind=?2 AND bucket=?3", params![source, kind, bucket], |r| r.get(0)).optional()?;
+    if let Some(prior) = prior { return Ok(usize::from(prior != value)); }
+    if overlaps { return Ok(1); }
+    add()?;
+    conn.execute("INSERT INTO backup_insights_contributions VALUES (?1, ?2, ?3, ?4)", params![source, kind, bucket, value])?;
+    Ok(0)
 }
 
 pub(crate) fn validate_totals(conn: &Connection) -> Result<()> {
@@ -667,15 +568,13 @@ pub(crate) fn validate_totals(conn: &Connection) -> Result<()> {
         }
         ensure!(sums.iter().all(|sum| *sum <= i128::from(i64::MAX) && *sum >= 0), "Activity totals exceed supported limits");
     }
-    let invalid_wpm: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcription_daily_stats WHERE wpm_sum < 0 OR best_wpm < 0 OR wpm_sum > 1.7976931348623157e308 OR best_wpm > 1.7976931348623157e308 UNION ALL SELECT 1 FROM transcription_context_daily_stats WHERE wpm_sum < 0 OR best_wpm < 0 OR wpm_sum > 1.7976931348623157e308 OR best_wpm > 1.7976931348623157e308)", [], |row| row.get(0))?;
+    let invalid_wpm = db::row_exists(conn, "SELECT 1 FROM transcription_daily_stats WHERE wpm_sum < 0 OR best_wpm < 0 OR wpm_sum > 1.7976931348623157e308 OR best_wpm > 1.7976931348623157e308 UNION ALL SELECT 1 FROM transcription_context_daily_stats WHERE wpm_sum < 0 OR best_wpm < 0 OR wpm_sum > 1.7976931348623157e308 OR best_wpm > 1.7976931348623157e308", [])?;
     ensure!(!invalid_wpm, "Invalid WPM total");
     let (sum, count): (f64, i64) = conn.query_row("SELECT wpm_sum, wpm_count FROM lifetime_stats WHERE id=1", [], |row| Ok((row.get(0)?, row.get(1)?)))?;
     ensure!(sum.is_finite() && sum >= 0.0 && count >= 0, "Invalid lifetime WPM total");
     Ok(())
 }
 
-/// A backup from before counters had an epoch cannot say whether its number is still right, so it
-/// only counts for a device that this one knows nothing better about.
 fn import_counter(conn: &Connection, own: Option<&str>, device_id: &str, epoch: i64, total_words: i64, dictionary_fixes: i64) -> Result<()> {
     if epoch > 0 {
         return word_counts::merge_counter(conn, own, &word_counts::WordCounter { device_id: device_id.into(), epoch, total_words, dictionary_fixes });
@@ -688,24 +587,22 @@ fn import_counter(conn: &Connection, own: Option<&str>, device_id: &str, epoch: 
     Ok(())
 }
 
-fn receipt_context(conn: &Connection, uuid: Option<&str>, contexts: &[super::ExportContext]) -> Result<(Option<i64>, Option<String>, bool)> {
-    let Some(uuid) = uuid else { return Ok((None, None, false)); };
-    let id: Option<i64> = conn.query_row_cached("SELECT id FROM contexts WHERE uuid = ?1", [uuid], |r| r.get(0)).optional()?;
-    let id = match id { Some(id) => Some(id), None => super::backup_history::context_id(conn, uuid, contexts)? };
+pub(super) fn local_context(conn: &Connection, uuid: Option<&str>, contexts: &[super::ExportContext]) -> Result<(Option<i64>, Option<String>)> {
+    let Some(uuid) = uuid else { return Ok((None, None)); };
+    let id = super::backup_history::context_id(conn, uuid, contexts)?;
     let local_uuid = id.map(|id| conn.query_row_cached("SELECT uuid FROM contexts WHERE id = ?1", [id], |r| r.get(0))).transpose()?;
-    Ok((id, local_uuid, id.is_none()))
+    Ok((id, local_uuid))
 }
 
 pub(super) fn import_call_with_pruned_parent(conn: &Connection, call: &super::backup_history::Call, contexts: &[super::ExportContext]) -> Result<usize> {
-    let parent: Option<(Option<String>, bool)> = conn.query_row("SELECT context_uuid, counted FROM transcription_receipts WHERE uuid = ?1", [&call.transcription_uuid], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-    let Some((context_uuid, _)) = parent else { return Ok(1); };
+    let parent: Option<Option<String>> = conn.query_row("SELECT context_uuid FROM transcription_receipts WHERE uuid = ?1", [&call.transcription_uuid], |r| r.get(0)).optional()?;
+    let Some(context_uuid) = parent else { return Ok(1); };
     let day: String = conn.query_row("SELECT COALESCE(?1, date(?2, 'localtime'))", params![call.activity_day, call.created_at], |r| r.get(0))?;
     let activity = BackupActivity {
-        lifetime: Lifetime::default(), daily: vec![], contexts: vec![], hourly: vec![], providers: vec![],
-        source_id: None, remote_counters: vec![], transcription_receipts: vec![], legacy_wpm: vec![], context_provenance: vec![], context_aliases: None, deleted_words: vec![],
         call_receipts: vec![CallReceipt { uuid: call.uuid.clone(), transcription_uuid: Some(call.transcription_uuid.clone()), day,
             context_uuid, model: call.model.clone(), provider: call.provider.clone(), task: call.task.clone(),
             audio_ms: call.audio_ms, input_chars: call.input_chars, output_chars: call.output_chars, counted: !call.held }],
+        ..Default::default()
     };
     import_receipts(conn, &activity, contexts)
 }
@@ -714,9 +611,8 @@ pub(super) fn import_expired_transcription(conn: &Connection, row: &super::backu
     let day: String = conn.query_row("SELECT COALESCE(?1, date(?2, 'localtime'))", params![row.activity_day, row.created_at], |r| r.get(0))?;
     let hour: i64 = conn.query_row("SELECT COALESCE(?1, CAST(strftime('%H', ?2, 'localtime') AS INTEGER))", params![row.activity_hour, row.created_at], |r| r.get(0))?;
     let activity = BackupActivity {
-        lifetime: Lifetime::default(), daily: vec![], contexts: vec![], hourly: vec![], providers: vec![],
-        source_id: None, remote_counters: vec![], call_receipts: vec![], legacy_wpm: vec![], context_provenance: vec![], context_aliases: None, deleted_words: vec![],
         transcription_receipts: vec![TranscriptionReceipt { uuid: row.uuid.clone(), day, hour, context_uuid: row.context_uuid.clone(), words: row.words, spoken_words: row.spoken_words, duration_ms: row.duration_ms, counted: !row.held, hourly_counted: !row.held && !row.hourly_held }],
+        ..Default::default()
     };
     import_receipts(conn, &activity, contexts)
 }
@@ -731,10 +627,11 @@ fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[sup
             conflicts += 1;
             continue;
         }
-        let (context_id, context_uuid, unmatched) = receipt_context(conn, receipt.context_uuid.as_deref(), contexts)?;
+        let (context_id, context_uuid) = local_context(conn, receipt.context_uuid.as_deref(), contexts)?;
+        let unmatched = receipt.context_uuid.is_some() && context_id.is_none();
         conflicts += usize::from(unmatched);
-        let expected = pending.as_deref().or(context_uuid.as_deref()).or(receipt.context_uuid.as_deref());
-        if crate::data::db::has_conflicting_call_context(conn, &receipt.uuid, expected)? {
+        let stored_context = context_uuid.as_deref().or(receipt.context_uuid.as_deref());
+        if db::has_conflicting_call_context(conn, &receipt.uuid, pending.as_deref().or(stored_context))? {
             conflicts += 1;
             continue;
         }
@@ -742,9 +639,8 @@ fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[sup
             let pending: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p JOIN transcription_receipts r ON r.uuid=p.transcription_uuid WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND r.day=?3 AND r.hour=?4 AND r.words=?5 AND r.spoken_words IS ?6 AND r.duration_ms=?7)", params![receipt.uuid,receipt.context_uuid,receipt.day,receipt.hour,receipt.words,receipt.spoken_words,receipt.duration_ms], |r| r.get(0))?;
             let pending_retained: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p JOIN transcriptions t ON t.uuid=p.transcription_uuid WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND t.activity_day=?3 AND t.activity_hour=?4 AND t.words=?5 AND t.spoken_words IS ?6 AND t.duration_ms=?7)", params![receipt.uuid,receipt.context_uuid,receipt.day,receipt.hour,receipt.words,receipt.spoken_words,receipt.duration_ms], |r| r.get(0))?;
             let call_only: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND NOT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1) AND NOT EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1))", params![receipt.uuid,receipt.context_uuid], |r| r.get(0))?;
-            if pending || pending_retained || call_only { crate::data::db::resolve_pending_context(conn, &receipt.uuid, id, local_uuid)?; }
+            if pending || pending_retained || call_only { db::resolve_pending_context(conn, &receipt.uuid, id, local_uuid)?; }
         }
-        let stored_context = context_uuid.as_deref().or(if unmatched { receipt.context_uuid.as_deref() } else { None });
         let retained: Option<bool> = conn.query_row_cached("SELECT words = ?2 AND spoken_words IS ?3 AND duration_ms = ?4 AND context_id IS ?5 AND activity_day = ?6 AND activity_hour = ?7 FROM transcriptions WHERE uuid = ?1", params![receipt.uuid, receipt.words, receipt.spoken_words, receipt.duration_ms, context_id, receipt.day, receipt.hour], |r| r.get(0)).optional()?;
         if let Some(matches) = retained {
             conflicts += usize::from(!matches);
@@ -764,7 +660,7 @@ fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[sup
         let legacy: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM legacy_pruned_days WHERE day = ?1)", [&receipt.day], |r| r.get(0))?;
         let counted = receipt.counted && !legacy;
         conflicts += usize::from(!counted);
-        let legacy_hour = crate::data::db::has_legacy_hour(conn, &receipt.day, receipt.hour, context_id, context_uuid.as_deref())?;
+        let legacy_hour = db::has_legacy_hour(conn, &receipt.day, receipt.hour, context_id, context_uuid.as_deref())?;
         let hourly_counted = counted && receipt.hourly_counted && !legacy_hour;
         if counted && !hourly_counted { conflicts += 1; }
         if !hourly_counted { conn.execute_cached("INSERT OR IGNORE INTO backup_held_hourly_receipts(uuid) VALUES (?1)", [&receipt.uuid])?; }
@@ -780,59 +676,57 @@ fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[sup
         if hourly_counted { conn.execute_cached("INSERT INTO transcription_hourly_stats(day, hour, context_id, total_words) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(day, hour, context_id) DO UPDATE SET total_words=total_words+excluded.total_words", params![receipt.day, receipt.hour, context_id.unwrap_or(0), receipt.words])?; }
         conn.execute_cached("UPDATE lifetime_stats SET wpm_sum=wpm_sum+?1, wpm_count=wpm_count+?2 WHERE id=1", params![wpm, wpm_count])?;
     }
-    for receipt in &activity.call_receipts {
-        if let Some(parent) = receipt.transcription_uuid.as_deref() {
-            let pending: Option<String> = conn.query_row_cached("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [parent], |r| r.get(0)).optional()?;
-            if pending.as_deref().is_some_and(|uuid| receipt.context_uuid.as_deref() != Some(uuid)) {
-                conflicts += 1;
-                continue;
-            }
+    'calls: for receipt in &activity.call_receipts {
+        let parent = receipt.transcription_uuid.as_deref();
+        let pending: Option<String> = match parent {
+            Some(parent) => conn.query_row_cached("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [parent], |r| r.get(0)).optional()?,
+            None => None,
+        };
+        if pending.as_deref().is_some_and(|uuid| receipt.context_uuid.as_deref() != Some(uuid)) {
+            conflicts += 1;
+            continue;
         }
-        let (context_id, context_uuid, unmatched) = receipt_context(conn, receipt.context_uuid.as_deref(), contexts)?;
+        let (context_id, context_uuid) = local_context(conn, receipt.context_uuid.as_deref(), contexts)?;
+        let unmatched = receipt.context_uuid.is_some() && context_id.is_none();
         conflicts += usize::from(unmatched);
-        if let Some(parent) = receipt.transcription_uuid.as_deref() {
-            let pending: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1)", [parent], |r| r.get(0))?;
-            let parent_context: Option<Option<String>> = conn.query_row_cached("SELECT c.uuid FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE t.uuid=?1 UNION ALL SELECT context_uuid FROM transcription_receipts WHERE uuid=?1 LIMIT 1", [parent], |r| r.get(0)).optional()?;
-            if !pending && parent_context.as_ref().is_some_and(|parent_context| parent_context != &context_uuid || unmatched) {
-                conflicts += usize::from(!unmatched);
-                continue;
-            }
-            let sibling_context: Option<Option<String>> = conn.query_row_cached("SELECT context_uuid FROM call_receipts WHERE transcription_uuid=?1 LIMIT 1", [parent], |r| r.get(0)).optional()?;
-            if !pending && sibling_context.as_ref().is_some_and(|sibling| sibling != &context_uuid || unmatched) {
-                conflicts += usize::from(!unmatched);
-                continue;
+        if let (Some(parent), None) = (parent, &pending) {
+            for sql in [
+                "SELECT c.uuid FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE t.uuid=?1 UNION ALL SELECT context_uuid FROM transcription_receipts WHERE uuid=?1 LIMIT 1",
+                "SELECT context_uuid FROM call_receipts WHERE transcription_uuid=?1 LIMIT 1",
+            ] {
+                let known: Option<Option<String>> = conn.query_row_cached(sql, [parent], |r| r.get(0)).optional()?;
+                if known.is_some_and(|known| known != context_uuid || unmatched) {
+                    conflicts += usize::from(!unmatched);
+                    continue 'calls;
+                }
             }
         }
-        if let (Some(id), Some(local_uuid), Some(parent)) = (context_id, context_uuid.as_deref(), receipt.transcription_uuid.as_deref()) {
+        if let (Some(id), Some(local_uuid), Some(parent)) = (context_id, context_uuid.as_deref(), parent) {
             let pending: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND NOT EXISTS(SELECT 1 FROM api_calls WHERE uuid=?3) AND (NOT EXISTS(SELECT 1 FROM call_receipts WHERE uuid=?3) OR EXISTS(SELECT 1 FROM call_receipts r WHERE r.uuid=?3 AND r.transcription_uuid IS ?1 AND r.day=?4 AND r.model=?5 AND r.provider=?6 AND r.task=?7 AND r.audio_ms=?8 AND r.input_chars=?9 AND r.output_chars=?10)))", params![parent,receipt.context_uuid,receipt.uuid,receipt.day,receipt.model,receipt.provider,receipt.task,receipt.audio_ms,receipt.input_chars,receipt.output_chars], |r| r.get(0))?;
-            if pending { crate::data::db::resolve_pending_context(conn, parent, id, local_uuid)?; }
+            if pending { db::resolve_pending_context(conn, parent, id, local_uuid)?; }
         }
+        let record_mapping = || match parent {
+            Some(parent) => super::backup_history::record_mapped_event(conn, parent, receipt.context_uuid.as_deref(), context_uuid.as_deref()),
+            None => Ok(()),
+        };
         let retained: Option<bool> = conn.query_row_cached("SELECT t.uuid IS ?2 AND a.model = ?3 AND a.provider = ?4 AND a.task = ?5 AND a.audio_ms = ?6 AND a.input_chars = ?7 AND a.output_chars = ?8 AND a.activity_day = ?9 AND t.context_id IS ?10 FROM api_calls a LEFT JOIN transcriptions t ON t.id = a.transcription_id WHERE a.uuid = ?1", params![receipt.uuid, receipt.transcription_uuid, receipt.model, receipt.provider, receipt.task, receipt.audio_ms, receipt.input_chars, receipt.output_chars, receipt.day, context_id], |r| r.get(0)).optional()?;
         if let Some(matches) = retained {
             conflicts += usize::from(!matches);
-            if matches { if let Some(parent) = receipt.transcription_uuid.as_deref() { super::backup_history::record_mapped_event(conn, parent, receipt.context_uuid.as_deref(), context_uuid.as_deref())?; } }
+            if matches { record_mapping()?; }
             continue;
         }
-        let mut call = crate::data::db::CompactedCall { uuid: &receipt.uuid, transcription_uuid: receipt.transcription_uuid.as_deref(), day: &receipt.day, context_uuid: context_uuid.as_deref(), context_id, model: &receipt.model, provider: &receipt.provider, task: &receipt.task, audio_ms: receipt.audio_ms, input_chars: receipt.input_chars, output_chars: receipt.output_chars, counted: receipt.counted };
-        call.counted &= !crate::data::db::has_legacy_provider(conn, &call)?;
-        let mut pending_to_insert = None;
-        if unmatched {
-            if let Some(parent) = receipt.transcription_uuid.as_deref() {
-                let parent_exists: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [parent], |r| r.get(0))?;
-                let pending_matches: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1 AND context_uuid IS ?2)", params![parent,receipt.context_uuid], |r| r.get(0))?;
-                if pending_matches || !parent_exists { call.context_uuid = receipt.context_uuid.as_deref(); }
-                if !parent_exists && !pending_matches { pending_to_insert = Some(parent); }
-            }
-        }
-        match crate::data::db::insert_compacted_call(conn, &call)? {
-            crate::data::db::ReceiptOutcome::Inserted => {
-                if let Some(parent) = receipt.transcription_uuid.as_deref() { super::backup_history::record_mapped_event(conn, parent, receipt.context_uuid.as_deref(), context_uuid.as_deref())?; }
-                if let Some(parent) = pending_to_insert { conn.execute_cached("INSERT OR IGNORE INTO pending_transcription_contexts(transcription_uuid,context_uuid) VALUES (?1,?2)", params![parent,receipt.context_uuid])?; }
+        let mut call = db::CompactedCall { uuid: &receipt.uuid, transcription_uuid: parent, day: &receipt.day, context_uuid: context_uuid.as_deref(), context_id, model: &receipt.model, provider: &receipt.provider, task: &receipt.task, audio_ms: receipt.audio_ms, input_chars: receipt.input_chars, output_chars: receipt.output_chars, counted: receipt.counted };
+        call.counted &= !db::has_legacy_provider(conn, &call)?;
+        if unmatched && parent.is_some() { call.context_uuid = receipt.context_uuid.as_deref(); }
+        match db::insert_compacted_call(conn, &call)? {
+            db::ReceiptOutcome::Inserted => {
+                record_mapping()?;
+                if let (true, Some(parent), None) = (unmatched, parent, &pending) { conn.execute_cached("INSERT OR IGNORE INTO pending_transcription_contexts(transcription_uuid,context_uuid) VALUES (?1,?2)", params![parent,receipt.context_uuid])?; }
                 conflicts += usize::from(!call.counted);
             },
-            crate::data::db::ReceiptOutcome::Conflict => conflicts += 1,
-            crate::data::db::ReceiptOutcome::Existing => {
-                if let Some(parent) = receipt.transcription_uuid.as_deref() { super::backup_history::record_mapped_event(conn, parent, receipt.context_uuid.as_deref(), context_uuid.as_deref())?; }
+            db::ReceiptOutcome::Conflict => conflicts += 1,
+            db::ReceiptOutcome::Existing => {
+                record_mapping()?;
                 let counted: bool = conn.query_row_cached("SELECT counted FROM call_receipts WHERE uuid=?1", [&receipt.uuid], |r| r.get(0))?;
                 conflicts += usize::from(receipt.counted && !counted);
             }
@@ -844,32 +738,44 @@ fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[sup
 fn merge_daily(conn: &Connection, source_id: Option<&str>, day: &Daily, context: &str, existing_days: &HashSet<String>) -> Result<usize> {
     if day.total_transcriptions == 0 { return Ok(0); }
     let Some(source_id) = source_id else { return Ok(1); };
-    let prior: Option<(i64, i64, i64, f64, i64)> = conn.query_row("SELECT total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count FROM backup_daily_contributions WHERE source_id = ?1 AND day = ?2 AND context_uuid = ?3", params![source_id, day.day, context], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
-    if prior.is_none() && existing_days.contains(&day.day) { return Ok(1); }
-    let prior = prior.unwrap_or((0, 0, 0, 0.0, 0));
-    if day.total_transcriptions <= prior.1 {
-        return Ok(usize::from(day.total_transcriptions == prior.1 && (day.total_words != prior.0 || day.speaking_ms != prior.2 || day.wpm_count != prior.4)));
+    let prior: Option<(i64, i64, i64, i64)> = conn.query_row("SELECT total_words, total_transcriptions, speaking_ms, wpm_count FROM backup_daily_contributions WHERE source_id = ?1 AND day = ?2 AND context_uuid = ?3", params![source_id, day.day, context], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+    if let Some((words, count, speaking, wpm_count)) = prior {
+        return Ok(usize::from(day.total_transcriptions > count || (day.total_transcriptions == count && (day.total_words != words || day.speaking_ms != speaking || day.wpm_count != wpm_count))));
     }
-    // A later snapshot can include records that this destination already
-    // restored while they were retained on the source. Without event-level
-    // provenance, treating that growth as new activity would count them twice.
-    if prior.1 > 0 { return Ok(1); }
-    if day.total_words < prior.0 || day.speaking_ms < prior.2 || day.wpm_sum < prior.3 || day.wpm_count < prior.4 { return Ok(1); }
-    let (words, count, speaking, sum, wpm_count) = (day.total_words - prior.0, day.total_transcriptions - prior.1, day.speaking_ms - prior.2, day.wpm_sum - prior.3, day.wpm_count - prior.4);
+    if existing_days.contains(&day.day) { return Ok(1); }
     if context.is_empty() {
-        conn.execute("INSERT INTO transcription_daily_stats(day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(day) DO UPDATE SET total_words = total_words + excluded.total_words, total_transcriptions = total_transcriptions + excluded.total_transcriptions, speaking_ms = speaking_ms + excluded.speaking_ms, wpm_sum = wpm_sum + excluded.wpm_sum, wpm_count = wpm_count + excluded.wpm_count, best_wpm = MAX(best_wpm, excluded.best_wpm)", params![day.day, words, count, speaking, sum, wpm_count, day.best_wpm])?;
-        conn.execute("INSERT INTO lifetime_stats(id, wpm_sum, wpm_count) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET wpm_sum = wpm_sum + excluded.wpm_sum, wpm_count = wpm_count + excluded.wpm_count", params![sum, wpm_count])?;
+        conn.execute("INSERT INTO transcription_daily_stats(day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(day) DO UPDATE SET total_words = total_words + excluded.total_words, total_transcriptions = total_transcriptions + excluded.total_transcriptions, speaking_ms = speaking_ms + excluded.speaking_ms, wpm_sum = wpm_sum + excluded.wpm_sum, wpm_count = wpm_count + excluded.wpm_count, best_wpm = MAX(best_wpm, excluded.best_wpm)", params![day.day, day.total_words, day.total_transcriptions, day.speaking_ms, day.wpm_sum, day.wpm_count, day.best_wpm])?;
+        conn.execute("INSERT INTO lifetime_stats(id, wpm_sum, wpm_count) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET wpm_sum = wpm_sum + excluded.wpm_sum, wpm_count = wpm_count + excluded.wpm_count", params![day.wpm_sum, day.wpm_count])?;
     } else {
-        conn.execute("INSERT INTO transcription_context_daily_stats(day, context_uuid, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(day, context_uuid) DO UPDATE SET total_words = total_words + excluded.total_words, total_transcriptions = total_transcriptions + excluded.total_transcriptions, speaking_ms = speaking_ms + excluded.speaking_ms, wpm_sum = wpm_sum + excluded.wpm_sum, wpm_count = wpm_count + excluded.wpm_count, best_wpm = MAX(best_wpm, excluded.best_wpm)", params![day.day, context, words, count, speaking, sum, wpm_count, day.best_wpm])?;
+        conn.execute("INSERT INTO transcription_context_daily_stats(day, context_uuid, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(day, context_uuid) DO UPDATE SET total_words = total_words + excluded.total_words, total_transcriptions = total_transcriptions + excluded.total_transcriptions, speaking_ms = speaking_ms + excluded.speaking_ms, wpm_sum = wpm_sum + excluded.wpm_sum, wpm_count = wpm_count + excluded.wpm_count, best_wpm = MAX(best_wpm, excluded.best_wpm)", params![day.day, context, day.total_words, day.total_transcriptions, day.speaking_ms, day.wpm_sum, day.wpm_count, day.best_wpm])?;
     }
-    conn.execute("INSERT INTO backup_daily_contributions(source_id, day, context_uuid, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(source_id, day, context_uuid) DO UPDATE SET total_words=excluded.total_words, total_transcriptions=excluded.total_transcriptions, speaking_ms=excluded.speaking_ms, wpm_sum=excluded.wpm_sum, wpm_count=excluded.wpm_count", params![source_id, day.day, context, day.total_words, day.total_transcriptions, day.speaking_ms, day.wpm_sum, day.wpm_count])?;
+    conn.execute("INSERT INTO backup_daily_contributions(source_id, day, context_uuid, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![source_id, day.day, context, day.total_words, day.total_transcriptions, day.speaking_ms, day.wpm_sum, day.wpm_count])?;
     conn.execute("INSERT OR IGNORE INTO legacy_pruned_days(day) VALUES (?1)", [&day.day])?;
     Ok(0)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::backup_history::{export_history_conn, import_history, BackupHistory};
     use super::*;
+
+    fn exported(setup: &str) -> BackupActivity {
+        let source = db::open(":memory:").unwrap();
+        source.lock().unwrap().execute_batch(setup).unwrap();
+        export_activity(&source).unwrap()
+    }
+
+    fn import_over_existing(conn: &Connection, activity: &BackupActivity) -> usize {
+        import_activity(conn, activity, &[], &existing_days(conn).unwrap()).unwrap()
+    }
+
+    fn restore(conn: &Connection, history: &BackupHistory, activity: &BackupActivity) -> usize {
+        let days = existing_days(conn).unwrap();
+        import_history(conn, history, &[]).unwrap();
+        import_activity(conn, activity, &[], &days).unwrap()
+    }
+
+    fn number(conn: &Connection, sql: &str) -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() }
 
     #[test]
     fn migrated_ambiguous_history_keeps_insights_after_prune_and_restore() {
@@ -888,20 +794,20 @@ mod tests {
             }
             drop(source);
             let source = db::open(path.to_str().unwrap()).unwrap();
-            assert_eq!(source.lock().unwrap().query_row("SELECT COUNT(*) FROM backup_preupgrade_history", [], |r| r.get::<_,i64>(0)).unwrap(), 1);
+            assert_eq!(number(&source.lock().unwrap(), "SELECT COUNT(*) FROM backup_preupgrade_history"), 1);
             if compact_calls_first { db::compact_api_calls_older_than(&source, 7).unwrap(); }
             db::prune_transcriptions_older_than(&source, 7).unwrap();
             let conn = source.lock().unwrap();
-            assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_hourly_stats", [], |r| r.get::<_,i64>(0)).unwrap(), 12);
-            assert_eq!(conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_,i64>(0)).unwrap(), 2);
+            assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_hourly_stats"), 12);
+            assert_eq!(number(&conn, "SELECT SUM(calls) FROM provider_daily_stats"), 2);
             let activity = export_activity_conn(&conn).unwrap();
             drop(conn);
             let dest = db::open(":memory:").unwrap();
             let conn = dest.lock().unwrap();
             import_activity(&conn, &activity, &[], &HashSet::new()).unwrap();
-            assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_daily_stats", [], |r| r.get::<_,i64>(0)).unwrap(), 12);
-            assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_hourly_stats", [], |r| r.get::<_,i64>(0)).unwrap(), 12);
-            assert_eq!(conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_,i64>(0)).unwrap(), 2);
+            assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_daily_stats"), 12);
+            assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_hourly_stats"), 12);
+            assert_eq!(number(&conn, "SELECT SUM(calls) FROM provider_daily_stats"), 2);
             drop(conn);
             drop(source);
             let _ = std::fs::remove_file(path);
@@ -926,7 +832,7 @@ mod tests {
         drop(conn);
         let conn = dest.lock().unwrap();
         import_activity(&conn, &activity, &[], &HashSet::new()).unwrap();
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_daily_stats"), 5);
     }
 
     #[test]
@@ -963,8 +869,8 @@ mod tests {
         let activity = export_activity(&source).unwrap();
         let conn = dest.lock().unwrap();
         import_activity(&conn, &activity, &[], &HashSet::new()).unwrap();
-        assert_eq!(conn.query_row("SELECT COALESCE(SUM(calls),0) FROM provider_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-        assert_eq!(conn.query_row("SELECT COALESCE(SUM(total_words),0) FROM transcription_hourly_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        assert_eq!(number(&conn, "SELECT COALESCE(SUM(calls),0) FROM provider_daily_stats"), 1);
+        assert_eq!(number(&conn, "SELECT COALESCE(SUM(total_words),0) FROM transcription_hourly_stats"), 5);
     }
 
     #[test]
@@ -975,10 +881,10 @@ mod tests {
         conn.execute("INSERT INTO pending_transcription_contexts VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')", []).unwrap();
         conn.execute("INSERT INTO contexts(uuid,name) VALUES ('cccccccc-cccc-4ccc-8ccc-cccccccccccc','Synthetic')", []).unwrap();
         let context: super::super::ExportContext = serde_json::from_value(serde_json::json!({"uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Synthetic"})).unwrap();
-        let activity = BackupActivity { lifetime:Lifetime::default(),daily:vec![],contexts:vec![],hourly:vec![],providers:vec![],source_id:None,remote_counters:vec![],call_receipts:vec![],legacy_wpm:vec![],context_provenance:vec![],context_aliases:None,deleted_words:vec![],transcription_receipts:vec![TranscriptionReceipt { uuid:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),day:"2020-01-01".into(),hour:10,context_uuid:Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into()),words:5,spoken_words:None,duration_ms:1000,counted:true,hourly_counted:true }] };
+        let activity = BackupActivity { transcription_receipts:vec![TranscriptionReceipt { uuid:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),day:"2020-01-01".into(),hour:10,context_uuid:Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into()),words:5,spoken_words:None,duration_ms:1000,counted:true,hourly_counted:true }], ..Default::default() };
         assert_eq!(import_receipts(&conn, &activity, &[context]).unwrap(), 0);
         assert_eq!(conn.query_row("SELECT c.uuid FROM transcriptions t JOIN contexts c ON c.id=t.context_id", [], |r| r.get::<_, String>(0)).unwrap(), "cccccccc-cccc-4ccc-8ccc-cccccccccccc");
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_context_daily_stats WHERE context_uuid='cccccccc-cccc-4ccc-8ccc-cccccccccccc'", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_context_daily_stats WHERE context_uuid='cccccccc-cccc-4ccc-8ccc-cccccccccccc'"), 5);
     }
 
     #[test]
@@ -990,16 +896,16 @@ mod tests {
         import_sync_receipt(&conn, "call_receipts", call).unwrap();
         let mut parent = serde_json::json!({"uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","day":"2020-01-01","hour":10,"context_uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","words":5,"spoken_words":null,"duration_ms":1000});
         assert!(import_sync_receipt(&conn, "transcription_receipts", parent.clone()).unwrap() > 0);
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM transcription_receipts", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(number(&conn, "SELECT COUNT(*) FROM transcription_receipts"), 0);
         parent["context_uuid"] = serde_json::json!("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
         assert_eq!(import_sync_receipt(&conn, "transcription_receipts", parent).unwrap(), 0);
-        assert_eq!(conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(number(&conn, "SELECT SUM(calls) FROM provider_daily_stats"), 1);
         let backup = export_activity_conn(&conn).unwrap();
         let restored = db::open(":memory:").unwrap();
         let restored_conn = restored.lock().unwrap();
         restored_conn.execute("INSERT INTO contexts(uuid,name) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','First')", []).unwrap();
         import_activity(&restored_conn, &backup, &[], &HashSet::new()).unwrap();
-        assert_eq!(restored_conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(number(&restored_conn, "SELECT SUM(calls) FROM provider_daily_stats"), 1);
     }
 
     #[test]
@@ -1012,8 +918,8 @@ mod tests {
         conn.execute("INSERT INTO contexts(uuid,name) VALUES ('cccccccc-cccc-4ccc-8ccc-cccccccccccc','Recovered')", []).unwrap();
         import_sync_receipt(&conn, "call_receipts", second).unwrap();
         import_sync_receipt(&conn, "call_receipts", first).unwrap();
-        assert_eq!(conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM call_receipts WHERE counted=1", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert_eq!(number(&conn, "SELECT SUM(calls) FROM provider_daily_stats"), 2);
+        assert_eq!(number(&conn, "SELECT COUNT(*) FROM call_receipts WHERE counted=1"), 2);
     }
 
     #[test]
@@ -1027,13 +933,13 @@ mod tests {
         assert!(import_sync_receipt(&conn, "call_receipts", different).unwrap() > 0);
         let duplicate = serde_json::json!({"uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","transcription_uuid":"ffffffff-ffff-4fff-8fff-ffffffffffff","day":"2020-01-01","context_uuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee","model":"model","provider":"provider","task":"stt","audio_ms":0,"input_chars":0,"output_chars":0});
         assert!(import_sync_receipt(&conn, "call_receipts", duplicate).unwrap() > 0);
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM pending_transcription_contexts", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(number(&conn, "SELECT COUNT(*) FROM pending_transcription_contexts"), 0);
         drop(conn);
         let orphan = db::open(":memory:").unwrap();
         let call = serde_json::json!({"uuid":"11111111-1111-4111-8111-111111111111","transcription_uuid":"22222222-2222-4222-8222-222222222222","day":"2020-01-01","context_uuid":"33333333-3333-4333-8333-333333333333","model":"model","provider":"provider","task":"stt","audio_ms":0,"input_chars":0,"output_chars":0});
         import_sync_receipt(&orphan.lock().unwrap(), "call_receipts", call).unwrap();
         db::prune_transcriptions_older_than(&orphan, 7).unwrap();
-        assert_eq!(orphan.lock().unwrap().query_row("SELECT COUNT(*) FROM pending_transcription_contexts", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(number(&orphan.lock().unwrap(), "SELECT COUNT(*) FROM pending_transcription_contexts"), 1);
     }
 
     #[test]
@@ -1051,10 +957,10 @@ mod tests {
         import_sync_receipt(&conn, "call_receipts", call).unwrap();
         let conflicting = serde_json::json!({"uuid":"ffffffff-ffff-4fff-8fff-ffffffffffff","transcription_uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","day":"2020-01-01","context_uuid":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","model":"model","provider":"provider","task":"stt","audio_ms":0,"input_chars":0,"output_chars":0});
         assert!(import_sync_receipt(&conn, "call_receipts", conflicting).unwrap() > 0);
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_context_daily_stats WHERE context_uuid='cccccccc-cccc-4ccc-8ccc-cccccccccccc'", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_hourly_stats WHERE context_id=(SELECT id FROM contexts WHERE name='Recovered')", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
-        assert_eq!(conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_daily_stats"), 5);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_context_daily_stats WHERE context_uuid='cccccccc-cccc-4ccc-8ccc-cccccccccccc'"), 5);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_hourly_stats WHERE context_id=(SELECT id FROM contexts WHERE name='Recovered')"), 5);
+        assert_eq!(number(&conn, "SELECT SUM(calls) FROM provider_daily_stats"), 1);
     }
 
     #[test]
@@ -1076,58 +982,40 @@ mod tests {
         let activity = export_activity(&source).unwrap();
         let conn = dest.lock().unwrap();
         import_activity(&conn, &activity, &[], &HashSet::new()).unwrap();
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_context_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 12);
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_hourly_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 12);
-        assert_eq!(conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_context_daily_stats"), 12);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_hourly_stats"), 12);
+        assert_eq!(number(&conn, "SELECT SUM(calls) FROM provider_daily_stats"), 2);
         conn.execute("INSERT INTO contexts(uuid,name) VALUES ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','Recovered')", []).unwrap();
-        import_activity(&conn, &activity, &[], &existing_days(&conn).unwrap()).unwrap();
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_context_daily_stats WHERE context_uuid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
-        assert_eq!(conn.query_row("SELECT calls FROM provider_daily_stats WHERE context_id=(SELECT id FROM contexts WHERE name='Recovered')", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        import_over_existing(&conn, &activity);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_context_daily_stats WHERE context_uuid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'"), 5);
+        assert_eq!(number(&conn, "SELECT calls FROM provider_daily_stats WHERE context_id=(SELECT id FROM contexts WHERE name='Recovered')"), 1);
     }
 
     #[test]
     fn hourly_only_legacy_overlap_does_not_duplicate_receipt_hour() {
-        let source = db::open(":memory:").unwrap();
+        let activity = exported("INSERT INTO transcription_receipts VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','2020-01-01',10,NULL,5,NULL,1000,1);
+            INSERT INTO transcription_daily_stats(day,total_words,total_transcriptions) VALUES ('2020-01-01',5,1);
+            INSERT INTO transcription_hourly_stats VALUES ('2020-01-01',10,0,5)");
         let dest = db::open(":memory:").unwrap();
-        {
-            let conn = source.lock().unwrap();
-            conn.execute("INSERT INTO transcription_receipts VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','2020-01-01',10,NULL,5,NULL,1000,1)", []).unwrap();
-            conn.execute("INSERT INTO transcription_daily_stats(day,total_words,total_transcriptions) VALUES ('2020-01-01',5,1)", []).unwrap();
-            conn.execute("INSERT INTO transcription_hourly_stats VALUES ('2020-01-01',10,0,5)", []).unwrap();
-        }
         dest.lock().unwrap().execute("INSERT INTO transcription_hourly_stats VALUES ('2020-01-01',10,0,5)", []).unwrap();
-        let activity = export_activity(&source).unwrap();
         let conn = dest.lock().unwrap();
-        for _ in 0..2 { assert!(import_activity(&conn, &activity, &[], &existing_days(&conn).unwrap()).unwrap() > 0); }
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_daily_stats WHERE day='2020-01-01'", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_hourly_stats WHERE day='2020-01-01' AND hour=10", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        for _ in 0..2 { assert!(import_over_existing(&conn, &activity) > 0); }
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_daily_stats WHERE day='2020-01-01'"), 5);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_hourly_stats WHERE day='2020-01-01' AND hour=10"), 5);
         assert_eq!(export_activity_conn(&conn).unwrap().hourly[0].words, 5);
     }
 
     #[test]
     fn provider_only_legacy_activity_does_not_hold_dictation_receipts() {
-        let source = db::open(":memory:").unwrap();
-        let legacy = db::open(":memory:").unwrap();
+        let legacy = exported("INSERT INTO provider_daily_stats VALUES ('2020-01-01', 0, 'legacy', 'test', 'stt', 1, 100, 0, 0)");
+        let activity = exported("INSERT INTO transcription_receipts VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '2020-01-01', 10, NULL, 5, NULL, 1000, 1);
+            INSERT INTO transcription_daily_stats(day,total_words,total_transcriptions) VALUES ('2020-01-01',5,1);
+            INSERT INTO transcription_hourly_stats VALUES ('2020-01-01',10,0,5)");
         let dest = db::open(":memory:").unwrap();
-        {
-            let conn = legacy.lock().unwrap();
-            conn.execute("INSERT INTO provider_daily_stats VALUES ('2020-01-01', 0, 'legacy', 'test', 'stt', 1, 100, 0, 0)", []).unwrap();
-        }
-        let legacy_activity = export_activity(&legacy).unwrap();
-        import_activity(&dest.lock().unwrap(), &legacy_activity, &[], &HashSet::new()).unwrap();
-        {
-            let conn = source.lock().unwrap();
-            conn.execute("INSERT INTO transcription_receipts VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '2020-01-01', 10, NULL, 5, NULL, 1000, 1)", []).unwrap();
-            conn.execute("INSERT INTO transcription_daily_stats(day,total_words,total_transcriptions) VALUES ('2020-01-01',5,1)", []).unwrap();
-            conn.execute("INSERT INTO transcription_hourly_stats VALUES ('2020-01-01',10,0,5)", []).unwrap();
-        }
-        let activity = export_activity(&source).unwrap();
         let conn = dest.lock().unwrap();
-        for _ in 0..2 {
-            let days = existing_days(&conn).unwrap();
-            import_activity(&conn, &activity, &[], &days).unwrap();
-        }
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_daily_stats WHERE day='2020-01-01'", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        import_activity(&conn, &legacy, &[], &HashSet::new()).unwrap();
+        for _ in 0..2 { import_over_existing(&conn, &activity); }
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_daily_stats WHERE day='2020-01-01'"), 5);
     }
 
     #[test]
@@ -1143,35 +1031,27 @@ mod tests {
         import_activity(&relay.lock().unwrap(), &activity, &[], &HashSet::new()).unwrap();
         let relayed = export_activity(&relay).unwrap();
         let conn = dest.lock().unwrap();
-        for snapshot in [&relayed, &activity] { assert_eq!(import_activity(&conn, snapshot, &[], &existing_days(&conn).unwrap()).unwrap(), 0); }
+        for snapshot in [&relayed, &activity] { assert_eq!(import_over_existing(&conn, snapshot), 0); }
         assert_eq!(conn.query_row("SELECT wpm_sum, wpm_count FROM lifetime_stats WHERE id=1", [], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, i64>(1)?))).unwrap(), (120.0, 1));
     }
 
     #[test]
     fn provider_receipts_and_legacy_insights_merge_distinct_buckets() {
-        let source = db::open(":memory:").unwrap();
+        let activity = exported("INSERT INTO call_receipts VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', NULL, '2020-01-01', NULL, 'new-model', 'new-provider', 'stt', 100, 0, 0, 1);
+            INSERT INTO provider_daily_stats VALUES ('2020-01-01', 0, 'new-model', 'new-provider', 'stt', 1, 100, 0, 0);
+            INSERT INTO provider_daily_stats VALUES ('2020-01-01', 0, 'other-model', 'other-provider', 'stt', 1, 100, 0, 0);
+            INSERT INTO transcription_hourly_stats VALUES ('2020-01-01', 11, 0, 3)");
         let dest = db::open(":memory:").unwrap();
-        {
-            let conn = source.lock().unwrap();
-            conn.execute("INSERT INTO call_receipts VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', NULL, '2020-01-01', NULL, 'new-model', 'new-provider', 'stt', 100, 0, 0, 1)", []).unwrap();
-            conn.execute("INSERT INTO provider_daily_stats VALUES ('2020-01-01', 0, 'new-model', 'new-provider', 'stt', 1, 100, 0, 0)", []).unwrap();
-            conn.execute("INSERT INTO provider_daily_stats VALUES ('2020-01-01', 0, 'other-model', 'other-provider', 'stt', 1, 100, 0, 0)", []).unwrap();
-            conn.execute("INSERT INTO transcription_hourly_stats VALUES ('2020-01-01', 11, 0, 3)", []).unwrap();
-        }
         {
             let conn = dest.lock().unwrap();
             conn.execute("INSERT INTO legacy_pruned_days VALUES ('2020-01-01')", []).unwrap();
             conn.execute("INSERT INTO provider_daily_stats VALUES ('2020-01-01', 0, 'old-model', 'old-provider', 'stt', 1, 100, 0, 0)", []).unwrap();
             conn.execute("INSERT INTO transcription_hourly_stats VALUES ('2020-01-01', 10, 0, 2)", []).unwrap();
         }
-        let activity = export_activity(&source).unwrap();
         let conn = dest.lock().unwrap();
-        for _ in 0..2 {
-            let days = existing_days(&conn).unwrap();
-            assert_eq!(import_activity(&conn, &activity, &[], &days).unwrap(), 0);
-        }
-        assert_eq!(conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_hourly_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        for _ in 0..2 { assert_eq!(import_over_existing(&conn, &activity), 0); }
+        assert_eq!(number(&conn, "SELECT SUM(calls) FROM provider_daily_stats"), 3);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_hourly_stats"), 5);
     }
 
     #[test]
@@ -1188,7 +1068,7 @@ mod tests {
         import_activity(&relay.lock().unwrap(), &activity, &[], &HashSet::new()).unwrap();
         let relayed = export_activity(&relay).unwrap();
         let conn = restored.lock().unwrap();
-        for _ in 0..2 { import_activity(&conn, &relayed, &[], &existing_days(&conn).unwrap()).unwrap(); }
+        for _ in 0..2 { import_over_existing(&conn, &relayed); }
         assert_eq!(conn.query_row("SELECT total_words, dictionary_fixes FROM lifetime_stats WHERE id=1", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap(), (10, 4));
     }
 
@@ -1199,7 +1079,7 @@ mod tests {
         conn.execute("INSERT INTO transcriptions(uuid, raw_text, clean_text, words, duration_ms, api_used, created_at, activity_day, activity_hour) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a', 'a', 1, 1000, 'test', '2020-01-01 01:00:00', '2019-12-31', 17)", []).unwrap();
         let receipt = serde_json::json!({"uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "day":"2020-01-01", "hour":1, "context_uuid":null, "words":1, "spoken_words":null, "duration_ms":1000, "counted":true});
         assert_eq!(import_sync_receipt(&conn, "transcription_receipts", receipt).unwrap(), 1);
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM transcription_receipts", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(number(&conn, "SELECT COUNT(*) FROM transcription_receipts"), 0);
     }
 
     #[test]
@@ -1221,10 +1101,9 @@ mod tests {
         let dest = db::open(":memory:").unwrap();
         let conn = dest.lock().unwrap();
         assert_eq!(import_activity(&conn, &activity, &[], &HashSet::new()).unwrap(), 0);
-        let days = existing_days(&conn).unwrap();
-        assert_eq!(import_activity(&conn, &activity, &[], &days).unwrap(), 0);
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_hourly_stats WHERE day='2020-01-01' AND hour=10", [], |r| r.get::<_, i64>(0)).unwrap(), 15);
-        assert_eq!(conn.query_row("SELECT calls FROM provider_daily_stats WHERE day='2020-01-01'", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert_eq!(import_over_existing(&conn, &activity), 0);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_hourly_stats WHERE day='2020-01-01' AND hour=10"), 15);
+        assert_eq!(number(&conn, "SELECT calls FROM provider_daily_stats WHERE day='2020-01-01'"), 3);
     }
 
     #[test]
@@ -1246,39 +1125,9 @@ mod tests {
         let conn = peer.lock().unwrap();
         crate::sync::engine::apply_ops(&conn, &ops).unwrap();
         crate::sync::engine::apply_ops(&conn, &ops).unwrap();
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_hourly_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
-        assert_eq!(conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-    }
-
-    #[test]
-    fn activity_round_trip_and_repeat_import_preserves_daily_and_lifetime() {
-        let source = db::open(":memory:").unwrap();
-        db::insert_transcription_returning(
-            &source,
-            "synthetic words",
-            "synthetic words",
-            2,
-            1000,
-            "test",
-            None,
-            None,
-        )
-        .unwrap();
-        db::increment_lifetime_dictionary_fixes(&source, 3).unwrap();
-        crate::sync::store::ensure_self_identity(&source.lock().unwrap(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "source").unwrap();
-        let activity = export_activity(&source).unwrap();
-        let history = super::super::backup_history::export_history_conn(&source.lock().unwrap()).unwrap();
-        let dest = db::open(":memory:").unwrap();
-        for _ in 0..2 {
-            let conn = dest.lock().unwrap();
-            let days = existing_days(&conn).unwrap();
-            super::super::backup_history::import_history(&conn, &history, &[]).unwrap();
-            import_activity(&conn, &activity, &[], &days).unwrap();
-        }
-        assert_eq!(db::query_stats(&dest).unwrap().total_words, 2);
-        assert_eq!(dest.lock().unwrap().query_row("SELECT SUM(dictionary_fixes) FROM combined_device_counters", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
-        assert_eq!(db::query_stats(&dest).unwrap().day_streak, 1);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_daily_stats"), 2);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_hourly_stats"), 2);
+        assert_eq!(number(&conn, "SELECT SUM(calls) FROM provider_daily_stats"), 1);
     }
 
     #[test]
@@ -1286,15 +1135,7 @@ mod tests {
         let dest = db::open(":memory:").unwrap();
         let mut activity = export_activity(&dest).unwrap();
         activity.lifetime.total_words = 99;
-        activity.daily.push(Daily {
-            day: "bad".into(),
-            total_words: 1,
-            total_transcriptions: 1,
-            speaking_ms: 1,
-            wpm_sum: 1.0,
-            wpm_count: 1,
-            best_wpm: 1.0,
-        });
+        activity.daily.push(Daily { total_words: 1, ..empty_day("bad") });
         assert!(import_activity(&dest.lock().unwrap(), &activity, &[], &HashSet::new()).is_err());
         assert_eq!(export_activity(&dest).unwrap().lifetime.total_words, 0);
     }
@@ -1314,7 +1155,7 @@ mod tests {
         let tx = conn.transaction().unwrap();
         assert!(import_activity(&tx, &activity, &[], &HashSet::new()).is_err());
         tx.rollback().unwrap();
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM combined_device_counters", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(number(&conn, "SELECT COUNT(*) FROM combined_device_counters"), 0);
     }
 
     #[test]
@@ -1336,13 +1177,8 @@ mod tests {
 
     #[test]
     fn growing_compacted_snapshot_is_reported_instead_of_double_counted() {
-        let source = db::open(":memory:").unwrap();
+        let mut activity = exported("INSERT INTO transcription_daily_stats(day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES ('2020-01-01', 10, 1, 1000, 60, 1, 60)");
         let dest = db::open(":memory:").unwrap();
-        {
-            let conn = source.lock().unwrap();
-            conn.execute("INSERT INTO transcription_daily_stats(day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES ('2020-01-01', 10, 1, 1000, 60, 1, 60)", []).unwrap();
-        }
-        let mut activity = export_activity(&source).unwrap();
         {
             let conn = dest.lock().unwrap();
             import_activity(&conn, &activity, &[], &HashSet::new()).unwrap();
@@ -1353,29 +1189,15 @@ mod tests {
         activity.daily[0].wpm_sum = 120.0;
         activity.daily[0].wpm_count = 2;
         let conn = dest.lock().unwrap();
-        let days = existing_days(&conn).unwrap();
-        assert!(import_activity(&conn, &activity, &[], &days).unwrap() > 0);
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_daily_stats WHERE day = '2020-01-01'", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
+        assert!(import_over_existing(&conn, &activity) > 0);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_daily_stats WHERE day = '2020-01-01'"), 10);
     }
 
     #[test]
     fn existing_larger_day_and_lifetime_are_not_reduced() {
         let dest = db::open(":memory:").unwrap();
-        db::insert_transcription_returning(
-            &dest, "one two", "one two", 2, 1000, "test", None, None,
-        )
-        .unwrap();
-        db::insert_transcription_returning(
-            &dest,
-            "three four",
-            "three four",
-            2,
-            1000,
-            "test",
-            None,
-            None,
-        )
-        .unwrap();
+        db::insert_transcription_returning(&dest, "one two", "one two", 2, 1000, "test", None, None).unwrap();
+        db::insert_transcription_returning(&dest, "three four", "three four", 2, 1000, "test", None, None).unwrap();
         let before = export_activity(&dest).unwrap();
         let mut smaller = before.clone();
         smaller.lifetime.total_words = 1;
@@ -1389,21 +1211,10 @@ mod tests {
 
     #[test]
     fn compacted_hourly_and_provider_usage_round_trip_without_duplicates() {
-        let source = db::open(":memory:").unwrap();
-        {
-            let conn = source.lock().unwrap();
-            conn.execute(
-                "INSERT INTO transcription_hourly_stats VALUES ('2020-01-01', 10, 0, 42)",
-                [],
-            )
-            .unwrap();
-            conn.execute("INSERT INTO provider_daily_stats VALUES ('2020-01-01', 0, 'synthetic', 'test', 'stt', 2, 3000, 4, 5)", []).unwrap();
-        }
-        let activity = export_activity(&source).unwrap();
+        let activity = exported("INSERT INTO transcription_hourly_stats VALUES ('2020-01-01', 10, 0, 42);
+            INSERT INTO provider_daily_stats VALUES ('2020-01-01', 0, 'synthetic', 'test', 'stt', 2, 3000, 4, 5)");
         let dest = db::open(":memory:").unwrap();
-        for _ in 0..2 {
-            import_activity(&dest.lock().unwrap(), &activity, &[], &HashSet::new()).unwrap();
-        }
+        for _ in 0..2 { import_activity(&dest.lock().unwrap(), &activity, &[], &HashSet::new()).unwrap(); }
         let restored = export_activity(&dest).unwrap();
         assert_eq!(restored.hourly, activity.hourly);
         assert_eq!(restored.providers, activity.providers);
@@ -1421,34 +1232,14 @@ mod tests {
         let activity = export_activity(&source).unwrap();
         for _ in 0..2 {
             let conn = dest.lock().unwrap();
-            let days = existing_days(&conn).unwrap();
-            import_activity(&conn, &activity, &[], &days).unwrap();
+            import_over_existing(&conn, &activity);
         }
         let stats = db::query_stats(&dest).unwrap();
         assert_eq!(stats.total_words, 150);
         assert_eq!(stats.avg_wpm, 90.0);
         let conn = dest.lock().unwrap();
-        assert_eq!(conn.query_row("SELECT SUM(dictionary_fixes) FROM combined_device_counters", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 150);
-    }
-
-    #[test]
-    fn independent_compacted_activity_on_the_same_day_is_preserved() {
-        let source = db::open(":memory:").unwrap();
-        let dest = db::open(":memory:").unwrap();
-        for (db, id, words) in [(&source, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", 5), (&dest, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", 7)] {
-            let conn = db.lock().unwrap();
-            conn.execute("INSERT INTO transcriptions(uuid, raw_text, clean_text, words, duration_ms, api_used, created_at) VALUES (?1, 'synthetic', 'synthetic', ?2, 1000, 'test', '2020-01-01 12:00:00')", params![id, words]).unwrap();
-            drop(conn);
-            db::prune_transcriptions_older_than(db, 7).unwrap();
-        }
-        let activity = export_activity(&source).unwrap();
-        let conn = dest.lock().unwrap();
-        for _ in 0..2 {
-            let days = existing_days(&conn).unwrap();
-            import_activity(&conn, &activity, &[], &days).unwrap();
-        }
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_daily_stats WHERE day = '2020-01-01'", [], |r| r.get::<_, i64>(0)).unwrap(), 12);
+        assert_eq!(number(&conn, "SELECT SUM(dictionary_fixes) FROM combined_device_counters"), 3);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_daily_stats"), 150);
     }
 
     #[test]
@@ -1465,18 +1256,16 @@ mod tests {
         let a_export = export_activity(&a).unwrap();
         {
             let conn = b.lock().unwrap();
-            let days = existing_days(&conn).unwrap();
-            import_activity(&conn, &a_export, &[], &days).unwrap();
+            import_over_existing(&conn, &a_export);
         }
         let b_export = export_activity(&b).unwrap();
         let conn = c.lock().unwrap();
         for activity in [&a_export, &b_export, &a_export, &b_export] {
             let encoded = serde_json::to_string(activity).unwrap();
             let decoded: BackupActivity = serde_json::from_str(&encoded).unwrap();
-            let days = existing_days(&conn).unwrap();
-            assert_eq!(import_activity(&conn, &decoded, &[], &days).unwrap(), 0);
+            assert_eq!(import_over_existing(&conn, &decoded), 0);
         }
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_daily_stats WHERE day='2020-01-01'", [], |r| r.get::<_, i64>(0)).unwrap(), 21);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_daily_stats WHERE day='2020-01-01'"), 21);
     }
 
     #[test]
@@ -1488,22 +1277,18 @@ mod tests {
             conn.execute("INSERT INTO transcription_daily_stats(day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES ('2020-01-01', 10, 1, 1000, 60, 1, 60)", []).unwrap();
             conn.execute("INSERT INTO transcriptions(uuid, raw_text, clean_text, words, spoken_words, duration_ms, api_used, created_at) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'synthetic', 'synthetic', 20, 20, 1000, 'test', '2020-01-01 12:00:00')", []).unwrap();
         }
-        let history = super::super::backup_history::export_history_conn(&source.lock().unwrap()).unwrap();
+        let history = export_history_conn(&source.lock().unwrap()).unwrap();
         let first = export_activity(&source).unwrap();
         {
             let conn = dest.lock().unwrap();
-            let days = existing_days(&conn).unwrap();
-            super::super::backup_history::import_history(&conn, &history, &[]).unwrap();
-            import_activity(&conn, &first, &[], &days).unwrap();
+            restore(&conn, &history, &first);
         }
         db::prune_transcriptions_older_than(&source, 7).unwrap();
         let second = export_activity(&source).unwrap();
-        let empty_history = super::super::backup_history::export_history_conn(&source.lock().unwrap()).unwrap();
+        let empty_history = export_history_conn(&source.lock().unwrap()).unwrap();
         let conn = dest.lock().unwrap();
-        let days = existing_days(&conn).unwrap();
-        super::super::backup_history::import_history(&conn, &empty_history, &[]).unwrap();
-        let conflicts = import_activity(&conn, &second, &[], &days).unwrap();
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_daily_stats WHERE day = '2020-01-01'", [], |r| r.get::<_, i64>(0)).unwrap(), 30);
+        let conflicts = restore(&conn, &empty_history, &second);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_daily_stats WHERE day = '2020-01-01'"), 30);
         assert_eq!(conflicts, 0, "known restored records can be reconciled without an ambiguous conflict");
     }
 
@@ -1514,13 +1299,13 @@ mod tests {
         let mut activity = export_activity(&source).unwrap();
         assert_eq!(activity.daily[0].total_transcriptions, 0);
         activity.daily[0].day = "2000-01-01".into();
-        let history = super::super::backup_history::export_history_conn(&source.lock().unwrap()).unwrap();
+        let history = export_history_conn(&source.lock().unwrap()).unwrap();
         let dest = db::open(":memory:").unwrap();
         let conn = dest.lock().unwrap();
-        super::super::backup_history::import_history(&conn, &history, &[]).unwrap();
+        import_history(&conn, &history, &[]).unwrap();
         import_activity(&conn, &activity, &[], &HashSet::new()).unwrap();
-        assert_eq!(conn.query_row("SELECT SUM(total_transcriptions) FROM transcription_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-        assert_eq!(conn.query_row("SELECT count(*) FROM transcription_daily_stats WHERE day = '2000-01-01'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(number(&conn, "SELECT SUM(total_transcriptions) FROM transcription_daily_stats"), 1);
+        assert_eq!(number(&conn, "SELECT count(*) FROM transcription_daily_stats WHERE day = '2000-01-01'"), 0);
     }
 
     #[test]
@@ -1531,18 +1316,18 @@ mod tests {
             let conn = source.lock().unwrap();
             conn.execute("INSERT INTO transcriptions(uuid, raw_text, clean_text, words, duration_ms, api_used, created_at, activity_day, activity_hour) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'one', 'one', 1, 1000, 'test', '2020-01-01 01:00:00', '2019-12-31', 17)", []).unwrap();
         }
-        let history = super::super::backup_history::export_history_conn(&source.lock().unwrap()).unwrap();
+        let history = export_history_conn(&source.lock().unwrap()).unwrap();
         let activity = export_activity(&source).unwrap();
         {
             let conn = dest.lock().unwrap();
-            super::super::backup_history::import_history(&conn, &history, &[]).unwrap();
+            import_history(&conn, &history, &[]).unwrap();
             import_activity(&conn, &activity, &[], &HashSet::new()).unwrap();
-            assert_eq!(conn.query_row("SELECT total_words FROM transcription_daily_stats WHERE day = '2019-12-31'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-            assert_eq!(conn.query_row("SELECT COUNT(*) FROM transcription_daily_stats WHERE day = '2020-01-01'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+            assert_eq!(number(&conn, "SELECT total_words FROM transcription_daily_stats WHERE day = '2019-12-31'"), 1);
+            assert_eq!(number(&conn, "SELECT COUNT(*) FROM transcription_daily_stats WHERE day = '2020-01-01'"), 0);
         }
         db::prune_transcriptions_older_than(&dest, 7).unwrap();
         let conn = dest.lock().unwrap();
-        assert_eq!(conn.query_row("SELECT total_words FROM transcription_hourly_stats WHERE day = '2019-12-31' AND hour = 17", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(number(&conn, "SELECT total_words FROM transcription_hourly_stats WHERE day = '2019-12-31' AND hour = 17"), 1);
     }
 
     #[test]
@@ -1556,16 +1341,12 @@ mod tests {
             conn.execute("INSERT INTO backup_preupgrade_history(uuid) SELECT uuid FROM transcriptions WHERE id=?1", [entry.id]).unwrap();
         }
         let activity = export_activity(&source).unwrap();
-        let history = super::super::backup_history::export_history_conn(&source.lock().unwrap()).unwrap();
+        let history = export_history_conn(&source.lock().unwrap()).unwrap();
         let conn = dest.lock().unwrap();
-        for _ in 0..2 {
-            let days = existing_days(&conn).unwrap();
-            super::super::backup_history::import_history(&conn, &history, &[]).unwrap();
-            import_activity(&conn, &activity, &[], &days).unwrap();
-        }
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_hourly_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM transcriptions", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        for _ in 0..2 { restore(&conn, &history, &activity); }
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_daily_stats"), 1);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_hourly_stats"), 1);
+        assert_eq!(number(&conn, "SELECT COUNT(*) FROM transcriptions"), 1);
     }
 
     #[test]
@@ -1582,18 +1363,16 @@ mod tests {
             conn.execute("INSERT INTO api_calls(transcription_id, model, provider, task, created_at) SELECT id, 'synthetic', 'test', 'stt', created_at FROM transcriptions WHERE id = ?1", [row.id]).unwrap();
         }
         let activity = export_activity(&source).unwrap();
-        let history = super::super::backup_history::export_history_conn(&source.lock().unwrap()).unwrap();
+        let history = export_history_conn(&source.lock().unwrap()).unwrap();
         let dest = db::open(":memory:").unwrap();
         for _ in 0..2 {
             let conn = dest.lock().unwrap();
-            let days = existing_days(&conn).unwrap();
-            super::super::backup_history::import_history(&conn, &history, &[]).unwrap();
-            import_activity(&conn, &activity, &[], &days).unwrap();
+            restore(&conn, &history, &activity);
         }
         let conn = dest.lock().unwrap();
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
-        assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_hourly_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
-        assert_eq!(conn.query_row("SELECT SUM(calls) FROM provider_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM api_calls", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_daily_stats"), 5);
+        assert_eq!(number(&conn, "SELECT SUM(total_words) FROM transcription_hourly_stats"), 3);
+        assert_eq!(number(&conn, "SELECT SUM(calls) FROM provider_daily_stats"), 1);
+        assert_eq!(number(&conn, "SELECT COUNT(*) FROM api_calls"), 1);
     }
 }

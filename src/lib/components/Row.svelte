@@ -13,17 +13,12 @@
     children,
   }: {
     label: string;
-    /** One short sentence. Leave it out when the label is enough. */
     description?: string;
-    /** Detail most people never need, shown from an info button. */
     help?: string;
-    /** `data-setting-target` for Settings search. */
     target?: string;
     class?: string;
     leading?: Snippet;
-    /** Content under the row that belongs to it, such as a slider shown when a toggle is on. */
     below?: Snippet;
-    /** The control. */
     children?: Snippet;
   } = $props();
 </script>

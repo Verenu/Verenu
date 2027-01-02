@@ -5,7 +5,6 @@
   import Row from '../../Row.svelte';
   import Toggle from '../../Toggle.svelte';
 
-  /** The message after pairing has only the two switches, and settings search never leads there. */
   let { page = true }: { page?: boolean } = $props();
 
   const macHelp = 'macOS does not let Verenu pause other apps, so your other devices can only mute this Mac.';

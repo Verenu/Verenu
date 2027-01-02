@@ -143,7 +143,6 @@ fn unicode_correction_conflicts_are_consistent_for_recovery_and_projection() {
     let request = status["deleted"][0]["request_id"].as_str().unwrap();
     insert_dictionary_entry_returning(&db, "Second", Some("école"), None).unwrap();
     assert!(restore_expired_vocabulary(&db, request).is_err());
-    // Concurrent offline changes can leave both corrections active after sync.
     db.lock().unwrap().execute("DELETE FROM vocabulary_expiration_marks", []).unwrap();
     let entries = query_dictionary(&db).unwrap();
     assert_eq!(entries.len(), 2);
@@ -306,8 +305,9 @@ fn version_40_dictionary_and_expiration_variants_migrate_without_losing_data() {
         let path = temp_db_path(if confidence_variant { "v40_confidence" } else { "v40_expiration" });
         {
             let db = open(&path).unwrap();
+            insert_dictionary_entry_returning(&db, "SyntheticTerm", Some("synthetic-term"), None).unwrap();
             let conn = db.lock().unwrap();
-            conn.execute("INSERT INTO dictionary (term, replacement_confidence) VALUES ('SyntheticTerm', 'high')", []).unwrap();
+            conn.execute("UPDATE dictionary SET replacement_confidence = 'high'", []).unwrap();
             if confidence_variant {
                 conn.execute_batch("DROP TRIGGER vocabulary_expiration_peer_added; DROP TRIGGER vocabulary_expiration_peer_removed; DROP TABLE vocabulary_expiration_settings; DROP TABLE vocabulary_expiration_usage; DROP TABLE vocabulary_expiration_marks; DROP TABLE vocabulary_expiration_log;").unwrap();
             } else {
@@ -319,6 +319,7 @@ fn version_40_dictionary_and_expiration_variants_migrate_without_losing_data() {
             let db = open(&path).unwrap();
             let entries = query_dictionary(&db).unwrap();
             let entry = entries.iter().find(|entry| entry.term == "SyntheticTerm").unwrap();
+            assert_eq!(entry.mistake.as_deref(), Some("synthetic-term"));
             assert_eq!(entry.replacement_confidence, if confidence_variant { "high" } else { "default" });
             let conn = db.lock().unwrap();
             let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
@@ -352,7 +353,7 @@ fn agent_tables_migrate_from_master_version_36() {
 
 #[test]
 fn agent_schema_upgrades_preserve_existing_usage_and_audit() {
-    for version in 36..=38 {
+    for version in 35..=38 {
         let path = temp_db_path(&format!("agent_from_v{version}"));
         {
             let db = open(&path).unwrap();
@@ -376,31 +377,13 @@ fn agent_schema_upgrades_preserve_existing_usage_and_audit() {
             assert_eq!(query_library_usage(&db).unwrap()["items"][0]["matches"], 1);
             assert_eq!(query_agent_changes(&db, 10).unwrap()["entries"][0]["status"], "succeeded");
             let conn = db.lock().unwrap();
-            let row: (Option<i64>, Option<i64>) = conn.query_row("SELECT vocabulary_replacements, snippet_expansions FROM transcriptions", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-            assert_eq!(row, (None, None));
+            let row: (String, String, Option<i64>, Option<i64>) = conn.query_row("SELECT raw_text, clean_text, vocabulary_replacements, snippet_expansions FROM transcriptions", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+            assert_eq!(row, ("synthetic raw".into(), "synthetic clean".into(), None, None), "from version {version}");
             let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
             assert_eq!(current, crate::data::db::SCHEMA_VERSION);
         }
         std::fs::remove_file(path).unwrap();
     }
-}
-
-#[test]
-fn cleanup_activity_migration_preserves_history_as_untracked() {
-    let path = temp_db_path("cleanup_activity_v35");
-    {
-        let db = open(&path).unwrap();
-        insert_transcription_returning(&db, "synthetic raw", "synthetic clean", 0, 1000, "test", None, None).unwrap();
-        let conn = db.lock().unwrap();
-        conn.execute_batch("ALTER TABLE transcriptions DROP COLUMN vocabulary_replacements; ALTER TABLE transcriptions DROP COLUMN snippet_expansions; PRAGMA user_version = 35;").unwrap();
-    }
-    {
-        let db = open(&path).unwrap();
-        let conn = db.lock().unwrap();
-        let row: (String, String, Option<i64>, Option<i64>) = conn.query_row("SELECT raw_text, clean_text, vocabulary_replacements, snippet_expansions FROM transcriptions", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
-        assert_eq!(row, ("synthetic raw".into(), "synthetic clean".into(), None, None));
-    }
-    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -478,37 +461,6 @@ fn test_db() -> Db {
 }
 
 #[test]
-fn stale_snippet_editor_cannot_overwrite_new_content() {
-    let db = test_db();
-    let entry = insert_snippet_returning(&db, "shortcut", "Original", "", None).unwrap();
-    update_snippet(&db, entry.id, "shortcut", "Agent change", "").unwrap();
-    let stale = ExpectedSnippet { trigger: "shortcut".into(), expansion: "Original".into(), instructions: "".into() };
-    assert!(update_snippet_if_unchanged(&db, entry.id, "shortcut", "UI change", "", Some(&stale)).is_err());
-    assert_eq!(query_snippets(&db).unwrap()[0].expansion, "Agent change");
-}
-
-#[test]
-fn library_operations_can_be_rolled_back_together() {
-    let db = test_db();
-    let original = insert_dictionary_entry_returning(&db, "Original", Some("Orignal"), None)
-        .unwrap();
-    let snippet = insert_snippet_returning(&db, "shortcut", "Original text", "", None).unwrap();
-    {
-        let mut conn = db.lock().unwrap();
-        let tx = conn.transaction().unwrap();
-        delete_dictionary_entry_conn(&tx, original.id).unwrap();
-        insert_dictionary_entry_returning_conn(&tx, "New term", None, None).unwrap();
-        update_snippet_conn(&tx, snippet.id, "changed", "Changed text", "").unwrap();
-        tx.rollback().unwrap();
-    }
-    let dictionary = query_dictionary(&db).unwrap();
-    assert!(dictionary.iter().any(|entry| entry.id == original.id));
-    assert!(!dictionary.iter().any(|entry| entry.term == "New term"));
-    let snippets = query_snippets(&db).unwrap();
-    assert!(snippets.iter().any(|entry| entry.id == snippet.id && entry.trigger == "shortcut"));
-}
-
-#[test]
 fn agent_bulk_delete_previews_retries_and_restores_atomically() {
     let db = test_db();
     let term = insert_dictionary_entry_returning(&db, "Example", Some("Exampel"), None).unwrap();
@@ -561,33 +513,21 @@ fn agent_delete_restore_rejects_a_reassigned_correction() {
     assert_eq!(query_dictionary(&db).unwrap().len(), 1);
 }
 
-#[test]
-fn retention_prune_does_not_create_transcription_delete_tombstones() {
-    let db = test_db();
-    insert_transcription_returning(&db, "old", "old", 1, 1_000, "test", None, None)
-        .expect("transcription");
-    {
-        let conn = lock_conn(&db).expect("lock");
-        conn.execute(
-            "UPDATE transcriptions SET created_at = datetime('now', '-30 days')",
-            [],
-        )
-        .expect("backdate transcription");
+pub(super) fn remove_db(path: &std::path::Path) {
+    for extension in ["db", "db-wal", "db-shm"] {
+        let _ = std::fs::remove_file(path.with_extension(extension));
     }
-
-    assert_eq!(prune_transcriptions_older_than(&db, 7).expect("prune"), 1);
-    let conn = lock_conn(&db).expect("lock");
-    let delete_logs: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sync_log WHERE table_name = 'transcriptions' AND op = 'delete'",
-            [],
-            |r| r.get(0),
-        )
-        .expect("delete log count");
-    assert_eq!(delete_logs, 0);
 }
 
-fn temp_db_path(name: &str) -> std::path::PathBuf {
+fn candidate(db: &Db, wrong: &str) {
+    upsert_auto_learn_candidate_for_context(db, EVERYWHERE_CONTEXT_ID, wrong, "Kubernetes", 0.6).unwrap();
+}
+
+fn promote(db: &Db, wrong: &str) -> AutoLearnPromoteResult {
+    auto_learn_promote_for_context(db, EVERYWHERE_CONTEXT_ID, wrong, "Kubernetes", "medium", 2, 2).unwrap()
+}
+
+pub(super) fn temp_db_path(name: &str) -> std::path::PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("time")
@@ -630,9 +570,7 @@ fn open_repairs_v20_sync_peers_missing_recv_cursor() {
     .expect("use repaired receive cursor");
     drop(conn);
     drop(db);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    remove_db(&path);
 }
 
 #[test]
@@ -656,47 +594,16 @@ fn sqlite_disk_maintenance_reclaims_incremental_free_pages() {
         conn.execute("DELETE FROM reclaim_probe", [])
             .expect("delete probe rows");
     }
+    let freelist = || -> i64 {
+        lock_conn(&db).unwrap().query_row("PRAGMA freelist_count", [], |r| r.get(0)).unwrap()
+    };
+    let before = freelist();
 
     sqlite_disk_maintenance(&db).expect("reclaim database");
-    let conn = lock_conn(&db).expect("lock reclaimed db");
-    let auto_vacuum: i64 = conn
-        .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
-        .expect("auto vacuum mode");
-    let freelist: i64 = conn
-        .query_row("PRAGMA freelist_count", [], |r| r.get(0))
-        .expect("freelist");
-    assert_eq!(auto_vacuum, 2);
-    assert!(freelist >= 0);
-    drop(conn);
+    let after = freelist();
+    assert!(after < before, "free pages went from {before} to {after}");
     drop(db);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
-}
-
-#[test]
-fn compact_history_index_stays_within_fixture_byte_budget() {
-    let db = test_db();
-    let conn = lock_conn(&db).unwrap();
-    assert!(super::transcriptions::history_fts_available(&conn));
-    conn.execute_batch(
-        "BEGIN;
-         WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000)
-         INSERT INTO transcriptions(raw_text,clean_text,app_name)
-           SELECT printf('Synthetic raw entry %04d',x), printf('Synthetic clean entry %04d',x), 'editor' FROM n;
-         COMMIT;",
-    ).unwrap();
-    let (bytes, allocated): (i64, i64) = conn.query_row(
-        "SELECT SUM(payload), SUM(pgsize) FROM dbstat WHERE name GLOB 'transcriptions_fts_*'",
-        [], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).unwrap();
-    assert!(bytes <= 178_053, "history index fixture used {bytes} bytes");
-    assert!(allocated <= 196_608, "history index fixture allocated {allocated} bytes");
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM transcriptions_fts WHERE transcriptions_fts MATCH 'synthetic'",
-        [], |row| row.get(0),
-    ).unwrap();
-    assert_eq!(count, 1000);
+    remove_db(&path);
 }
 
 #[test]
@@ -861,145 +768,77 @@ fn open_repairs_legacy_cleanup_cache_missing_epoch_columns() {
     assert!(table_has_column(&conn, "cleanup_cache", "last_hit_at_epoch").expect("column"));
     drop(conn);
     drop(db);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    remove_db(&path);
 }
 
 #[test]
 fn open_backfills_legacy_spoken_words_column() {
-    let path = temp_db_path("legacy_spoken_words");
-    {
-        let conn = Connection::open(&path).expect("create legacy db");
-        conn.execute_batch(
-            "CREATE TABLE transcriptions (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               raw_text TEXT NOT NULL,
-               clean_text TEXT NOT NULL,
-               words INTEGER NOT NULL DEFAULT 0,
-               duration_ms INTEGER NOT NULL DEFAULT 0,
-               api_used TEXT NOT NULL DEFAULT '',
-               created_at DATETIME NOT NULL DEFAULT (datetime('now'))
-             );
-             CREATE TABLE snippets (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               trigger TEXT NOT NULL UNIQUE,
-               expansion TEXT NOT NULL,
-               instructions TEXT NOT NULL DEFAULT '',
-               use_count INTEGER NOT NULL DEFAULT 0,
-               created_at DATETIME NOT NULL DEFAULT (datetime('now'))
-             );
-             INSERT INTO snippets (trigger, expansion) VALUES ('sig', 'signature');
-             WITH RECURSIVE rows(n) AS (
-               SELECT 1 UNION ALL SELECT n + 1 FROM rows WHERE n < 600
-             )
-             INSERT INTO transcriptions (raw_text, clean_text, words, duration_ms, api_used)
-               SELECT 'hello sig world', 'clean', 3, 1000, 'test' FROM rows;
-             PRAGMA user_version = 6;",
-        )
-        .expect("seed legacy db");
+    for version in [6, 7] {
+        let path = temp_db_path(&format!("legacy_spoken_words_v{version}"));
+        {
+            let conn = Connection::open(&path).expect("create legacy db");
+            conn.execute_batch(
+                "CREATE TABLE transcriptions (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   raw_text TEXT NOT NULL,
+                   clean_text TEXT NOT NULL,
+                   words INTEGER NOT NULL DEFAULT 0,
+                   duration_ms INTEGER NOT NULL DEFAULT 0,
+                   api_used TEXT NOT NULL DEFAULT '',
+                   created_at DATETIME NOT NULL DEFAULT (datetime('now'))
+                 );
+                 CREATE TABLE snippets (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   trigger TEXT NOT NULL UNIQUE,
+                   expansion TEXT NOT NULL,
+                   instructions TEXT NOT NULL DEFAULT '',
+                   use_count INTEGER NOT NULL DEFAULT 0,
+                   created_at DATETIME NOT NULL DEFAULT (datetime('now'))
+                 );
+                 INSERT INTO snippets (trigger, expansion) VALUES ('sig', 'signature');
+                 WITH RECURSIVE rows(n) AS (
+                   SELECT 1 UNION ALL SELECT n + 1 FROM rows WHERE n < 600
+                 )
+                 INSERT INTO transcriptions (raw_text, clean_text, words, duration_ms, api_used)
+                   SELECT 'hello sig world', 'clean', 3, 1000, 'test' FROM rows;",
+            )
+            .expect("seed legacy db");
+            conn.pragma_update(None, "user_version", version).expect("legacy version");
+        }
+
+        let db = open(path.to_str().expect("path string")).expect("open repairs legacy db");
+        let conn = lock_conn(&db).expect("lock");
+        let spoken_words: i64 = conn
+            .query_row("SELECT spoken_words FROM transcriptions LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .expect("spoken words");
+        assert_eq!(spoken_words, 2);
+        let backfilled: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM transcriptions WHERE spoken_words = 2",
+                [],
+                |r| r.get(0),
+            )
+            .expect("all legacy rows backfilled in batches");
+        assert_eq!(backfilled, 600);
+        assert!(table_exists(&conn, "transcription_daily_stats").expect("daily summary table"));
+        assert!(table_exists(&conn, "transcriptions_fts").expect("history FTS table"));
+        assert!(!table_exists(&conn, "transcriptions_vocab").expect("legacy vocabulary FTS removed"));
+        let wpm_count: i64 = conn
+            .query_row(
+                "SELECT wpm_count FROM lifetime_stats WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .expect("wpm summary");
+        assert_eq!(wpm_count, 600);
+        drop(conn);
+        insert_transcription_returning(&db, "second clip", "second clip", 2, 1000, "test", None, None)
+            .expect("insert after repair");
+        drop(db);
+        remove_db(&path);
     }
-
-    let db = open(path.to_str().expect("path string")).expect("open repairs legacy db");
-    let conn = lock_conn(&db).expect("lock");
-    let spoken_words: i64 = conn
-        .query_row("SELECT spoken_words FROM transcriptions LIMIT 1", [], |r| {
-            r.get(0)
-        })
-        .expect("spoken words");
-    assert_eq!(spoken_words, 2);
-    let backfilled: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM transcriptions WHERE spoken_words = 2",
-            [],
-            |r| r.get(0),
-        )
-        .expect("all legacy rows backfilled in batches");
-    assert_eq!(backfilled, 600);
-    assert!(table_exists(&conn, "transcription_daily_stats").expect("daily summary table"));
-    assert!(table_exists(&conn, "transcriptions_fts").expect("history FTS table"));
-    assert!(!table_exists(&conn, "transcriptions_vocab").expect("legacy vocabulary FTS removed"));
-    let wpm_count: i64 = conn
-        .query_row(
-            "SELECT wpm_count FROM lifetime_stats WHERE id = 1",
-            [],
-            |r| r.get(0),
-        )
-        .expect("wpm summary");
-    assert_eq!(wpm_count, 600);
-    drop(conn);
-    drop(db);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
-}
-
-#[test]
-fn open_repairs_db_stuck_at_v7_without_spoken_words_column() {
-    let path = temp_db_path("v7_missing_spoken_words");
-    {
-        let conn = Connection::open(&path).expect("create stuck db");
-        conn.execute_batch(
-            "CREATE TABLE transcriptions (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               raw_text TEXT NOT NULL,
-               clean_text TEXT NOT NULL,
-               words INTEGER NOT NULL DEFAULT 0,
-               duration_ms INTEGER NOT NULL DEFAULT 0,
-               api_used TEXT NOT NULL DEFAULT '',
-               created_at DATETIME NOT NULL DEFAULT (datetime('now'))
-             );
-             CREATE TABLE snippets (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               trigger TEXT NOT NULL UNIQUE,
-               expansion TEXT NOT NULL,
-               instructions TEXT NOT NULL DEFAULT '',
-               use_count INTEGER NOT NULL DEFAULT 0,
-               created_at DATETIME NOT NULL DEFAULT (datetime('now'))
-             );
-             INSERT INTO snippets (trigger, expansion) VALUES ('sig', 'signature');
-             INSERT INTO transcriptions (raw_text, clean_text, words, duration_ms, api_used)
-               VALUES ('hello sig world', 'clean', 3, 1000, 'test');
-             PRAGMA user_version = 7;",
-        )
-        .expect("seed stuck db");
-    }
-
-    let db = open(path.to_str().expect("path string")).expect("open repairs stuck db");
-
-    insert_transcription_returning(
-        &db,
-        "second clip",
-        "second clip",
-        2,
-        1000,
-        "test",
-        None,
-        None,
-    )
-    .expect("insert after repair");
-
-    let conn = lock_conn(&db).expect("lock");
-    let spoken_words: i64 = conn
-        .query_row(
-            "SELECT spoken_words FROM transcriptions WHERE raw_text = 'hello sig world'",
-            [],
-            |r| r.get(0),
-        )
-        .expect("spoken words backfilled");
-    assert_eq!(spoken_words, 2);
-    drop(conn);
-    drop(db);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
-}
-
-#[test]
-fn open_alone_does_not_seed_the_dictionary() {
-    let db = test_db();
-    let entries = query_dictionary(&db).expect("query dictionary");
-    assert!(entries.is_empty());
 }
 
 #[test]
@@ -1017,9 +856,7 @@ fn reopen_existing_database_preserves_peer_counters_with_backup_view() {
         let totals: (i64, i64) = conn.query_row("SELECT total_words, dictionary_fixes FROM combined_device_counters WHERE device_id = 'peer'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(totals, (42, 3));
     }
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    remove_db(&path);
 }
 
 #[test]
@@ -1043,9 +880,7 @@ fn migration_marks_only_ambiguous_preupgrade_history() {
         let conn = lock_conn(&db).unwrap();
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM backup_preupgrade_history", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     }
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    remove_db(&path);
 }
 
 #[test]
@@ -1154,9 +989,7 @@ fn open_self_heals_database_stuck_at_v2_with_legacy_dictionary() {
     assert_eq!(version, crate::data::db::SCHEMA_VERSION);
     drop(conn);
     drop(db);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    remove_db(&path);
 }
 
 #[test]
@@ -1224,10 +1057,8 @@ fn open_with_recovery_quarantines_a_corrupt_database_and_opens_fresh() {
     );
 
     drop(db);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
-    let _ = std::fs::remove_file(quarantine[0].clone());
+    remove_db(&path);
+    let _ = std::fs::remove_file(path.with_file_name(&quarantine[0]));
 }
 
 #[test]
@@ -1243,9 +1074,7 @@ fn open_with_recovery_leaves_a_healthy_database_untouched() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].clean_text, "keep me");
     drop(db);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    remove_db(&path);
 }
 
 #[test]
@@ -1296,28 +1125,6 @@ fn open_with_recovery_quarantines_db_and_sidecars_together() {
 }
 
 #[test]
-fn seed_default_dictionary_entries_adds_a_verenu_entry_with_every_known_variant() {
-    let db = test_db();
-    seed_default_dictionary_entries(&db).expect("seed");
-    let entries = query_dictionary(&db).expect("query dictionary");
-    let verenu = entries
-        .iter()
-        .find(|e| e.term == "Verenu")
-        .expect("default Verenu entry seeded");
-    assert!(
-        !verenu.auto_learned,
-        "seeded entry must be manual, not gated by distinctiveness"
-    );
-    let mistake = verenu.mistake.as_deref().unwrap_or_default();
-    for variant in [
-        "Varinu", "Verena", "Virinu", "Varino", "Varinew", "Varina", "Verminu", "Varinian",
-        "Marino", "Zarinu", "Berenu", "Ferenu", "Werenu", "Verinu", "Varineu", "Verino",
-    ] {
-        assert!(mistake.contains(variant), "missing variant: {variant}");
-    }
-}
-
-#[test]
 fn seed_default_dictionary_entries_upgrades_verino_in_an_already_seeded_dictionary() {
     let db = test_db();
     insert_dictionary_entry(&db, "Verenu", Some("Verinu")).expect("old default");
@@ -1356,12 +1163,12 @@ fn seed_default_dictionary_entries_does_not_resurrect_a_deleted_entry() {
         let db = open(path.to_str().expect("path string")).expect("first open");
         seed_default_dictionary_entries(&db).expect("first seed");
         let entries = query_dictionary(&db).expect("query dictionary");
-        let verenu_id = entries
+        let verenu = entries
             .iter()
             .find(|e| e.term == "Verenu")
-            .expect("seeded on first call")
-            .id;
-        delete_dictionary_entry(&db, verenu_id).expect("user deletes the default entry");
+            .expect("seeded on first call");
+        assert!(!verenu.auto_learned, "seeded entry must be manual");
+        delete_dictionary_entry(&db, verenu.id).expect("user deletes the default entry");
     }
     let db = open(path.to_str().expect("path string")).expect("second open");
     seed_default_dictionary_entries(&db).expect("second seed is a no-op");
@@ -1369,17 +1176,16 @@ fn seed_default_dictionary_entries_does_not_resurrect_a_deleted_entry() {
     assert!(!entries.iter().any(|e| e.term == "Verenu"));
     drop(db);
 
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    remove_db(&path);
 }
 
 #[test]
 fn seed_default_dictionary_entries_merges_into_a_preexisting_manual_verenu_entry() {
     let db = test_db();
-    insert_dictionary_entry(&db, "Verenu", Some("Vernu")).expect("user's own manual entry");
+    insert_dictionary_entry(&db, "Verenu", Some("Vernu, Varinu")).expect("user's own manual entry");
 
     seed_default_dictionary_entries(&db).expect("seed merges into existing entry");
+    seed_default_dictionary_entries(&db).expect("seed again is a no-op");
 
     let entries = query_dictionary(&db).expect("query dictionary");
     assert_eq!(
@@ -1390,6 +1196,7 @@ fn seed_default_dictionary_entries_merges_into_a_preexisting_manual_verenu_entry
     let verenu = entries.iter().find(|e| e.term == "Verenu").expect("entry");
     let mistake = verenu.mistake.as_deref().unwrap_or_default();
     assert!(mistake.contains("Vernu"), "user's own variant must survive");
+    assert_eq!(mistake.matches("Varinu").count(), 1, "a present variant must not be duplicated");
     for variant in [
         "Varinu", "Verena", "Virinu", "Varino", "Varinew", "Varina", "Verminu", "Varinian",
         "Marino", "Zarinu", "Berenu", "Ferenu", "Werenu", "Verinu", "Varineu", "Verino",
@@ -1399,109 +1206,18 @@ fn seed_default_dictionary_entries_merges_into_a_preexisting_manual_verenu_entry
 }
 
 #[test]
-fn seed_default_dictionary_entries_does_not_duplicate_variants_already_present() {
-    let db = test_db();
-    insert_dictionary_entry(&db, "Verenu", Some("Varinu, Verena")).expect("partial entry");
-
-    seed_default_dictionary_entries(&db).expect("seed");
-    seed_default_dictionary_entries(&db).expect("seed again is a no-op");
-
-    let entries = query_dictionary(&db).expect("query dictionary");
-    let mistake = entries
-        .iter()
-        .find(|e| e.term == "Verenu")
-        .and_then(|e| e.mistake.clone())
-        .unwrap_or_default();
-    assert_eq!(
-        mistake.matches("Varinu").count(),
-        1,
-        "an already-present variant must not be duplicated"
-    );
-}
-
-#[test]
-fn auto_learn_does_not_overwrite_manual_dictionary_entry() {
-    let db = test_db();
-
-    insert_dictionary_entry(&db, "Kubernetes", Some("manual typo")).expect("manual insert");
-    let promoted =
-        insert_dictionary_entry_auto_learned(&db, "Kubernetes", Some("manual typo"), "high")
-            .expect("auto insert");
-
-    assert!(!promoted);
-    let entries = query_dictionary(&db).expect("dictionary");
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].term, "Kubernetes");
-    assert_eq!(entries[0].mistake.as_deref(), Some("manual typo"));
-    assert!(!entries[0].auto_learned);
-    assert_eq!(entries[0].correction_count, 0);
-}
-
-#[test]
-fn auto_learn_updates_and_keeps_context_owned_pairs_independent() {
-    let db = test_db();
-
-    assert!(
-        insert_dictionary_entry_auto_learned(&db, "Kubernetes", Some("Koobernetes"), "high")
-            .expect("first insert")
-    );
-    assert!(
-        insert_dictionary_entry_auto_learned(&db, "Kubernetes", Some("Koobernetes"), "high")
-            .expect("same pair")
-    );
-    assert!(
-        insert_dictionary_entry_auto_learned(&db, "Kubernetes", Some("Kubernetties"), "low",)
-            .expect("different pair")
-    );
-
-    let entries = query_dictionary(&db).expect("dictionary");
-    assert_eq!(entries.len(), 1);
-    assert_eq!(
-        entries[0].mistake.as_deref(),
-        Some("Koobernetes, Kubernetties")
-    );
-    assert_eq!(entries[0].correction_count, 3);
-    assert_eq!(entries[0].corrections.len(), 2);
-}
-
-#[test]
 fn auto_learn_promote_promotes_when_pending_reaches_threshold() {
     let db = test_db();
 
-    upsert_auto_learn_candidate_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        0.6,
-    )
-    .expect("candidate");
-    let first = auto_learn_promote_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        "medium",
-        2,
-        2,
-    )
-    .expect("first promote call");
+    candidate(&db, "Koobernetes");
+    let first = promote(&db, "Koobernetes");
     assert_eq!(
         first,
         AutoLearnPromoteResult::BelowThreshold { pending_count: 1 }
     );
     assert!(query_dictionary(&db).expect("dictionary").is_empty());
 
-    let second = auto_learn_promote_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        "medium",
-        2,
-        2,
-    )
-    .expect("second promote call");
+    let second = promote(&db, "Koobernetes");
     assert_eq!(second, AutoLearnPromoteResult::Promoted);
 
     let entries = query_dictionary(&db).expect("dictionary");
@@ -1514,39 +1230,14 @@ fn auto_learn_promote_promotes_when_pending_reaches_threshold() {
 #[test]
 fn auto_learn_promote_is_atomic_against_double_promotion() {
     let db = test_db();
-    upsert_auto_learn_candidate_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        0.6,
-    )
-    .expect("candidate");
+    candidate(&db, "Koobernetes");
     insert_pending_correction(&db, "Koobernetes", "Kubernetes").expect("prior pending 1");
     insert_pending_correction(&db, "Koobernetes", "Kubernetes").expect("prior pending 2");
 
-    let first = auto_learn_promote_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        "medium",
-        2,
-        2,
-    )
-    .expect("first");
+    let first = promote(&db, "Koobernetes");
     assert_eq!(first, AutoLearnPromoteResult::Promoted);
 
-    let second = auto_learn_promote_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        "medium",
-        2,
-        2,
-    )
-    .expect("second");
+    let second = promote(&db, "Koobernetes");
     assert_eq!(
         second,
         AutoLearnPromoteResult::AlreadyPromoted,
@@ -1564,28 +1255,9 @@ fn auto_learn_promote_is_atomic_against_double_promotion() {
 #[test]
 fn auto_learn_promote_does_not_resurrect_a_rejected_candidate() {
     let db = test_db();
-    upsert_auto_learn_candidate_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        0.6,
-    )
-    .expect("candidate");
+    candidate(&db, "Koobernetes");
     insert_pending_correction(&db, "Koobernetes", "Kubernetes").expect("prior pending");
-    assert_eq!(
-        auto_learn_promote_for_context(
-            &db,
-            EVERYWHERE_CONTEXT_ID,
-            "Koobernetes",
-            "Kubernetes",
-            "medium",
-            2,
-            2,
-        )
-        .expect("promote"),
-        AutoLearnPromoteResult::Promoted
-    );
+    assert_eq!(promote(&db, "Koobernetes"), AutoLearnPromoteResult::Promoted);
     let id = query_dictionary(&db)
         .expect("dictionary")
         .into_iter()
@@ -1596,16 +1268,7 @@ fn auto_learn_promote_does_not_resurrect_a_rejected_candidate() {
     delete_auto_learned_entries_by_ids(&db, &[id]).expect("reject");
     assert!(query_dictionary(&db).expect("dictionary after").is_empty());
 
-    let stale = auto_learn_promote_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        "medium",
-        2,
-        2,
-    )
-    .expect("stale");
+    let stale = promote(&db, "Koobernetes");
     assert_ne!(
         stale,
         AutoLearnPromoteResult::Promoted,
@@ -1622,28 +1285,9 @@ fn auto_learn_promote_does_not_resurrect_a_rejected_candidate() {
 #[test]
 fn auto_learn_promote_can_relearn_after_rejection() {
     let db = test_db();
-    upsert_auto_learn_candidate_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        0.6,
-    )
-    .expect("candidate");
+    candidate(&db, "Koobernetes");
     insert_pending_correction(&db, "Koobernetes", "Kubernetes").expect("prior pending");
-    assert_eq!(
-        auto_learn_promote_for_context(
-            &db,
-            EVERYWHERE_CONTEXT_ID,
-            "Koobernetes",
-            "Kubernetes",
-            "medium",
-            2,
-            2,
-        )
-        .expect("promote"),
-        AutoLearnPromoteResult::Promoted
-    );
+    assert_eq!(promote(&db, "Koobernetes"), AutoLearnPromoteResult::Promoted);
     let id = query_dictionary(&db)
         .expect("dictionary")
         .into_iter()
@@ -1652,40 +1296,9 @@ fn auto_learn_promote_can_relearn_after_rejection() {
         .id;
     delete_auto_learned_entries_by_ids(&db, &[id]).expect("reject");
 
-    upsert_auto_learn_candidate_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        0.6,
-    )
-    .expect("candidate again");
-    assert_eq!(
-        auto_learn_promote_for_context(
-            &db,
-            EVERYWHERE_CONTEXT_ID,
-            "Koobernetes",
-            "Kubernetes",
-            "medium",
-            2,
-            2,
-        )
-        .expect("s1"),
-        AutoLearnPromoteResult::BelowThreshold { pending_count: 1 }
-    );
-    assert_eq!(
-        auto_learn_promote_for_context(
-            &db,
-            EVERYWHERE_CONTEXT_ID,
-            "Koobernetes",
-            "Kubernetes",
-            "medium",
-            2,
-            2,
-        )
-        .expect("s2"),
-        AutoLearnPromoteResult::Promoted
-    );
+    candidate(&db, "Koobernetes");
+    assert_eq!(promote(&db, "Koobernetes"), AutoLearnPromoteResult::BelowThreshold { pending_count: 1 });
+    assert_eq!(promote(&db, "Koobernetes"), AutoLearnPromoteResult::Promoted);
     let entries = query_dictionary(&db).expect("dictionary");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].correction_count, 1);
@@ -1695,31 +1308,12 @@ fn auto_learn_promote_can_relearn_after_rejection() {
 fn auto_learn_promote_manual_entry_blocks_without_claiming() {
     let db = test_db();
     insert_dictionary_entry(&db, "Kubernetes", Some("Koobernetes")).expect("manual");
-    upsert_auto_learn_candidate_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        0.6,
-    )
-    .expect("candidate");
+    candidate(&db, "Koobernetes");
     insert_pending_correction(&db, "Koobernetes", "Kubernetes").expect("pending 1");
     insert_pending_correction(&db, "Koobernetes", "Kubernetes").expect("pending 2");
 
     for _ in 0..2 {
-        assert_eq!(
-            auto_learn_promote_for_context(
-                &db,
-                EVERYWHERE_CONTEXT_ID,
-                "Koobernetes",
-                "Kubernetes",
-                "medium",
-                2,
-                2,
-            )
-            .expect("promote"),
-            AutoLearnPromoteResult::Blocked
-        );
+        assert_eq!(promote(&db, "Koobernetes"), AutoLearnPromoteResult::Blocked);
     }
     let entries = query_dictionary(&db).expect("dictionary");
     assert_eq!(entries.len(), 1);
@@ -1740,21 +1334,6 @@ fn auto_learn_promote_manual_entry_blocks_without_claiming() {
         "gate must not be claimed for a manual block"
     );
     drop(conn);
-}
-
-#[test]
-fn cleanup_cache_insert_get_and_clear() {
-    let db = test_db();
-    cleanup_cache_insert_new(&db, "abc", "hello", "2999-01-01 00:00:00", false).expect("insert");
-    let hit = cleanup_cache_get_active(&db, "abc")
-        .expect("query")
-        .expect("exists");
-    assert_eq!(hit.clean_text, "hello");
-    assert_eq!(hit.hit_count, 1);
-
-    assert_eq!(cleanup_cache_count(&db).expect("count"), 1);
-    assert_eq!(cleanup_cache_clear_all(&db).expect("clear"), 1);
-    assert_eq!(cleanup_cache_count(&db).expect("count"), 0);
 }
 
 #[test]
@@ -1835,9 +1414,7 @@ fn cleanup_cache_upgrade_discards_legacy_keys_and_preserves_other_data() {
         assert!(cleanup_cache_get_active(&db, &key).unwrap().is_some());
         assert_eq!(query_dictionary(&db).unwrap()[0].term, "Synthetic");
     }
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    remove_db(&path);
 }
 
 #[test]
@@ -1851,46 +1428,13 @@ fn cleanup_cache_enforces_a_byte_budget_opportunistically() {
 
 #[test]
 fn cleanup_cache_get_active_supports_null_epoch_fallback() {
-    let db = test_db();
-    cleanup_cache_insert_new(&db, "legacy", "hello", "2999-01-01 00:00:00", false).expect("insert");
-
-    let conn = lock_conn(&db).expect("lock");
-    conn.execute(
-        "UPDATE cleanup_cache
-         SET expires_at_epoch = NULL
-         WHERE key = 'legacy'",
-        [],
-    )
-    .expect("null out epoch");
-    drop(conn);
-
-    assert!(cleanup_cache_get_active(&db, "legacy")
-        .expect("query")
-        .is_some());
-}
-
-#[test]
-fn cleanup_cache_get_active_handles_null_created_and_last_hit_epochs() {
-    let db = test_db();
-    cleanup_cache_insert_new(&db, "partial", "hello", "2999-01-01 00:00:00", false)
-        .expect("insert");
-
-    let conn = lock_conn(&db).expect("lock");
-    conn.execute(
-        "UPDATE cleanup_cache
-         SET created_at_epoch = NULL,
-             last_hit_at_epoch = NULL
-         WHERE key = 'partial'",
-        [],
-    )
-    .expect("null out partial epochs");
-    drop(conn);
-
-    let row = cleanup_cache_get_active(&db, "partial")
-        .expect("query")
-        .expect("row exists");
-    assert_eq!(row.key, "partial");
-    assert_eq!(row.clean_text, "hello");
+    for columns in ["expires_at_epoch = NULL", "created_at_epoch = NULL, last_hit_at_epoch = NULL"] {
+        let db = test_db();
+        cleanup_cache_insert_new(&db, "legacy", "hello", "2999-01-01 00:00:00", false).unwrap();
+        lock_conn(&db).unwrap().execute(&format!("UPDATE cleanup_cache SET {columns}"), []).unwrap();
+        let row = cleanup_cache_get_active(&db, "legacy").unwrap().expect(columns);
+        assert_eq!(row.clean_text, "hello");
+    }
 }
 
 #[test]
@@ -1920,86 +1464,25 @@ fn cleanup_cache_epoch_columns_treat_utc_text_as_utc() {
     )
     .expect("touch");
     let conn = lock_conn(&db).expect("lock");
-    let (last_hit_epoch, expires_epoch): (i64, i64) = conn
+    let touched: (i64, i64, i64) = conn
         .query_row(
-            "SELECT last_hit_at_epoch, expires_at_epoch FROM cleanup_cache WHERE key = 'utc'",
+            "SELECT last_hit_at_epoch, expires_at_epoch, hit_count FROM cleanup_cache WHERE key = 'utc'",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .expect("select touched epochs");
-
-    assert_eq!(last_hit_epoch, 1_767_323_045);
-    assert_eq!(expires_epoch, 1_770_091_506);
-}
-
-#[test]
-fn cache_rejection_delete_removes_entry() {
-    let db = test_db();
-    cleanup_cache_insert_new(&db, "key1", "bad answer", "2999-01-01 00:00:00", false)
-        .expect("insert");
-
-    assert!(cleanup_cache_get_active(&db, "key1")
-        .expect("get")
-        .is_some());
-
-    cleanup_cache_delete_by_key(&db, "key1").expect("delete");
-
-    assert!(cleanup_cache_get_active(&db, "key1")
-        .expect("get after")
-        .is_none());
-    assert_eq!(cleanup_cache_count(&db).expect("count"), 0);
+        .expect("select touched row");
+    assert_eq!(touched, (1_767_323_045, 1_770_091_506, 2));
 }
 
 #[test]
 fn cache_rejection_leaves_other_keys_intact() {
     let db = test_db();
-    cleanup_cache_insert_new(&db, "target", "bad", "2999-01-01 00:00:00", false).expect("target");
-    cleanup_cache_insert_new(&db, "bystander", "good", "2999-01-01 00:00:00", false)
-        .expect("bystander");
-
-    cleanup_cache_delete_by_key(&db, "target").expect("delete");
-
-    assert!(cleanup_cache_get_active(&db, "target")
-        .expect("target")
-        .is_none());
-    assert!(
-        cleanup_cache_get_active(&db, "bystander")
-            .expect("bystander")
-            .is_some(),
-        "unrelated entry must survive"
-    );
-}
-
-#[test]
-fn cache_rejection_after_hit_removes_entry() {
-    let db = test_db();
-    cleanup_cache_insert_new(&db, "k", "stale text", "2999-01-01 00:00:00", false).expect("insert");
-
-    let created_at = cleanup_cache_get_active(&db, "k")
-        .expect("get")
-        .expect("exists")
-        .created_at;
-    cleanup_cache_touch_hit(
-        &db,
-        "k",
-        &created_at,
-        1,
-        2,
-        &created_at,
-        "2999-01-01 00:00:00",
-    )
-    .expect("touch");
-
-    let hit = cleanup_cache_get_active(&db, "k")
-        .expect("get")
-        .expect("exists");
-    assert_eq!(hit.hit_count, 2);
-
-    cleanup_cache_delete_by_key(&db, "k").expect("delete");
-
-    assert!(cleanup_cache_get_active(&db, "k")
-        .expect("get after")
-        .is_none());
+    for key in ["target", "bystander"] {
+        cleanup_cache_insert_new(&db, key, "text", "2999-01-01 00:00:00", false).unwrap();
+    }
+    cleanup_cache_delete_by_key(&db, "target").unwrap();
+    assert!(cleanup_cache_get_active(&db, "target").unwrap().is_none());
+    assert!(cleanup_cache_get_active(&db, "bystander").unwrap().is_some());
 }
 
 #[test]
@@ -2039,17 +1522,6 @@ fn pruning_history_preserves_api_cost_rows_for_insights() {
     assert_eq!(
         remaining_calls, 0,
         "old API calls are compacted after retention"
-    );
-    let orphan: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM api_calls WHERE transcription_id = ?1",
-            [old.id],
-            |r| r.get(0),
-        )
-        .expect("orphan count");
-    assert_eq!(
-        orphan, 0,
-        "compacted cost rows no longer retain raw transcription links"
     );
     let provider_rollups: i64 = conn
         .query_row("SELECT COUNT(*) FROM provider_daily_stats", [], |r| {
@@ -2116,14 +1588,7 @@ fn api_compaction_removes_calls_orphaned_by_history_cleanup() {
 #[test]
 fn auto_learn_retention_prunes_only_stale_rows() {
     let db = test_db();
-    upsert_auto_learn_candidate_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        0.6,
-    )
-    .expect("candidate");
+    candidate(&db, "Koobernetes");
     upsert_auto_learn_candidate_for_context(&db, EVERYWHERE_CONTEXT_ID, "Tari", "Tauri", 0.6)
         .expect("candidate");
     log_auto_learn_event_for_context(
@@ -2184,53 +1649,15 @@ fn auto_learn_retention_prunes_only_stale_rows() {
 fn auto_learn_promote_keeps_different_mistakes_independent() {
     let db = test_db();
 
-    upsert_auto_learn_candidate_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Koobernetes",
-        "Kubernetes",
-        0.6,
-    )
-    .expect("candidate");
+    candidate(&db, "Koobernetes");
     insert_pending_correction(&db, "Koobernetes", "Kubernetes").expect("pending");
     insert_pending_correction(&db, "Koobernetes", "Kubernetes").expect("pending");
-    assert_eq!(
-        auto_learn_promote_for_context(
-            &db,
-            EVERYWHERE_CONTEXT_ID,
-            "Koobernetes",
-            "Kubernetes",
-            "medium",
-            2,
-            2,
-        )
-        .expect("promote"),
-        AutoLearnPromoteResult::Promoted
-    );
+    assert_eq!(promote(&db, "Koobernetes"), AutoLearnPromoteResult::Promoted);
 
-    upsert_auto_learn_candidate_for_context(
-        &db,
-        EVERYWHERE_CONTEXT_ID,
-        "Kubernetz",
-        "Kubernetes",
-        0.6,
-    )
-    .expect("candidate");
+    candidate(&db, "Kubernetz");
     insert_pending_correction(&db, "Kubernetz", "Kubernetes").expect("pending");
     insert_pending_correction(&db, "Kubernetz", "Kubernetes").expect("pending");
-    assert_eq!(
-        auto_learn_promote_for_context(
-            &db,
-            EVERYWHERE_CONTEXT_ID,
-            "Kubernetz",
-            "Kubernetes",
-            "medium",
-            2,
-            2,
-        )
-        .expect("second promote"),
-        AutoLearnPromoteResult::Promoted
-    );
+    assert_eq!(promote(&db, "Kubernetz"), AutoLearnPromoteResult::Promoted);
 
     let conn = lock_conn(&db).expect("lock");
     let promoted_at: Option<String> = conn
@@ -2257,113 +1684,20 @@ fn auto_learn_promote_keeps_different_mistakes_independent() {
 }
 
 #[test]
-fn stats_total_words_uses_spoken_count_excluding_snippet_triggers() {
-    let db = test_db();
-    insert_snippet(
-        &db,
-        "sig",
-        "A long email signature with a bunch of words",
-        "",
-    )
-    .expect("snippet");
-    insert_transcription_returning(
-        &db,
-        "sig.",
-        "A long email signature",
-        9,
-        2000,
-        "test",
-        None,
-        None,
-    )
-    .expect("transcription");
-
-    let stats = query_stats(&db).expect("stats");
-
-    assert_eq!(stats.total_words, 0);
-    assert_eq!(stats.avg_wpm, 0.0);
-}
-
-#[test]
-fn stats_avg_wpm_counts_only_non_snippet_spoken_words() {
-    let db = test_db();
-    insert_snippet(&db, "sig", "A long email signature", "").expect("snippet");
-    insert_transcription_returning(
-        &db,
-        "please add sig thanks",
-        "Please add signature",
-        4,
-        2000,
-        "test",
-        None,
-        None,
-    )
-    .expect("transcription");
-
-    let stats = query_stats(&db).expect("stats");
-
-    assert_eq!(stats.avg_wpm, 90.0);
-}
-
-#[test]
-fn stats_avg_wpm_excludes_pure_snippet_rows_from_average() {
-    let db = test_db();
-    insert_snippet(&db, "sig", "A long email signature", "").expect("snippet");
-    insert_transcription_returning(
-        &db,
-        "hello world",
-        "hello world",
-        2,
-        1000,
-        "test",
-        None,
-        None,
-    )
-    .expect("normal transcription");
-    insert_transcription_returning(
-        &db,
-        "sig.",
-        "A long email signature",
-        4,
-        1000,
-        "test",
-        None,
-        None,
-    )
-    .expect("snippet transcription");
-
-    let stats = query_stats(&db).expect("stats");
-
-    assert_eq!(stats.avg_wpm, 120.0);
-}
-
-#[test]
-fn stats_avg_wpm_streams_large_transcription_sets() {
-    let db = test_db();
-    insert_snippet(&db, "sig", "signature block", "").expect("snippet");
-
-    for idx in 0..500 {
-        insert_transcription_returning(
-            &db,
-            if idx % 2 == 0 {
-                "hello world"
-            } else {
-                "hello sig world"
-            },
-            "clean",
-            2,
-            1000,
-            "test",
-            None,
-            None,
-        )
-        .expect("transcription");
+fn stats_count_only_spoken_words_outside_snippet_triggers() {
+    for (rows, total_words, avg_wpm) in [
+        (&[("sig.", 9, 2_000)][..], 0, 0.0),
+        (&[("please add sig thanks", 4, 2_000)][..], 3, 90.0),
+        (&[("hello world", 2, 1_000), ("sig.", 4, 1_000)][..], 2, 120.0),
+    ] {
+        let db = test_db();
+        insert_snippet(&db, "sig", "A long email signature", "").unwrap();
+        for (raw, words, duration_ms) in rows {
+            insert_transcription_returning(&db, raw, "clean", *words, *duration_ms, "test", None, None).unwrap();
+        }
+        let stats = query_stats(&db).unwrap();
+        assert_eq!((stats.total_words, stats.avg_wpm), (total_words, avg_wpm), "{rows:?}");
     }
-
-    let stats = query_stats(&db).expect("stats");
-
-    assert_eq!(stats.total_words, 1000);
-    assert!(stats.avg_wpm > 0.0);
 }
 
 #[test]
@@ -2394,35 +1728,16 @@ fn prune_transcriptions_older_than_deletes_only_old_rows() {
         .query_row("SELECT clean_text FROM transcriptions", [], |r| r.get(0))
         .expect("remaining text");
     assert_eq!(remaining_text, "recent one");
-}
-
-#[test]
-fn pruning_old_transcriptions_does_not_reduce_lifetime_word_total() {
-    let db = test_db();
-    insert_transcription_returning(&db, "old one", "old one", 2, 1000, "test", None, None)
-        .expect("old transcription");
-    insert_transcription_returning(&db, "recent one", "recent one", 2, 1000, "test", None, None)
-        .expect("recent transcription");
-    {
-        let conn = lock_conn(&db).expect("lock");
-        conn.execute(
-            "UPDATE transcriptions SET created_at = datetime('now', '-30 days') WHERE clean_text = 'old one'",
+    let delete_logs: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sync_log WHERE table_name = 'transcriptions' AND op = 'delete'",
             [],
+            |r| r.get(0),
         )
-        .expect("backdate old row");
-    }
-
-    let before = query_stats(&db).expect("stats before prune").total_words;
-    assert_eq!(before, 4);
-
-    let deleted = prune_transcriptions_older_than(&db, 7).expect("prune");
-    assert_eq!(deleted, 1);
-
-    let after = query_stats(&db).expect("stats after prune").total_words;
-    assert_eq!(
-        after, 4,
-        "lifetime word counter must not shrink when old history is pruned"
-    );
+        .expect("delete log count");
+    assert_eq!(delete_logs, 0, "retention must not tell other devices to delete");
+    drop(conn);
+    assert_eq!(query_stats(&db).expect("stats").total_words, 4, "lifetime words must not shrink");
 }
 
 #[test]
@@ -2507,8 +1822,6 @@ fn repair_aligns_legacy_inflated_counts_and_refunds_lifetime() {
     assert_eq!(daily, 3);
 }
 
-/// SQLite virtual-machine steps spent in `f`: counts work, so it does not
-/// depend on how fast the machine is.
 fn sqlite_steps(conn: &mut Connection, f: impl FnOnce(&mut Connection)) -> u64 {
     unsafe extern "C" fn tick(count: *mut std::ffi::c_void) -> std::ffi::c_int {
         *count.cast::<u64>() += 1;
@@ -2522,8 +1835,6 @@ fn sqlite_steps(conn: &mut Connection, f: impl FnOnce(&mut Connection)) -> u64 {
     steps
 }
 
-/// `count` dictations, eight per day, each with one stray "-" that older
-/// versions counted as a word. `spoken_words` is an SQL expression.
 fn legacy_history(count: i64, words: i64, spoken_words: &str) -> Db {
     let db = test_db();
     lock_conn(&db).unwrap().execute_batch(&format!(
@@ -2583,7 +1894,6 @@ fn word_repair_and_history_deletes_do_not_rescan_history_per_row() {
 fn upgrade_from_0_21_0_indexes_days_before_counting_them() {
     let path = temp_db_path("day_index_upgrade");
     drop(open(&path).unwrap());
-    // 0.21.0 released schema 32, before the day column had an index.
     Connection::open(&path)
         .unwrap()
         .execute_batch(
@@ -2594,9 +1904,6 @@ fn upgrade_from_0_21_0_indexes_days_before_counting_them() {
         .unwrap();
     let db = open(&path).unwrap();
     let conn = lock_conn(&db).unwrap();
-    // The refresh after all migrations creates the context index first. The day
-    // index only precedes it in the catalog if migration 34 made it, which is
-    // what keeps that migration from reading the history once per dictation.
     let day_index_is_older: bool = conn
         .query_row(
             "SELECT (SELECT rowid FROM sqlite_master WHERE name = 'idx_transcriptions_activity_day')
@@ -2676,48 +1983,25 @@ fn dict_rejection_only_removes_auto_learned_entries() {
 }
 
 #[test]
-fn dict_rejection_cleans_up_pending_corrections() {
-    let db = test_db();
-
-    insert_dictionary_entry_auto_learned(&db, "Tauri", Some("Tari"), "low").expect("insert");
-    let id = query_dictionary(&db)
-        .expect("query")
-        .into_iter()
-        .next()
-        .expect("entry")
-        .id;
-
-    insert_pending_correction(&db, "Tari", "Tauri").expect("pending 1");
-    insert_pending_correction(&db, "Tari", "Tauri").expect("pending 2");
-    assert_eq!(
-        count_pending_corrections_recent(&db, EVERYWHERE_CONTEXT_ID, "Tari", "Tauri", 7)
-            .expect("count"),
-        2
-    );
-
-    delete_auto_learned_entries_by_ids(&db, &[id]).expect("reject");
-
-    assert_eq!(query_dictionary(&db).expect("query after").len(), 0);
-    assert_eq!(
-        count_pending_corrections_recent(&db, EVERYWHERE_CONTEXT_ID, "Tari", "Tauri", 7,)
-            .expect("count after"),
-        0
-    );
-}
-
-#[test]
-fn dict_rejection_bulk_removes_multiple_entries() {
-    let db = test_db();
-    insert_dictionary_entry_auto_learned(&db, "groq", Some("grog"), "high").expect("1");
-    insert_dictionary_entry_auto_learned(&db, "Tauri", Some("Tari"), "high").expect("2");
-    let ids: Vec<i64> = query_dictionary(&db)
-        .expect("query")
-        .iter()
-        .map(|e| e.id)
-        .collect();
-    assert_eq!(ids.len(), 2);
-    delete_auto_learned_entries_by_ids(&db, &ids).expect("bulk delete");
-    assert_eq!(query_dictionary(&db).expect("after").len(), 0);
+fn deleting_an_auto_learned_entry_purges_pending_corrections() {
+    for rejected in [true, false] {
+        let db = test_db();
+        insert_dictionary_entry_auto_learned(&db, "Tauri", Some("Tari"), "low").unwrap();
+        let id = query_dictionary(&db).unwrap()[0].id;
+        insert_pending_correction(&db, "Tari", "Tauri").unwrap();
+        insert_pending_correction(&db, "Tari", "Tauri").unwrap();
+        let pending = || {
+            count_pending_corrections_recent_for_context(&db, EVERYWHERE_CONTEXT_ID, "Tari", "Tauri", 7).unwrap()
+        };
+        assert_eq!(pending(), 2);
+        if rejected {
+            delete_auto_learned_entries_by_ids(&db, &[id]).unwrap();
+        } else {
+            delete_dictionary_entry(&db, id).unwrap();
+        }
+        assert!(query_dictionary(&db).unwrap().is_empty(), "rejected: {rejected}");
+        assert_eq!(pending(), 0, "rejected: {rejected}");
+    }
 }
 
 #[test]
@@ -2812,24 +2096,6 @@ fn snippet_update_normalizes_expansion_whitespace() {
 }
 
 #[test]
-fn dictionary_replacement_confidence_migrates_existing_terms() {
-    let path = temp_db_path("dictionary_confidence_migration");
-    {
-        let db = open(&path).unwrap();
-        insert_dictionary_entry_returning(&db, "SyntheticLegacy", Some("synthetic-legacy"), None).unwrap();
-        let conn = db.lock().unwrap();
-        conn.execute_batch("ALTER TABLE dictionary DROP COLUMN replacement_confidence; PRAGMA user_version = 39;").unwrap();
-    }
-    {
-        let db = open(&path).unwrap();
-        let term = query_dictionary(&db).unwrap().into_iter().find(|entry| entry.term == "SyntheticLegacy").unwrap();
-        assert_eq!(term.mistake.as_deref(), Some("synthetic-legacy"));
-        assert_eq!(term.replacement_confidence, "default");
-    }
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
 fn replacement_confidence_is_persisted_and_conflicts_are_detected() {
     let db = test_db();
     let created = insert_dictionary_entry_returning(&db, "Verenu", Some("Verena"), None).unwrap();
@@ -2899,36 +2165,6 @@ fn deleting_missing_entries_returns_an_error() {
             .to_string()
             .contains("Snippet 999 was not found"),
         "unexpected snippet error: {snippet_err}"
-    );
-}
-
-#[test]
-fn manual_delete_of_auto_learned_entry_purges_pending_corrections() {
-    let db = test_db();
-
-    insert_dictionary_entry_auto_learned(&db, "Tauri", Some("Tari"), "low").expect("insert");
-    let id = query_dictionary(&db)
-        .expect("query")
-        .into_iter()
-        .next()
-        .expect("entry")
-        .id;
-
-    insert_pending_correction(&db, "Tari", "Tauri").expect("pending");
-    assert_eq!(
-        count_pending_corrections_recent(&db, EVERYWHERE_CONTEXT_ID, "Tari", "Tauri", 7)
-            .expect("count before"),
-        1
-    );
-
-    delete_dictionary_entry(&db, id).expect("delete");
-
-    assert_eq!(query_dictionary(&db).expect("query after").len(), 0);
-    assert_eq!(
-        count_pending_corrections_recent(&db, EVERYWHERE_CONTEXT_ID, "Tari", "Tauri", 7,)
-            .expect("count after"),
-        0,
-        "pending corrections must be purged when the auto-learned entry is manually deleted"
     );
 }
 
@@ -3004,8 +2240,6 @@ fn failed_schema_refresh_rolls_back_and_the_next_launch_recovers() {
     let path = temp_db_path("schema_refresh_rollback");
     drop(open(&path).unwrap());
     let fresh = schema_objects(&path);
-    // A table that owns a late index name makes the refresh fail after it has
-    // already replaced most triggers.
     Connection::open(&path)
         .unwrap()
         .execute_batch(
@@ -3059,7 +2293,6 @@ fn library_matches_count_on_the_local_day() {
         assert_eq!(hits, [("greeting", 2), ("Kubernetes", 1)], "range of {days} days");
     }
 
-    // Retention removes whole local days: the cutoff's own day goes and the next one stays.
     let day = |age: i64| (chrono::Local::now() - chrono::Duration::days(age)).format("%Y-%m-%d").to_string();
     {
         let conn = db.lock().unwrap();

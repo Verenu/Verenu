@@ -1,6 +1,3 @@
-//! Port of `src/lib/pill/card.ts`: the words in the hover card, what is happening
-//! right now and the steps that led there. Every row is something the pipeline
-//! reported. Pure.
 use super::audio_status::Status;
 use super::controller::{State, View};
 use super::layout::{Tone, Trouble};
@@ -8,12 +5,10 @@ use super::springs::round;
 use crate::pipeline::steps::{StepKind, StepState};
 use std::fmt::Write;
 
-/// One entry of the pipeline's steps, on the pill's clock.
 #[derive(Clone, Debug)]
 pub(in crate::pipeline) struct Step {
     pub(in crate::pipeline) id: u32,
     pub(in crate::pipeline) kind: StepKind,
-    /// The service, or the app that gets the text.
     pub(in crate::pipeline) service: Option<String>,
     pub(in crate::pipeline) local: bool,
     pub(in crate::pipeline) state: StepState,
@@ -29,15 +24,11 @@ pub(super) enum Key {
 
 #[derive(Clone, Debug)]
 pub(super) struct Row {
-    /// The same row keeps its key while its words change.
     pub(super) key: Key,
     pub(super) text: String,
-    /// Milliseconds, or the time it began if it is still going.
     pub(super) took: Option<f64>,
     pub(super) since: Option<f64>,
-    /// Too short to read most of the time, so it only shows if it is still there by then.
     pub(super) not_before: f64,
-    /// Counts in whole seconds, like a recording.
     pub(super) clock: bool,
     pub(super) tone: Tone,
 }
@@ -48,10 +39,8 @@ impl Row {
     }
 }
 
-/// What fits above the voice in the pill's window.
 pub(super) const MAX_ROWS: usize = 7;
 
-/// 0.9 s, 12 s, 1:04.
 fn format_took(ms: f64) -> String {
     if ms < 50.0 {
         "<0.1 s".into()
@@ -95,7 +84,6 @@ fn who(step: &Step) -> &str {
     step.service.as_deref().unwrap_or(if step.local { "The local model" } else { "The service" })
 }
 
-/// Whether an attempt follows one that failed, and if so, whether at the same service.
 fn follows(steps: &[Step], index: usize) -> Option<bool> {
     let step = &steps[index];
     let before = steps[..index]
@@ -122,7 +110,6 @@ fn what_failed(step: &Step) -> String {
     }
 }
 
-/// Who failed and why, when more than one service was asked for the text and none gave it.
 pub(super) fn why_no_text(steps: &[Step]) -> String {
     let asked = || steps.iter().filter(|step| step.kind == StepKind::Transcribe);
     if asked().any(|step| step.state == StepState::Done) {
@@ -162,7 +149,6 @@ fn sentence(steps: &[Step], index: usize, app: bool) -> String {
         StepKind::Record => "Recorded".into(),
         StepKind::Check => if done { "Checked for speech" } else { "Checking for speech" }.into(),
         StepKind::Load => {
-            // A local model loads for the step that was already waiting for it.
             let asked = steps[..index].iter().rfind(|other| matches!(other.kind, StepKind::Transcribe | StepKind::Clean));
             let what = if asked.is_some_and(|other| other.kind == StepKind::Clean) { "cleanup" } else { "speech" };
             format!("{} the {what} model", if done { "Loaded" } else { "Loading" })
@@ -212,7 +198,6 @@ fn row(steps: &[Step], index: usize, app: bool) -> Row {
     row
 }
 
-/// How long the user has waited since they stopped talking.
 fn waited(steps: &[Step]) -> f64 {
     let end = |step: &Step| step.started_at + step.took.unwrap_or(0.0);
     let mut work = steps.iter().filter(|step| step.kind != StepKind::Record).peekable();
@@ -223,7 +208,6 @@ fn waited(steps: &[Step]) -> f64 {
     last - steps.iter().find(|step| step.kind == StepKind::Record).map_or(first, end)
 }
 
-/// Finished work in one short line, with failed tries counted in.
 fn so_far(steps: &[Step], current: Option<&Step>) -> String {
     let mut parts = Vec::new();
     for (kind, name) in [(StepKind::Load, "Model"), (StepKind::Transcribe, "Text"), (StepKind::Clean, "Cleanup")] {
@@ -248,7 +232,6 @@ fn so_far(steps: &[Step], current: Option<&Step>) -> String {
         .unwrap_or_default()
 }
 
-/// What is wrong with the microphone, once it has been wrong long enough to say so.
 pub(super) fn trouble_of(view: &View) -> Option<Trouble> {
     if !view.state.is_listening() || view.demo {
         return None;
@@ -270,8 +253,6 @@ pub(super) fn trouble_text(trouble: Option<Trouble>) -> &'static str {
     }
 }
 
-/// Rows for the open card, or none if there is nothing to add, and whether it can show
-/// more or less. `all` lists every step.
 pub(super) fn card_rows(view: &View, all: bool) -> (Vec<Row>, bool) {
     if view.state.is_listening() {
         let trouble = trouble_of(view);
@@ -312,7 +293,6 @@ pub(super) fn card_rows(view: &View, all: bool) -> (Vec<Row>, bool) {
         return (rows, true);
     }
     let sub = |text: String| Row::new(Key::Sub, text, Tone::Muted);
-    // Getting the recording ready takes a moment. The card waits for real news instead of folding up.
     if steps.iter().all(|step| matches!(step.kind, StepKind::Record | StepKind::Check)) {
         let checking = steps.iter().any(|step| step.kind == StepKind::Check);
         let since = view.working_since;
@@ -320,7 +300,6 @@ pub(super) fn card_rows(view: &View, all: bool) -> (Vec<Row>, bool) {
         let head = Row { since: Some(since), not_before: since + 400.0, ..Row::new(Key::Ready, text, Tone::Ink) };
         return (vec![head, sub(so_far(steps, None))], !steps.is_empty());
     }
-    // Two services can be asked at once. The one that is still going is the news.
     let running: Vec<usize> = (0..steps.len()).filter(|index| steps[*index].state == StepState::Running).collect();
     let index = running.last().copied().unwrap_or(steps.len() - 1);
     let current = &steps[index];

@@ -3,10 +3,8 @@ use std::time::{Duration, Instant};
 
 pub const DIGITAL_SILENCE_EPS: f32 = 1.0 / 32768.0;
 
-const DEFAULT_WINDOW: Duration = Duration::from_millis(250);
 const MUTE_SILENT_FRACTION: f64 = 0.98;
 const UNMUTE_SILENT_FRACTION: f64 = 0.90;
-const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SilenceTransition {
@@ -25,86 +23,41 @@ struct ChunkStat {
 #[derive(Debug, Clone)]
 pub struct DigitalSilenceDetector {
     window: Duration,
-    debounce: Duration,
-    muted: bool,
+    mute: MuteDebouncer,
     chunks: VecDeque<ChunkStat>,
     silent_count: u64,
     total_count: u64,
     abs_max: f32,
-    pending: Option<(bool, Instant)>,
-    seeded: bool,
-}
-
-impl Default for DigitalSilenceDetector {
-    fn default() -> Self {
-        Self::new(DEFAULT_WINDOW, DEFAULT_DEBOUNCE)
-    }
 }
 
 impl DigitalSilenceDetector {
     pub fn new(window: Duration, debounce: Duration) -> Self {
         Self {
             window,
-            debounce,
-            muted: false,
+            mute: MuteDebouncer::new(debounce),
             chunks: VecDeque::new(),
             silent_count: 0,
             total_count: 0,
             abs_max: 0.0,
-            pending: None,
-            seeded: false,
         }
     }
 
-    #[allow(dead_code)]
-    pub fn is_muted(&self) -> bool {
-        self.muted
-    }
-
-    #[cfg(any(test, windows))]
-    pub fn is_digital_silent_sample(sample: f32) -> bool {
-        sample.abs() <= DIGITAL_SILENCE_EPS
-    }
-
-    #[cfg(any(test, windows))]
-    pub fn push_samples(&mut self, samples: &[f32], now: Instant) -> Option<SilenceTransition> {
-        if samples.is_empty() {
-            self.prune(now);
-            return self.evaluate(now);
-        }
-        let mut silent = 0u32;
-        let mut abs_max = 0.0f32;
-        for &sample in samples {
-            let a = sample.abs();
-            if a > abs_max {
-                abs_max = a;
-            }
-            if Self::is_digital_silent_sample(sample) {
-                silent += 1;
-            }
-        }
-        self.push_chunk_stats(now, silent, samples.len() as u32, abs_max)
-    }
-
-    pub fn push_chunk_stats(
+    pub fn push(
         &mut self,
+        magnitudes: impl Iterator<Item = f32>,
         now: Instant,
-        silent: u32,
-        total: u32,
-        abs_max: f32,
     ) -> Option<SilenceTransition> {
-        if total > 0 {
-            self.chunks.push_back(ChunkStat {
-                at: now,
-                silent,
-                total,
-                abs_max,
-            });
-            self.silent_count += u64::from(silent);
-            self.total_count += u64::from(total);
-            if abs_max > self.abs_max {
-                self.abs_max = abs_max;
-            }
+        let mut chunk = ChunkStat { at: now, silent: 0, total: 0, abs_max: 0.0 };
+        for magnitude in magnitudes {
+            chunk.total += 1;
+            chunk.abs_max = chunk.abs_max.max(magnitude);
+            chunk.silent += u32::from(magnitude <= DIGITAL_SILENCE_EPS);
+        }
+        if chunk.total > 0 {
+            self.chunks.push_back(chunk);
+            self.silent_count += u64::from(chunk.silent);
+            self.total_count += u64::from(chunk.total);
+            self.abs_max = self.abs_max.max(chunk.abs_max);
         }
         self.prune(now);
         self.evaluate(now)
@@ -122,12 +75,8 @@ impl DigitalSilenceDetector {
             removed = true;
         }
         if removed {
-            self.recompute_abs_max();
+            self.abs_max = self.chunks.iter().map(|c| c.abs_max).fold(0.0f32, f32::max);
         }
-    }
-
-    fn recompute_abs_max(&mut self) {
-        self.abs_max = self.chunks.iter().map(|c| c.abs_max).fold(0.0f32, f32::max);
     }
 
     fn evaluate(&mut self, now: Instant) -> Option<SilenceTransition> {
@@ -138,42 +87,19 @@ impl DigitalSilenceDetector {
         let looks_muted = silent_fraction >= MUTE_SILENT_FRACTION;
         let looks_unmuted =
             self.abs_max > DIGITAL_SILENCE_EPS && silent_fraction < UNMUTE_SILENT_FRACTION;
-        let want_muted = if self.muted {
+        let want_muted = if self.mute.last_stable == Some(true) {
             !looks_unmuted
         } else {
             looks_muted
         };
 
-        if !self.seeded {
-            self.muted = want_muted;
-            self.seeded = true;
-            self.pending = None;
-            return None;
-        }
-
-        if want_muted == self.muted {
-            self.pending = None;
-            return None;
-        }
-
-        match self.pending {
-            Some((target, since)) if target == want_muted => {
-                if now.saturating_duration_since(since) < self.debounce {
-                    return None;
-                }
-                self.pending = None;
-                self.muted = want_muted;
-                Some(if want_muted {
-                    SilenceTransition::BecameMuted
-                } else {
-                    SilenceTransition::BecameUnmuted
-                })
+        self.mute.observe(want_muted, now).map(|muted| {
+            if muted {
+                SilenceTransition::BecameMuted
+            } else {
+                SilenceTransition::BecameUnmuted
             }
-            _ => {
-                self.pending = Some((want_muted, now));
-                None
-            }
-        }
+        })
     }
 }
 
@@ -228,89 +154,36 @@ impl MuteDebouncer {
 mod tests {
     use super::*;
 
-    fn zeros(n: usize) -> Vec<f32> {
-        vec![0.0; n]
-    }
-
-    fn noise(n: usize, amplitude: f32) -> Vec<f32> {
-        (0..n)
-            .map(|i| if i % 2 == 0 { amplitude } else { -amplitude })
-            .collect()
-    }
-
-    #[test]
-    fn exact_zeros_become_muted_after_debounce() {
-        let start = Instant::now();
-        let mut det =
-            DigitalSilenceDetector::new(Duration::from_millis(200), Duration::from_millis(100));
-        assert!(det.push_samples(&noise(512, 0.01), start).is_none());
-        assert!(!det.is_muted());
-
-        assert!(det
-            .push_samples(&zeros(2048), start + Duration::from_millis(50))
-            .is_none());
-        assert!(det
-            .push_samples(&zeros(2048), start + Duration::from_millis(220))
-            .is_none());
-        assert_eq!(
-            det.push_samples(&zeros(2048), start + Duration::from_millis(330)),
-            Some(SilenceTransition::BecameMuted)
-        );
-        assert!(det.is_muted());
+    fn detector() -> DigitalSilenceDetector {
+        DigitalSilenceDetector::new(Duration::from_millis(200), Duration::from_millis(100))
     }
 
     #[test]
     fn whisper_quiet_noise_is_not_muted() {
         let start = Instant::now();
-        let mut det =
-            DigitalSilenceDetector::new(Duration::from_millis(200), Duration::from_millis(100));
-        let quiet = noise(2048, 0.001);
-        assert!(det.push_samples(&quiet, start).is_none());
-        assert!(det
-            .push_samples(&quiet, start + Duration::from_millis(50))
-            .is_none());
-        assert!(det
-            .push_samples(&quiet, start + Duration::from_millis(150))
-            .is_none());
-        assert!(det
-            .push_samples(&quiet, start + Duration::from_millis(250))
-            .is_none());
-        assert!(!det.is_muted());
+        let mut det = detector();
+        for millis in [0, 50, 150, 250] {
+            let quiet = std::iter::repeat_n(0.001, 2048);
+            assert!(det.push(quiet, start + Duration::from_millis(millis)).is_none());
+        }
+        assert_eq!(det.mute.last_stable, Some(false));
     }
 
     #[test]
-    fn unmute_requires_sustained_non_silent() {
+    fn mute_and_unmute_need_sustained_evidence() {
         let start = Instant::now();
-        let mut det =
-            DigitalSilenceDetector::new(Duration::from_millis(200), Duration::from_millis(100));
-        assert!(det.push_samples(&noise(256, 0.01), start).is_none());
-        assert!(det
-            .push_samples(&zeros(4096), start + Duration::from_millis(50))
-            .is_none());
-        assert!(det
-            .push_samples(&zeros(4096), start + Duration::from_millis(220))
-            .is_none());
-        assert_eq!(
-            det.push_samples(&zeros(4096), start + Duration::from_millis(330)),
-            Some(SilenceTransition::BecameMuted)
-        );
-
-        let mut mostly_silent = zeros(1000);
-        mostly_silent[0] = 0.05;
-        assert!(det
-            .push_samples(&mostly_silent, start + Duration::from_millis(340))
-            .is_none());
-        assert!(det.is_muted());
-
-        let open = noise(4096, 0.02);
-        assert!(det
-            .push_samples(&open, start + Duration::from_millis(350))
-            .is_none());
-        assert_eq!(
-            det.push_samples(&open, start + Duration::from_millis(560)),
-            Some(SilenceTransition::BecameUnmuted)
-        );
-        assert!(!det.is_muted());
+        let mut det = detector();
+        let mut push = |silent: usize, loud: usize, magnitude: f32, millis: u64| {
+            let samples = std::iter::repeat_n(0.0, silent).chain(std::iter::repeat_n(magnitude, loud));
+            det.push(samples, start + Duration::from_millis(millis))
+        };
+        assert_eq!(push(0, 256, 0.01, 0), None);
+        assert_eq!(push(4096, 0, 0.0, 50), None);
+        assert_eq!(push(4096, 0, 0.0, 220), None);
+        assert_eq!(push(4096, 0, 0.0, 330), Some(SilenceTransition::BecameMuted));
+        assert_eq!(push(999, 1, 0.05, 340), None, "one click is not speech");
+        assert_eq!(push(0, 4096, 0.02, 350), None);
+        assert_eq!(push(0, 4096, 0.02, 560), Some(SilenceTransition::BecameUnmuted));
     }
 
     #[test]
@@ -332,17 +205,5 @@ mod tests {
             deb.observe(false, start + Duration::from_millis(200)),
             Some(false)
         );
-    }
-
-    #[test]
-    fn digital_silence_eps_matches_16bit_lsb() {
-        assert!(DigitalSilenceDetector::is_digital_silent_sample(0.0));
-        assert!(DigitalSilenceDetector::is_digital_silent_sample(
-            DIGITAL_SILENCE_EPS
-        ));
-        assert!(!DigitalSilenceDetector::is_digital_silent_sample(
-            DIGITAL_SILENCE_EPS * 2.0
-        ));
-        assert!(!DigitalSilenceDetector::is_digital_silent_sample(0.001));
     }
 }

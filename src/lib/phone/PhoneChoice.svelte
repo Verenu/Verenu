@@ -2,15 +2,12 @@
   import Segmented from '../components/Segmented.svelte';
   import { haptic } from './native';
 
-  /** A setting of a group with its choices side by side, and a way back to the value it would inherit. */
   let { title, value, options, inherited = null, note = '', fallback = '', onpick, onreset }: {
     title: string;
     value: T;
     options: { value: T; label: string }[];
-    /** Set when the value shown comes from Everywhere. */
     inherited?: string | null;
     note?: string;
-    /** The name of the value Everywhere uses, offered while this group has its own. */
     fallback?: string;
     onpick: (value: T) => void;
     onreset?: () => void;

@@ -27,7 +27,6 @@
   import ProviderDialog from './ProviderDialog.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
 
-  /** Your providers, what each one does now, and one choice between price and accuracy. The rest is automatic, with every model under Advanced options. */
   const page = new ModelSettings();
   onDestroy(page.start());
 
@@ -42,19 +41,15 @@
     { value: 'keep_loaded', label: 'Never' },
   ];
 
-  // ---- Dialogs ----
-
   type Open = { kind: 'provider'; id: ProviderId } | { kind: 'key'; id: BuiltinProviderId | null; replace: boolean } | { kind: 'remove'; id: ProviderId } | { kind: 'files' };
   let dialog = $state.raw<Open | null>(null);
   let services = $state<ReturnType<typeof AddServiceDialog>>();
-  /** The provider the details dialog was opened for. Null while it adds a new one. */
   let editing: ProviderId | null = null;
   let root = $state<HTMLElement | null>(null);
   const isBuiltin = (id: ProviderId): id is BuiltinProviderId => BUILTIN_PROVIDERS.some(entry => entry.id === id);
   const firstRun = $derived(!page.providers.length && !page.localOn);
 
   const rowOf = (id: ProviderId | null) => root?.querySelector<HTMLElement>(`[data-row="${id}"] .hit`) ?? root?.querySelector<HTMLElement>('[data-row="add"]') ?? null;
-  /** A dialog gives the keyboard back to the row it was about, or to the last row when that one is gone. */
   const backTo = (id: ProviderId | null) => () => rowOf(id);
 
   function openKey(id: BuiltinProviderId | null, replace = false) { dialog = { kind: 'key', id, replace }; }
@@ -69,11 +64,8 @@
   async function remove(id: ProviderId) {
     dialog = null;
     await page.removeProvider(id);
-    // The row is on its way out and would take the keyboard with it.
     if (!page.providers.includes(id) && (document.activeElement === document.body || rowOf(id) === document.activeElement)) rowOf(null)?.focus({ preventScroll: true });
   }
-
-  // ---- Ways in from other places ----
 
   let handled = -1;
   $effect(() => {
@@ -95,7 +87,6 @@
   let asked: ProviderId | null = null;
   $effect(() => {
     if (ADVANCED.includes(target) && !page.advanced) void page.setAdvanced(true);
-    // Settings first scrolls to the row and takes the keyboard there. The dialog opens after that.
     if (wanted) asked = wanted;
     else if (asked && page.hydrated) {
       const id = asked;
@@ -104,11 +95,8 @@
     }
   });
 
-  // ---- What each row says ----
-
   const roleKey = (row: ProviderId, role: Role) => `${row} ${role.step}`;
   const rows = $derived(new Map([...page.providers, 'local' as ProviderId].map(id => [id, page.roles(id)])));
-  /** Speech and Cleanup slide over to whatever takes over. They do not while several providers share a step. */
   let spots = new Map<TaskType, { row: string; rect: DOMRect }>();
   const tags = () => [...root?.querySelectorAll<HTMLElement>('[data-role]') ?? []];
   const doing = $derived([...rows].flatMap(([id, roles]) => roles.map(role => roleKey(id, role))).join());
@@ -134,7 +122,6 @@
 
   let foldButton = $state<HTMLElement | null>(null);
   function backToAutomatic() {
-    // The button that was pressed goes away with what it undid.
     foldButton?.focus({ preventScroll: true });
     page.backToAutomatic();
   }
@@ -248,7 +235,6 @@
       {#if page.touched}<button type="button" class="btn-quiet btn-compact" onclick={backToAutomatic}>Back to automatic</button>{/if}
     </div>
     {#if page.advanced}
-      <!-- It is open from the start for someone who left it open. -->
       <div id="models-advanced" class="inner" transition:unfold={{ duration: page.hydrated ? undefined : 0 }}>
         <div class="ui-card">
           {#each STEPS as step (step)}<ModelMenu {page} {step} />{/each}

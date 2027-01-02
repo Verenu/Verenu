@@ -35,7 +35,6 @@ function slotFixture(slots) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'verenu-app-slot-'));
   const env = { ...process.env, VERENU_APP_SLOT_DIR: directory, VERENU_APP_BUILD_SLOTS: String(slots) };
   const log = path.join(directory, 'log');
-  // Stands in for rustc: records when it starts and stops.
   const start = (crate) => {
     const child = spawn(wrapper, ['sh', '-c', `echo start >> ${log}; sleep 0.4; echo end >> ${log}`, 'rustc', '--crate-name', crate], { env });
     return Object.assign(new Promise((resolve) => child.once('exit', resolve)), { child });

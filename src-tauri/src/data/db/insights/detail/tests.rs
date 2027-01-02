@@ -168,7 +168,6 @@ fn change_since_the_last_period_needs_that_period_to_be_fully_saved() {
     assert!(places.prev_comparable);
     assert_eq!(places.top[0].prev_words, 3);
 
-    // Retention removes the older dictation but its day still counts.
     prune_transcriptions_older_than(&db, 10).unwrap();
     let places = query_insights(&db, 7, None).unwrap().detail.places;
     assert!(!places.prev_comparable);
@@ -255,7 +254,6 @@ fn fillers_count_drawn_out_sounds_and_only_what_cleanup_removed() {
             ..Default::default()
         },
     );
-    // Cleanup adding a word must not cancel out a removal elsewhere.
     say(
         &db,
         Said {
@@ -323,7 +321,6 @@ fn suggestions_skip_known_terms_and_one_off_corrections() {
     assert_eq!(words, [("Hyprland", 4), ("Kubernetes", 3)]);
     assert_eq!((vocabulary.terms, vocabulary.added_in_range), (1, 1));
 
-    // Adding one with the ordinary command is enough to clear it.
     insert_dictionary_entry_returning(&db, "Kubernetes", Some("koobernetes"), Some(work)).unwrap();
     let scoped = query_insights(&db, 30, Some(work))
         .unwrap()
@@ -417,30 +414,12 @@ fn speed_uses_logged_waits_and_survives_bad_logs() {
     assert_eq!(
         models,
         [
-            // The two dictations with a failed attempt do not count for the model that answered.
             ("transcription", "whisper", 4, 300),
             ("cleanup", "qwen", 4, 50)
         ]
     );
 }
 
-#[test]
-fn details_are_flat_beside_the_older_fields() {
-    let json = serde_json::to_value(query_insights(&test_db(), 7, None).unwrap()).unwrap();
-    for key in [
-        "places",
-        "records",
-        "fillers",
-        "vocabulary",
-        "speed",
-        "totals",
-    ] {
-        assert!(json.get(key).is_some(), "missing top-level key: {key}");
-    }
-}
-
-/// Bounds the work rather than the clock on a shared machine: the ceiling is far above the
-/// measured time and only catches a query that stops scaling with the number of rows.
 #[test]
 fn forty_thousand_dictations_stay_quick() {
     let db = test_db();

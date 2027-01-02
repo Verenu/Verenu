@@ -14,14 +14,12 @@
   import { STEPS } from './picker';
   import ProviderLogo from './ProviderLogo.svelte';
 
-  /** One provider: its models, more of them, its key, and the way out. */
   let { page, id, restoreFocus, onclose, onkey, onedit, onremove }: {
     page: ModelSettings;
     id: ProviderId;
     restoreFocus?: () => HTMLElement | null;
     onclose: () => void;
     onkey: () => void;
-    /** For a provider that was added by address. */
     onedit: () => void;
     onremove: () => void;
   } = $props();
@@ -52,7 +50,6 @@
 
   const text = $derived(query.trim());
   const matches = (model: string, label: string) => text.toLowerCase().split(/\s+/).every(word => `${model} ${label}`.toLowerCase().includes(word));
-  /** What was added last comes first, so it is seen to arrive. */
   const models = $derived.by(() => {
     const all = page.modelsOf(id);
     return [...all.filter(model => model.added).reverse(), ...all.filter(model => !model.added)];
@@ -64,7 +61,6 @@
     const exact = (row: Offered) => Number(row.model.toLowerCase() === text.toLowerCase());
     return offered.filter(row => !models.some(model => model.id === modelId(id, row.model)) && matches(row.model, row.label)).sort((a, b) => exact(b) - exact(a)).slice(0, MOST);
   });
-  /** A model the provider does not list can still be added by its ID. */
   const unlisted = $derived(!!text && !/\s/.test(text) && ![...mine.map(model => model.id.slice(id.length + 1)), ...found.map(row => row.model)].some(model => model.toLowerCase() === text.toLowerCase())
     && (/.\/./.test(text) || !(mine.length + found.length)));
 
@@ -130,7 +126,6 @@
   .find > :global(svg) { position: absolute; top: 12px; left: 13px; pointer-events: none; }
   .find .ui-input { box-sizing: border-box; width: 100%; height: 40px; padding: 0 12px 0 40px; font-size: var(--fs-body); }
   .list { margin: 8px -6px 0; padding: 0 6px; list-style: none; }
-  /* The dialog keeps its size while a search finds more or less. */
   .list.fixed { height: 236px; overflow-y: auto; overscroll-behavior: contain; }
   .line { box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 5px 10px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; }
   button.line { cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }

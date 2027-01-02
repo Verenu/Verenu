@@ -1,17 +1,11 @@
 import { hasNativeShell, pillRect } from './native';
 
-/** The last row of a sheet: a button or field 52 high and the space below it. A pill right above that is clear of it. */
 const ROW = 60;
 const GAP = 8;
-/** A pill that covers a key on the keyboard may reach this far over it. */
 const EDGE = 4;
 
 export type PillSpace = { left: number; right: number; lift: number };
 
-/**
- * How far the last row of a sheet moves so the floating dictation pill never covers it. A pill near an
- * edge gets space beside the row. One in the middle lifts the row above it.
- */
 export function pillSpace(pill: { left: number; top: number; right: number; bottom: number } | null, width: number, height: number): PillSpace {
   const none = { left: 0, right: 0, lift: 0 };
   if (!pill || pill.top >= height - EDGE || pill.bottom <= height - ROW) return none;
@@ -21,7 +15,6 @@ export function pillSpace(pill: { left: number; top: number; right: number; bott
   return { ...none, lift: Math.max(0, Math.round(height - pill.top + GAP)) };
 }
 
-/** The pill belongs to another window and moves on its own, so its place is read again while the keyboard is up. */
 export function startPill(): () => void {
   if (!hasNativeShell()) return () => {};
   const root = document.documentElement;

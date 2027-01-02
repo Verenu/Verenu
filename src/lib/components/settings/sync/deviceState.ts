@@ -4,19 +4,14 @@ import { isAndroid, isLinuxDesktop, isMac, isWindows } from '../../../platform';
 import { LET_OTHERS_MUTE_LABEL, OLD_LABEL } from '../../../syncMutingSetting.svelte';
 import type { Introduction, PairedDevice, SyncReason, SyncStatus } from '../../../syncStore.svelte';
 
-/** ok: working. busy: working right now. quiet: nothing to do. warn and bad: the person should act. */
 export type SyncTone = 'ok' | 'busy' | 'quiet' | 'warn' | 'bad';
 export type NextStep = 'retry' | 'update' | 'remove' | 'pair';
 
 export interface DeviceView {
   tone: SyncTone;
-  /** A word or two, always shown beside the dot. */
   label: string;
-  /** What probably happened and what to do. Only for warn and bad. */
   problem: { cause: string; next: string; step: NextStep; stepLabel: string } | null;
-  /** Why a quiet device is quiet. An answer for someone who asked it to sync. */
   note: string;
-  /** The error as the backend reported it, for the technical detail. */
   raw: string;
 }
 
@@ -24,7 +19,6 @@ export interface SyncSummary {
   tone: SyncTone;
   title: string;
   detail: string;
-  /** Something to press, when sync itself is not running. */
   retry?: string;
 }
 
@@ -54,7 +48,6 @@ export function relativeTime(value: string | null, now: number): string {
   return `${Math.round(days / 30)} months ago`;
 }
 
-/** Verenu does not know a device's platform, so read it from the name people and systems give it. */
 export function deviceIcon(name: string): keyof typeof icons {
   if (/phone|pixel|galaxy|oneplus|xperia|redmi|xiaomi|nothing|moto|android|fold\b|flip\b/i.test(name)) return 'phone';
   if (/laptop|notebook|macbook|thinkpad|framework|xps|zenbook|surface|chromebook/i.test(name)) return 'laptop';
@@ -68,7 +61,6 @@ const KEEPS = 'Everything already synced stays.';
 
 type Explained = { tone: SyncTone; label: string; problem: DeviceView['problem'] };
 
-/** Failures, with the steps that fix them. */
 function explain(reason: SyncReason | null | undefined, name: string, error: string): Explained {
   const bad = (label: string, problem: DeviceView['problem']): Explained => ({ tone: 'bad', label, problem });
   switch (reason) {
@@ -86,7 +78,6 @@ function explain(reason: SyncReason | null | undefined, name: string, error: str
   }
 }
 
-/** Not a failure: the other device is not there right now. Says only what is known. */
 function whereabouts(reason: SyncReason | null | undefined, name: string): string {
   if (reason === 'not_open') return `${name} is on, but Verenu does not answer there. Open Verenu on ${name}. If it is open, a firewall there may be blocking it.`;
   if (reason === 'no_answer') return `${name} does not answer. It may be asleep or on another network, or a firewall may be blocking it. Verenu cannot tell which from here.`;
@@ -111,7 +102,6 @@ export function describeDevice(device: PairedDevice, now: number): DeviceView {
   if (last !== null && now - last >= STALE_AFTER_DAYS * DAY_MS) return view('warn', `Not seen for ${relativeTime(device.last_sync_at, now).replace(' ago', '')}`, staleProblem(device));
   if (device.reason) {
     const note = whereabouts(device.reason, device.name);
-    // Two devices that never got through to each other need a look at the network.
     if (last === null && !device.catch_up) return view('warn', 'Never connected', { cause: note, next: 'Check that both are on the same network and that no firewall blocks Verenu.', ...RETRY });
     return view('quiet', device.reason === 'not_open' ? 'Verenu is not open there' : 'Not reachable right now', null, note);
   }
@@ -120,17 +110,13 @@ export function describeDevice(device: PairedDevice, now: number): DeviceView {
 }
 
 export interface CatchUpView {
-  /** From 0 to 1, or `null` while nobody knows how much there is. */
   value: number | null;
-  /** Without a percent, where only a word or two fit. */
   short: string;
   text: string;
   done: boolean;
-  /** The other device is away. It goes on by itself. */
   paused: boolean;
 }
 
-/** A sync that is much bigger than normal. A failure has its own explanation and hides it. */
 export function describeCatchUp(device: PairedDevice, now: number): CatchUpView | null {
   const { catch_up: state, name } = device;
   if (!state || needsAction(describeDevice(device, now).tone)) return null;
@@ -141,13 +127,10 @@ export function describeCatchUp(device: PairedDevice, now: number): CatchUpView 
     return { value: null, short: '', text: `Stopped ${share ? `at ${share}` : `after ${count}`}. Goes on by itself when ${name} is back.`, done: false, paused: true };
   }
   if (!share) return { value: null, short: 'Catching up', text: `More to sync than normal. ${count} so far.`, done: false, paused: false };
-  // A device can have a little more than it said.
   return { value: state.percent! / 100, short: `Catching up, ${share}`, text: `More to sync than normal. ${share} done${state.records ? `, ${count} left` : ''}.`, done: false, paused: false };
 }
 
-/** Linked through another device, which only passes on how to find each other and no data. */
 function firstMeeting(device: PairedDevice, via: string, view: (tone: SyncTone, label: string, problem?: DeviceView['problem'], note?: string) => DeviceView): DeviceView {
-  // The other one may still have to hear that both said yes, and does not recognize this one before.
   if (!device.reason || device.reason === 'not_recognized') return view('quiet', 'Waiting for the first contact', null, `${device.name} was linked through ${via}. They sync once both are open and reach each other directly.`);
   return view('warn', 'No direct connection yet', {
     cause: `${device.name} was linked through ${via}, but the two devices cannot reach each other directly. Nothing syncs between them until they can.`,
@@ -157,14 +140,11 @@ function firstMeeting(device: PairedDevice, via: string, view: (tone: SyncTone, 
 
 export interface LinkView {
   text: string;
-  /** What to press, if anything can be done here. */
   action: 'Link' | 'Ask again' | null;
-  /** What the close button does. */
   dismiss: string;
   failed: boolean;
 }
 
-/** A device that could be linked through one that both know. */
 export function describeLink({ name, via, state }: Introduction): LinkView {
   const middle = via || 'another device';
   const ended = (text: string, action: LinkView['action'] = 'Ask again'): LinkView => ({ text, action, dismiss: `Dismiss ${name}`, failed: true });
@@ -181,7 +161,6 @@ export function describeLink({ name, via, state }: Introduction): LinkView {
   }
 }
 
-/** One short line for a list of devices, where the name is already on screen. */
 export function shortState(device: PairedDevice, now: number): string {
   const { tone, label } = describeDevice(device, now);
   const catchUp = describeCatchUp(device, now)?.short;
@@ -198,10 +177,8 @@ function staleProblem(device: PairedDevice): DeviceView['problem'] {
   };
 }
 
-/** Shown while this device wants to silence the others. `device` said no the last time it was asked. */
 export const REFUSES_MUTE = 'Does not let this device silence it';
 
-/** Older versions have one setting for both directions, under the other name. */
 export function howToAllowMute(name: string): string {
   return `On ${name}, open Settings > Sync and turn on "${LET_OTHERS_MUTE_LABEL}". Older versions call it "${OLD_LABEL}". Verenu checks again the next time you dictate.`;
 }
@@ -233,7 +210,6 @@ function notRunning({ problem, last_error_hint, peers }: SyncStatus): SyncSummar
   };
 }
 
-/** One plain answer to "is sync working?" for the top of the page. */
 export function summarize(status: SyncStatus | null, now: number, hasNetwork = true): SyncSummary {
   if (!status) return { tone: 'bad', title: 'Sync is not available', detail: 'Verenu could not read its sync status. Restart Verenu and check again.' };
   if (!status.listener_active) return notRunning(status);

@@ -10,7 +10,6 @@
   import { CONSENT_STATUS_LABEL, getInstallId } from './consent';
   import { acceptConsent, consentStore, loadConsent, requestDataDeletion } from './consentStore.svelte';
 
-  /** Settings places the status and the delete action in different groups; onboarding and tests use both. */
   let { show = 'all', heading = 'Terms and data', first = true }: { show?: 'all' | 'terms' | 'install' | 'delete'; heading?: string; first?: boolean } = $props();
 
   let installId = $state('');

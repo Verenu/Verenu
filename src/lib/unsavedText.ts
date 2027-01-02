@@ -1,12 +1,6 @@
-/**
- * Knows whether text typed in Verenu would be lost by a restart, so an update
- * can wait for it. A field counts from the first edit until its text is saved,
- * put back, emptied, or its form is closed.
- */
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
 const TEXT_TYPES = new Set(['text', 'password', 'url', 'email', 'tel', 'number']);
-/** Commands that receive typed text without keeping it. */
 const NOT_A_SAVE = /^(get|list|check|test|validate|search|preview|set_unsaved)_/;
 const RECHECK_MS = 500;
 
@@ -58,7 +52,6 @@ function contains(value: unknown, text: string): boolean {
   return Object.values(value).some((item) => contains(item, text));
 }
 
-/** Called after a command succeeded: a field whose text it carried is saved. */
 export function noteSavedText(command: string, args: unknown): void {
   if (edited.size === 0 || NOT_A_SAVE.test(command)) return;
   for (const field of edited) {

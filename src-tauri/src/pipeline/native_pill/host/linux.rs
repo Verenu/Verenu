@@ -1,4 +1,3 @@
-//! The pill's window on Linux. GTK shows it, tells it about the pointer and says when to draw.
 use super::{frame, pointer, read_inbox, send, timer_fired, with_canvas, Message, Pointer, HEIGHT, WIDTH};
 use crate::pipeline::native_pill::pill::Pill;
 use crate::pipeline::native_pill::raster::{Area, Canvas};
@@ -13,7 +12,6 @@ mod speech;
 
 use speech::Speech;
 
-/// Has `read_inbox` called on the pill's thread.
 pub(super) fn wake() {
     // Before GTK draws, so a frame never shows an older state than it could.
     glib::idle_add_full(glib::Priority::DEFAULT, || {
@@ -70,7 +68,6 @@ impl Surface {
             window.set_visual(Some(&visual));
         }
         crate::system::linux_webview::never_take_the_keyboard(&window);
-        // Closing it from outside would leave Verenu without a pill.
         window.connect_delete_event(|_, _| glib::Propagation::Stop);
 
         let area = gtk::DrawingArea::new();
@@ -120,7 +117,6 @@ impl Surface {
 
     pub(super) fn close(mut self) {
         self.set_timer(None);
-        // The handlers find no pill any more.
         unsafe { self.window.destroy() };
     }
 
@@ -128,12 +124,10 @@ impl Surface {
         Shell(self.window.clone())
     }
 
-    /// How many pixels one unit of the canvas has.
     pub(super) fn scale(&self) -> f64 {
         f64::from(self.window.scale_factor().max(1))
     }
 
-    /// Calls `timer_fired` after this long, instead of whenever it was asked to before.
     pub(super) fn set_timer(&mut self, wait: Option<Duration>) {
         if let Some(timer) = self.timer.take() {
             timer.remove();
@@ -145,13 +139,10 @@ impl Surface {
         }));
     }
 
-    /// Calls `frame` once for every screen refresh for as long as it says so, and never
-    /// while the window is hidden.
     pub(super) fn start_ticking(&mut self) {
         self.area.add_tick_callback(|_, _| if frame() { glib::ControlFlow::Continue } else { glib::ControlFlow::Break });
     }
 
-    /// Shows this part of the canvas, given in pixels.
     pub(super) fn present(&mut self, _canvas: &Canvas, Area { left, top, right, bottom }: Area) {
         let scale = self.window.scale_factor().max(1);
         let (x, y) = (left.div_euclid(scale), top.div_euclid(scale));

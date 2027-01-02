@@ -80,7 +80,6 @@ def check(results, runs):
             off, on = of("off-echo"), of("on-echo")
             if off[2] < -40:
                 problems.append(f"{mic} {run}: the microphone did not hear the speakers")
-            # Later windows can hold a short burst when a busy computer drops audio.
             if any(off[at] - on[at] < 20 for at in (1, 2)):
                 problems.append(f"{mic} {run}: the echo is still there")
             if any(abs(of("on-echo-speech")[at] - of("off-quiet-speech")[at]) > 3 for at in range(4)):

@@ -7,7 +7,6 @@
   import { KEY_NOTE, PROVIDER_FACTS } from './providerFacts';
   import { saveProviderKey } from './providerKeys';
 
-  /** Connects an account in three steps: open the site, make a key, paste it. Also replaces a key that stopped working. */
   let {
     provider,
     replacing = false,
@@ -23,11 +22,9 @@
     replacing?: boolean;
     submitLabel?: string;
     autofocus?: boolean;
-    /** Set when the submit button is somewhere else, such as a dialog's footer. `busy` and `ready` say how to draw it. */
     formId?: string;
     busy?: boolean;
     ready?: boolean;
-    /** Called when a key is submitted. What it returns runs once the key is saved, because saving changes the page. */
     onconnect: () => (notice: string) => void;
     oncancel?: () => void;
   } = $props();
@@ -55,7 +52,6 @@
   function focusWhenAsked(node: HTMLInputElement) {
     if (!autofocus) return;
     requestAnimationFrame(() => { if (!node.form?.contains(document.activeElement)) node.focus({ preventScroll: true }); });
-    // Bring the steps and the field into view once the row has finished opening.
     const timer = setTimeout(() => node.form?.scrollIntoView({ block: 'nearest', behavior: reducedMotionEnabled() ? 'auto' : 'smooth' }), motionMs(MOTION_MS.base) + 40);
     return { destroy: () => clearTimeout(timer) };
   }

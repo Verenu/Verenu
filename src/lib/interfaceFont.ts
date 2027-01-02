@@ -14,7 +14,6 @@ export function normalizeInterfaceFont(value: unknown): InterfaceFont {
     : DEFAULT_INTERFACE_FONT;
 }
 
-/** The default font needs no attribute; theme.css swaps `--sans` for the others. */
 export function applyInterfaceFont(root: HTMLElement, font: InterfaceFont): void {
   if (font === DEFAULT_INTERFACE_FONT) delete root.dataset.font;
   else root.dataset.font = font;

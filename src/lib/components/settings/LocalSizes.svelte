@@ -10,7 +10,6 @@
   import { modelDisplayLabel } from './models';
   import { formatModelSize } from './providerFacts';
 
-  /** The on-device sizes: how big, how much memory, and one button each. */
   let {
     presets,
     activeId,
@@ -32,7 +31,6 @@
     pendingId: string | null;
     testing: boolean;
     test: { id: string; text: string } | null;
-    /** Cleanup models need a small engine besides their own file. */
     engineReady: boolean;
     onuse: (preset: Preset) => void;
     oncancel: (preset: Preset) => void;
@@ -43,14 +41,12 @@
   let deleting = $state<Preset | null>(null);
   let list = $state<HTMLElement | null>(null);
 
-  /** The button turns into Cancel once a download starts, so the keyboard follows it there. */
   async function start(preset: Preset, index: number) {
     onuse(preset);
     await tick();
     list?.children[index]?.querySelector<HTMLElement>('.cancel')?.focus({ preventScroll: true });
   }
 
-  // When a download ends, its Cancel button goes away. Keep the keyboard on the size it was for.
   let lastPending: string | null = null;
   $effect(() => {
     const ended = lastPending && !pendingId ? presets.findIndex(preset => preset.id === lastPending) : -1;
@@ -76,7 +72,6 @@
   const totalGb = $derived(Math.round(hardware.totalRamMb / 1024));
   const pending = (preset: Preset) => pendingId === preset.id || pendingId === `fallback-${preset.id}`;
 
-  /** One bar for every file of a size, weighted by how large each file is. */
   function percent(preset: Preset): number {
     const models = required(preset);
     const total = models.reduce((sum, model) => sum + model.sizeMb, 0);

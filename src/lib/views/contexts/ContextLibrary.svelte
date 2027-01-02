@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { invoke, listen } from '../../tauri';
+  import { createListenerScope } from '../../listenerScope';
   import type { Context, DictionaryEntry, Snippet } from '../../stores';
   import { contextsStore, EVERYWHERE_ID } from '../../contextsStore.svelte';
   import {
@@ -28,7 +29,6 @@
   const ORDER: Tab[] = ['vocabulary', 'snippets'];
   const PAGE = 50;
 
-  // The page is rebuilt for each group, so these never change while it is open.
   const contextId = untrack(() => context.id);
   const isEverywhere = contextId === EVERYWHERE_ID;
 
@@ -50,7 +50,6 @@
   const own = $derived({ vocabulary: terms.filter((entry) => entry.assigned_to_context !== false), snippets: phrases.filter((snippet) => snippet.assigned_to_context !== false) });
   const inherited = $derived({ vocabulary: terms.filter((entry) => entry.assigned_to_context === false), snippets: phrases.filter((snippet) => snippet.assigned_to_context === false) });
   const listInherited = $derived(showInherited || Boolean(q));
-  // A short list is faster to read than to search.
   const canSearch = $derived(Boolean(q) || (loadedOnce && (tab === 'vocabulary' ? dictionary : snippets).length > 8));
 
   let token = 0;
@@ -66,7 +65,6 @@
       if (current !== token) return;
       const nextWords = normalizeContextDictionary(words, contextId);
       const nextSnippets = saved ?? [];
-      // A menu may point at a row that just moved or left, so it only survives a load that changed nothing.
       if (menu && (JSON.stringify(nextWords) !== JSON.stringify(dictionary) || JSON.stringify(nextSnippets) !== JSON.stringify(snippets))) closeMenu();
       dictionary = nextWords;
       snippets = nextSnippets;
@@ -81,8 +79,7 @@
   }
 
   onMount(() => {
-    let mounted = true;
-    const stops: Array<() => void> = [];
+    const listeners = createListenerScope();
     const reload = () => { void load(); };
     const refresh = (event: { payload: DictionaryUpdatedPayload }) => { if (shouldRefreshContextDictionary(event.payload, contextId)) reload(); };
     const registrations = [
@@ -95,11 +92,9 @@
       }),
       listen('verenu:agent-contexts-changed', reload),
     ];
-    for (const registration of registrations) {
-      void registration.then((stop) => { if (mounted) stops.push(stop); else stop(); }).catch(() => {});
-    }
+    for (const registration of registrations) void listeners.track(registration).catch(() => {});
     reload();
-    return () => { mounted = false; token++; for (const stop of stops) stop(); };
+    return () => { token++; listeners.dispose(); };
   });
 
   function selectTab(next: Tab) {
@@ -112,7 +107,6 @@
     closeMenu();
   }
 
-  // ---- Row menu ----
   let menu = $state<{ kind: Kind; id: number; top: number; above: number; right: number } | null>(null);
   let menuArmed = $state(false);
   let menuMove = $state(false);
@@ -176,13 +170,11 @@
   }
 
   $effect(() => {
-    // On a phone the actions are a sheet, which closes itself and does not depend on where the row is.
     if (!menu || phone.on) return;
     const onpointerdown = (event: Event) => {
       if (event.target instanceof Element && event.target.closest('.item-kebab, .row-menu-fixed')) return;
       closeMenu();
     };
-    // The menu does not follow its row, so it closes once a scroll has moved the row.
     const onscroll = (event: Event) => {
       if (event.target instanceof Element && event.target.closest('.row-menu-fixed')) return;
       if (!menu || !menuTrigger || Math.abs(menuTrigger.getBoundingClientRect().bottom + 4 - menu.top) > 1) closeMenu();
@@ -195,7 +187,6 @@
     };
   });
 
-  /** A changed page moves the row the menu belongs to. */
   export function dismissMenu() { closeMenu(); }
 
   async function moveItem(targetId: number) {
@@ -210,7 +201,6 @@
     }
   }
 
-  /** Moving or deleting takes the focused row away, so the row that takes its place gets the focus. */
   async function leaveRow(work: () => Promise<unknown>) {
     const at = Array.from(section?.querySelectorAll('.item-kebab') ?? []).indexOf(menuTrigger as Element);
     await work();
@@ -235,7 +225,6 @@
     }
   }
 
-  // ---- Add and edit ----
   let modal = $state<Tab | null>(null);
   let editEntry = $state<DictionaryEntry | null>(null);
   let editSnippet = $state<Snippet | null>(null);
@@ -283,7 +272,6 @@
 {/snippet}
 
 {#snippet termRow(entry: DictionaryEntry, fromEverywhere: boolean)}
-  <!-- For the keyboard, Edit is the first item in the row's menu. -->
   <div class="item-row" role="presentation" class:inherited-only={fromEverywhere} onclick={(event) => { if (!fromEverywhere) onrowclick(() => openEntry(entry), event); }}>
     <span class="item-main">
       <span class="item-term" dir="auto">{entry.term}</span>
@@ -419,7 +407,6 @@
   .item-row { position: relative; display: flex; align-items: center; gap: var(--s-3); min-height: 48px; margin: 0 calc(-1 * var(--s-2)); padding: 8px 0 8px var(--s-2); border-radius: var(--r-sm); content-visibility: auto; contain-intrinsic-size: auto 48px; }
   .item-row:not(.inherited-only) { cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   .item-row:not(.inherited-only):hover { background: var(--control-hover); }
-  /* A filled line. Borders and shadows on this many rows make WebKit drop frames. */
   .item-row + .item-row::before { position: absolute; inset: 0 var(--s-2) auto; height: 1px; background: var(--line-soft); content: ''; }
   .item-main { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; }
   .item-term { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }

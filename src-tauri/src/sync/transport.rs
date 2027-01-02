@@ -9,18 +9,50 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio_rustls::server::TlsStream;
 
+macro_rules! check_signatures {
+    () => {
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+            verify_tls12_signature(
+                message,
+                cert,
+                dss,
+                &self.provider.signature_verification_algorithms,
+            )
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+            verify_tls13_signature(
+                message,
+                cert,
+                dss,
+                &self.provider.signature_verification_algorithms,
+            )
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.provider
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
+    };
+}
+
 #[derive(Debug)]
-pub struct AcceptAnyServer {
+struct AcceptAny {
     provider: CryptoProvider,
 }
 
-impl AcceptAnyServer {
-    pub fn new(provider: CryptoProvider) -> Arc<Self> {
-        Arc::new(Self { provider })
-    }
-}
-
-impl ServerCertVerifier for AcceptAnyServer {
+impl ServerCertVerifier for AcceptAny {
     fn verify_server_cert(
         &self,
         _end_entity: &CertificateDer<'_>,
@@ -32,53 +64,10 @@ impl ServerCertVerifier for AcceptAnyServer {
         Ok(ServerCertVerified::assertion())
     }
 
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
+    check_signatures!();
 }
 
-#[derive(Debug)]
-pub struct AcceptAnyClient {
-    provider: CryptoProvider,
-}
-
-impl AcceptAnyClient {
-    pub fn new(provider: CryptoProvider) -> Arc<Self> {
-        Arc::new(Self { provider })
-    }
-}
-
-impl ClientCertVerifier for AcceptAnyClient {
+impl ClientCertVerifier for AcceptAny {
     fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
         &[]
     }
@@ -92,48 +81,12 @@ impl ClientCertVerifier for AcceptAnyClient {
         Ok(ClientCertVerified::assertion())
     }
 
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
+    check_signatures!();
 }
 
-/// The compact link, chosen during the TLS handshake. Builds that do not know it, or know
-/// another version of its format, use the JSON messages of `protocol`. A test in `link`
-/// fails when the format changes. Raise the number then.
 pub const LINK: &[u8] = b"s2";
 const MESSAGES: &[u8] = b"j";
 
-/// A link can stay silent for hours, so the system checks now and then that it still works.
 pub fn keep_open(tcp: &TcpStream) {
     let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(900)).with_interval(Duration::from_secs(30));
     if let Err(error) = tcp.set_nodelay(true).and_then(|()| socket2::SockRef::from(tcp).set_tcp_keepalive(&keepalive)) {
@@ -153,7 +106,7 @@ pub fn server_config(
     let mut config = ServerConfig::builder_with_provider(provider.clone().into())
         .with_safe_default_protocol_versions()
         .map_err(|e| anyhow!("tls protocol setup failed: {e}"))?
-        .with_client_cert_verifier(AcceptAnyClient::new(provider))
+        .with_client_cert_verifier(Arc::new(AcceptAny { provider }))
         .with_single_cert(vec![cert], PrivateKeyDer::Pkcs8(key))
         .map_err(|e| anyhow!("tls server certificate rejected: {e}"))?;
     config.alpn_protocols = vec![LINK.to_vec(), MESSAGES.to_vec()];
@@ -170,7 +123,7 @@ pub fn client_config(
         .with_safe_default_protocol_versions()
         .map_err(|e| anyhow!("tls protocol setup failed: {e}"))?
         .dangerous()
-        .with_custom_certificate_verifier(AcceptAnyServer::new(provider))
+        .with_custom_certificate_verifier(Arc::new(AcceptAny { provider }))
         .with_client_auth_cert(vec![cert], PrivateKeyDer::Pkcs8(key))
         .map_err(|e| anyhow!("tls client certificate rejected: {e}"))?;
     Ok(Arc::new(config))

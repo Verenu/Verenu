@@ -1,32 +1,18 @@
-//! Turns a finished dictation into what a person would type into a search box.
-//!
-//! Speech models and cleanup write sentences: a capital at the start, commas, a period or question mark at the end. A
-//! search wants the words alone. This runs after cleanup, in plain code, so that the result is the same with every
-//! model and with cleanup off. It takes away marks and sentence capitals and never adds or reorders words.
 use crate::core::insertion;
 
-/// What the decision needs besides the text.
 #[derive(Clone, Copy, Debug)]
 pub struct Spoken<'a> {
-    /// The transcript before cleanup. A mark that was asked for by name ("question mark") stays.
     pub transcript: &'a str,
-    /// Vocabulary, snippet texts, and the pasted clipboard. They stay exactly as they are.
     pub verbatim: &'a [String],
-    /// The dictation language from the settings, or "auto".
     pub language: &'a str,
-    /// False when everything is in capitals on purpose.
     pub lower_sentence_starts: bool,
 }
 
-/// Marks that only structure a sentence. Colons, dashes, quotes and brackets stay, because they can be part of a
-/// query ("kind:music", "C:", an exact phrase).
 const MARKS: &str = ".,!?…;。、，．！？；؟،؛।॥";
-/// Scripts without spaces, whose marks also do the work of one.
 const WIDE_MARKS: &str = "。、，．！？；";
 const SENTENCE_ENDS: &str = ".!?…。．！？؟।॥";
 const CLOSERS: &str = "\"'”’»)]}」』）】›“‘";
 
-/// What the marks are called when somebody says them.
 const NAMES: &[(char, &[&str])] = &[
     ('.', &["period", "full stop", "dot", "punkt", "point", "punto", "ponto", "ponto final", "punt", "kropka", "точка", "крапка"]),
     (',', &["comma", "komma", "virgule", "coma", "virgola", "vírgula", "przecinek", "запятая", "кома"]),
@@ -44,7 +30,6 @@ const NAMES: &[(char, &[&str])] = &[
     ('…', &["ellipsis", "dot dot dot", "points de suspension", "puntos suspensivos", "auslassungspunkte"]),
 ];
 
-/// Abbreviations that keep their period in front of another word: "Dr. House", "St. Louis".
 const ABBREVIATIONS: &str = "dr mr mrs ms prof sr jr st vs mt ft approx dept fig inc ltd co corp nr bzw ca str hr fr mme mlle sra dra ud av rep sen gov gen lt col sgt";
 
 fn tokens(text: &str) -> Vec<String> {
@@ -54,7 +39,6 @@ fn tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Byte ranges of the verbatim texts, where they stand as whole words.
 fn kept_ranges(text: &str, verbatim: &[String]) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     for term in verbatim.iter().map(|term| term.trim()).filter(|term| !term.is_empty()) {
@@ -78,10 +62,8 @@ struct Request {
 }
 
 impl Request {
-    /// Did the user say the name of `mark` between these two pieces of the text?
     fn is_for(&self, mark: char, before: &str, after: &str) -> bool {
         let Some((_, names)) = NAMES.iter().find(|(known, _)| *known == mark) else { return false };
-        // The closest words are enough, and a long text stays quick.
         let near = |text: &str, end: bool| {
             let window: String = if end {
                 let skip = text.chars().count().saturating_sub(80);
@@ -94,7 +76,6 @@ impl Request {
         let (before, after) = (near(before, true), near(after, false));
         names.iter().any(|name| {
             let name: Vec<String> = name.split(' ').map(str::to_string).collect();
-            // "What is a question mark?" is about the mark.
             if before.ends_with(&name) {
                 return false;
             }
@@ -111,7 +92,6 @@ impl Request {
     }
 }
 
-/// "U.S", "a.m", "e.g", "Ph.D": the last period belongs to the word.
 fn is_dotted_acronym(word: &str) -> bool {
     word.eq_ignore_ascii_case("ph.d")
         || word.contains('.')
@@ -135,15 +115,12 @@ fn period_belongs_to_word(before: &str, after: &str, numbers_order: bool) -> boo
     ABBREVIATIONS.split(' ').any(|known| known == low)
         || low == "no" && next.is_ascii_digit()
         || initial && next.is_uppercase()
-        // "3. Oktober", "1. FC Köln"
         || numbers_order && !word.is_empty() && word.chars().all(|c| c.is_ascii_digit()) && next.is_alphabetic()
 }
 
-/// Languages that write "3rd" as "3.".
 const ORDINAL_PERIOD: &[&str] = &["de", "da", "cs", "pl", "tr", "no", "fi", "hu"];
 
 pub fn for_search(text: &str, spoken: &Spoken) -> String {
-    // A snippet on its own, or a vocabulary term.
     if spoken.verbatim.iter().any(|term| !term.trim().is_empty() && term.trim() == text.trim()) {
         return text.trim().to_string();
     }
@@ -157,10 +134,8 @@ pub fn for_search(text: &str, spoken: &Spoken) -> String {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let at = |i: usize| chars.get(i).map_or(text.len(), |(at, _)| *at);
     let mut out = String::with_capacity(text.len());
-    // Where a sentence started, in `out`.
     let mut starts = Vec::new();
     let mut sentence_starts = true;
-    // A search has one line, so a list loses its bullets.
     let bullet = |i: usize| {
         chars.get(i).is_some_and(|(at, c)| matches!(c, '-' | '•' | '*') && !is_kept(*at))
             && chars.get(i + 1).is_some_and(|(_, c)| *c == ' ')
@@ -179,7 +154,6 @@ pub fn for_search(text: &str, spoken: &Spoken) -> String {
             while i < chars.len() && chars[i].1.is_whitespace() && !is_kept(chars[i].0) {
                 i += 1;
             }
-            // French puts a space in front of its marks.
             let narrow = chars[from..i].iter().any(|(_, c)| matches!(c, '\u{a0}' | '\u{202f}'));
             if (language == "fr" || narrow) && chars.get(i).is_some_and(|(at, c)| "?!;".contains(*c) && !is_kept(*at)) {
                 let mut end = i;
@@ -247,7 +221,6 @@ pub fn for_search(text: &str, spoken: &Spoken) -> String {
     out.truncate(out.trim_end().len());
     if spoken.lower_sentence_starts {
         for start in starts.into_iter().rev() {
-            // A word in quotes, or with a symbol in front of it, is not there because a sentence starts.
             if out[..start].ends_with(|c: char| !c.is_whitespace()) {
                 continue;
             }
@@ -366,7 +339,6 @@ mod tests {
             ("was ist das fragezeichen", "Was ist das?", "de", "was ist das?"),
             ("c'est quoi point d'interrogation", "C'est quoi ?", "fr", "c'est quoi ?"),
             ("что это вопросительный знак", "Что это?", "ru", "что это?"),
-            // These are about the mark.
             ("What is a question mark?", "What is a question mark?", "en", "what is a question mark"),
             ("Victorian period.", "Victorian period.", "en", "Victorian period"),
             ("Oxford comma rules.", "Oxford comma, rules.", "en", "Oxford comma rules"),
@@ -386,7 +358,6 @@ mod tests {
         assert_eq!(with("Yahoo! stock price.", "", &["Yahoo!"], "en"), "Yahoo! stock price");
         assert_eq!(with("Panic! at the Disco.", "", &["Panic! at the Disco"], "en"), "Panic! at the Disco");
         assert_eq!(with("Open settings.", "", &["Open"], "en"), "Open settings");
-        // A term inside another word is not the term.
         assert_eq!(with("Opening hours.", "", &["Open"], "en"), "opening hours");
     }
 
@@ -425,7 +396,6 @@ mod tests {
         check("hi", &[("आज मौसम कैसा है।", "आज मौसम कैसा है")]);
     }
 
-    /// Words are never added, lost, or reordered, and odd input does not panic.
     #[test]
     fn only_marks_spaces_and_case_can_change() {
         const PARTS: &[&str] = &[

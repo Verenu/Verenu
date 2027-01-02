@@ -8,7 +8,6 @@ function topMenu(): HTMLElement | null {
   return [...document.querySelectorAll<HTMLElement>(MENU)].filter(live).pop() ?? null;
 }
 
-/** The dialog on top: the highest layer wins, and the later one wins a tie. */
 function topDialog(): HTMLElement | null {
   let top: HTMLElement | null = null;
   let layer = -Infinity;
@@ -29,14 +28,9 @@ const hook = () => [...document.querySelectorAll<HTMLElement>('[data-back]')].fi
 const escape = (node: HTMLElement) =>
   node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 
-/**
- * One step back: close the menu or popup on top, then the open page, then go to Home. False means there
- * is nothing left to close and the app should step aside.
- */
 export function goBack(): boolean {
   const layer = topMenu() ?? topDialog();
   if (layer) {
-    // Every popup already closes on Escape, including the ones that refuse while they save.
     escape(layer);
     haptic('light');
     return true;
@@ -61,14 +55,12 @@ export function goBack(): boolean {
   return false;
 }
 
-/** The page under a back swipe follows the finger. Popups only close once the swipe is let go. */
 function previewBack(progress: number | null): void {
   if (progress !== null && (topMenu() || topDialog() || hook())) return;
   const slot = currentSlot();
   if (slot?.open && !slot.split) slot.preview?.(progress);
 }
 
-/** Connects the system's back gesture, and dims the status bar while a popup is open. */
 export function startBack(): () => void {
   const target = window as unknown as { __verenuBack?: (phase: string, progress: number) => void };
   target.__verenuBack = (phase, progress) => {
@@ -86,7 +78,6 @@ export function startBack(): () => void {
     if (dim !== dimmed) setNativeDim((dimmed = dim));
   };
   const queue = () => { raf ||= requestAnimationFrame(tell); };
-  // Popups come from many places, so watch for them instead of asking each one to report itself.
   const observer = new MutationObserver(queue);
   observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-modal', 'inert'] });
   queue();

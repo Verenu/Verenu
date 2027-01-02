@@ -1,5 +1,3 @@
-//! The native side of the dictation pill: one transparent window that stays the
-//! same size and shows whatever state the pipeline publishes.
 use super::pill_position::{self, PillEdge, PillPlacement, PILL_CANVAS_HEIGHT, PILL_CANVAS_WIDTH};
 use super::pill_window::PillWindow;
 use super::steps::Steps;
@@ -8,22 +6,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 
-/// Keeps the Linux window mapped until the capsule has finished leaving.
 #[cfg(target_os = "linux")]
 const LINUX_EXIT_ANIMATION_MS: u64 = 320;
 
 static REVEAL_GEN: AtomicU64 = AtomicU64::new(0);
 static PILL_VISUALLY_ACTIVE: AtomicBool = AtomicBool::new(false);
-/// Counts how often the pill has left, for whoever may have missed it.
 static DEPARTURES: AtomicU64 = AtomicU64::new(0);
-/// Whether the Linux window is currently mapped, so a state change on a visible
-/// pill can skip every compositor round trip.
 #[cfg(target_os = "linux")]
 static LINUX_PILL_MAPPED: AtomicBool = AtomicBool::new(false);
 
 struct PillInput {
     interactive: bool,
-    /// The capsule in canvas CSS pixels, reported by the frontend.
     rect: Option<[i32; 4]>,
 }
 static PILL_INPUT: Mutex<PillInput> = Mutex::new(PillInput { interactive: false, rect: None });
@@ -32,15 +25,12 @@ static PILL_INPUT: Mutex<PillInput> = Mutex::new(PillInput { interactive: false,
 struct PillSnapshot {
     state: String,
     context: Option<String>,
-    /// The context names an app that is recording, not a Context.
     context_is_app: bool,
-    /// Name of the cleanup level this dictation will use, or "none".
     cleanup: Option<String>,
     monitor_scale: Option<f64>,
     edge: &'static str,
     message: Option<String>,
     stage: Option<&'static str>,
-    /// Length of the earlier recording that this one continues.
     carried_ms: u64,
     steps: Steps,
     revision: u64,
@@ -95,7 +85,6 @@ impl PillSnapshot {
     fn set_state(&mut self, state: &str, message: Option<&str>) {
         self.revision += 1;
         self.state_revision = self.revision;
-        // Whatever follows an error has its own story, or none.
         if self.state == "error" {
             self.steps.close();
         }
@@ -110,7 +99,6 @@ impl PillSnapshot {
             self.stage = None;
             self.stage_revision = self.revision;
         }
-        // The steps belong to one dictation, up to and including how it ended.
         if !matches!(state, "processing" | "loading_local_model" | "done" | "error" | "paste_failed" | "copied" | "clipboard_warning") {
             self.steps.close();
         }
@@ -125,7 +113,6 @@ impl PillSnapshot {
         self.message_revision = self.revision;
     }
 
-    /// Other words for the same state.
     fn set_message(&mut self, message: &str) {
         self.revision += 1;
         self.message_revision = self.revision;
@@ -160,7 +147,6 @@ impl PillSnapshot {
         self.stage = next;
     }
 
-    /// Counts as news on its own, or the page would ignore it as a repeat.
     fn set_edge(&mut self, edge: &'static str) {
         if self.edge != edge {
             self.revision += 1;
@@ -185,17 +171,12 @@ impl PillSnapshot {
 static CURRENT_PILL_SNAPSHOT: Mutex<PillSnapshot> = Mutex::new(PillSnapshot::new());
 static PENDING_PILL_CONTEXT: Mutex<Option<String>> = Mutex::new(None);
 
-/// Changes the snapshot and sends it while still holding the lock, so two
-/// threads can never deliver their updates in the wrong order.
 fn publish(
     snapshot: &Mutex<PillSnapshot>,
     change: impl FnOnce(&mut PillSnapshot),
     emit: impl FnOnce(&PillSnapshot),
 ) {
-    let mut snapshot = match snapshot.lock() {
-        Ok(snapshot) => snapshot,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut snapshot = snapshot.lock().unwrap_or_else(|error| error.into_inner());
     change(&mut snapshot);
     emit(&snapshot);
 }
@@ -215,15 +196,11 @@ fn publish_to_pill(app: &AppHandle, change: impl FnOnce(&mut PillSnapshot)) {
     });
 }
 
-/// `change` says whether there is anything new to send.
 pub(super) fn change_steps(app: &AppHandle, change: impl FnOnce(&mut Steps) -> bool) {
     if is_overtaken(app) {
         return;
     }
-    let mut snapshot = match CURRENT_PILL_SNAPSHOT.lock() {
-        Ok(snapshot) => snapshot,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut snapshot = CURRENT_PILL_SNAPSHOT.lock().unwrap_or_else(|error| error.into_inner());
     if change(&mut snapshot.steps) {
         snapshot.revision += 1;
         send_snapshot(app, &snapshot);
@@ -236,23 +213,16 @@ pub(crate) fn queue_pill_context(context: &str) {
     }
 }
 
-/// Label of the app that owns the running dictation.
 fn current_app(app: &AppHandle) -> Option<String> {
-    let state = app.try_state::<SharedState>()?;
-    let guard = state.lock().ok()?;
-    guard.current_app().map(|session| session.label())
+    with_state(app, None, |state| state.current_app().map(|session| session.label()))
 }
 
 const APP_RECORDING: &str = "handsfree";
 
-/// The user must see that another app is recording, so late events of earlier dictations
-/// cannot change or hide the pill.
 fn app_keeps_pill(app: &AppHandle, next: &str) -> bool {
-    next != APP_RECORDING
-        && app.try_state::<SharedState>().is_some_and(|state| state.lock().is_ok_and(|state| state.pill_is_held_by_app()))
+    next != APP_RECORDING && with_state(app, false, |state| state.pill_is_held_by_app())
 }
 
-/// Messages the user may have to act on.
 fn needs_an_answer(state: &str) -> bool {
     matches!(state, "error" | "paste_failed" | "copied" | "clipboard_warning" | "cancelled" | "interrupted")
 }
@@ -267,13 +237,11 @@ fn with_state<T>(app: &AppHandle, fallback: T, read: impl FnOnce(&mut super::App
     }
 }
 
-/// Whether the current task works for a dictation that the user has moved on from.
 pub(super) fn is_overtaken(app: &AppHandle) -> bool {
     let run = super::queue::current_run();
     run.is_some() && with_state(app, false, |state| state.pill_owner(run) == super::queue::PillOwner::Newer)
 }
 
-/// Shows what an older dictation is doing, or had to say, once the newer one is over.
 pub(crate) fn settle_pill(app: &AppHandle) {
     let (is_older, notice) = with_state(app, (false, None), |state| {
         (state.pill_owner(None) == super::queue::PillOwner::Older, state.take_notice_if_idle())
@@ -282,7 +250,6 @@ pub(crate) fn settle_pill(app: &AppHandle) {
     if is_older && matches!(current.as_str(), "idle" | "recording" | "handsfree" | "muted" | "unmuted") {
         show_pill(app, "processing");
     }
-    // One Retry covers both failures.
     if let Some(notice) = notice.filter(|notice| notice.state != "error" || current != "error") {
         if super::start_stop_sounds_enabled(app) {
             crate::media::sound::play(crate::media::sound::SoundCue::Error);
@@ -291,7 +258,6 @@ pub(crate) fn settle_pill(app: &AppHandle) {
     }
 }
 
-/// Puts the pill back if an event that raced with the start of an app recording replaced it.
 pub(crate) fn keep_app_pill(app: &AppHandle) {
     if crate::is_dev_session() || !app_keeps_pill(app, "") {
         return;
@@ -333,7 +299,6 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
     if PillWindow::find(app).is_some() {
         return false;
     }
-    // The place of the window before says nothing about this one.
     with_state(app, (), |state| state.pill_placement_stale = true);
     #[cfg(native_pill)]
     if !super::native_pill::is_replaced_by_page(app) {
@@ -342,7 +307,6 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
         super::native_pill::Window::open(app);
         return true;
     }
-    // Its own renderer, so it survives the main window.
     let result = build_pill(app);
 
     match result {
@@ -356,7 +320,6 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
             }
             pill.set_background_color(Some(tauri::utils::config::Color(0, 0, 0, 0)))
                 .ok();
-            // Until it has buttons to press, all clicks are for the windows below.
             #[cfg(not(target_os = "linux"))]
             pill.set_ignore_cursor_events(true).ok();
             harden_pill_window(&pill);
@@ -369,26 +332,21 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
     }
 }
 
-/// The native pill has no window, so the page takes over what it was about to show.
 #[cfg(native_pill)]
 pub(super) fn fall_back_to_page(app: &AppHandle) {
     let shown = shown_edge();
     let generation = REVEAL_GEN.load(Ordering::SeqCst);
     let created = create_pill_if_needed(app);
     let Some(pill) = PillWindow::find(app) else {
-        // Nobody may be recorded without seeing it.
         if let Some(session) = with_state(app, None, |state| state.current_app().cloned()) {
             log::error!("app dictation: stopped because the pill cannot be shown");
             crate::app_dictation::cancel(app, &session, crate::app_dictation::CancelReason::ByApp);
         }
         return;
     };
-    // A page that was there already has shown it all.
     if !created || !is_on_screen() {
         return;
     }
-    // Only the window is new. The page asks for the snapshot once it has loaded, and says
-    // then where its buttons are. Setting the state again would lose half of the snapshot.
     let moved = next_pill_placement(app, &pill, None);
     let state = current_pill_state();
     reveal_pill(app, &pill, &state, None, moved, shown, generation.wrapping_sub(1));
@@ -416,11 +374,9 @@ fn build_pill(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .build()
 }
 
-/// Makes the pill, so the first dictation does not have to wait for it.
 #[cfg(desktop)]
 pub(crate) fn initialize_pill(app: &AppHandle) {
     create_pill_if_needed(app);
-    // Off Linux, a page starts to work once its window is shown. There is nothing to see yet.
     #[cfg(not(target_os = "linux"))]
     if matches!(PillWindow::find(app), Some(PillWindow::Page(_))) {
         show_pill(app, "idle");
@@ -433,7 +389,6 @@ pub(crate) fn pill_is_page(app: &AppHandle) -> bool {
     matches!(PillWindow::find(app), Some(PillWindow::Page(_)))
 }
 
-/// Follows a choice between the native pill and the page. One on screen stays until it has left.
 #[cfg(native_pill)]
 pub(crate) fn replace_pill(app: &AppHandle) {
     let wants_page = super::native_pill::is_replaced_by_page(app);
@@ -470,7 +425,6 @@ pub(crate) fn replace_pill(app: &AppHandle) {
             .ok();
         }
     }
-    // The old window has to be gone first: both have the same name.
     for _ in 0..50 {
         if PillWindow::find(app).is_none() {
             create_pill_if_needed(app);
@@ -578,8 +532,6 @@ fn harden_pill_window<R: Runtime>(pill: &WebviewWindow<R>) {
 #[cfg(not(target_os = "windows"))]
 fn harden_pill_window<R: Runtime>(_pill: &WebviewWindow<R>) {}
 
-/// Opens or closes the pill to the pointer. Only the capsule ever takes clicks;
-/// the transparent canvas around it always belongs to the window underneath.
 fn apply_pill_hit_testing(pill: &PillWindow, interactive: bool) {
     if let Ok(mut input) = PILL_INPUT.lock() {
         input.interactive = interactive;
@@ -604,12 +556,10 @@ pub(super) fn departures() -> u64 {
     DEPARTURES.load(Ordering::SeqCst)
 }
 
-/// The capsule in canvas coordinates, whether or not it accepts clicks.
 pub(super) fn capsule_rect() -> Option<[i32; 4]> {
     PILL_INPUT.lock().ok().and_then(|input| input.rect)
 }
 
-/// The capsule in canvas coordinates while it accepts clicks.
 pub(super) fn clickable_rect() -> Option<[i32; 4]> {
     PILL_INPUT
         .lock()
@@ -621,7 +571,6 @@ pub(super) fn clickable_rect() -> Option<[i32; 4]> {
 /// `pill_pointer` flips this as the pointer crosses the capsule.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn set_native_click_through(pill: &PillWindow, click_through: bool) {
-    // Where the page is the only one, there is nothing to choose from.
     #[allow(clippy::infallible_destructuring_match)]
     let pill = match pill {
         PillWindow::Page(pill) => pill,
@@ -693,7 +642,6 @@ pub(crate) fn show_pill(app: &AppHandle, state: &str) {
     show_pill_msg(app, state, None);
 }
 
-/// Changes the state of a pill that is already where it belongs.
 pub(crate) fn update_pill_state(app: &AppHandle, state: &str) {
     if app_keeps_pill(app, state) {
         return;
@@ -725,39 +673,37 @@ fn show_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
         return;
     }
     show_native_pill_msg(app, state, message);
-    // A recording can be cancelled while its pill is on the way. That hid the pill before
-    // it was there, and nothing else would.
     if matches!(state, "recording" | APP_RECORDING) && with_state(app, false, |state| state.lifecycle.is_idle()) {
         hide_pill(app);
     }
 }
 
 fn show_native_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
-    let created = create_pill_if_needed(app);
-    let Some(pill) = PillWindow::find(app) else {
+    let Some(pill) = ready_pill(app) else {
         return;
     };
-    if created {
-        wait_for_pill_frontend(app, &pill);
-    }
     let on_screen = is_on_screen();
     let shown = shown_edge();
     let generation = next_reveal();
-    // A visible pill is shown on the edge it is on first. If another one is chosen
-    // by now, it then makes the same trip as for a choice in Settings.
     let from = on_screen
         .then(|| super::pill_flight::starting_edge(shown, configured_edge(app)))
         .flatten();
     let moved = next_pill_placement(app, &pill, from);
     reveal_pill(app, &pill, state, message, moved, shown, generation);
-    // Settings leaves a choice made meanwhile to this. It saves before it looks for
-    // a pill, and the state is out by now, so one of the two always sees the other.
     if shown_edge() != configured_edge(app).as_str() {
         replay_pill_state(app);
     }
 }
 
-/// The edge the page was last told about.
+fn ready_pill(app: &AppHandle) -> Option<PillWindow> {
+    let created = create_pill_if_needed(app);
+    let pill = PillWindow::find(app)?;
+    if created {
+        wait_for_pill_frontend(app, &pill);
+    }
+    Some(pill)
+}
+
 fn shown_edge() -> &'static str {
     CURRENT_PILL_SNAPSHOT.lock().map_or("", |snapshot| snapshot.edge)
 }
@@ -765,7 +711,6 @@ fn shown_edge() -> &'static str {
 fn wait_for_pill_frontend(app: &AppHandle, pill: &PillWindow) {
     use std::time::{Duration, Instant};
 
-    // Only a page has to load first.
     #[allow(irrefutable_let_patterns)]
     let PillWindow::Page(_) = pill else { return };
 
@@ -781,7 +726,6 @@ fn wait_for_pill_frontend(app: &AppHandle, pill: &PillWindow) {
     }
 }
 
-/// Where the pill has to go before it is shown, or `None` if it is there.
 struct PillMove {
     placement: PillPlacement,
     edge: PillEdge,
@@ -789,15 +733,8 @@ struct PillMove {
 }
 
 fn next_pill_placement(app: &AppHandle, pill: &PillWindow, edge: Option<PillEdge>) -> Option<PillMove> {
-    let (target_point, cached, stale) = {
-        let state = app.try_state::<SharedState>()?;
-        let guard = state.lock().ok()?;
-        (
-            guard.target.display_point,
-            guard.pill_placement,
-            guard.pill_placement_stale,
-        )
-    };
+    let (target_point, cached, stale) =
+        with_state(app, None, |state| Some((state.target.display_point, state.pill_placement, state.pill_placement_stale)))?;
     if !stale && cached.is_some() {
         return None;
     }
@@ -816,24 +753,19 @@ fn next_pill_placement(app: &AppHandle, pill: &PillWindow, edge: Option<PillEdge
     let scale = None;
 
     let placement = pill_position::resolve_pill_placement(pill, target_point, edge);
-    if let Some(state) = app.try_state::<SharedState>() {
-        if let Ok(mut guard) = state.lock() {
-            guard.pill_placement = placement.or(cached);
-            guard.pill_placement_stale = false;
-        }
-    }
+    with_state(app, (), |state| {
+        state.pill_placement = placement.or(cached);
+        state.pill_placement_stale = false;
+    });
     match placement {
         Some(placement) => Some(PillMove { placement, edge, scale }),
         None => {
-            // Nothing can move the window here, but the capsule still has to
-            // know which side of its canvas to hold on to.
             publish_to_pill(app, |snapshot| snapshot.set_edge(edge.as_str()));
             None
         }
     }
 }
 
-/// Ends a flight exactly where the pill belongs.
 pub(super) fn put_pill_at(app: &AppHandle, pill: &PillWindow, placement: PillPlacement) {
     pill_position::apply_pill_placement(pill, placement);
     #[cfg(target_os = "linux")]
@@ -842,13 +774,10 @@ pub(super) fn put_pill_at(app: &AppHandle, pill: &PillWindow, placement: PillPla
     let _ = app;
 }
 
-/// Where the pill belongs may be somewhere else now, also if it is not on screen.
 #[cfg(all(native_pill, not(target_os = "linux")))]
 pub(super) fn screens_changed(app: &AppHandle) {
-    // The window that is typed in can have moved along with its screen.
     let target = with_state(app, None, |state| Some(state.target.clone()));
     let refreshed = target.map(|target| match target.id {
-        // A recording in the window of Verenu itself.
         0 => (0, app.get_webview_window("main").and_then(|main| crate::core::window_geometry::capture_webview_center(&main)).or(target.display_point)),
         id => (id, target.refreshed().display_point),
     });
@@ -863,16 +792,11 @@ pub(super) fn screens_changed(app: &AppHandle) {
     move_pill(app, false);
 }
 
-/// The page has noticed its new edge and starts moving, so the window does too.
 pub(crate) fn move_pill(app: &AppHandle, animate: bool) {
     let Some(pill) = PillWindow::find(app).filter(|_| is_on_screen()) else {
         return;
     };
-    if let Some(state) = app.try_state::<SharedState>() {
-        if let Ok(mut guard) = state.lock() {
-            guard.pill_placement_stale = true;
-        }
-    }
+    with_state(app, (), |state| state.pill_placement_stale = true);
     let Some(moved) = next_pill_placement(app, &pill, None) else {
         return;
     };
@@ -885,27 +809,20 @@ pub(crate) fn move_pill(app: &AppHandle, animate: bool) {
 }
 
 fn next_reveal() -> u64 {
-    // On both sides: `SeenPill` may not see the new number without it, and `leaves_the_screen`
-    // may not take it away from the new number.
     PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
     let generation = REVEAL_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
     PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
     generation
 }
 
-/// What a reveal adds to the snapshot besides its state.
 struct Reveal {
     edge: Option<(&'static str, Option<f64>)>,
-    /// The page's edge when `edge` was decided.
     shown: &'static str,
     context: Option<(String, bool)>,
     carried_ms: u64,
 }
 
 impl Reveal {
-    /// `state` is `None` when a newer reveal or a hide overtook this one while the window opened.
-    /// Returns false if the pill was sent to another edge meanwhile. That choice stands, and
-    /// the window has to follow it.
     fn apply(&self, snapshot: &mut PillSnapshot, state: Option<(&str, Option<&str>)>) -> bool {
         let mut in_place = true;
         if let Some((edge, scale)) = self.edge {
@@ -928,18 +845,12 @@ impl Reveal {
     }
 }
 
-/// How much of the recording was made before it was cancelled and continued.
 fn carried_ms(app: &AppHandle) -> u64 {
     use super::state::DictationLifecycle::{Recording, Starting};
-    app.try_state::<SharedState>()
-        .and_then(|state| {
-            let state = state.lock().ok()?;
-            match &state.lifecycle {
-                Starting { prepend_audio } | Recording { prepend_audio, .. } => prepend_audio.as_ref().map(|audio| audio.duration_ms),
-                _ => None,
-            }
-        })
-        .unwrap_or(0)
+    with_state(app, 0, |state| match &state.lifecycle {
+        Starting { prepend_audio } | Recording { prepend_audio, .. } => prepend_audio.as_ref().map_or(0, |audio| audio.duration_ms),
+        _ => 0,
+    })
 }
 
 fn reveal_pill(
@@ -952,7 +863,6 @@ fn reveal_pill(
     generation: u64,
 ) {
     let queued = PENDING_PILL_CONTEXT.lock().ok().and_then(|mut slot| slot.take());
-    // The pill names a recording app from its first frame.
     let app_label = (state == APP_RECORDING).then(|| current_app(app)).flatten();
     let reveal = Reveal {
         edge: moved.as_ref().map(|moved| (moved.edge.as_str(), moved.scale)),
@@ -961,8 +871,6 @@ fn reveal_pill(
         carried_ms: carried_ms(app),
     };
     let clickable = clickable_rect().is_some();
-    // Only a new state takes the buttons away. Without one, the page may have reported
-    // them already, and says nothing about them again.
     let is_new = REVEAL_GEN.load(Ordering::SeqCst) == generation;
     let close_to_clicks = || {
         if is_new {
@@ -972,7 +880,6 @@ fn reveal_pill(
             apply_linux_input_region(pill);
         }
     };
-    // A pill already on its way to a new edge keeps flying. It only learns where to.
     #[cfg(target_os = "linux")]
     let visible = LINUX_PILL_MAPPED.load(Ordering::SeqCst);
     #[cfg(not(target_os = "linux"))]
@@ -985,7 +892,6 @@ fn reveal_pill(
         super::pill_pointer::watch(pill.clone());
     }
     let announce = |app: &AppHandle| {
-        // Checked under the snapshot lock: whatever comes later publishes after this.
         let mut in_place = true;
         publish_to_pill(app, |snapshot| {
             let latest = REVEAL_GEN.load(Ordering::SeqCst) == generation;
@@ -1003,7 +909,6 @@ fn reveal_pill(
             close_to_clicks();
         }
         if mapped && (moved.is_none() || flying) {
-            // Already on screen and in place or on its way: the state is all that changes.
             announce(app);
         } else {
             super::pill_flight::cancel();
@@ -1065,8 +970,6 @@ fn reveal_pill(
             });
         }
         announce(app);
-        // Hidden while it has nothing to show. It hears what to show first, so a pill that
-        // has just finished leaving cannot take the window along.
         #[cfg(native_pill)]
         if let (PillWindow::Native(native), true) = (pill, state != "idle") {
             native.show();
@@ -1083,9 +986,7 @@ fn place_linux_pill(app: &AppHandle, just_shown: bool) {
     {
         return;
     }
-    let placement = app
-        .try_state::<SharedState>()
-        .and_then(|state| state.lock().ok().and_then(|guard| guard.pill_placement));
+    let placement = with_state(app, None, |state| state.pill_placement);
     let window = if just_shown {
         hyprland::pill_window_after_show()
     } else {
@@ -1127,7 +1028,6 @@ fn pill_state_has_clickable_buttons(state: &str) -> bool {
     matches!(
         state,
         "handsfree"
-            // These only have the button that opens the list of steps.
             | "processing"
             | "loading_local_model"
             | "done"
@@ -1153,15 +1053,10 @@ fn pill_interactivity_for_state(
     }
 }
 
-/// Keeps the updates about other devices in order, wherever they come from.
 static MUTED_PILL: Mutex<()> = Mutex::new(());
-/// The reveal that showed the muted pill. Any later one belongs to someone else.
 static MUTED_REVEAL: AtomicU64 = AtomicU64::new(0);
 
-/// Shows which other device keeps this one silent, for as long as `who` has an answer. Anything
-/// about a dictation on this device comes first, so this has to be called again after one.
 pub(crate) fn show_muted_pill(app: &AppHandle, who: impl FnOnce() -> Option<String>) {
-    // A dev session has no window of its own to show it in.
     if crate::is_dev_session() {
         return;
     }
@@ -1180,7 +1075,6 @@ pub(crate) fn show_muted_pill(app: &AppHandle, who: impl FnOnce() -> Option<Stri
     }
 }
 
-/// The user has turned the sound back on. Says so for a moment, and then leaves by itself.
 pub(crate) fn show_unmuted_pill(app: &AppHandle) {
     let _order = MUTED_PILL.lock().unwrap_or_else(|error| error.into_inner());
     let seen = SeenPill::now();
@@ -1189,8 +1083,6 @@ pub(crate) fn show_unmuted_pill(app: &AppHandle) {
     }
 }
 
-/// The pill at one moment. Whatever is shown after it stays: a dictation that fails at once is
-/// over again soon, but its warning is still to be read.
 struct SeenPill {
     generation: u64,
     is_active: bool,
@@ -1199,12 +1091,10 @@ struct SeenPill {
 
 impl SeenPill {
     fn now() -> Self {
-        // In this order: whoever shows something counts first, and publishes last.
         let generation = REVEAL_GEN.load(Ordering::SeqCst);
         Self { generation, is_active: is_on_screen(), state: current_pill_state() }
     }
 
-    /// The next generation, if the pill was free or about muting then, and is untouched since.
     fn claim(&self, reveals: &AtomicU64, about_muting: u64) -> Option<u64> {
         let was_free = self.state == "idle" && !self.is_active;
         let next = self.generation.wrapping_add(1);
@@ -1215,8 +1105,6 @@ impl SeenPill {
 }
 
 fn reveal_about_muting(app: &AppHandle, seen: SeenPill, state: &str, message: Option<&str>) {
-    // Counted under the lock that starts a dictation, so one that starts now always comes
-    // after this and keeps the pill.
     let claim = || {
         with_state(app, None, |state| {
             let is_free = state.lifecycle.is_idle() && !state.has_more_to_show() && state.pill_owner(None) == super::queue::PillOwner::Mine;
@@ -1225,13 +1113,9 @@ fn reveal_about_muting(app: &AppHandle, seen: SeenPill, state: &str, message: Op
             Some(generation)
         })
     };
-    let created = create_pill_if_needed(app);
-    let Some(pill) = PillWindow::find(app) else {
+    let Some(pill) = ready_pill(app) else {
         return;
     };
-    if created {
-        wait_for_pill_frontend(app, &pill);
-    }
     let shown = shown_edge();
     let Some(generation) = claim() else { return };
     MUTED_REVEAL.store(generation, Ordering::SeqCst);
@@ -1239,7 +1123,6 @@ fn reveal_about_muting(app: &AppHandle, seen: SeenPill, state: &str, message: Op
     reveal_pill(app, &pill, state, message, moved, shown, generation);
 }
 
-/// Returns false if something newer than `generation` is shown, which stays then.
 fn leaves_the_screen(generation: u64) -> bool {
     if REVEAL_GEN.load(Ordering::SeqCst) != generation {
         return false;
@@ -1252,8 +1135,6 @@ fn leaves_the_screen(generation: u64) -> bool {
     leaves
 }
 
-/// Another device ends its dictation whenever it likes, also in the very moment that one starts
-/// here. So this only ever hides the pill that it has shown itself.
 fn end_muted_pill(app: &AppHandle) {
     let shown = MUTED_REVEAL.load(Ordering::SeqCst);
     let generation = shown.wrapping_add(1);
@@ -1272,7 +1153,6 @@ fn end_muted_pill(app: &AppHandle) {
     let Some(pill) = PillWindow::find(app).filter(|_| forget_buttons(generation)) else {
         return;
     };
-    // From what is noted by now. A newer pill can have buttons already.
     #[cfg(target_os = "linux")]
     apply_linux_input_region(&pill);
     #[cfg(not(target_os = "linux"))]
@@ -1284,9 +1164,7 @@ fn end_muted_pill(app: &AppHandle) {
     unmap_after_exit(app, generation);
 }
 
-/// Returns false if something newer than `generation` is shown, whose buttons these are then.
 fn forget_buttons(generation: u64) -> bool {
-    // A pill publishes itself under this lock before it says where its buttons are.
     let _published = CURRENT_PILL_SNAPSHOT.lock();
     let is_latest = REVEAL_GEN.load(Ordering::SeqCst) == generation;
     if let Some(mut input) = PILL_INPUT.lock().ok().filter(|_| is_latest) {
@@ -1295,12 +1173,8 @@ fn forget_buttons(generation: u64) -> bool {
     is_latest
 }
 
-/// Hides the pill once its exit has played. The frontend passes the state it
-/// dismissed, so a dictation that started in the meantime keeps its pill.
 pub(crate) fn dismiss_pill(app: &AppHandle, expected_state: Option<&str>) {
     if expected_state == Some("unmuted") {
-        // Nobody waits for this one to go, so a dictation can start in the same moment. Not on
-        // the UI thread, which whoever holds the lock may be waiting for.
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let _order = MUTED_PILL.lock().unwrap_or_else(|error| error.into_inner());
@@ -1333,8 +1207,6 @@ pub(crate) fn hide_pill(app: &AppHandle) {
         }
     }
     let Some(pill) = PillWindow::find(app) else {
-        // The page that takes over from a native pill may be on its way. It must not show
-        // what is over by then.
         PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
         REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
         publish_to_pill(app, |snapshot| snapshot.set_state("idle", None));
@@ -1346,7 +1218,6 @@ pub(crate) fn hide_pill(app: &AppHandle) {
         input.rect = None;
     }
     let generation = REVEAL_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
-    // Again, because the pill can have been shown since the first time.
     leaves_the_screen(generation);
     #[cfg(target_os = "linux")]
     let was_idle = current_pill_state() == "idle";
@@ -1379,7 +1250,6 @@ fn unmap_after_exit(app: &AppHandle, generation: u64) {
     });
 }
 
-/// The dismissed message or recording makes room for the older dictation.
 fn settle_after_hiding(app: &AppHandle) {
     if with_state(app, false, |state| state.pill_owner(None) == super::queue::PillOwner::Older) && needs_an_answer(&current_pill_state()) {
         show_pill(app, "processing");
@@ -1388,13 +1258,11 @@ fn settle_after_hiding(app: &AppHandle) {
     }
 }
 
-/// An older dictation that ends after a newer one leaves the newer one's message on screen.
 fn keeps_newer_message(app: &AppHandle) -> bool {
     needs_an_answer(&current_pill_state())
         && with_state(app, false, |state| state.is_returned(super::queue::current_run()))
 }
 
-/// Ends a successful dictation with a short confirmation.
 pub(super) fn show_done_pill(app: &AppHandle) {
     if app_keeps_pill(app, "done")
         || is_overtaken(app)
@@ -1414,11 +1282,8 @@ pub(super) fn show_done_pill(app: &AppHandle) {
     update_pill_state(app, "done");
 }
 
-/// How long the preview is seen on its old edge before it leaves for the new one.
 const PREVIEW_HEAD_START: std::time::Duration = std::time::Duration::from_millis(170);
 
-/// Follows a new choice in Settings at once. A pill on screen moves there, also
-/// in the middle of a dictation. Without one, a preview makes the trip.
 pub(crate) fn preview_pill_edge(app: &AppHandle) {
     let state = current_pill_state();
     let busy = !matches!(state.as_str(), "idle" | "preview");
@@ -1427,33 +1292,25 @@ pub(crate) fn preview_pill_edge(app: &AppHandle) {
         return;
     }
     let idle = |then: &dyn Fn()| {
-        app.try_state::<SharedState>().is_some_and(|state| {
-            state.lock().is_ok_and(|mut guard| {
-                guard.pill_placement_stale = true;
-                let idle = guard.lifecycle.is_idle();
-                if idle {
-                    then();
-                }
-                idle
-            })
+        with_state(app, false, |state| {
+            state.pill_placement_stale = true;
+            let idle = state.lifecycle.is_idle();
+            if idle {
+                then();
+            }
+            idle
         })
     };
     if busy || !idle(&|| ()) {
         return;
     }
-    let created = create_pill_if_needed(app);
-    let Some(pill) = PillWindow::find(app) else {
+    let Some(pill) = ready_pill(app) else {
         return;
     };
-    if created {
-        wait_for_pill_frontend(app, &pill);
-    }
     let chosen = configured_edge(app);
     if state == "preview" && is_on_screen() {
-        // Already out from an earlier choice: it turns around and stays longer.
         publish_to_pill(app, |snapshot| {
             snapshot.set_edge(chosen.as_str());
-            // Unless a dictation has just taken over the pill.
             if snapshot.state == "preview" {
                 snapshot.set_state("preview", None);
             }
@@ -1462,8 +1319,6 @@ pub(crate) fn preview_pill_edge(app: &AppHandle) {
     }
     let shown = shown_edge();
     let from = super::pill_flight::starting_edge(shown, chosen);
-    // Counted under the same lock that starts a dictation, so a dictation that starts
-    // now always comes after the preview and keeps the pill.
     let generation = std::cell::Cell::new(0);
     if !idle(&|| generation.set(next_reveal())) {
         return;
@@ -1490,12 +1345,11 @@ pub(crate) fn native_test_pill(
     if !crate::is_dev_session() {
         return Err("Native pill tests require an isolated dev session".into());
     }
-    // Stands in for the window being dictated into, to pick the monitor.
-    if let (Some([x, y]), Some(shared)) = (point, app.try_state::<SharedState>()) {
-        if let Ok(mut guard) = shared.lock() {
-            guard.target.display_point = Some(crate::core::window_geometry::DesktopPoint { x, y });
-            guard.pill_placement_stale = true;
-        }
+    if let Some([x, y]) = point {
+        with_state(app, (), |state| {
+            state.target.display_point = Some(crate::core::window_geometry::DesktopPoint { x, y });
+            state.pill_placement_stale = true;
+        });
     }
     if let Some(state) = state {
         if !matches!(
@@ -1602,18 +1456,14 @@ pub(crate) fn emit_pill_stage(app: &AppHandle, stage: &str) {
     publish_to_pill(app, |snapshot| snapshot.set_stage(stage));
 }
 
-/// The dictation being worked on has to wait for a local model to load.
 pub(crate) fn pill_model_loading(app: &AppHandle) {
     swap_working_state(app, "processing", "loading_local_model");
 }
 
-/// The model it waited for is in memory, so the work itself starts now.
 pub(crate) fn pill_model_ready(app: &AppHandle) {
     swap_working_state(app, "loading_local_model", "processing");
 }
 
-/// Loading can end after the dictation was cancelled or replaced, so this never
-/// touches a pill that has moved on.
 fn swap_working_state(app: &AppHandle, from: &str, to: &str) {
     if crate::is_dev_session() {
         app.emit("verenu:pill-state", serde_json::json!({"state": to, "message": null}))
@@ -1645,7 +1495,6 @@ pub(crate) fn emit_pill_cleanup(app: &AppHandle, cleanup: &str) {
     }
 }
 
-/// The error pill offers Retry, which only exists for the user's own dictation.
 fn error_state(app: &AppHandle) -> &'static str {
     if current_app(app).is_some() { "clipboard_warning" } else { "error" }
 }
@@ -1659,11 +1508,6 @@ pub(crate) fn show_clipboard_warning_pill(app: &AppHandle, msg: &str) {
     show_pill_msg(app, "clipboard_warning", Some(msg));
 }
 
-/// Advice, not a failure: the quiet notice pill, with no error sound or toast.
-pub(super) fn show_hint_pill(app: &AppHandle, msg: &str) {
-    show_pill_msg(app, "clipboard_warning", Some(msg));
-}
-
 pub(super) fn reject_with_pill(app: &AppHandle, msg: &str) {
     super::emit_error(app, msg);
     if !is_overtaken(app) && super::start_stop_sounds_enabled(app) {
@@ -1672,8 +1516,6 @@ pub(super) fn reject_with_pill(app: &AppHandle, msg: &str) {
     show_pill_msg(app, error_state(app), Some(msg));
 }
 
-/// A dictation that never started. There is no recording to retry, so this is a
-/// notice and not the error pill.
 pub(super) fn show_start_failure(app: &AppHandle, msg: &str) {
     super::emit_error(app, msg);
     if super::start_stop_sounds_enabled(app) {
@@ -1727,7 +1569,6 @@ mod context_replay_tests {
         assert_eq!(hidden.carried_ms, 0);
         assert_eq!((hidden.state.as_str(), hidden.edge, hidden.context.as_deref()), ("idle", "left", None));
 
-        // The newer state still needs the name that only the older reveal carried.
         let mut working = PillSnapshot::default();
         working.set_state("processing", None);
         late.apply(&mut working, None);
@@ -1746,7 +1587,6 @@ mod context_replay_tests {
         assert!(!opening.apply(&mut snapshot, Some(("recording", None))), "the window has to follow");
         assert_eq!((snapshot.edge, snapshot.state.as_str()), ("left", "recording"));
 
-        // With no other choice, the pill opens where it was meant to.
         let elsewhere = super::Reveal { edge: Some(("top", None)), shown: "left", context: None, carried_ms: 0 };
         assert!(elsewhere.apply(&mut snapshot, Some(("recording", None))));
         assert_eq!(snapshot.edge, "top");
@@ -1839,67 +1679,21 @@ mod context_replay_tests {
     }
 
     #[test]
-    fn passive_pills_reject_even_an_explicit_input_enable() {
-        for state in [
-            "idle",
-            "recording",
-            "preview",
-            "unknown",
-        ] {
-            assert_eq!(
-                pill_interactivity_for_state(state, true, Some(state)),
-                Some(false),
-                "{state}"
-            );
-            assert_eq!(
-                pill_interactivity_for_state(state, true, None),
-                Some(false),
-                "{state}"
-            );
+    fn a_pill_takes_clicks_only_with_buttons_on_request_and_for_its_own_state() {
+        let passive = ["idle", "recording", "preview", "unknown"].map(|state| (state, false));
+        let actionable = [
+            "handsfree", "processing", "loading_local_model", "done", "error", "cancelled", "interrupted", "paste_failed",
+            "copied", "clipboard_warning",
+        ]
+        .map(|state| (state, true));
+        for (state, has_buttons) in passive.into_iter().chain(actionable) {
+            assert_eq!(pill_interactivity_for_state(state, true, Some(state)), Some(has_buttons), "{state}");
+            assert_eq!(pill_interactivity_for_state(state, true, None), Some(has_buttons), "{state}");
+            assert_eq!(pill_interactivity_for_state(state, false, Some(state)), Some(false), "{state}");
         }
-    }
-
-    #[test]
-    fn actionable_pills_open_input_only_when_the_frontend_requests_it() {
-        for state in [
-            "handsfree",
-            "processing",
-            "loading_local_model",
-            "done",
-            "error",
-            "cancelled",
-            "interrupted",
-            "paste_failed",
-            "copied",
-            "clipboard_warning",
-        ] {
-            assert_eq!(
-                pill_interactivity_for_state(state, true, Some(state)),
-                Some(true),
-                "{state}"
-            );
-            assert_eq!(
-                pill_interactivity_for_state(state, false, Some(state)),
-                Some(false),
-                "{state}"
-            );
+        for (current, requested, expected) in [("recording", true, "handsfree"), ("handsfree", false, "recording"), ("idle", true, "error")] {
+            assert_eq!(pill_interactivity_for_state(current, requested, Some(expected)), None, "stale: {expected}");
         }
-    }
-
-    #[test]
-    fn stale_enables_and_disables_do_not_override_a_new_pill_state() {
-        assert_eq!(
-            pill_interactivity_for_state("recording", true, Some("handsfree")),
-            None
-        );
-        assert_eq!(
-            pill_interactivity_for_state("handsfree", false, Some("recording")),
-            None
-        );
-        assert_eq!(
-            pill_interactivity_for_state("idle", true, Some("error")),
-            None
-        );
     }
 
     #[test]
@@ -1916,9 +1710,6 @@ mod context_replay_tests {
             snapshot.set_state(state, None);
             assert_eq!(snapshot.context.as_deref(), Some("Synthetic context"));
         }
-        let replay = snapshot.clone();
-        assert_eq!(replay.state, "processing");
-        assert_eq!(replay.context, snapshot.context);
     }
 
     #[test]

@@ -1,16 +1,8 @@
-use std::sync::OnceLock;
+static INJECTION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-static INJECTION_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-pub(super) fn injection_lock() -> &'static tokio::sync::Mutex<()> {
-    INJECTION_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
-}
-
-/// Knows whether the user is talking. The shortcut keys can be held down then, and the keys
-/// that paste a text could end the recording.
 #[cfg_attr(not(any(desktop, test)), allow(dead_code))]
 pub(super) struct Quiet<'a>(&'a (dyn Fn() -> bool + Send + Sync));
 
-/// The user started to talk before anything was inserted.
 #[derive(Debug)]
 pub(super) struct TalkingAgain;
 
@@ -34,7 +26,6 @@ impl Quiet<'_> {
         Ok(())
     }
 
-    /// Inserts a text while the user is not talking, and starts over if that changes too early.
     async fn insert<T, F: std::future::Future<Output = anyhow::Result<T>>>(&self, mut insert: impl FnMut() -> F) -> anyhow::Result<T> {
         loop {
             self.wait().await;
@@ -144,7 +135,6 @@ mod tests {
     async fn a_text_starts_over_when_the_user_talks_before_it_is_inserted() {
         use std::sync::atomic::{AtomicU32, Ordering};
         let polls = AtomicU32::new(0);
-        // Quiet at first, talking for a while, then quiet again.
         let talks = || (2..5).contains(&polls.fetch_add(1, Ordering::SeqCst));
         let quiet = Quiet(&talks);
         let attempts = AtomicU32::new(0);
@@ -219,7 +209,6 @@ impl InjectionOutcome {
     }
 }
 
-/// After Enter the caret is no longer behind the pasted text.
 #[cfg(desktop)]
 fn forget_sent(enter: Enter, place: &Place) {
     if enter == Enter::Pressed {
@@ -227,7 +216,6 @@ fn forget_sent(enter: Enter, place: &Place) {
     }
 }
 
-/// What to write: `text`, or the words alone in a search box. `search_text` is only asked when it is needed.
 #[cfg(desktop)]
 fn plan_for(
     text: &str,
@@ -249,7 +237,7 @@ fn unavailable_injection_probe() -> InjectionContextProbe {
 }
 
 pub async fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
-    let _guard = injection_lock().lock().await;
+    let _guard = INJECTION_LOCK.lock().await;
     #[cfg(windows)]
     {
         return windows::copy_to_clipboard(text).await;
@@ -272,8 +260,7 @@ pub async fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
 pub async fn read_current_clipboard_text() -> Option<String> {
     #[cfg(windows)]
     {
-        // An earlier dictation may have its text on the clipboard for its paste.
-        let _guard = injection_lock().lock().await;
+        let _guard = INJECTION_LOCK.lock().await;
         windows::read_clipboard_text().await
     }
     #[cfg(not(windows))]
@@ -282,7 +269,6 @@ pub async fn read_current_clipboard_text() -> Option<String> {
     }
 }
 
-/// The text as it should look in a search box.
 pub type SearchText<'a> = &'a (dyn Fn() -> String + Send + Sync);
 
 #[allow(unused_variables)]

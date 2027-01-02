@@ -1,5 +1,3 @@
-//! Coarse facts about the build and the operating system.
-
 use std::sync::OnceLock;
 
 pub(super) fn release_channel() -> &'static str {
@@ -18,7 +16,6 @@ fn channel_for(version: &str, debug: bool) -> &'static str {
     }
 }
 
-/// The major OS version only, such as "15" on macOS or "ubuntu 24" on Linux.
 pub(super) fn os_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
     VERSION.get_or_init(|| detect().unwrap_or_else(|| "unknown".to_owned()))

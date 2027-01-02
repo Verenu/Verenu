@@ -11,7 +11,6 @@ use tokio::net::UnixStream;
 use tokio::sync::Notify;
 
 const CHECK_PERIOD: Duration = Duration::from_secs(5);
-/// Used only while a gesture, dictation, or overdue check is outstanding.
 const BUSY_PERIOD: Duration = Duration::from_millis(100);
 
 pub(super) struct DesktopWatch {
@@ -43,12 +42,9 @@ impl DesktopWatch {
             .map(|stream| BufReader::new(stream).split(b'\n'));
     }
 
-    /// Returns when a check is due, `wake` fires, or, while `gesture_pending`,
-    /// after a short delay. Safe to cancel: all progress lives in `self`.
-    pub(super) async fn wait(&mut self, wake: &Notify, gesture_pending: bool) {
+    pub(super) async fn wait(&mut self, wake: &Notify) {
         let mut until = self.next_check;
-        // An overdue check means a dictation is holding it back.
-        if gesture_pending || self.due() { until = Instant::now() + BUSY_PERIOD; }
+        if self.due() { until = Instant::now() + BUSY_PERIOD; }
         loop {
             tokio::select! {
                 _ = wake.notified() => return,
@@ -60,7 +56,6 @@ impl DesktopWatch {
                         return;
                     }
                     Some(false) => {}
-                    // Events may be missed from here on. The next check reconnects.
                     None => self.events = None,
                 },
             }
@@ -71,8 +66,6 @@ impl DesktopWatch {
         Instant::now() >= self.next_check
     }
 
-    /// Schedules the next check and reports whether this one must be a full
-    /// check. Without a settled answer or a live event stream it always is.
     pub(super) async fn needs_full_check(&mut self, read: impl FnOnce() -> Option<Vec<u8>>) -> bool {
         self.next_check = Instant::now() + CHECK_PERIOD;
         let desktop = read();
@@ -85,16 +78,12 @@ impl DesktopWatch {
         true
     }
 
-    /// Ends a full check that found nothing to change. The answer only counts
-    /// as settled if the desktop reads the same before and after it, so a
-    /// binding that changes during the check is not missed.
     pub(super) fn settle(&mut self, desktop: Option<Vec<u8>>) {
         let checking = self.checking.take();
         if desktop == checking { self.settled = desktop; }
     }
 }
 
-/// `Some(true)` for a config reload, `None` once the stream has ended.
 async fn next_event(events: &mut Option<Split<BufReader<UnixStream>>>) -> Option<bool> {
     match events {
         // Window titles can hold invalid UTF-8, so events stay as bytes.
@@ -143,7 +132,6 @@ mod tests {
         for answer in [Some(b"binds, one more".to_vec()), Some(b"bind".to_vec()), None] {
             let (mut watch, _listener, _desktop) = settled_watch("changed").await;
             assert!(watch.needs_full_check(|| answer).await);
-            // Still unresolved, so the next period must look again.
             assert!(watch.needs_full_check(|| Some(b"binds".to_vec())).await);
         }
     }
@@ -152,7 +140,7 @@ mod tests {
     async fn a_reload_is_due_at_once_even_when_the_bindings_look_the_same() {
         let (mut watch, _listener, mut desktop) = settled_watch("reload").await;
         desktop.write_all(b"activewindow>>\xff,title\nconfigreloaded>>\n").await.unwrap();
-        tokio::time::timeout(Duration::from_secs(2), watch.wait(&Notify::new(), false)).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), watch.wait(&Notify::new())).await.unwrap();
         assert!(watch.due());
         assert!(watch.needs_full_check(|| Some(b"binds".to_vec())).await);
         assert!(!watch.due());
@@ -162,7 +150,7 @@ mod tests {
     async fn other_desktop_events_do_not_trigger_a_check() {
         let (mut watch, _listener, mut desktop) = settled_watch("other").await;
         desktop.write_all(b"openwindow>>1,1,a,configreloaded>>\nworkspace>>2\n").await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(200), watch.wait(&Notify::new(), false)).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(200), watch.wait(&Notify::new())).await.is_err());
         assert!(!watch.due());
     }
 
@@ -170,12 +158,12 @@ mod tests {
     async fn a_dropped_event_stream_reconnects_and_forces_a_full_check() {
         let (mut watch, listener, desktop) = settled_watch("dropped").await;
         drop(desktop);
-        let _ = tokio::time::timeout(Duration::from_millis(200), watch.wait(&Notify::new(), false)).await;
+        let _ = tokio::time::timeout(Duration::from_millis(200), watch.wait(&Notify::new())).await;
         assert!(watch.events.is_none());
         assert!(watch.needs_full_check(|| Some(b"binds".to_vec())).await);
         let (mut desktop, _) = listener.accept().await.unwrap();
         desktop.write_all(b"configreloaded>>\n").await.unwrap();
-        tokio::time::timeout(Duration::from_secs(2), watch.wait(&Notify::new(), false)).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), watch.wait(&Notify::new())).await.unwrap();
         assert!(watch.due());
     }
 
@@ -199,12 +187,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_wake_or_pending_gesture_returns_early() {
+    async fn a_wake_returns_early() {
         let (mut watch, _listener, _desktop) = settled_watch("wake").await;
         let wake = Notify::new();
         wake.notify_one();
-        tokio::time::timeout(Duration::from_secs(2), watch.wait(&wake, false)).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(2), watch.wait(&wake, true)).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), watch.wait(&wake)).await.unwrap();
         assert!(!watch.due());
     }
 }

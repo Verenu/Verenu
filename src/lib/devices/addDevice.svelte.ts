@@ -4,16 +4,12 @@ import { isAndroid } from '../platform';
 import { announceSyncPage, refreshSyncStatus, syncStore, type DiscoveredDevice } from '../syncStore.svelte';
 import { invoke } from '../tauri';
 
-/** start: why. look: waiting for a device. found: pick one. get: it has no Verenu. show and type: the two sides of the code. */
 export type AddView = 'start' | 'look' | 'found' | 'get' | 'tailscale' | 'show' | 'type' | 'paired';
 
-/** How long looking stays hopeful before it says that nothing is there. */
 export const SLOW_MS = 10_000;
 
-/** Adding another device, step by step. Setup and Home show the same steps around it. */
 export class AddDevice {
   private step = $state<'start' | 'look' | 'get' | 'tailscale'>('look');
-  /** What was nearby when someone said theirs is not among them. */
   private ignored = $state.raw<string[]>([]);
   slow = $state(false);
   code = $state('');
@@ -30,7 +26,6 @@ export class AddDevice {
   readonly peer = $derived(this.pairing && this.pairing.phase !== 'failed' ? this.pairing : null);
   readonly peerName = $derived(this.peer?.peer_name || 'the other device');
   readonly pairedName = $derived(syncStore.status?.peers.find((peer) => peer.uuid === this.paired?.uuid)?.name || this.paired?.name || '');
-  /** Why the last try did not work. Gone with the next one. */
   readonly failure = $derived(this.error || (this.pairing?.phase === 'failed'
     ? /declined/i.test(this.pairing.error ?? '') ? `${this.pairing.peer_name} said no.` : `Could not pair with ${this.pairing.peer_name}. ${formatSyncError(this.pairing.error)}` : ''));
   readonly codeError = $derived(this.error || (this.peer?.error ? formatSyncError(this.peer.error, 'Could not complete pairing') : ''));
@@ -45,7 +40,6 @@ export class AddDevice {
     return this.nearby.length ? 'found' : 'look';
   });
 
-  /** What the other device looks like in the picture. */
   readonly other = $derived.by((): 'phone' | 'laptop' | 'monitor' => {
     const name = this.view === 'paired' ? this.pairedName : this.view === 'found' ? this.nearby[0]?.name : '';
     const icon = deviceIcon(name ?? '');
@@ -65,10 +59,8 @@ export class AddDevice {
     }
   });
 
-  /** False where there is nothing to go back to, so whoever shows this decides. */
   readonly canGoBack = $derived(this.view === 'get' || this.view === 'tailscale');
 
-  /** From when the steps are on screen until they are gone, others can find this device. */
   open(): () => void {
     syncStore.adding = true;
     void refreshSyncStatus();
@@ -82,7 +74,6 @@ export class AddDevice {
     };
   }
 
-  /** Looks as long as nobody is there, and says so after a while. */
   watch(): (() => void) | void {
     this.slow = false;
     if (this.view !== 'look') return;
@@ -90,7 +81,6 @@ export class AddDevice {
     return () => clearTimeout(timer);
   }
 
-  /** The cells start empty for whoever asks next. Call from an effect. */
   clearCode() {
     void this.peer?.peer_uuid;
     this.code = '';
@@ -115,7 +105,6 @@ export class AddDevice {
     this.starting = '';
   }
 
-  /** Someone can leave before the other device was even asked. Then nobody is there to go on. */
   started = () => this.closed ? this.cancel() : refreshSyncStatus();
 
   async cancel() {

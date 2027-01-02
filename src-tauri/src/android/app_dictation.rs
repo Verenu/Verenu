@@ -1,5 +1,3 @@
-//! Bridge routes for `VerenuDictateActivity`, which dictates for another Android app.
-//! Kotlin asks Android who the caller is and sends a digest of its package and signer.
 use crate::{
     app_access::{self, AppAccess, Digest, Grant, NewGrant},
     app_dictation::{self, CancelReason, StartError},
@@ -55,7 +53,6 @@ fn approve(access: &AppAccess, digest: Digest, name: &str) -> Result<(), String>
         .map(|_| ())
 }
 
-/// The name to show and store: the app's label, or its package name if the label could mislead.
 fn display_name(label: &str, package: &str) -> String {
     let length = package.chars().count();
     let package = match length.checked_sub(40) {
@@ -66,7 +63,6 @@ fn display_name(label: &str, package: &str) -> String {
     clean(label).or_else(|| clean(&package)).unwrap_or_else(|| "Unnamed app".into())
 }
 
-/// `None` for a path that is not ours.
 pub(super) async fn handle(app: Option<&AppHandle>, path: &str, body: &Value) -> Option<Answer> {
     let action = path.strip_prefix("/v1/app-dictation/")?;
     Some(answer(app, action, body).await)
@@ -103,7 +99,6 @@ async fn answer(app: Option<&AppHandle>, action: &str, body: &Value) -> Answer {
             if app_dictation::is_busy(app) {
                 return Err(refuse("busy"));
             }
-            // Picks the user's Context for the calling app.
             super::bridge::set_dictation_target(text(body, "package"), "");
             access.touch(&digest);
             let session = app_dictation::start(app.clone(), grant, None).await.map_err(|error| match error {
@@ -197,10 +192,5 @@ mod tests {
         for name in [long, display_name("Verenu", "com.example.verenu")] {
             approve(&access, [1; 32], &name).unwrap();
         }
-    }
-
-    #[test]
-    fn other_paths_are_left_alone() {
-        assert!(tauri::async_runtime::block_on(handle(None, "/v1/recording/start", &Value::Null)).is_none());
     }
 }

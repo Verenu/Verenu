@@ -11,19 +11,16 @@ export const pages = {
   style: lazyComponent(() => import('./views/Style.svelte')),
 };
 
-/** Load a page's code while the pointer is still on its way to the click. */
 export function preloadPage(page: string): void {
   if (page in pages) void pages[page as keyof typeof pages].load();
 }
 
-/** Style is a page of Settings on a computer. Android keeps it with the app's own pages. */
 export function openStylePage(): void {
   if (isAndroid) appStore.currentPage = 'style';
   else appStore.settingsSection = 'style';
   appStore.settingsOpen = !isAndroid;
 }
 
-/** Keep the current view until the latest requested module can render. */
 export function navigation<T extends string>(
   requested: () => T,
   viewFor: (selection: T) => LazyComponent | null,

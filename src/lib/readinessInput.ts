@@ -10,7 +10,6 @@ import {
 import type { Context, ContextSubApp, ContextTarget, ContextWebsiteTarget } from './stores';
 import { invoke, type LocalLlmModelInfo, type LocalLlmRuntimeInfo, type LocalSttModelInfo } from './tauri';
 
-/** Reads everything the readiness check needs. Home and the model settings share it, so they always agree. */
 export async function loadReadinessInput(isOnline: boolean): Promise<ReadinessInput> {
   const setting = <T,>(key: string) => invoke<T | null>('get_setting', { key });
   const [

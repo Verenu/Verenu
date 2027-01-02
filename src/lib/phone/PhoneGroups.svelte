@@ -31,7 +31,6 @@
   const everywhere = $derived(contexts.find((context) => context.is_everywhere) ?? null);
   const base = $derived(everywhereStyle(everywhere, contextsStore.defaults));
   const known = $derived(phone.group !== null && contexts.some((context) => context.id === phone.group));
-  /** Side by side there is always a page, so Everywhere fills in until someone picks a group. */
   const open = $derived(known ? phone.group : phone.wide ? (everywhere?.id ?? null) : null);
 
   let error = $state('');
@@ -100,7 +99,6 @@
     return () => { mounted = false; stop?.(); };
   });
 
-  // A new group opens as soon as it exists.
   let before = contextsStore.selectedId;
   $effect(() => {
     const selected = contextsStore.selectedId;

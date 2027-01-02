@@ -7,17 +7,11 @@
   import { devicesOffer } from './devicesOffer.svelte';
   import { clear, come, settle } from './heroMotion';
 
-  /**
-   * The place under the title. It holds the shortcut, and until they are answered the offers to add
-   * context groups or a device. A phone has only the offer for a device here.
-   */
   let { keyLabels, offerable, onadd, shortcut = true, groups }: {
     keyLabels: string[];
     offerable: boolean;
     onadd: () => void;
-    /** Off while something else has this place, or there is no shortcut to show. */
     shortcut?: boolean;
-    /** The offer for context groups. It is always here, and shows itself when it is time. */
     groups?: Snippet;
   } = $props();
   const offer = $derived(offerable && devicesOffer.open);
@@ -25,7 +19,6 @@
   let hero = $state<HTMLElement | null>(null);
   $effect(() => devicesOffer.follow());
 
-  /** Closing takes the button with it, so the focus moves to what takes its place. */
   function dismiss() {
     const focused = hero?.contains(document.activeElement);
     devicesOffer.dismiss();

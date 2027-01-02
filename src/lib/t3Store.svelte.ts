@@ -107,7 +107,6 @@ export async function connectT3(pairingLink: string): Promise<boolean> {
   }
 }
 
-/** Stops waiting for T3 Code. The pairing in use stays. */
 export function cancelT3Connect(): void {
   void invoke('cancel_t3_connect').catch(() => {});
 }
@@ -117,7 +116,6 @@ export function startT3Refresh(): () => void {
 }
 
 
-/** Include or exclude skill names from what is sent to the cleanup model. Applies instantly, then saves in order. */
 export function setSkillsExcluded(names: readonly string[], excluded: boolean): Promise<void> {
   const connection = t3State.status?.connection;
   if (!connection) return Promise.resolve();

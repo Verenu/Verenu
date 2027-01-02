@@ -5,6 +5,7 @@
   import { invoke } from '../../tauri';
   import { formatIpcError, type DictionaryEntry } from '../../stores';
   import { EVERYWHERE_ID } from '../../contextsStore.svelte';
+  import { nameContexts, type ContextAssignment } from '../../contextTargets';
   import { dictionaryEntryId, editContextDictionaryEntry } from '../../contextDictionary';
   import { MOTION_MS, motionMs } from '../../motion';
   import Dialog from '../../components/Dialog.svelte';
@@ -44,23 +45,15 @@
   let termInput = $state<HTMLInputElement | null>(null);
   let mistakeInput = $state<HTMLInputElement | null>(null);
 
-  type ContextAssignment = {
-    id: number;
-    name: string;
-    is_everywhere: boolean;
-  };
-
   const hasEverywhereConflict = $derived(
     mode === 'add'
       && contextId != null
       && contextId !== EVERYWHERE_ID
       && conflictContexts.some((context) => context.is_everywhere),
   );
-  // The context pages say "word", the older Dictionary page still says "term".
   const noun = $derived(contextId != null ? 'word' : 'term');
   const inheritedTerm = $derived(contextScoped && contextId !== EVERYWHERE_ID && Boolean(entry?.inherited_from_everywhere));
 
-  /** Other groups that use this word, since editing it here edits it there. */
   let sharedWith = $state('');
   onMount(() => {
     if (mode !== 'edit' || !contextScoped || inheritedTerm || !entry) return;
@@ -70,12 +63,6 @@
   });
 
   const conflictLocation = () => nameContexts(conflictContexts);
-  function nameContexts(contexts: ContextAssignment[]) {
-    const names = contexts.map((context) => context.is_everywhere ? 'Everywhere' : context.name);
-    if (names.length <= 1) return names[0] ?? '';
-    if (names.length === 2) return `${names[0]} and ${names[1]}`;
-    return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
-  }
 
   function findConflictContexts(term: string): Promise<ContextAssignment[]> {
     return invoke<ContextAssignment[]>('get_dictionary_entry_contexts', { term });
@@ -173,7 +160,6 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key !== 'Enter' || e.isComposing || saving) return;
-    // Enter alone saves from a one-line field, and starts a new line in the bigger ones.
     if (e.ctrlKey || e.metaKey || e.target instanceof HTMLInputElement) { e.preventDefault(); void saveModal(); }
   }
 </script>

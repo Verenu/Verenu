@@ -1,15 +1,10 @@
-/**
- * Draws the pill. One persistent capsule: the body and its twelve strokes are
- * painted on a canvas the size of the window, words and buttons are real
- * elements that ride on it. The loop runs only while something moves.
- */
 import { createPillVisualizer, type PillVisualizer } from '../pillVisualizer';
 import { pillBarHeight, pillBarSizing } from '../pillSizing';
 import { cardRows, MAX_ROWS, rowTime, troubleOf, troubleText, type Row } from './card';
 import { isListening, isWorking, type PillView } from './controller';
 import type { PillEdge } from './edge';
 import { noticeOf } from './notices';
-import { bent, clockwise, createGlyphs, FIELDS, STROKES, BEND_TIME, type GlyphName, type Point } from './glyphs';
+import { bent, clockwise, createGlyphs, FIELDS, STROKES, BEND_TIME, type Point } from './glyphs';
 import {
   ANCHORS, BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP, LINE, RADIUS, ROW as ROW_H, TIME_W, describe, ellipsis, held, resized,
   type ButtonName, type Layout, type Tone,
@@ -20,47 +15,31 @@ type Feel = keyof typeof FEELS;
 
 export type PillElements = {
   stage: HTMLElement;
-  /** The real box of the capsule: its hit area and its clip. */
   pill: HTMLElement;
   ink: HTMLCanvasElement;
-  /** Holds words and buttons in window coordinates. */
   inner: HTMLElement;
   words: HTMLElement[];
-  /** The card's rows, each with its words and its time. */
   rows: { row: HTMLElement; text: HTMLElement; time: HTMLElement }[];
   buttons: Record<ButtonName, HTMLButtonElement>;
   tones: Record<Tone | 'body' | 'line', HTMLElement>;
 };
 
-/** What the wiring needs to know about a new resting layout. */
 export type PillRest = { rect: { x: number; y: number; width: number; height: number }; interactive: boolean; text: string };
 
 const SLIDE = 10;
-/** How far a sign reaches from its middle. */
 const MARK = 10;
 const HIDDEN = 0.04;
-/** Nothing new shows until what it replaces is this faint. */
 const CLEAR = 0.1;
-/** Working states explain themselves after this long, or for a new user. */
 const SLOW_MS = 1500;
 const NOTE_MS = 1700;
-/** A load expected to be quick only gets words once it is not. */
 const QUICK_LOAD_MS = 1200;
 const LOAD_WORDS_MS = 400;
-/** The bars take on the voice color after this many updates in a row with a voice in them. */
 const VOICED_UPDATES = 2;
 
-// Indices into the spring field. Strokes sit around the glyph centre, CX and CY, and
-// VEIL fades them on their own.
 const X = 0, Y = STROKES, ANGLE = STROKES * 2, HALF = STROKES * 3, THICK = STROKES * 4, GLOW = STROKES * 5;
 const W = STROKES * 6, H = W + 1, SHIFT = W + 2, SHOWN = W + 3, INK = W + 4;
 const WORDS = 4, WORD = W + 7, BUTTON = WORD + WORDS * 3, CX = BUTTON + BUTTONS.length * 3, CY = CX + 1, VEIL = CX + 2;
-/**
- * AX and AY hold the pill to its edge. FACE swaps the check for a sign, FLIP turns
- * the arrow. TURN is the angle of the whole pill: 0 lying down, a quarter turn standing up.
- */
 const AX = CX + 3, AY = CX + 4, FACE = CX + 5, FLIP = CX + 6, TURN = CX + 7;
-/** Each row: strength, x, y, and the strength of its words alone. */
 export const ROWS = MAX_ROWS + 3;
 const ROW = CX + 8, PER_ROW = 4, COUNT = ROW + ROWS * PER_ROW;
 
@@ -74,7 +53,6 @@ function parseColor(value: string): Rgb & { alpha?: number } {
   return rgb;
 }
 
-/** Syllables inside phrases, for the preview in Settings. */
 function madeUpVoice(s: number) {
   const phrase = Math.max(0, Math.min(1, 1.6 * Math.sin(s * 1.5 + 0.4) + 0.9));
   const syllable = 0.5 + 0.5 * Math.sin(s * 21 + 2.2 * Math.sin(s * 5.3));
@@ -85,10 +63,8 @@ export function createPillEngine(
   el: PillElements,
   { onRest, onEdge, onHidden, explain, visualizer = createPillVisualizer() }: {
     onRest: (rest: PillRest) => void;
-    /** The pill has turned to its new edge, so its window has to follow. */
     onEdge?: (animate: boolean) => void;
     onHidden?: () => void;
-    /** Whether to spell out the working states from the start. */
     explain: () => boolean;
     visualizer?: PillVisualizer;
   },
@@ -114,12 +90,10 @@ export function createPillEngine(
   let nextEdge: PillEdge = 'bottom';
   let layout: Layout | null = null;
   let reduced = false;
-  /** Reduced motion and edge changes swap what they must while it is not visible. */
   let swapping = 0;
   let slow = false;
   let noteFor: string | null = null;
   let knownContext = '';
-  /** This recording has said which app it is for. */
   let appNamed = false;
   let slowTimer: ReturnType<typeof setTimeout> | undefined;
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
@@ -132,7 +106,6 @@ export function createPillEngine(
   let family = 'sans-serif';
   let size = 12;
 
-  /* ---------- text, measured without touching layout ---------- */
   const measured = new Map<string, number>();
   function measure(text: string) {
     let width = measured.get(text);
@@ -146,7 +119,6 @@ export function createPillEngine(
   }
   const metrics = { text: measure };
 
-  /* ---------- colour ---------- */
   const tones = {} as Record<Tone, Rgb>;
   let body: Rgb = [255, 255, 255];
   let bodyFill = '#fff';
@@ -158,7 +130,6 @@ export function createPillEngine(
     bodyFill = css(body);
     const edgeColor = color('line');
     const strength = edgeColor.alpha ?? 1;
-    // The hairline is painted opaque so it reads the same over any window.
     line = body.map((c, i) => c + (edgeColor[i] - c) * strength) as Rgb;
     for (const tone of ['ink', 'voice', 'danger', 'warning'] as const) tones[tone] = color(tone);
     const font = getComputedStyle(el.inner);
@@ -173,13 +144,10 @@ export function createPillEngine(
   }
   const css = (c: ArrayLike<number>) => `rgb(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])})`;
 
-  /* ---------- pixel grid ---------- */
   let gap = EDGE_GAP;
   let lead = 0;
-  /** Lands the first bar's side on a device pixel. The whole-pixel pitch does the rest. */
   const onGrid = (center: number) => grid(center - lead) + lead;
   const grid = (at: number) => Math.round(at * scale) / scale;
-  /** An even number of device pixels, so a centred edge lands on one. */
   const even = (size: number) => (Math.round((size * scale) / 2) * 2) / scale;
   function resize() {
     ratio = window.devicePixelRatio || 1;
@@ -201,19 +169,13 @@ export function createPillEngine(
     else update();
   }
 
-  /* ---------- aiming ---------- */
   let voicing = false;
   let voiced = 0;
   let chasing = 0;
-  /** A model is loading, for this many seconds, and how much of its finish is left to show. */
   let filling = false;
   let filled = 0;
   let bloom = 0;
 
-  /**
-   * How the capsule's sides move to its next size. What sits beside words moves
-   * the same way, so a side never catches up with a sign and pushes it into them.
-   */
   const pace: [x: Feel, y: Feel] = ['move', 'move'];
 
   function aimInk(l: Layout, ox: number, oy: number, jump: boolean) {
@@ -226,7 +188,6 @@ export function createPillEngine(
       if (!filling) filled = 0;
       filling = true;
     } else if (filling) {
-      // The model is ready: the whole circle lights up, then starts to turn from the top.
       filling = false;
       bloom = 1;
       turn = 1 / 3;
@@ -234,7 +195,6 @@ export function createPillEngine(
     const row = l.glyph === 'row';
     const dx = row ? onGrid(ox + l.gx) : bars ? grid(ox + l.gx) : ox + l.gx;
     const dy = row ? grid(oy + l.gy) : bars ? onGrid(oy + l.gy) : oy + l.gy;
-    // A sign beside words keeps its distance to them.
     aim(CX, dx, l.text ? pace[0] : 'grow');
     aim(CY, dy, l.text ? pace[1] : 'grow');
     if (jump) { snap(CX, dx); snap(CY, dy); }
@@ -243,7 +203,6 @@ export function createPillEngine(
       const feel = (['ink0', 'ink1', 'ink2', 'ink3'] as const)[i >> 2];
       aim(X + i, g[o], feel);
       aim(Y + i, g[o + 1], feel);
-      // The nearest equivalent angle, so a stroke never spins to get there.
       aim(ANGLE + i, g[o + 2] + Math.PI * Math.round((p[ANGLE + i] - g[o + 2]) / Math.PI), feel);
       aim(THICK + i, g[o + 4], feel);
       if (voicing || filling) aim(HALF + i, t[HALF + i], 'voice');
@@ -338,7 +297,6 @@ export function createPillEngine(
     });
   }
 
-  /* ---------- the card's rows ---------- */
   const slots = Array.from({ length: ROWS }, () => ({
     key: '', row: null as Row | null, waits: false, text: '', next: '', time: '', tone: 'ink' as Row['tone'],
   }));
@@ -347,14 +305,12 @@ export function createPillEngine(
   function setText(i: number, text: string) {
     slots[i].text = slots[i].next = text;
     el.rows[i].text.textContent = text;
-    // The color belongs to the words, so it never reaches the ones that are fading out.
     el.rows[i].row.dataset.tone = slots[i].tone;
   }
 
   function aimRows(rows: Row[], l: Layout, ox: number, oy: number, jump: boolean) {
     const place = l.rows;
     const shown = place ? rows : [];
-    // Older steps go up when a newer one arrives, whichever edge the pill is on.
     slots.forEach((slot, i) => {
       if (!slot.row || shown.some((row) => row.key === slot.key)) return;
       slot.row = null;
@@ -387,27 +343,22 @@ export function createPillEngine(
       const node = el.rows[i].row;
       node.style.width = `${place.w}px`;
       slot.tone = row.tone;
-      // The words change in place, so the row and its time never blink. They can
-      // change back while the old ones fade, so this looks at what is on screen.
       slot.next = text;
       if (slot.text === text || jump || slot.waits) setText(i, text);
       aim(at(i) + 3, slot.text === text ? 1 : 0, slot.text === text ? 'fadeIn' : 'fadeOut');
       if (!slot.waits) aim(at(i), 1, 'fadeIn');
       aim(at(i) + 1, x, 'move');
       aim(at(i) + 2, y, 'move');
-      // With reduced motion, rows fade but never slide.
       if (jump || reduced) { snap(at(i) + 1, x); snap(at(i) + 2, y); }
       if (jump) { slot.waits = false; snap(at(i), 1); snap(at(i) + 3, 1); }
     });
   }
 
-  /** Times count on their own, without a new layout. Returns whether any is still counting. */
   function tellTime(now: number) {
     let counting = false;
     slots.forEach((slot, i) => {
       if (!slot.row) return;
       counting ||= slot.row.since !== undefined;
-      // A time belongs to its words, so it waits while those are being swapped.
       const time = slot.next === slot.text ? rowTime(slot.row, now) : slot.time;
       if (time === slot.time) return;
       slot.time = time;
@@ -416,10 +367,6 @@ export function createPillEngine(
     return counting;
   }
 
-  /**
-   * Lets new words and buttons in once there is room. These are conditions on
-   * the springs, not timers, so an interruption can never strand one.
-   */
   function openGates(now: number): boolean {
     if (!layout) return false;
     let waiting = false;
@@ -430,7 +377,6 @@ export function createPillEngine(
     const left = held(p[AX], CANVAS_W, p[W], gap) - offX;
     const top = held(p[AY], CANVAS_H, p[H], gap) - offY;
     const crossing = (o: number) => Math.abs(p[o] - t[o]) > 18 || Math.abs(p[o + 1] - t[o + 1]) > 18;
-    // Nothing is written where the mark or a button still has to pass.
     const passing = crossing(CX) || BUTTONS.some((_, i) => p[BUTTON + i * 3] > CLEAR && crossing(BUTTON + i * 3 + 1));
     const inside = (y: number, h: number) => y > top - 6 && y + h < top + p[H] + 6;
     for (let i = 0; i < ROWS; i++) {
@@ -441,7 +387,6 @@ export function createPillEngine(
         if (p[o + 3] < CLEAR) { setText(i, slot.next); aim(o + 3, 1, 'fadeIn'); }
       }
       if (!slot.waits) continue;
-      // Not over words that are still on their way out of the same place.
       const taken = leaving || passing || slots.some((_, k) => k !== i && p[at(k)] > CLEAR && Math.abs(p[at(k) + 2] - t[o + 2]) < ROW_H - 4);
       if (now < (slot.row?.notBefore ?? 0) || taken || p[W] < layout.w - 40 || !inside(t[o + 2], ROW_H)) waiting = true;
       else { slot.waits = false; aim(o, 1, 'fadeIn'); }
@@ -451,7 +396,6 @@ export function createPillEngine(
     if (wordWaits) {
       const at = t[WORD + word * 3 + 1];
       const fits = at > left - 20 && at + layout.tw < left + p[W] + 20 && p[H] > layout.h - 14;
-      // The mark comes to rest just beside them, so its last few pixels count too.
       const tall = layout.lines * LINE / 2;
       const touching = Math.abs(p[CX] - at - layout.tw / 2) < layout.tw / 2 + MARK &&
         Math.abs(p[CY] - t[WORD + word * 3 + 2] - tall) < tall + MARK;
@@ -475,7 +419,6 @@ export function createPillEngine(
 
   function tone(): Tone {
     if (isListening(state)) {
-      // The sign has the color of the trouble. The voice stays plain.
       if (view.audio === 'muted') return state === 'handsfree' ? 'ink' : 'danger';
       return view.audio === 'healthy' || voiced >= VOICED_UPDATES ? 'voice' : 'ink';
     }
@@ -488,7 +431,6 @@ export function createPillEngine(
   let wasWorking = false;
   let interactive = false;
 
-  /** `markFaded` means the old mark has just faded out inside a capsule that stays. */
   function update(markFaded = false) {
     if (!view) return;
     if (state === 'idle') return leave();
@@ -527,7 +469,6 @@ export function createPillEngine(
       return wake();
     }
     const moved = !layout || layout.w !== next.w || layout.h !== next.h || layout.glyph !== next.glyph || layout.text !== next.text || layout.rows?.n !== next.rows?.n;
-    // The capsule stays if only the mark inside it changes.
     const markOnly = layout && layout.w === next.w && layout.h === next.h && layout.text === next.text;
     if (reduced && !entering && moved && !(markOnly && (markFaded || layout!.glyph === next.glyph))) {
       swapping = markOnly ? VEIL : SHOWN;
@@ -544,7 +485,6 @@ export function createPillEngine(
     else aim(VEIL, 1, 'enter');
     const dw = next.w - p[W];
     const dh = next.h - p[H];
-    // When one side opens while the other closes, the closing one goes first.
     const turn = dw * dh < 0;
     const side = (d: number): Feel => d < 0 ? (turn ? 'fold' : 'shrink') : turn ? 'open' : 'grow';
     pace[0] = Math.abs(dw) < 0.5 ? 'move' : side(dw);
@@ -557,7 +497,6 @@ export function createPillEngine(
     aimRows(card.rows, next, ox, oy, entering);
     if (next.face !== 'check') el.stage.dataset.sign = next.face;
     aim(FACE, next.face === 'check' ? 0 : 1, next.face === 'check' ? 'fadeIn' : 'flip');
-    // The arrow points the way the card would grow, or back.
     aim(FLIP, view.all === (edge === 'bottom') ? 1 : 0, 'flip');
     if (jump) { snap(FACE, t[FACE]); snap(FLIP, t[FLIP]); }
     for (let i = 0; i < 3; i++) {
@@ -582,22 +521,17 @@ export function createPillEngine(
     wake();
   }
 
-  /** The middle of a box of this size, held where the pill is between the edges. */
   const middle = (axis: number, room: number, size: number) => held(p[axis], room, size, gap) + size / 2;
 
-  /** Where the capsule's top left corner belongs. */
   const home = (axis: 0 | 1) => axis ? held(ANCHORS[edge][1], CANVAS_H, layout!.h, gap) : held(ANCHORS[edge][0], CANVAS_W, layout!.w, gap);
 
-  /** The size the capsule is heading for, which its contents are laid out in. */
   const frame = { w: 48, h: 16 };
-  /** How far that frame still is from its edge. Everything in it travels along. */
   const offsetOut: [number, number] = [0, 0];
   function offset() {
     offsetOut[0] = (p[AX] - ANCHORS[edge][0]) * (CANVAS_W - gap * 2 - frame.w);
     offsetOut[1] = (p[AY] - ANCHORS[edge][1]) * (CANVAS_H - gap * 2 - frame.h);
     return offsetOut;
   }
-  /** Changes what positions are counted from, without moving anything on screen. */
   function recount(change: () => void) {
     const [fromX, fromY] = offset();
     change();
@@ -612,21 +546,11 @@ export function createPillEngine(
   }
 
   const isUpright = (at: PillEdge) => at === 'left' || at === 'right';
-  /** How far the pill still has to rotate until it lies the way its layout is written. */
   const tilt = () => p[TURN] - t[TURN];
-  /** What a tilted capsule takes up along each axis. */
   const span = (w: number, h: number, share: number) => Math.min(w, h) + Math.abs(share) * (w - Math.min(w, h));
 
-  /**
-   * Between a lying and a standing edge, the whole pill rotates like one object.
-   * The new layout is the old one a quarter turn on, so everything is counted from
-   * the turned axes, at the same place on screen, and TURN takes it from there.
-   * Words stay level, so a pill with words changes its shape instead. Returns
-   * whether it rotates.
-   */
   function rotate(from: Layout, to: Layout) {
     if (from.w !== to.h || from.h !== to.w || from.text || to.text || from.rows || to.rows) return false;
-    // A card that is still folding up has a shape of its own.
     if (Math.abs(p[W] - from.w) > 6 || Math.abs(p[H] - from.h) > 6) return false;
     const way = isUpright(edge) ? 1 : -1;
     const [offX, offY] = offset();
@@ -657,7 +581,6 @@ export function createPillEngine(
     return true;
   }
 
-  /** Words come back once everything is in its new place, so nothing slides across them. */
   function clearWords() {
     if (word >= 0) aim(WORD + word * 3, 0, 'fadeOut');
     texts.fill('');
@@ -683,16 +606,13 @@ export function createPillEngine(
     aim(TURN, isUpright(edge) ? Math.PI / 2 : 0, 'fly');
     p[TURN] = visible ? t[TURN] + left : t[TURN];
     if (!visible) v[TURN] = 0;
-    // It leaves the pointer behind, so nobody points at it any more.
     if (visible || swapped) view = { ...view, open: false };
     if (visible || swapped) onEdge?.(visible);
     swapped = false;
     layout = null;
   }
-  /** The pill faded out only to come back on another edge. */
   let swapped = false;
 
-  /** Starts as a small drop on the edge side that opens inward. */
   function seed(l: Layout) {
     const side = edge === 'left' || edge === 'right';
     snap(W, side ? 16 : Math.min(48, l.w));
@@ -720,7 +640,6 @@ export function createPillEngine(
       aim(SHOWN, 0, 'leave');
       if (!reduced) {
         aim(SHIFT, SLIDE, 'leave');
-        // A card folds up on its way out instead of fading at full size.
         if (t[W] > 90) aim(W, 60, 'fold');
         if (t[H] > 90) aim(H, 60, 'fold');
       }
@@ -738,10 +657,7 @@ export function createPillEngine(
     wake();
   }
 
-  /* ---------- signals that move the strokes ---------- */
-  /** The strokes make up a circle, also while it fades away. */
   let circling = false;
-  /** How much they bend for it, from 0 to 1. */
   let circle = 0;
   let turn = 0;
   let spoken = 0;
@@ -756,7 +672,6 @@ export function createPillEngine(
       if (!chasing) t[GLOW + i] = strength[i] * (view.demo ? 1 : dim);
     }
   }
-  /** Light runs round the strokes. Nothing rotates. */
   function sampleWork(dt: number) {
     turn += dt / (reduced ? 1.8 : chasing);
     bloom = Math.max(0, bloom - dt / 0.4);
@@ -765,10 +680,6 @@ export function createPillEngine(
       t[GLOW + i] = Math.max(0.24 + 0.76 * f * f, bloom);
     }
   }
-  /**
-   * Dots light up clockwise and join into an arc. The pace comes from the last
-   * load and keeps slowing, so the last dot waits for the model itself.
-   */
   function sampleLoad(dt: number) {
     filled += dt;
     const reach = (STROKES - 0.6) * (1 - Math.exp((-2000 * filled) / view.loadMs));
@@ -782,8 +693,6 @@ export function createPillEngine(
     }
   }
 
-  /* ---------- painting ---------- */
-  /** The capsule on the canvas. `x` and `y` are its corner before it is tilted by `angle`. */
   const pose = { x: 0, y: 0, w: 4, h: 4, sx: 0, sy: 0, angle: 0, cos: 1, sin: 0, px: 0, py: 0, dx: 0, dy: 0 };
   function settle() {
     pose.w = Math.max(4, p[W]);
@@ -794,7 +703,6 @@ export function createPillEngine(
     pose.angle = tilt();
     pose.cos = Math.cos(pose.angle);
     pose.sin = Math.sin(pose.angle);
-    // It rotates around its middle, and stays inside the edges while it does.
     pose.px = middle(AX, CANVAS_W, frame.w) + pose.sx;
     pose.py = middle(AY, CANVAS_H, frame.h) + pose.sy;
     pose.dx = middle(AX, CANVAS_W, span(frame.w, frame.h, pose.cos)) + pose.sx;
@@ -829,7 +737,6 @@ export function createPillEngine(
     const cy = within(p[CY] + offY, y - sy, h) + sy;
     const glowOf = (i: number) => Math.max(0, Math.min(1, p[GLOW + i])) * p[VEIL];
     const stroke = (points: readonly Point[], glow: number, alpha = 1) => {
-      // Mixed with the body instead of see-through, so touching ends never show.
       paint.strokeStyle = `rgb(${mixed(0, glow)},${mixed(1, glow)},${mixed(2, glow)})`;
       paint.globalAlpha = alpha;
       paint.beginPath();
@@ -865,7 +772,6 @@ export function createPillEngine(
     capsule(x + hair / 2, y + hair / 2, w - hair, h - hair, r - hair / 2);
     paint.stroke();
   }
-  /** Keeps the glyph's centre inside the body while the body catches up with it. */
   function within(center: number, start: number, size: number) {
     const inset = Math.min(16, size / 2);
     return Math.max(start + inset, Math.min(start + size - inset, center));
@@ -918,7 +824,6 @@ export function createPillEngine(
     }
   }
 
-  /* ---------- the loop ---------- */
   let raf = 0;
   let countTimer: ReturnType<typeof setTimeout> | undefined;
   let before = -1;
@@ -939,7 +844,6 @@ export function createPillEngine(
     }
     const dt = passed ? Math.min(passed, 50) / 1000 : 0.008;
     if (voicing) sampleVoice(now, dt);
-    // The ring follows the clock, also when a busy computer drops frames.
     else if (filling) sampleLoad(passed / 1000);
     else if (chasing) sampleWork(dt);
     const waiting = state !== 'idle' && !swapping && openGates(now);
@@ -965,7 +869,6 @@ export function createPillEngine(
     }
     const alive = !still || waiting || swapping || voicing || filling || chasing > 0 || circle !== (circling ? 1 : 0);
     raf = alive ? requestAnimationFrame(tick) : 0;
-    // Nothing moves, so the time alone needs only as many frames as it has digits.
     if (!alive && counting) countTimer = setTimeout(wake, 100);
   }
 
@@ -1000,10 +903,8 @@ export function createPillEngine(
 
   return {
     stats,
-    /** For the test that holds the native pill to this one. */
     springs,
     get resting() { return raf === 0; },
-    /** Applies the newest view. Call it as often as it changes. */
     show(next: Readonly<PillView>) {
       const from = state;
       const first = !view;
@@ -1015,7 +916,6 @@ export function createPillEngine(
       if (rescaled) resize();
       if (state !== from) {
         stopTimers();
-        // Once there are words they stay, so the capsule does not shrink between steps.
         slow = slow && isWorking(state);
         if (!isListening(state)) { noteFor = null; appNamed = false; }
         if (isWorking(state) && !slow) {
@@ -1023,8 +923,6 @@ export function createPillEngine(
           slowTimer = setTimeout(() => { slow = true; update(); }, wait);
         }
       }
-      // Only news gets words: a context that differs from the last dictation's.
-      // An app that starts to record always is.
       if (isListening(state) && !next.demo && next.context && (next.app ? !appNamed : next.context !== knownContext)) {
         if (next.app) appNamed = true;
         else knownContext = next.context;
@@ -1036,12 +934,10 @@ export function createPillEngine(
       }
       update();
     },
-    /** A new dictation: forgets the last room and voice. The pill may not be visible yet. */
     listen() {
       visualizer.reset();
       voiced = 0;
     },
-    /** One loudness value per 10 ms, and whether the speech detector hears a voice. */
     hear(levels: ArrayLike<number>, voice?: boolean) {
       visualizer.pushEnvelope(levels, voice);
       if (voiced >= VOICED_UPDATES) return;

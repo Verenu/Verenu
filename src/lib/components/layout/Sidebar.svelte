@@ -8,6 +8,7 @@
   import { appStore } from '../../stores';
   import { isAndroid } from '../../platform';
   import { MOTION_MS, menuPop, motionMs, travel } from '../../motion';
+  import { menuKeys } from '../../radioKeys';
   import { preloadPage } from '../../navigation.svelte';
   import { insightsSession } from '../../views/insights/session.svelte';
   import { lazyComponent } from '../../lazyComponent.svelte';
@@ -36,7 +37,6 @@
     { id: 'home', label: 'Home', icon: 'home' },
     { id: 'insights', label: 'Insights', icon: 'chart' },
   ] as const;
-  /** On a computer Style is a page of Settings. Android keeps it here. */
   const STYLE_NAV_ITEMS = isAndroid ? [{ id: 'style', label: 'Style', icon: 'pencil' }] as const : [];
   const LEGACY_NAV_ITEMS = [
     { id: 'dictionary', label: 'Dictionary', icon: 'book' },
@@ -70,7 +70,6 @@
   const showContexts = $derived(!appStore.legacyFeaturesEnabled);
   const contextRows = $derived(orderedContexts(contextsStore.contexts));
 
-  /** Below this many groups, reading the list is faster than typing. */
   const FILTER_FROM = 12;
   let filter = $state('');
   const showFilter = $derived(contextRows.length >= FILTER_FROM);
@@ -79,7 +78,6 @@
 
   onMount(() => { void loadContexts(); });
 
-  /** Without an icon of its own, a group is told apart by its first letters in the narrow rail. */
   function initials(name: string): string {
     const words = name.trim().split(/\s+/);
     return words.slice(0, 2).map((word) => [...word][0] ?? '').join('').toUpperCase() || '?';
@@ -107,7 +105,6 @@
     closeContextMenu();
   }
 
-  /** The list is one Tab stop: the open group, or wherever the arrow keys last were. */
   let lastFocusedId = $state<number | null>(null);
   const tabStopId = $derived.by(() => {
     const openId = appStore.currentPage === 'contexts' ? contextsStore.selectedId : null;
@@ -190,17 +187,7 @@
       return;
     }
     if (event.key === 'Tab') { closeContextMenu(true); return; }
-    const items = [...(contextMenuEl?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next =
-      event.key === 'ArrowDown' ? (at + 1) % items.length
-      : event.key === 'ArrowUp' ? (at <= 0 ? items.length : at) - 1
-      : event.key === 'Home' ? 0
-      : event.key === 'End' ? items.length - 1
-      : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    items[next]?.focus();
+    menuKeys(event, contextMenuEl);
   }
 
   $effect(() => {
@@ -570,7 +557,6 @@
     white-space: nowrap;
   }
 
-  /* Swapping the rail replaces it at once. The new one fades in where it stays, so a target never moves. */
   .rail-view,
   .ctx-section:not(.ctx-section-hidden) { animation: rail-settle var(--ui-duration-base) var(--ui-ease-out); }
 
@@ -621,10 +607,8 @@
 
   .nav-item.active,
   .ctx-row-wrap .ctx-row.active { background: transparent; color: var(--ink); font-weight: 550; }
-  /* Under every row's text, so it can slide past the rows between the old choice and the new one. */
   .row-mark { position: absolute; z-index: -1; inset: 0; border-radius: var(--r-sm); background: var(--control-active); }
   .nav-item.active :global(svg) { color: var(--ink); }
-  /* The icon gives under the pointer and springs back as the page opens. */
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     .nav-item > :global(svg),
     .settings-back > :global(svg),
@@ -651,7 +635,6 @@
     padding-top: 18px;
   }
 
-  /* Out of the way but still laid out, so the list keeps its scroll position. */
   .ctx-section-hidden {
     position: absolute;
     inset: 0;
@@ -728,7 +711,6 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    /* Rows fade out above Settings. The padding is as tall as the fade, so the last row and a focused row stay clear of it. */
     padding: 0 var(--side-pad) 16px;
     scroll-padding-bottom: 16px;
     -webkit-mask: linear-gradient(to top, transparent, #000 16px);
@@ -742,7 +724,6 @@
   .ctx-row-wrap { position: relative; }
   .ctx-row-wrap + .ctx-row-wrap { margin-top: 1px; }
 
-  /* A fixed 16px cell. Emoji and letter badges are drawn larger and overhang it evenly, so names always line up. */
   .ctx-icon {
     display: grid;
     grid-template: 16px / 16px;
@@ -763,7 +744,6 @@
     white-space: nowrap;
   }
 
-  /* The pin and the menu button share one place, so nothing shifts on hover. Until then the name gets the room. */
   .ctx-row { padding-right: 8px; }
   .ctx-pin { display: grid; place-items: center; flex: 0 0 16px; color: var(--ink-faint); }
   .ctx-row-wrap:hover .ctx-row,

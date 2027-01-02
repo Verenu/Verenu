@@ -13,6 +13,7 @@ import {
 } from './tauri';
 import { ensureNotificationPermission } from './notifications';
 import { formatIpcError } from './errors';
+import { createListenerStarter } from './listenerScope';
 
 export const localLlmStore = $state({
   models: [] as LocalLlmModelInfo[],
@@ -33,23 +34,34 @@ export const localLlmStore = $state({
     approx_download_mb: 0,
   } as LocalLlmRuntimeInfo,
   runtimeDownloadProgress: undefined as LocalLlmRuntimeDownloadProgressPayload | undefined,
-  /** Why the last download of a model stopped. Cleared by a retry, a cancel, or success. */
   downloadError: {} as Record<string, string | undefined>,
-  /** The same for the engine. */
   runtimeError: undefined as string | undefined,
 });
 
-// The backend reports a cancelled download through the same failure event.
 const cancelledDownloads = new Set<string>();
 let runtimeCancelled = false;
-/** Told when someone stops a download or removes a model, so nothing fetches it again behind their back. Null is the engine. */
 export const droppedByUser = new Set<(modelId: string | null) => void>();
-/** A cancelled download of this model, or of the engine, has not reported its end yet. */
 export const cancelPending = (modelId: string | null) => runtimeCancelled || (modelId !== null && cancelledDownloads.has(modelId));
 const STOPPED = 'The download stopped before it finished.';
 
 function setDownloadError(modelId: string, error: string | undefined) {
   localLlmStore.downloadError = { ...localLlmStore.downloadError, [modelId]: error };
+}
+
+function setStage(modelId: string, stage: 'downloading' | 'verifying') {
+  localLlmStore.downloadStage = { ...localLlmStore.downloadStage, [modelId]: stage };
+}
+
+function setProgress(progress: LocalLlmDownloadProgressPayload, stage: 'downloading' | 'verifying') {
+  localLlmStore.downloadProgress = { ...localLlmStore.downloadProgress, [progress.model_id]: progress };
+  setStage(progress.model_id, stage);
+}
+
+function forgetDownload(modelId: string) {
+  delete localLlmStore.downloadProgress[modelId];
+  localLlmStore.downloadProgress = { ...localLlmStore.downloadProgress };
+  delete localLlmStore.downloadStage[modelId];
+  localLlmStore.downloadStage = { ...localLlmStore.downloadStage };
 }
 
 export async function refreshLocalLlmModels() {
@@ -114,7 +126,6 @@ export async function deleteLocalLlmRuntime() {
   }
 }
 
-/** Fetches the engine too when it is missing. `quiet` is for downloads the app starts and shows itself, as setup does. */
 export async function downloadLocalLlmModel(modelIdValue: string, { quiet = false } = {}): Promise<boolean> {
   cancelledDownloads.delete(modelIdValue);
   runtimeCancelled = false;
@@ -140,10 +151,7 @@ export async function cancelLocalLlmModelDownload(modelIdValue: string) {
   try {
     await invoke('cancel_local_llm_model_download', { modelId: modelIdValue });
     await Promise.all([refreshLocalLlmModels(), refreshLocalLlmState()]);
-    delete localLlmStore.downloadProgress[modelIdValue];
-    localLlmStore.downloadProgress = { ...localLlmStore.downloadProgress };
-    delete localLlmStore.downloadStage[modelIdValue];
-    localLlmStore.downloadStage = { ...localLlmStore.downloadStage };
+    forgetDownload(modelIdValue);
   } catch (err) {
     cancelledDownloads.delete(modelIdValue);
     console.error('cancel local cleanup model download failed', err);
@@ -156,138 +164,71 @@ export async function deleteLocalLlmModel(modelIdValue: string) {
   try {
     await invoke('delete_local_llm_model', { modelId: modelIdValue });
     await Promise.all([refreshLocalLlmModels(), refreshLocalLlmState()]);
-    delete localLlmStore.downloadProgress[modelIdValue];
-    localLlmStore.downloadProgress = { ...localLlmStore.downloadProgress };
-    delete localLlmStore.downloadStage[modelIdValue];
-    localLlmStore.downloadStage = { ...localLlmStore.downloadStage };
+    forgetDownload(modelIdValue);
   } catch (err) {
     console.error('delete local cleanup model failed', err);
     void emit('verenu:error', formatIpcError(err, 'Could not delete the cleanup model'));
   }
 }
 
-let listenersStarted = false;
-let currentSession = 0;
-
-export function startLocalLlmListeners(): () => void {
-  if (listenersStarted) {
-    return () => {};
+export const startLocalLlmListeners = createListenerStarter('local cleanup listeners failed', async (track) => {
+  await track(
+    listen<LocalLlmDownloadProgressPayload>('local-llm-model-download-progress', (event) => {
+      if (event.payload?.model_id) setProgress(event.payload, 'downloading');
+    }),
+  );
+  await track(
+    listen<LocalLlmModelEventPayload>('local-llm-model-verification-started', (event) => {
+      if (event.payload?.model_id) setStage(event.payload.model_id, 'verifying');
+    }),
+  );
+  await track(
+    listen<LocalLlmVerificationProgressPayload>('local-llm-model-verification-progress', (event) => {
+      if (!event.payload?.model_id) return;
+      const { model_id, progress } = event.payload;
+      setProgress({ model_id, downloaded_bytes: 0, total_bytes: 1, progress }, 'verifying');
+    }),
+  );
+  for (const eventName of [
+    'local-llm-model-download-complete',
+    'local-llm-model-download-failed',
+    'local-llm-model-deleted',
+  ]) {
+    await track(
+      listen<LocalLlmModelEventPayload>(eventName, async (event) => {
+        const id = event.payload?.model_id;
+        if (id) {
+          const failed = eventName === 'local-llm-model-download-failed' && !cancelledDownloads.delete(id);
+          setDownloadError(id, failed ? formatIpcError(event.payload.error ?? STOPPED) : undefined);
+        }
+        await Promise.all([refreshLocalLlmModels(), refreshLocalLlmState()]);
+        if (id) forgetDownload(id);
+      }),
+    );
   }
-  listenersStarted = true;
-  const session = ++currentSession;
-  const unlisteners: Array<() => void> = [];
-
-  function registerUnlisten(unlisten: () => void) {
-    if (session !== currentSession) {
-      unlisten();
-    } else {
-      unlisteners.push(unlisten);
-    }
+  await track(
+    listen<Record<string, unknown>>('local-llm-model-state', async () => {
+      await refreshLocalLlmState();
+    }),
+  );
+  await track(
+    listen<LocalLlmRuntimeDownloadProgressPayload>('local-llm-runtime-download-progress', (event) => {
+      localLlmStore.runtimeDownloadProgress = event.payload;
+    }),
+  );
+  for (const eventName of [
+    'local-llm-runtime-download-complete',
+    'local-llm-runtime-download-failed',
+    'local-llm-runtime-deleted',
+  ]) {
+    await track(
+      listen<LocalLlmRuntimeEventPayload>(eventName, async (event) => {
+        const failed = eventName === 'local-llm-runtime-download-failed' && !runtimeCancelled;
+        runtimeCancelled = false;
+        localLlmStore.runtimeError = failed ? formatIpcError(event.payload?.error ?? STOPPED) : undefined;
+        await refreshLocalLlmRuntimeInfo();
+        localLlmStore.runtimeDownloadProgress = undefined;
+      }),
+    );
   }
-
-  (async () => {
-    registerUnlisten(
-      await listen<LocalLlmDownloadProgressPayload>('local-llm-model-download-progress', (event) => {
-        if (!event.payload?.model_id) return;
-        localLlmStore.downloadProgress = {
-          ...localLlmStore.downloadProgress,
-          [event.payload.model_id]: event.payload,
-        };
-        localLlmStore.downloadStage = {
-          ...localLlmStore.downloadStage,
-          [event.payload.model_id]: 'downloading',
-        };
-      }),
-    );
-    registerUnlisten(
-      await listen<LocalLlmModelEventPayload>('local-llm-model-verification-started', (event) => {
-        if (!event.payload?.model_id) return;
-        localLlmStore.downloadStage = {
-          ...localLlmStore.downloadStage,
-          [event.payload.model_id]: 'verifying',
-        };
-      }),
-    );
-    registerUnlisten(
-      await listen<LocalLlmVerificationProgressPayload>('local-llm-model-verification-progress', (event) => {
-        if (!event.payload?.model_id) return;
-        localLlmStore.downloadProgress = {
-          ...localLlmStore.downloadProgress,
-          [event.payload.model_id]: {
-            model_id: event.payload.model_id,
-            downloaded_bytes: 0,
-            total_bytes: 1,
-            progress: event.payload.progress,
-          },
-        };
-        localLlmStore.downloadStage = {
-          ...localLlmStore.downloadStage,
-          [event.payload.model_id]: 'verifying',
-        };
-      }),
-    );
-    for (const eventName of [
-      'local-llm-model-download-complete',
-      'local-llm-model-download-failed',
-      'local-llm-model-deleted',
-    ]) {
-      registerUnlisten(
-        await listen<LocalLlmModelEventPayload>(eventName, async (event) => {
-          const id = event.payload?.model_id;
-          if (id) {
-            const failed = eventName === 'local-llm-model-download-failed' && !cancelledDownloads.delete(id);
-            setDownloadError(id, failed ? formatIpcError(event.payload.error ?? STOPPED) : undefined);
-          }
-          await Promise.all([refreshLocalLlmModels(), refreshLocalLlmState()]);
-          if (event.payload?.model_id) {
-            delete localLlmStore.downloadProgress[event.payload.model_id];
-            localLlmStore.downloadProgress = { ...localLlmStore.downloadProgress };
-            delete localLlmStore.downloadStage[event.payload.model_id];
-            localLlmStore.downloadStage = { ...localLlmStore.downloadStage };
-          }
-        }),
-      );
-    }
-    registerUnlisten(
-      await listen<Record<string, unknown>>('local-llm-model-state', async () => {
-        await refreshLocalLlmState();
-      }),
-    );
-    registerUnlisten(
-      await listen<LocalLlmRuntimeDownloadProgressPayload>('local-llm-runtime-download-progress', (event) => {
-        localLlmStore.runtimeDownloadProgress = event.payload;
-      }),
-    );
-    for (const eventName of [
-      'local-llm-runtime-download-complete',
-      'local-llm-runtime-download-failed',
-      'local-llm-runtime-deleted',
-    ]) {
-      registerUnlisten(
-        await listen<LocalLlmRuntimeEventPayload>(eventName, async (event) => {
-          const failed = eventName === 'local-llm-runtime-download-failed' && !runtimeCancelled;
-          runtimeCancelled = false;
-          localLlmStore.runtimeError = failed ? formatIpcError(event.payload?.error ?? STOPPED) : undefined;
-          await refreshLocalLlmRuntimeInfo();
-          localLlmStore.runtimeDownloadProgress = undefined;
-        }),
-      );
-    }
-  })().catch((err) => {
-    console.error('local cleanup listeners failed', err);
-    if (session === currentSession) {
-      listenersStarted = false;
-    }
-    for (const unlisten of unlisteners) unlisten();
-    unlisteners.length = 0;
-  });
-
-  return () => {
-    if (session === currentSession) {
-      listenersStarted = false;
-    }
-    currentSession += 1;
-    for (const unlisten of unlisteners) unlisten();
-    unlisteners.length = 0;
-  };
-}
+});

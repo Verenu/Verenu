@@ -53,7 +53,6 @@ test('the first number and a correction by sync stay quiet', async () => {
   expect(shown()).toEqual([]);
   await change({ value: 237_379 });
   expect(shown()).toEqual([]);
-  // Both at once: only what was deleted is shown.
   await change({ value: 237_000, deleted: 8 });
   expect(shown()).toEqual(['−8']);
 });

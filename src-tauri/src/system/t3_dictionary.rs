@@ -21,9 +21,7 @@ pub struct Entry {
 #[derive(Debug, Eq, PartialEq)]
 pub struct Merge {
     pub entries: Vec<Entry>,
-    /// Terms in `entries` that Verenu now owns.
     pub synced_terms: Vec<String>,
-    /// Verenu entries that did not fit T3's entry limit.
     pub skipped: usize,
 }
 
@@ -39,8 +37,6 @@ fn fits(spelling: &str) -> bool {
     !trimmed.is_empty() && trimmed.encode_utf16().count() <= MAX_SPELLING
 }
 
-/// Builds one T3 entry from a Verenu term and its known mistranscriptions.
-/// Returns `None` when the term cannot be represented in T3.
 pub fn entry<'a>(term: &str, mistakes: impl IntoIterator<Item = &'a str>) -> Option<Entry> {
     if !fits(term) {
         return None;
@@ -57,8 +53,6 @@ pub fn entry<'a>(term: &str, mistakes: impl IntoIterator<Item = &'a str>) -> Opt
     Some(Entry { term, aliases })
 }
 
-/// Stable identity of the Verenu side, used to skip the network when nothing
-/// changed since the last successful sync.
 pub fn fingerprint(wanted: &[Entry]) -> String {
     format!(
         "{:x}",
@@ -66,8 +60,6 @@ pub fn fingerprint(wanted: &[Entry]) -> String {
     )
 }
 
-/// Replaces the entries Verenu wrote last time with the current ones.
-/// Entries added in T3 are preserved, and win any spelling collision.
 pub fn merge(existing: &[Entry], previously_synced: &[String], wanted: &[Entry]) -> Merge {
     let owned: HashSet<String> = previously_synced.iter().map(|term| key(term)).collect();
     let mut entries: Vec<Entry> = existing

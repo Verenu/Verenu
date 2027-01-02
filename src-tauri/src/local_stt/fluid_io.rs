@@ -83,26 +83,21 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixStream;
 
+    fn ask(input: &mut UnixStream, payload: &[u8], cancel: &AtomicBool, millis: u64) -> anyhow::Result<Vec<u8>> {
+        let mut output = input.try_clone().unwrap();
+        exchange(input, &mut output, payload, cancel, Instant::now(), Duration::from_millis(millis))
+    }
+
     #[test]
     fn stalled_helper_write_obeys_deadline() {
         let (mut input, _helper) = UnixStream::pair().unwrap();
-        let mut output = input.try_clone().unwrap();
-        let error = exchange(
-            &mut input,
-            &mut output,
-            &vec![0; 2_000_000],
-            &AtomicBool::new(false),
-            Instant::now(),
-            Duration::from_millis(30),
-        )
-        .unwrap_err();
+        let error = ask(&mut input, &vec![0; 2_000_000], &AtomicBool::new(false), 30).unwrap_err();
         assert!(error.to_string().contains("timed out"));
     }
 
     #[test]
     fn stalled_helper_write_observes_cancellation() {
         let (mut input, mut helper) = UnixStream::pair().unwrap();
-        let mut output = input.try_clone().unwrap();
         let cancel = std::sync::Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let worker = std::thread::spawn(move || {
@@ -110,15 +105,7 @@ mod tests {
             flag.store(true, Ordering::Release);
             helper
         });
-        let error = exchange(
-            &mut input,
-            &mut output,
-            &vec![0; 2_000_000],
-            &cancel,
-            Instant::now(),
-            Duration::from_secs(1),
-        )
-        .unwrap_err();
+        let error = ask(&mut input, &vec![0; 2_000_000], &cancel, 1000).unwrap_err();
         let _helper = worker.join().unwrap();
         assert!(error.to_string().contains("cancelled"));
     }
@@ -126,34 +113,16 @@ mod tests {
     #[test]
     fn partial_helper_response_obeys_deadline() {
         let (mut input, mut helper) = UnixStream::pair().unwrap();
-        let mut output = input.try_clone().unwrap();
         helper.write_all(b"{\"text\":").unwrap();
-        let error = exchange(
-            &mut input,
-            &mut output,
-            b"request\n",
-            &AtomicBool::new(false),
-            Instant::now(),
-            Duration::from_millis(30),
-        )
-        .unwrap_err();
+        let error = ask(&mut input, b"request\n", &AtomicBool::new(false), 30).unwrap_err();
         assert!(error.to_string().contains("timed out"));
     }
 
     #[test]
     fn complete_helper_response_is_retained() {
         let (mut input, mut helper) = UnixStream::pair().unwrap();
-        let mut output = input.try_clone().unwrap();
         helper.write_all(b"{\"text\":\"synthetic\"}\n").unwrap();
-        let response = exchange(
-            &mut input,
-            &mut output,
-            b"request\n",
-            &AtomicBool::new(false),
-            Instant::now(),
-            Duration::from_secs(1),
-        )
-        .unwrap();
+        let response = ask(&mut input, b"request\n", &AtomicBool::new(false), 1000).unwrap();
         assert_eq!(response, b"{\"text\":\"synthetic\"}\n");
         let mut request = [0; 8];
         helper.read_exact(&mut request).unwrap();

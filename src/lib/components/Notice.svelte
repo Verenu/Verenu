@@ -3,14 +3,11 @@
   import { portal } from '../portal';
   import Icon from './Icon.svelte';
 
-  /** What just happened, with a way back. It comes in from the bottom edge of the window, like everything the app says on its own. */
   let { text, error = false, busy = false, keys, action, onundo, onclose }: {
     text: string;
     error?: boolean;
     busy?: boolean;
-    /** `aria-keyshortcuts` for Undo. */
     keys?: string;
-    /** The one thing that follows from what happened. */
     action?: { label: string; onclick: () => void };
     onundo?: () => void;
     onclose?: () => void;

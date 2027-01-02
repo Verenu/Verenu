@@ -8,26 +8,6 @@ pub(super) struct CleanupCachePlan {
     pub(super) has_snippets: bool,
 }
 
-#[cfg(test)]
-pub(super) fn cleanup_cache_plan(
-    expanded: &str,
-    profile: &str,
-    intensity: &str,
-    snippet_instructions: &str,
-    alternate_transcript: Option<&str>,
-    dual_context_fingerprint: Option<String>,
-) -> CleanupCachePlan {
-    cleanup_cache_plan_for_context(
-        expanded,
-        profile,
-        intensity,
-        snippet_instructions,
-        alternate_transcript,
-        dual_context_fingerprint,
-        None,
-    )
-}
-
 pub(super) fn cleanup_cache_plan_for_context(
     expanded: &str,
     profile: &str,
@@ -189,12 +169,6 @@ pub(super) fn record_provider_duration(duration: std::time::Duration) {
     );
 }
 
-#[cfg(test)]
-pub(super) fn should_use_cleanup_cache(raw: &str) -> bool {
-    let tokens = cache_tokens(raw);
-    should_use_cleanup_cache_tokens(&tokens)
-}
-
 pub(super) fn cache_tokens(raw: &str) -> Vec<String> {
     raw.split(|ch: char| !ch.is_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -245,7 +219,6 @@ pub(super) fn should_run_cleanup_llm(
     has_cleanup_key: bool,
     no_pure_expansion: bool,
     cleanup_intensity: &str,
-    _profile: &str,
     needs_transcript_fusion: bool,
 ) -> bool {
     cleanup_enabled

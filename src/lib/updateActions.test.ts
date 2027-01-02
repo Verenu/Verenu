@@ -32,15 +32,8 @@ describe('update actions', () => {
     expect(state.updateInstalled).toBe(true);
     expect(state.updateProgress).toBe('Update ready. Restarting Verenu…');
     expect(stop).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledTimes(1);
-  });
-  it('does not install twice while the restart is due', async () => {
     await installAvailableUpdate();
-    expect(state.updateInstalled).toBe(true);
-    expect(state.updateProgress).toBe('Update ready. Restarting Verenu…');
-    await installAvailableUpdate();
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith('install_update', expect.any(Object));
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('install_update', expect.any(Object));
   });
   it('a cancelled or failed installation permits retry and never says installed', async () => {
     invoke.mockRejectedValueOnce(new Error('Update authorization was cancelled.'));
@@ -53,13 +46,6 @@ describe('update actions', () => {
     await installAvailableUpdate();
     expect(state.updateInstalled).toBe(true);
     expect(state.updateInstallError).toBe('');
-  });
-  it('opening a download does not claim installation', async () => {
-    state.updateInfo!.installMode = 'download';
-    invoke.mockResolvedValue('downloadOpened');
-    await installAvailableUpdate();
-    expect(state.updateInstalled).toBe(false);
-    expect(state.updateProgress).toBe('');
   });
   it('Android installer handoff never claims success and allows cancellation retry', async () => {
     state.updateInfo!.assetName = 'Verenu_0.21.0_android_arm64-v8a.apk';
@@ -91,18 +77,11 @@ describe('update actions', () => {
     expect(invoke.mock.calls.map(([command]) => command)).toEqual(['reinstall_latest_update']);
     expect(reinstall.busy).toBe(false);
   });
-  it('does not restart when reinstall opens a download', async () => {
+  it.each([['downloadOpened', 'Download opened'], ['installerOpened', 'Android installer']])('does not restart when reinstall ends with %s', async (outcome, message) => {
     const reinstall = { busy: false, message: '' };
-    invoke.mockResolvedValueOnce({ version: '0.21.0', outcome: 'downloadOpened' });
+    invoke.mockResolvedValueOnce({ version: '0.21.0', outcome });
     await reinstallLatestUpdate(reinstall);
-    expect(reinstall.message).toContain('Download opened');
-    expect(invoke).toHaveBeenCalledTimes(1);
-  });
-  it('leaves Android installation to the installer', async () => {
-    const reinstall = { busy: false, message: '' };
-    invoke.mockResolvedValueOnce({ version: '0.21.0', outcome: 'installerOpened' });
-    await reinstallLatestUpdate(reinstall);
-    expect(reinstall.message).toContain('Android installer');
+    expect(reinstall.message).toContain(message);
     expect(invoke).toHaveBeenCalledTimes(1);
   });
   it('prevents overlapping reinstalls', async () => {

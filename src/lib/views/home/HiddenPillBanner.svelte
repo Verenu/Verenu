@@ -41,7 +41,6 @@
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
     void refresh();
     document.addEventListener('visibilitychange', onVisible);
-    // The pill can also be hidden while typing in Verenu itself.
     window.addEventListener('verenu-ime', refresh);
     return () => {
       version++;

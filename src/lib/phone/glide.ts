@@ -1,5 +1,4 @@
 const SLOP = 12;
-/** A real click follows the finger's release at once. This long without one means it is not coming. */
 const WAIT = 70;
 
 /**
@@ -29,7 +28,6 @@ export function tapWhileGliding(node: HTMLElement) {
   const cancel = () => { press = null; };
   const click = (event: MouseEvent) => {
     clearTimeout(waiting);
-    // The real click was only late.
     if (event.isTrusted && made && made.button === buttonOf(event) && performance.now() - made.at < 400) event.stopPropagation();
     if (event.isTrusted) made = null;
   };

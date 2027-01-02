@@ -1,11 +1,3 @@
-//! Keeps one Verenu running per user on Linux and macOS, and hands the
-//! arguments of a second launch to it. Windows uses `single_instance`.
-//!
-//! An advisory lock on a file decides which process is the running one. The
-//! system releases it when the process ends, however it ends, so a crash never
-//! leaves Verenu locked out. The lock holder owns the socket next to the file.
-//! Both live in a directory only this user can enter, and each side checks the
-//! other's user ID as well.
 use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -21,26 +13,19 @@ use std::time::{Duration, Instant};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager, RunEvent};
 
-/// The app identifier in `tauri.conf.json`. Released versions use this directory too.
 const IDENTIFIER: &str = "com.verenu.app";
 const LOCK_FILE: &str = "instance.lock";
 const SOCKET_FILE: &str = "instance.sock";
 const ACCEPTED: u8 = 1;
 const MAX_MESSAGE: u64 = 4 * 1024 * 1024;
-/// A client that connects and then says nothing must not hold up the next one.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
-/// Covers a running Verenu that is still starting or already quitting.
 const HANDOFF_DEADLINE: Duration = Duration::from_secs(15);
 const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 
 enum Launch {
-    /// This process is the running Verenu.
     Primary(Primary),
-    /// The running Verenu has the arguments.
     HandedOver,
-    /// Verenu is running but does not answer. A second copy would fight it for
-    /// the microphone and shortcuts.
     Unanswered,
 }
 
@@ -50,16 +35,12 @@ pub(crate) struct Primary {
     lock: File,
 }
 
-/// Dropping it, or calling `release`, lets the next launch take over.
 struct Running {
     socket: PathBuf,
     lock: Mutex<Option<File>>,
     stopped: Arc<AtomicBool>,
-    /// Held from the moment a launch is read until Verenu has acted on it. Says whether
-    /// launches are turned away for now, which makes them try again.
     #[cfg(lean_tray)]
     paused: Arc<Mutex<bool>>,
-    /// For `keep`. Weak, so a launch is refused and not left waiting once nobody answers.
     #[cfg(lean_tray)]
     listener: std::sync::Weak<UnixListener>,
 }
@@ -68,13 +49,11 @@ impl Running {
     fn release(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         let lock = self.lock.lock().unwrap_or_else(|err| err.into_inner()).take();
-        // Remove the socket while the lock still keeps the next owner's away.
         if lock.is_some() {
             let _ = std::fs::remove_file(&self.socket);
         }
     }
 
-    /// False while a launch is still being worked on.
     #[cfg(lean_tray)]
     fn pause(&self, pause: bool) -> bool {
         match self.paused.try_lock() {
@@ -86,8 +65,6 @@ impl Running {
         }
     }
 
-    /// Gives nothing up. A launch from now on waits at the socket for whoever continues
-    /// with these two files.
     #[cfg(lean_tray)]
     fn keep(&self) -> io::Result<[OwnedFd; 2]> {
         let listener = self.listener.upgrade().ok_or(io::ErrorKind::NotConnected)?.try_clone()?;
@@ -96,8 +73,6 @@ impl Running {
     }
 }
 
-/// Turns launches away until the next copy of this process answers. They try again by
-/// themselves. False if one is still being worked on.
 #[cfg(lean_tray)]
 pub(crate) fn pause(app: &AppHandle) -> bool {
     app.try_state::<Running>().is_none_or(|running| running.pause(true))
@@ -106,14 +81,12 @@ pub(crate) fn pause(app: &AppHandle) -> bool {
 #[cfg(lean_tray)]
 pub(crate) fn resume(app: &AppHandle) {
     if let Some(running) = app.try_state::<Running>() {
-        // Only `serve` can hold it, for as long as it takes to turn one launch away.
         while !running.pause(false) {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 }
 
-/// For a copy of this process that continues it: the lock and the socket.
 #[cfg(lean_tray)]
 pub(crate) fn keep(app: &AppHandle) -> Option<[OwnedFd; 2]> {
     app.try_state::<Running>()?.keep().map_err(|err| log::warn!("instance handoff: cannot be continued: {err}")).ok()
@@ -138,7 +111,6 @@ fn refused(reason: &str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, reason)
 }
 
-/// Create the directory for this user only, or accept one that already is.
 fn private_dir(path: &Path) -> io::Result<()> {
     match DirBuilder::new().mode(0o700).create(path) {
         Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
@@ -195,7 +167,6 @@ fn launch(directory: &Path, arguments: &[String], deadline: Duration) -> io::Res
     loop {
         match lock.try_lock() {
             Ok(()) => {
-                // Only a lock holder may touch the socket, so this one is stale.
                 match std::fs::remove_file(&socket) {
                     Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
                     _ => {}
@@ -207,12 +178,9 @@ fn launch(directory: &Path, arguments: &[String], deadline: Duration) -> io::Res
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(err)) => return Err(err),
         }
-        // The holder may not be listening yet, or may be quitting. Then try for
-        // the lock again instead of leaving the user without a window.
         match send(&socket, arguments) {
             Ok(()) => return Ok(Launch::HandedOver),
             Err(err) if err.kind() == io::ErrorKind::PermissionDenied => return Err(err),
-            // It may still read the arguments later, so never send them twice.
             Err(err) if matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Ok(Launch::Unanswered),
             Err(_) if started.elapsed() >= deadline => return Ok(Launch::Unanswered),
             Err(_) => std::thread::sleep(RETRY_INTERVAL),
@@ -243,7 +211,6 @@ fn receive(stream: &UnixStream, uid: u32) -> io::Result<Vec<String>> {
     Ok(serde_json::from_slice(&message)?)
 }
 
-/// Answer later launches one at a time, which keeps shortcut presses in order.
 fn serve(primary: Primary, uid: u32, on_launch: impl Fn(Vec<String>) + Send + 'static) -> io::Result<Running> {
     let Primary { listener, socket, lock } = primary;
     let listener = Arc::new(listener);
@@ -260,7 +227,6 @@ fn serve(primary: Primary, uid: u32, on_launch: impl Fn(Vec<String>) + Send + 's
     };
     std::thread::Builder::new().name("instance-handoff".into()).spawn(move || {
         for stream in listener.incoming() {
-            // Without a reply the other process tries for the lock instead.
             if stopped.load(Ordering::SeqCst) {
                 break;
             }
@@ -286,7 +252,6 @@ fn serve(primary: Primary, uid: u32, on_launch: impl Fn(Vec<String>) + Send + 's
     Ok(running)
 }
 
-/// A per-user directory that does not depend on how Verenu was started.
 fn directory(identifier: &str) -> PathBuf {
     let name = format!("{identifier}.instance");
     #[cfg(target_os = "linux")]
@@ -306,8 +271,6 @@ fn directory(identifier: &str) -> PathBuf {
     Path::new("/tmp").join(format!("{name}-{}", effective_uid()))
 }
 
-/// Makes this process the running Verenu, or hands its arguments to the one
-/// that is and ends. Comes before anything opens the database.
 pub(crate) fn claim() -> Option<Primary> {
     #[cfg(lean_tray)]
     if let Some(files) = crate::lean_tray::instance() {
@@ -322,7 +285,6 @@ pub(crate) fn claim() -> Option<Primary> {
             log::logger().flush();
             std::process::exit(0);
         }
-        // Dictation matters more than a second window, so still start.
         Err(err) => {
             log::warn!("instance handoff: starting without it: {err}");
             None
@@ -330,14 +292,12 @@ pub(crate) fn claim() -> Option<Primary> {
     }
 }
 
-/// Answers later launches once the app is up, and lets the next one take over on exit.
 pub(crate) fn init(primary: Option<Primary>, on_launch: impl Fn(&AppHandle, Vec<String>) + Send + 'static) -> TauriPlugin<tauri::Wry> {
     Builder::new("instance-handoff")
         .setup(move |app, _| {
             let Some(primary) = primary else { return Ok(()) };
             let owner = app.clone();
             let served = serve(primary, effective_uid(), move |arguments| {
-                // Lets the callback use Tokio, as it could under the plugin.
                 let runtime = tauri::async_runtime::handle();
                 let _context = runtime.inner().enter();
                 on_launch(&owner, arguments);
@@ -351,7 +311,6 @@ pub(crate) fn init(primary: Option<Primary>, on_launch: impl Fn(&AppHandle, Vec<
             Ok(())
         })
         .on_event(|app, event| {
-            // The next copy of this process is the running Verenu without a break.
             #[cfg(lean_tray)]
             if crate::lean_tray::is_leaving() {
                 return;
@@ -431,7 +390,6 @@ mod tests {
     #[test]
     fn crashed_verenu_does_not_block_the_next_start() {
         let directory = TestDir::new("crash");
-        // A crash closes the lock and the socket but leaves both files behind.
         drop(primary(&directory.0));
         assert!(directory.0.join(SOCKET_FILE).exists());
         let (_running, received) = start(&directory.0);
@@ -439,7 +397,6 @@ mod tests {
         assert_eq!(received.recv_timeout(DEADLINE).unwrap(), ["again"]);
     }
 
-    /// Plays the running Verenu for the test below, which starts it.
     #[test]
     fn child_process() {
         let Some(directory) = std::env::var_os("VERENU_HANDOFF_TEST_DIR") else { return };
@@ -494,7 +451,6 @@ mod tests {
         while !running.pause(true) {
             std::thread::sleep(Duration::from_millis(1));
         }
-        // The restart did not happen after all.
         let path = directory.0.clone();
         let second = std::thread::spawn(move || launch(&path, &arguments(&["second"]), DEADLINE).unwrap());
         std::thread::sleep(RETRY_INTERVAL * 4);
@@ -519,7 +475,6 @@ mod tests {
                         barrier.wait();
                         match launch(&path, &[index.to_string()], DEADLINE).unwrap() {
                             Launch::Primary(primary) => {
-                                // Starting up takes a moment; the others must wait for it.
                                 std::thread::sleep(Duration::from_millis(20));
                                 Some(serve(primary, effective_uid(), move |arguments| {
                                     let _ = sender.send(arguments);
@@ -543,7 +498,6 @@ mod tests {
     fn launch_during_quit_takes_over() {
         let directory = TestDir::new("quit");
         let (running, received) = start(&directory.0);
-        // Quitting has begun, but the lock is still held.
         running.stopped.store(true, Ordering::SeqCst);
         let path = directory.0.clone();
         let next = std::thread::spawn(move || launch(&path, &arguments(&["next"]), DEADLINE).unwrap());
@@ -565,7 +519,6 @@ mod tests {
         let next = std::thread::spawn(move || launch(&path, &arguments(&["next"]), DEADLINE).unwrap());
         std::thread::sleep(Duration::from_millis(200));
         assert!(!next.is_finished());
-        // The old copy is gone, with everything but the two files.
         let socket = running.socket.clone();
         drop(running);
         let [lock, listener] = files;
@@ -605,7 +558,6 @@ mod tests {
     fn another_user_is_refused() {
         let directory = TestDir::new("user");
         let (sender, received) = channel();
-        // Expect some other user, so this process plays the stranger.
         let _running = serve(primary(&directory.0), effective_uid() + 1, move |arguments| {
             let _ = sender.send(arguments);
         })

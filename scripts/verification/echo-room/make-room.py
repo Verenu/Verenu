@@ -59,11 +59,9 @@ def impulse(seed, direct_ms, direct_gain, tail_gain, decay_ms):
 
 def main():
     out, echo_path = sys.argv[1], sys.argv[2]
-    # Different paths for each speaker, as with a mic placed off centre.
     write(f"{out}/ir-left.wav", [impulse(1, 4.0, 0.06, 0.005, 40)])
     write(f"{out}/ir-right.wav", [impulse(2, 5.5, 0.04, 0.005, 45)])
     echo = scaled(read_mono(echo_path), -17)
-    # A steady start, so the first dictated words always have echo under them.
     while abs(echo[0]) < 0.01:
         echo.pop(0)
     loop = (echo * (1 + int(30 * RATE / len(echo))))[: 30 * RATE]

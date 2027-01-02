@@ -8,7 +8,6 @@
   import { computerWord } from '../words';
   import type { SetupFlow } from '../setupFlow.svelte';
 
-  /** The AI that rewrites sentences on this device. Passing it by costs nothing: the built-in rules are on already. */
   let { flow }: { flow: SetupFlow } = $props();
 
   const model = $derived(flow.cleanupOffer);

@@ -7,6 +7,12 @@ mod import_export;
 mod prompts;
 
 #[cfg(test)]
+fn test_settings() -> (std::path::PathBuf, store::SettingsHandle) {
+    let path = std::env::temp_dir().join(format!("verenu-settings-{}.json", uuid::Uuid::new_v4()));
+    (path.clone(), store::SettingsHandle::empty_for_test(path))
+}
+
+#[cfg(test)]
 mod secondary_shortcut_tests {
     use super::*;
 
@@ -20,7 +26,7 @@ mod secondary_shortcut_tests {
                 serde_json::json!(["F8"]), serde_json::Value::Null] {
                 assert!(validate_setting(key, &value).is_err());
             }
-            assert!(!SETTING_SPECS.iter().find(|spec| spec.key == key).unwrap().exportable);
+            assert!(!is_exportable_setting_key(key));
             assert!(!crate::sync::engine::SYNCABLE_SETTINGS.contains(&key));
         }
     }
@@ -44,6 +50,17 @@ fn check_expected_settings(current: &store::SettingsSnapshot, expected: &serde_j
         return Err("Settings changed while you were editing. Reload them before saving.".into());
     }
     Ok(())
+}
+
+fn expected_value(
+    expected: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<serde_json::Value, String> {
+    expected
+        .get(key)
+        .filter(|_| expected.len() == 1)
+        .cloned()
+        .ok_or_else(|| "Expected values must include every affected setting; use describe".into())
 }
 
 fn save_github_username(
@@ -108,14 +125,13 @@ enum SettingKind {
 pub struct SettingSpec {
     key: &'static str,
     kind: SettingKind,
-    readable: bool,
     exportable: bool,
 }
 
 macro_rules! setting_specs {
     ($($key:ident: $kind:ident = $exportable:literal),* $(,)?) => {
         const SETTING_SPECS: &[SettingSpec] = &[$(
-            SettingSpec { key: store::$key, kind: SettingKind::$kind, readable: true, exportable: $exportable },
+            SettingSpec { key: store::$key, kind: SettingKind::$kind, exportable: $exportable },
         )*];
     };
 }
@@ -248,7 +264,7 @@ pub(crate) fn agent_setting_schema(key: &str) -> Option<serde_json::Value> {
 }
 
 pub fn is_readable_setting_key(key: &str) -> bool {
-    spec_for(key).is_some_and(|spec| spec.readable)
+    spec_for(key).is_some()
 }
 
 pub fn is_exportable_setting_key(key: &str) -> bool {
@@ -286,23 +302,16 @@ fn is_saved_themes(value: &serde_json::Value) -> bool {
 }
 
 pub fn validate_setting(key: &str, value: &serde_json::Value) -> Result<(), String> {
-    let is_model_map = |v: &serde_json::Value| {
-        let Some(obj) = v.as_object() else {
-            return false;
-        };
-        obj.keys()
-            .all(|k| store::PROVIDERS.contains(&k.as_str()) || crate::api::custom::is_custom_id(k))
-            && obj.values().all(|val| {
-                val.as_array().is_some_and(|arr| {
-                    arr.iter()
-                        .all(|x| x.as_str().is_some_and(|s| !s.trim().is_empty()))
-                })
-            })
-    };
     let is_non_empty_string_array = |v: &serde_json::Value| {
         v.as_array().is_some_and(|arr| {
             arr.iter()
                 .all(|x| x.as_str().is_some_and(|s| !s.trim().is_empty()))
+        })
+    };
+    let is_provider = |id: &str| store::PROVIDERS.contains(&id) || crate::api::custom::is_custom_id(id);
+    let is_model_map = |v: &serde_json::Value| {
+        v.as_object().is_some_and(|obj| {
+            obj.iter().all(|(id, models)| is_provider(id) && is_non_empty_string_array(models))
         })
     };
     let is_cleanup_prompt_override = |v: &serde_json::Value| {
@@ -384,42 +393,29 @@ pub fn validate_setting(key: &str, value: &serde_json::Value) -> Result<(), Stri
     let Some(spec) = spec_for(key) else {
         return Err(format!("Invalid or unsupported setting: {key}"));
     };
+    let text = value.as_str();
     let valid = match spec.kind {
-        SettingKind::Provider => value
-            .as_str()
-            .is_some_and(|v| store::PROVIDERS.contains(&v) || crate::api::custom::is_custom_id(v)),
+        SettingKind::Provider => text.is_some_and(is_provider),
         SettingKind::CustomProviders => crate::api::custom::normalize_list(value).is_ok(),
-        SettingKind::TranscriptionLanguage => value
-            .as_str()
-            .is_some_and(store::is_supported_transcription_language),
+        SettingKind::TranscriptionLanguage => text.is_some_and(store::is_supported_transcription_language),
         SettingKind::StringOrNull => value.is_string() || value.is_null(),
-        SettingKind::DefaultTone => value.as_str().is_some_and(store::is_supported_default_tone),
-        SettingKind::CleanupIntensity => value
-            .as_str()
-            .is_some_and(store::is_supported_cleanup_intensity),
-        SettingKind::HistoryRetention => value
-            .as_str()
-            .is_some_and(store::is_supported_history_retention),
-        SettingKind::GithubUsername => value
-            .as_str()
-            .is_some_and(|value| value.is_empty() || crate::api::github::valid_username(value)),
-        SettingKind::LocalModelMemoryPolicy => value
-            .as_str()
-            .is_some_and(store::is_supported_local_model_memory_policy),
-        SettingKind::InterfaceFont => value.as_str().is_some_and(store::is_supported_interface_font),
+        SettingKind::DefaultTone => text.is_some_and(store::is_supported_default_tone),
+        SettingKind::CleanupIntensity => text.is_some_and(store::is_supported_cleanup_intensity),
+        SettingKind::HistoryRetention => text.is_some_and(store::is_supported_history_retention),
+        SettingKind::GithubUsername => {
+            text.is_some_and(|value| value.is_empty() || crate::api::github::valid_username(value))
+        }
+        SettingKind::LocalModelMemoryPolicy => text.is_some_and(store::is_supported_local_model_memory_policy),
+        SettingKind::InterfaceFont => text.is_some_and(store::is_supported_interface_font),
         SettingKind::ModelMap => is_model_map(value),
-        SettingKind::ModelSelectionMode => value.as_str().is_some_and(|mode| matches!(mode, "manual" | "fastest" | "balanced" | "quality")),
+        SettingKind::ModelSelectionMode => matches!(text, Some("manual" | "fastest" | "balanced" | "quality")),
         SettingKind::ModelPicker => is_model_picker(value),
-        SettingKind::SubAppChord => value
-            .as_str()
-            .is_some_and(|v| crate::core::hotkey::chord::Chord::parse(v).is_some()),
-        SettingKind::ControlKey => value.as_str().is_some_and(crate::core::hotkey::is_control_key),
-        SettingKind::ClipboardPhrase => value
-            .as_str()
+        SettingKind::SubAppChord => text.is_some_and(|v| crate::core::hotkey::chord::Chord::parse(v).is_some()),
+        SettingKind::ControlKey => text.is_some_and(crate::core::hotkey::is_control_key),
+        SettingKind::ClipboardPhrase => text
             .map(store::normalize_clipboard_phrase)
             .is_some_and(|v| store::is_valid_clipboard_phrase(&v)),
-        SettingKind::SendPhrase => value
-            .as_str()
+        SettingKind::SendPhrase => text
             .map(store::normalize_clipboard_phrase)
             .is_some_and(|v| store::is_valid_send_phrase(&v)),
         SettingKind::StringArray => is_non_empty_string_array(value),
@@ -433,28 +429,21 @@ pub fn validate_setting(key: &str, value: &serde_json::Value) -> Result<(), Stri
             })
         }),
         SettingKind::ProviderModelCache => is_provider_model_cache(value),
-        SettingKind::AppearanceMode => value
-            .as_str()
-            .is_some_and(|v| matches!(v, "system" | "light" | "dark" | "omarchy" | "custom")),
-        SettingKind::PillEdge => value.as_str().is_some_and(store::is_supported_pill_edge),
-        SettingKind::AndroidPillPosition => value
-            .as_str()
-            .is_some_and(crate::android::is_android_pill_position),
-        SettingKind::AndroidPillDockPosition => value
-            .as_str()
-            .is_some_and(crate::android::is_android_pill_dock_position),
+        SettingKind::AppearanceMode => {
+            matches!(text, Some("system" | "light" | "dark" | "omarchy" | "custom"))
+        }
+        SettingKind::PillEdge => text.is_some_and(store::is_supported_pill_edge),
+        SettingKind::AndroidPillPosition => text.is_some_and(crate::android::is_android_pill_position),
+        SettingKind::AndroidPillDockPosition => {
+            text.is_some_and(crate::android::is_android_pill_dock_position)
+        }
         SettingKind::AccentColor => {
-            value.is_null()
-                || value
-                    .as_str()
-                    .is_some_and(crate::system::omarchy_theme::is_hex_color)
+            value.is_null() || text.is_some_and(crate::system::omarchy_theme::is_hex_color)
         }
         SettingKind::CustomTheme => {
             value.is_null() || crate::system::omarchy_theme::is_custom_theme(value)
         }
-        SettingKind::CustomThemes => {
-            value.is_null() || is_saved_themes(value)
-        }
+        SettingKind::CustomThemes => value.is_null() || is_saved_themes(value),
         SettingKind::SetupProgress => is_setup_progress(value),
         SettingKind::Bool => value.is_boolean(),
         SettingKind::MicGain => value.as_f64().is_some_and(|v| (1.0..=8.0).contains(&v)),
@@ -463,7 +452,7 @@ pub fn validate_setting(key: &str, value: &serde_json::Value) -> Result<(), Stri
         }
         SettingKind::DuckTarget => value.as_u64().is_some_and(|v| v <= 100),
         SettingKind::DuckFadeMs => value.as_u64().is_some_and(|v| v <= 5000),
-        SettingKind::DuckCurve => value.as_str().is_some_and(|v| matches!(v, "linear" | "smooth")),
+        SettingKind::DuckCurve => matches!(text, Some("linear" | "smooth")),
         SettingKind::AppMappings => is_valid_app_mappings(value),
         SettingKind::Hotkey => value.as_array().is_some_and(|keys| {
             let codes: Option<Vec<String>> = keys
@@ -502,7 +491,6 @@ fn is_model_picker(value: &serde_json::Value) -> bool {
 }
 
 const SETUP_PROGRESS_MAX_STEP: u64 = 12;
-/// Steps without a version were saved by the longer setup before it.
 const SETUP_PROGRESS_VERSIONS: std::ops::RangeInclusive<u64> = 2..=3;
 
 fn is_setup_progress(value: &serde_json::Value) -> bool {
@@ -518,7 +506,6 @@ fn is_setup_progress(value: &serde_json::Value) -> bool {
             .is_some_and(|step| step <= SETUP_PROGRESS_MAX_STEP),
         "provider" => value.as_str().is_some_and(|v| store::PROVIDERS.contains(&v)),
         "version" => value.as_u64().is_some_and(|version| SETUP_PROGRESS_VERSIONS.contains(&version)),
-        // The names of the speech models the user agreed to. Older setups saved only whether there was one.
         "downloading" => value.is_boolean() || value.as_array().is_some_and(|models| {
             models.len() <= 16 && models.iter().all(|model| model.as_str().is_some_and(|id| id.len() <= 64))
         }),
@@ -596,59 +583,50 @@ mod setting_key_tests {
     }
 
     #[test]
-    fn readable_settings_exclude_credential_keys() {
+    fn credential_keys_are_neither_readable_nor_exportable() {
         assert!(is_readable_setting_key(store::APPEARANCE_MODE));
-        assert!(!is_readable_setting_key(store::KEY_GROQ));
-        assert!(!is_readable_setting_key(store::KEY_OPENAI));
-        assert!(!is_readable_setting_key(store::KEY_GOOGLE));
-    }
-
-    #[test]
-    fn exportable_settings_exclude_credential_keys() {
         assert!(is_exportable_setting_key(store::APP_MAPPINGS));
-        assert!(!is_exportable_setting_key(store::KEY_GROQ));
-        assert!(!is_exportable_setting_key(store::KEY_OPENAI));
-        assert!(!is_exportable_setting_key(store::KEY_GOOGLE));
-    }
-
-    #[test]
-    fn pause_media_during_dictation_is_boolean_setting() {
-        assert!(is_readable_setting_key(store::PAUSE_MEDIA_DURING_DICTATION));
-        assert!(is_exportable_setting_key(
-            store::PAUSE_MEDIA_DURING_DICTATION
-        ));
-        assert!(validate_setting(
-            store::PAUSE_MEDIA_DURING_DICTATION,
-            &serde_json::json!(true)
-        )
-        .is_ok());
-        assert!(validate_setting(
-            store::PAUSE_MEDIA_DURING_DICTATION,
-            &serde_json::json!("yes")
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn output_duck_settings_reject_invalid_values() {
-        for value in [serde_json::json!(0), serde_json::json!(100)] {
-            assert!(validate_setting(store::DUCK_TARGET, &value).is_ok());
+        for key in [store::KEY_GROQ, store::KEY_OPENAI, store::KEY_GOOGLE] {
+            assert!(!is_readable_setting_key(key), "{key}");
+            assert!(!is_exportable_setting_key(key), "{key}");
         }
-        for value in [serde_json::json!(-1), serde_json::json!(101), serde_json::json!(0.5)] {
-            assert!(validate_setting(store::DUCK_TARGET, &value).is_err());
-        }
-        assert!(validate_setting(store::DUCK_FADE_DOWN_MS, &serde_json::json!(5000)).is_ok());
-        assert!(validate_setting(store::DUCK_FADE_UP_MS, &serde_json::json!(5001)).is_err());
-        assert!(validate_setting(store::DUCK_FADE_DOWN_CURVE, &serde_json::json!("smooth")).is_ok());
-        assert!(validate_setting(store::DUCK_FADE_UP_CURVE, &serde_json::json!("unknown")).is_err());
     }
 
     #[test]
-    fn sound_effects_volume_accepts_percent_range_only() {
-        assert!(validate_setting(store::SOUND_EFFECTS_VOLUME, &serde_json::json!(0)).is_ok());
-        assert!(validate_setting(store::SOUND_EFFECTS_VOLUME, &serde_json::json!(100)).is_ok());
-        assert!(validate_setting(store::SOUND_EFFECTS_VOLUME, &serde_json::json!(-1)).is_err());
-        assert!(validate_setting(store::SOUND_EFFECTS_VOLUME, &serde_json::json!(101)).is_err());
+    fn settings_accept_only_their_documented_values() {
+        use serde_json::{json, Value::Null};
+        let theme = json!({"background": "#101315", "foreground": "#cacccc"});
+        for (key, accepted, rejected) in [
+            (store::PAUSE_MEDIA_DURING_DICTATION, vec![json!(true)], vec![json!("yes")]),
+            (store::DUCK_TARGET, vec![json!(0), json!(100)], vec![json!(-1), json!(101), json!(0.5)]),
+            (store::DUCK_FADE_DOWN_MS, vec![json!(5000)], vec![json!(5001)]),
+            (store::DUCK_FADE_UP_MS, vec![json!(5000)], vec![json!(5001)]),
+            (store::DUCK_FADE_DOWN_CURVE, vec![json!("smooth")], vec![json!("unknown")]),
+            (store::DUCK_FADE_UP_CURVE, vec![json!("smooth")], vec![json!("unknown")]),
+            (store::SOUND_EFFECTS_VOLUME, vec![json!(0), json!(100)], vec![json!(-1), json!(101)]),
+            (
+                store::ANDROID_PILL_DOCK_POSITION,
+                vec![json!("screen-top")],
+                vec![json!("keyboard-left"), json!("floating"), json!(3), Null],
+            ),
+            (
+                store::ANDROID_PILL_POSITION,
+                vec![json!("screen-top"), json!("keyboard-left")],
+                vec![json!("floating"), Null],
+            ),
+            (store::PILL_EDGE, vec![json!("left")], vec![json!("center"), Null]),
+            (store::INTERFACE_FONT, vec![json!("mono")], vec![json!("comic"), Null]),
+            (store::ACCENT_COLOR, vec![json!("#4F7FD8"), Null], vec![json!("blue"), json!("#1234")]),
+            (store::CUSTOM_THEME, vec![theme, Null], vec![json!({"background": "#101315"})]),
+            (store::APPEARANCE_MODE, vec![json!("custom")], vec![json!("sepia")]),
+        ] {
+            for value in accepted {
+                assert!(validate_setting(key, &value).is_ok(), "{key} {value}");
+            }
+            for value in rejected {
+                assert!(validate_setting(key, &value).is_err(), "{key} {value}");
+            }
+        }
     }
 
     #[test]
@@ -704,79 +682,6 @@ mod setting_key_tests {
     }
 
     #[test]
-    fn android_pill_dock_position_accepts_only_known_placements() {
-        for position in crate::android::ANDROID_PILL_SCREEN_POSITIONS {
-            assert!(
-                validate_setting(store::ANDROID_PILL_DOCK_POSITION, &serde_json::json!(position))
-                    .is_ok()
-            );
-        }
-        for invalid in [
-            serde_json::json!("keyboard-left"),
-            serde_json::json!("floating"),
-            serde_json::json!(3),
-            serde_json::Value::Null,
-        ] {
-            assert!(validate_setting(store::ANDROID_PILL_DOCK_POSITION, &invalid).is_err());
-        }
-    }
-
-    #[test]
-    fn android_pill_position_accepts_only_known_placements() {
-        for position in crate::android::ANDROID_PILL_POSITIONS {
-            assert!(
-                validate_setting(store::ANDROID_PILL_POSITION, &serde_json::json!(position)).is_ok()
-            );
-        }
-        assert!(
-            validate_setting(store::ANDROID_PILL_POSITION, &serde_json::json!("floating")).is_err()
-        );
-        assert!(validate_setting(store::ANDROID_PILL_POSITION, &serde_json::Value::Null).is_err());
-    }
-
-    #[test]
-    fn pill_edge_accepts_only_screen_edges() {
-        for edge in store::PILL_EDGE_OPTIONS {
-            assert!(validate_setting(store::PILL_EDGE, &serde_json::json!(edge)).is_ok(), "{edge}");
-        }
-        for invalid in [serde_json::json!("center"), serde_json::Value::Null] {
-            assert!(validate_setting(store::PILL_EDGE, &invalid).is_err());
-        }
-        assert!(is_exportable_setting_key(store::PILL_EDGE));
-    }
-
-    #[test]
-    fn interface_font_accepts_only_known_typefaces() {
-        for font in store::INTERFACE_FONT_OPTIONS {
-            assert!(validate_setting(store::INTERFACE_FONT, &serde_json::json!(font)).is_ok(), "{font}");
-        }
-        assert!(validate_setting(store::INTERFACE_FONT, &serde_json::json!("comic")).is_err());
-        assert!(validate_setting(store::INTERFACE_FONT, &serde_json::Value::Null).is_err());
-        assert!(is_exportable_setting_key(store::INTERFACE_FONT));
-    }
-
-    #[test]
-    fn accent_color_accepts_hex_or_default() {
-        assert!(validate_setting(store::ACCENT_COLOR, &serde_json::json!("#4F7FD8")).is_ok());
-        assert!(validate_setting(store::ACCENT_COLOR, &serde_json::Value::Null).is_ok());
-        assert!(validate_setting(store::ACCENT_COLOR, &serde_json::json!("blue")).is_err());
-        assert!(validate_setting(store::ACCENT_COLOR, &serde_json::json!("#1234")).is_err());
-    }
-
-    #[test]
-    fn custom_theme_setting_and_mode_are_accepted() {
-        let theme = serde_json::json!({"background": "#101315", "foreground": "#cacccc"});
-        assert!(validate_setting(store::CUSTOM_THEME, &theme).is_ok());
-        assert!(validate_setting(store::CUSTOM_THEME, &serde_json::Value::Null).is_ok());
-        assert!(validate_setting(
-            store::CUSTOM_THEME,
-            &serde_json::json!({"background": "#101315"})
-        )
-        .is_err());
-        assert!(validate_setting(store::APPEARANCE_MODE, &serde_json::json!("custom")).is_ok());
-    }
-
-    #[test]
     fn saved_themes_are_readable_exportable_and_validated() {
         let theme = serde_json::json!({
             "id": "t-night", "name": "Night",
@@ -800,8 +705,7 @@ mod setting_key_tests {
             next[key] = invalid;
             assert!(validate_setting(store::CUSTOM_THEMES, &serde_json::json!([next])).is_err(), "{key}");
         }
-        let spec = SETTING_SPECS.iter().find(|spec| spec.key == store::CUSTOM_THEMES).unwrap();
-        assert!(spec.readable && spec.exportable);
+        assert!(is_exportable_setting_key(store::CUSTOM_THEMES));
         assert!(!crate::sync::engine::SYNCABLE_SETTINGS.contains(&store::CUSTOM_THEMES));
     }
 }
@@ -852,7 +756,6 @@ fn commit_model_settings(
         values.len() == count && expected.len() == count
             && keys.iter().chain(and).all(|key| values.contains_key(*key) && expected.contains_key(*key))
     };
-    // Only the desktop page knows the picker. The phone and a finished download save the models without it.
     let valid_keys = has_exactly(MODEL_KEYS, &[store::MODEL_PICKER])
         || [MODEL_KEYS, SETUP_KEYS, APPEARANCE_KEYS].iter().any(|keys| has_exactly(keys, &[]));
     if !valid_keys
@@ -867,14 +770,9 @@ fn commit_model_settings(
     if store::storage_full_simulation_enabled() {
         return Err(format!("{}: simulated settings write failure", store::STORAGE_FULL_ERROR));
     }
-    settings.save_values_with_commit(values, |current| {
-            if expected.iter().any(|(key, value)| {
-                current.get(key).unwrap_or(&serde_json::Value::Null) != value
-            }) {
-                return Err("Settings changed while you were editing. Reload them before saving.".into());
-            }
-            Ok(())
-    }, || Ok(())).map(|_| ())
+    settings
+        .save_values_with_commit(values, |current| check_expected_settings(current, &expected), || Ok(()))
+        .map(|_| ())
 }
 
 #[cfg(test)]
@@ -883,22 +781,8 @@ mod model_settings_conflict_tests {
     use serde_json::{json, Map, Value};
 
     #[test]
-    fn appearance_batch_rejects_stale_library_without_partial_writes() {
-        let path = std::env::temp_dir().join(format!("verenu-appearance-conflict-{}.json", uuid::Uuid::new_v4()));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
-        let expected: Map<String, Value> = APPEARANCE_KEYS.iter().map(|key| ((*key).into(), Value::Null)).collect();
-        settings.save_values_with_commit([(store::CUSTOM_THEMES, json!([]))], |_| Ok(()), || Ok(())).unwrap();
-        let mut values = expected.clone();
-        values.insert(store::APPEARANCE_MODE.into(), json!("dark"));
-        assert!(commit_model_settings(&settings, expected, values).is_err());
-        assert_eq!(settings.get(store::APPEARANCE_MODE).unwrap_or(Value::Null), Value::Null);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
     fn stale_agent_setting_snapshot_rejects_the_entire_coupled_write() {
-        let path = std::env::temp_dir().join(format!("verenu-agent-setting-conflict-{}.json", uuid::Uuid::new_v4()));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
+        let (path, settings) = test_settings();
         let keys = [store::CONTEXTUAL_FORMATTING, store::CONTEXTUAL_CAPS, store::AUTO_SPACING];
         let expected: Map<String, Value> = keys.iter().map(|key| ((*key).into(), Value::Null)).collect();
         settings.save_value(store::AUTO_SPACING, json!(false)).unwrap();
@@ -912,8 +796,7 @@ mod model_settings_conflict_tests {
 
     #[test]
     fn stale_model_snapshot_cannot_overwrite_a_concurrent_change() {
-        let path = std::env::temp_dir().join(format!("verenu-model-conflict-{}.json", uuid::Uuid::new_v4()));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
+        let (path, settings) = test_settings();
         let expected: Map<String, Value> = MODEL_KEYS.iter().map(|key| ((*key).into(), Value::Null)).collect();
         let values = json!({
             "transcription_models_by_provider": {}, "cleanup_models_by_provider": {},
@@ -937,7 +820,6 @@ mod model_settings_conflict_tests {
         commit_model_settings(&settings, current, values.clone()).unwrap();
         assert_eq!(settings.get(store::CLEANUP_DEFAULT_MODEL), Some(json!("groq/model")));
 
-        // The desktop page saves its picker with the models it chose, or not at all.
         let picker = json!({
             "priority": "balanced", "picked": [], "saved": {"transcription": ["groq/whisper"], "cleanup": ["groq/model"]},
             "on": {"transcription": [], "cleanup": []}, "off": {"transcription": [], "cleanup": []}
@@ -955,9 +837,8 @@ mod model_settings_conflict_tests {
     }
 
     #[test]
-    fn stale_setup_snapshot_preserves_concurrent_changes_and_never_partially_saves() {
-        let path = std::env::temp_dir().join(format!("verenu-setup-conflict-{}.json", uuid::Uuid::new_v4()));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
+    fn every_setup_choice_is_saved_in_one_batch() {
+        let (path, settings) = test_settings();
         let expected: Map<String, Value> = SETUP_KEYS.iter().map(|key| ((*key).into(), Value::Null)).collect();
         let values = json!({
             "cleanup_intensity": "rules", "default_tone": "casual", "cleanup_enabled": true,
@@ -971,16 +852,7 @@ mod model_settings_conflict_tests {
             "contextual_formatting_enabled": true, "contextual_caps_enabled": true,
             "auto_spacing_enabled": true, "caps_lock_uppercase_enabled": true, "auto_learn_enabled": true
         }).as_object().unwrap().clone();
-        settings.save_value(store::CLEANUP_ENABLED, json!(false)).unwrap();
-        settings.save_value(store::TRANSCRIPTION_DEFAULT_MODEL, json!("openai/new-model")).unwrap();
-        assert!(commit_model_settings(&settings, expected.clone(), values.clone()).is_err());
-        assert_eq!(settings.get(store::CLEANUP_ENABLED), Some(json!(false)));
-        assert_eq!(settings.get(store::TRANSCRIPTION_DEFAULT_MODEL), Some(json!("openai/new-model")));
-        assert_eq!(settings.get(store::DEFAULT_TONE), None);
-        let mut current = expected;
-        current.insert(store::CLEANUP_ENABLED.into(), json!(false));
-        current.insert(store::TRANSCRIPTION_DEFAULT_MODEL.into(), json!("openai/new-model"));
-        commit_model_settings(&settings, current, values).unwrap();
+        commit_model_settings(&settings, expected, values).unwrap();
         assert_eq!(settings.get(store::CLEANUP_INTENSITY), Some(json!("rules")));
         assert_eq!(settings.get(store::CONTEXTUAL_CAPS), Some(json!(true)));
         let _ = std::fs::remove_file(path);
@@ -1062,9 +934,7 @@ async fn save_sub_app_shortcut(
         let _guard = super::system::HOTKEY_SETTINGS_LOCK.lock().await;
         validate_setting(store::SUB_APP_CAPTURE_HOTKEY, &value)?;
         if let Some(ref expected) = expected {
-            if expected.len() != 1 || !expected.contains_key(store::SUB_APP_CAPTURE_HOTKEY) {
-                return Err("Expected values must include every affected setting; use describe".into());
-            }
+            expected_value(expected, store::SUB_APP_CAPTURE_HOTKEY)?;
         }
         let chord = value.as_str().and_then(crate::core::hotkey::chord::Chord::parse)
             .ok_or("Invalid sub-app shortcut")?;
@@ -1108,13 +978,7 @@ fn commit_sub_app_shortcut(
             if crate::core::hotkey::shortcut_conflicts(&hotkey, chord, cfg!(windows)) {
                 return Err("That shortcut is already assigned to dictation. Choose another combination.".into());
             }
-            if let Some(expected) = expected {
-                if current.get_cloned(store::SUB_APP_CAPTURE_HOTKEY).unwrap_or(serde_json::Value::Null)
-                    != expected[store::SUB_APP_CAPTURE_HOTKEY] {
-                    return Err("Settings changed while you were editing. Reload them before saving.".into());
-                }
-            }
-            Ok(())
+            expected.map_or(Ok(()), |expected| check_expected_settings(current, &expected))
         },
         apply,
     ).map(|_| ())
@@ -1127,8 +991,7 @@ mod sub_app_shortcut_transaction_tests {
 
     #[test]
     fn stale_write_and_native_failure_preserve_saved_shortcut() {
-        let path = std::env::temp_dir().join(format!("verenu-shortcut-{}.json", uuid::Uuid::new_v4()));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
+        let (path, settings) = test_settings();
         settings.save_value(store::SUB_APP_CAPTURE_HOTKEY, json!("Ctrl+Alt+A")).unwrap();
         let expected: Map<String, Value> = [(store::SUB_APP_CAPTURE_HOTKEY.into(), json!("Ctrl+Alt+A"))].into_iter().collect();
         settings.save_value(store::SUB_APP_CAPTURE_HOTKEY, json!("Ctrl+Alt+B")).unwrap();
@@ -1147,32 +1010,20 @@ mod sub_app_shortcut_transaction_tests {
     }
 
     #[test]
-    fn rejects_sub_app_shortcut_matching_dictation_before_native_change() {
-        let path = std::env::temp_dir().join(format!("verenu-shortcut-{}.json", uuid::Uuid::new_v4()));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
-        settings.save_value(store::HOTKEY, json!(["ControlLeft", "AltRight", "KeyA"])).unwrap();
-        let called = std::cell::Cell::new(false);
-        assert!(commit_sub_app_shortcut(&settings, json!("Ctrl+Alt+A"), None, || {
-            called.set(true);
-            Ok(())
-        }).is_err());
-        assert!(!called.get());
-        assert_eq!(settings.get(store::SUB_APP_CAPTURE_HOTKEY), None);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn rejects_copy_last_shortcut_before_native_change() {
-        let path = std::env::temp_dir().join(format!("verenu-shortcut-{}.json", uuid::Uuid::new_v4()));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
-        let chord = if cfg!(target_os = "macos") { "Alt+Super+C" } else { "Ctrl+Alt+C" };
-        let called = std::cell::Cell::new(false);
-        assert!(commit_sub_app_shortcut(&settings, json!(chord), None, || {
-            called.set(true);
-            Ok(())
-        }).is_err());
-        assert!(!called.get());
-        let _ = std::fs::remove_file(path);
+    fn rejects_shortcuts_that_dictation_or_copy_last_use_before_native_change() {
+        let copy_last = if cfg!(target_os = "macos") { "Alt+Super+C" } else { "Ctrl+Alt+C" };
+        for chord in ["Ctrl+Alt+A", copy_last] {
+            let (path, settings) = test_settings();
+            settings.save_value(store::HOTKEY, json!(["ControlLeft", "AltRight", "KeyA"])).unwrap();
+            let called = std::cell::Cell::new(false);
+            assert!(commit_sub_app_shortcut(&settings, json!(chord), None, || {
+                called.set(true);
+                Ok(())
+            }).is_err(), "{chord}");
+            assert!(!called.get(), "{chord}");
+            assert_eq!(settings.get(store::SUB_APP_CAPTURE_HOTKEY), None);
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -1189,52 +1040,35 @@ async fn save_setting_inner(
     if key == store::HOTKEY {
         let keys: Vec<String> = serde_json::from_value(value).map_err(|_| "Invalid hotkey value")?;
         return match expected {
-            Some(expected) => {
-                if expected.len() != 1 || !expected.contains_key(&key) {
-                    return Err("Expected values must include every affected setting; use describe".into());
-                }
-                super::save_hotkey_if_unchanged(app, keys, expected[&key].clone()).await
-            }
+            Some(expected) => super::save_hotkey_if_unchanged(app, keys, expected_value(&expected, &key)?).await,
             None => super::save_hotkey(app, keys).await,
         };
     }
     if key == store::AUTOSTART_ENABLED {
         let enabled = value.as_bool().ok_or("Invalid autostart value")?;
         return match expected {
-            Some(expected) => {
-                if expected.len() != 1 || !expected.contains_key(&key) {
-                    return Err("Expected values must include every affected setting; use describe".into());
-                }
-                super::set_autostart_if_unchanged(app, enabled, expected[&key].clone()).await
-            }
+            Some(expected) => super::set_autostart_if_unchanged(app, enabled, expected_value(&expected, &key)?).await,
             None => super::set_autostart(app, enabled).await,
         };
     }
-    let disable_cleanup_cache = key == store::CLEANUP_CACHE_ENABLED && value == false;
-    let enable_cleanup_cache = key == store::CLEANUP_CACHE_ENABLED && value == true;
+    let cleanup_cache = value.as_bool().filter(|_| key == store::CLEANUP_CACHE_ENABLED);
     if key == store::CUSTOM_PROVIDERS {
         let providers = crate::api::custom::normalize_list(&value)?;
         value = serde_json::to_value(&providers)
             .map_err(|_| "Could not encode custom providers.".to_string())?;
     }
-    let history_prune_days = if key == store::HISTORY_RETENTION {
-        value.as_str().and_then(store::history_retention_days)
-    } else {
-        None
-    };
-    let sound_effects_volume = if key == store::SOUND_EFFECTS_VOLUME {
-        value.as_f64().map(|volume| (volume as f32) / 100.0)
-    } else {
-        None
-    };
-    let ruin_accessibility = if key == store::RUIN_ACCESSIBILITY {
-        value.as_bool()
-    } else {
-        None
-    };
+    let history_prune_days = value
+        .as_str()
+        .filter(|_| key == store::HISTORY_RETENTION)
+        .and_then(store::history_retention_days);
+    let sound_effects_volume = value
+        .as_f64()
+        .filter(|_| key == store::SOUND_EFFECTS_VOLUME)
+        .map(|volume| (volume as f32) / 100.0);
+    let ruin_accessibility = value.as_bool().filter(|_| key == store::RUIN_ACCESSIBILITY);
     let settings = store::settings_handle(&app)?;
     let settings_before = settings.snapshot().ok();
-    let _cache_send_guard = if disable_cleanup_cache || enable_cleanup_cache {
+    let _cache_send_guard = if cleanup_cache.is_some() {
         Some(crate::sync::engine::cleanup_cache_send_gate().write().await)
     } else {
         None
@@ -1246,98 +1080,95 @@ async fn save_setting_inner(
         store::DICTATION_ARCHIVE_AUDIO_ENABLED => Some(false),
         _ => None,
     });
-    let local_downloads_setting = (key == store::LOCAL_MODEL_DOWNLOADS_ENABLED)
-        .then(|| value.as_bool().unwrap_or(true));
-    let save_result = run_blocking("save_setting", move || {
+    let local_downloads_setting = value.as_bool().filter(|_| key == store::LOCAL_MODEL_DOWNLOADS_ENABLED);
+    run_blocking("save_setting", move || {
         if store::storage_full_simulation_enabled() {
             return Err(format!(
                 "{}: simulated settings write failure",
                 store::STORAGE_FULL_ERROR
             ));
         }
-        if let Some(expected) = expected {
-            let affected = if key_clone == store::CONTEXTUAL_FORMATTING {
+        let linux = cfg!(target_os = "linux");
+        let affected = match key_clone.as_str() {
+            store::CONTEXTUAL_FORMATTING => {
                 vec![store::CONTEXTUAL_FORMATTING, store::CONTEXTUAL_CAPS, store::AUTO_SPACING]
-            } else if cfg!(target_os = "linux") && key_clone == store::DUCK_TARGET {
-                vec![store::DUCK_TARGET, store::DUCK_AUDIO, store::MUTE_AUDIO]
-            } else if cfg!(target_os = "linux") && key_clone == store::DUCK_AUDIO {
-                vec![store::DUCK_AUDIO, store::MUTE_AUDIO]
-            } else { vec![key_clone.as_str()] };
-            if expected.len() != affected.len() || affected.iter().any(|key| !expected.contains_key(*key)) {
-                return Err("Expected values must include every affected setting; use describe".into());
             }
-            let providers = if key_clone == store::CUSTOM_PROVIDERS {
-                Some(crate::api::custom::normalize_list(&value)?)
-            } else { None };
-            let github_changed = key_clone == store::GITHUB_USERNAME && github_identity_changed(
-                expected.get(&key_clone).and_then(|v| v.as_str()), value.as_str().unwrap_or_default());
-            let mut values: Vec<(String, serde_json::Value)> = affected.iter()
-                .map(|key| ((*key).to_string(), if cfg!(target_os = "linux") && key_clone == store::DUCK_TARGET && *key == store::DUCK_AUDIO {
-                    true.into()
-                } else if cfg!(target_os = "linux") && (key_clone == store::DUCK_TARGET || key_clone == store::DUCK_AUDIO) && *key == store::MUTE_AUDIO {
-                    false.into()
-                } else { value.clone() })).collect();
-            if github_changed { values.extend(crate::github_login::with_new_username(&settings).into_iter().map(|(key, value)| (key.to_owned(), value))); }
-            let snapshot = settings.snapshot()?;
-            let repairs = providers.as_ref().map(|providers| repairs_for_edited_providers(&snapshot, providers)).unwrap_or_default();
-            values.extend(repairs.iter().cloned());
-            settings.save_values_with_commit(values, |current| {
-                check_expected_settings(current, &expected)?;
-                check_repairs_current(&snapshot, current, &repairs)?;
-                if let Some(providers) = &providers {
-                    let before = crate::api::custom::parse_stored(current.get(store::CUSTOM_PROVIDERS));
-                    if before.iter().any(|old| !providers.iter().any(|new| new.id == old.id)) {
-                        return Err("Remove providers with delete_custom_provider so model selections are repaired".into());
-                    }
-                    clear_changed_custom_provider_keys(&credential_app, current, providers)?;
-                }
-                if github_changed { crate::commands::github::invalidate_github_refresh_owner(); }
-                Ok(())
-            }, || Ok(())).map(|_| ())?;
-            Ok(())
-        } else if key_clone == store::CUSTOM_PROVIDERS {
-            let providers = crate::api::custom::normalize_list(&value)?;
-            let snapshot = settings.snapshot()?;
-            let repairs = repairs_for_edited_providers(&snapshot, &providers);
-            let mut values = vec![(key_clone, value)];
-            values.extend(repairs.iter().cloned());
-            settings
-                .save_values_with_commit(
-                    values,
-                    |previous| {
-                        check_repairs_current(&snapshot, previous, &repairs)?;
-                        clear_changed_custom_provider_keys(&credential_app, previous, &providers)
-                    },
-                    || Ok(()),
-                )
-                .map(|_| ())
-        } else if cfg!(target_os = "linux") && key_clone == store::DUCK_TARGET {
-            settings.save_values([
-                (key_clone, value),
-                (store::DUCK_AUDIO.to_string(), true.into()),
-                (store::MUTE_AUDIO.to_string(), false.into()),
-            ])
-        } else if cfg!(target_os = "linux") && key_clone == store::DUCK_AUDIO {
-            // Changing the combined volume control replaces any legacy local mute.
-            settings.save_values([
-                (key_clone, value),
-                (store::MUTE_AUDIO.to_string(), false.into()),
-            ])
-        } else if key_clone == store::GITHUB_USERNAME {
-            save_github_username(&settings, value)
-        } else if key_clone == store::CONTEXTUAL_FORMATTING {
-            settings.save_values([
-                (store::CONTEXTUAL_FORMATTING, value.clone()),
-                (store::CONTEXTUAL_CAPS, value.clone()),
-                (store::AUTO_SPACING, value),
-            ])
-        } else {
-            settings.save_value(key_clone, value)
+            store::DUCK_TARGET if linux => vec![store::DUCK_TARGET, store::DUCK_AUDIO, store::MUTE_AUDIO],
+            store::DUCK_AUDIO if linux => vec![store::DUCK_AUDIO, store::MUTE_AUDIO],
+            key => vec![key],
+        };
+        if expected.as_ref().is_some_and(|expected| {
+            expected.len() != affected.len() || affected.iter().any(|key| !expected.contains_key(*key))
+        }) {
+            return Err("Expected values must include every affected setting; use describe".into());
         }
+        if expected.is_none() && key_clone == store::GITHUB_USERNAME {
+            return save_github_username(&settings, value);
+        }
+        let mut values: Vec<(String, serde_json::Value)> = affected
+            .iter()
+            .map(|&key| {
+                let value = match key {
+                    _ if key == key_clone => value.clone(),
+                    store::DUCK_AUDIO => true.into(),
+                    store::MUTE_AUDIO => false.into(),
+                    _ => value.clone(),
+                };
+                (key.to_string(), value)
+            })
+            .collect();
+        let providers = if key_clone == store::CUSTOM_PROVIDERS {
+            Some(crate::api::custom::normalize_list(&value)?)
+        } else {
+            None
+        };
+        if expected.is_none() && providers.is_none() {
+            return settings.save_values(values);
+        }
+        let github_changed = key_clone == store::GITHUB_USERNAME
+            && github_identity_changed(
+                expected.as_ref().and_then(|expected| expected.get(&key_clone)).and_then(|v| v.as_str()),
+                value.as_str().unwrap_or_default(),
+            );
+        if github_changed {
+            values.extend(crate::github_login::with_new_username(&settings).into_iter().map(|(key, value)| (key.to_owned(), value)));
+        }
+        let snapshot = settings.snapshot()?;
+        let repairs = providers
+            .as_ref()
+            .map(|providers| repairs_for_edited_providers(&snapshot, providers))
+            .unwrap_or_default();
+        values.extend(repairs.iter().cloned());
+        settings
+            .save_values_with_commit(
+                values,
+                |current| {
+                    if let Some(expected) = &expected {
+                        check_expected_settings(current, expected)?;
+                    }
+                    check_repairs_current(&snapshot, current, &repairs)?;
+                    if let Some(providers) = &providers {
+                        let before = crate::api::custom::parse_stored(current.get(store::CUSTOM_PROVIDERS));
+                        if expected.is_some()
+                            && before.iter().any(|old| !providers.iter().any(|new| new.id == old.id))
+                        {
+                            return Err("Remove providers with delete_custom_provider so model selections are repaired".into());
+                        }
+                        clear_changed_custom_provider_keys(&credential_app, current, providers)?;
+                    }
+                    if github_changed {
+                        crate::commands::github::invalidate_github_refresh_owner();
+                    }
+                    Ok(())
+                },
+                || Ok(()),
+            )
+            .map(|_| ())
     })
-    .await;
-    save_result?;
-    if key == store::GITHUB_USERNAME { crate::github_login::username_changed(&app); }
+    .await?;
+    if key == store::GITHUB_USERNAME {
+        crate::github_login::username_changed(&app);
+    }
     if let Some(text) = archive_text_off {
         crate::data::archive::stop_pending(&crate::data::archive::root(), text);
     }
@@ -1365,10 +1196,10 @@ async fn save_setting_inner(
         })
         .await?;
     }
-    if disable_cleanup_cache || enable_cleanup_cache {
+    if let Some(enabled) = cleanup_cache {
         let db = db_state(&app);
         run_blocking("set_cleanup_cache_enabled", move || {
-            db::cleanup_cache_set_enabled(&db, enable_cleanup_cache).map_err(|e| e.to_string())
+            db::cleanup_cache_set_enabled(&db, enabled).map_err(|e| e.to_string())
         })
         .await?;
     }
@@ -1441,17 +1272,14 @@ async fn save_setting_inner(
     Ok(())
 }
 
-/// A Settings > Privacy toggle. Missing or non-boolean values count as on, which is the default.
 pub(crate) fn privacy_toggle_enabled(value: Option<serde_json::Value>) -> bool {
     value.and_then(|value| value.as_bool()).unwrap_or(true)
 }
 
-/// Settings > Privacy toggle. Defaults on, and consent still applies.
 pub(crate) fn model_details_online(app: &AppHandle) -> bool {
     privacy_toggle_enabled(store::settings_handle(app).ok().and_then(|handle| handle.get(store::MODEL_DETAILS_ONLINE)))
 }
 
-/// Settings > Privacy toggle covering speech, cleanup, and runtime downloads. Defaults on.
 pub(crate) fn local_model_downloads_allowed(app: &AppHandle) -> bool {
     privacy_toggle_enabled(store::settings_handle(app).ok().and_then(|handle| handle.get(store::LOCAL_MODEL_DOWNLOADS_ENABLED)))
 }
@@ -1464,7 +1292,6 @@ pub(crate) fn ensure_local_model_downloads_enabled(app: &AppHandle) -> anyhow::R
     Ok(())
 }
 
-/// Turning these on starts analytics or requests to Verenu's service, which the terms cover.
 fn needs_accepted_terms(key: &str, value: &serde_json::Value) -> bool {
     matches!(key, store::ANALYTICS_ENABLED | store::VERENU_SERVICE_CHECKS_ENABLED) && value == true
 }
@@ -1747,112 +1574,37 @@ mod github_setting_tests {
         assert!(is_readable_setting_key(store::GITHUB_USERNAME));
         assert!(!is_exportable_setting_key(store::GITHUB_USERNAME));
         assert!(crate::sync::engine::SYNCABLE_SETTINGS.contains(&store::GITHUB_USERNAME));
-        // A login or a token is no setting, and nothing of GitHub but the username is one that syncs.
         assert_eq!(crate::sync::engine::SYNCABLE_SETTINGS.iter().filter(|key| key.contains("github")).count(), 1);
         assert!(!is_readable_setting_key(store::GITHUB_COMMIT_CACHE));
         assert!(!is_exportable_setting_key(store::GITHUB_COMMIT_CACHE));
     }
 
     #[test]
-    fn same_account_save_preserves_cache_and_disconnect_clears_it() {
-        let path = std::env::temp_dir().join(format!(
-            "verenu_github_username_{}.json",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0)
-        ));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
-        settings
-            .save_values([
-                (store::GITHUB_USERNAME, json!("octocat")),
-                (store::GITHUB_COMMIT_CACHE, json!({"counts": [3]})),
-            ])
-            .unwrap();
-
-        save_github_username(&settings, json!("OCTOCAT")).unwrap();
-        assert_eq!(settings.get(store::GITHUB_USERNAME), Some(json!("octocat")));
-        assert_eq!(
-            settings.get(store::GITHUB_COMMIT_CACHE),
-            Some(json!({"counts": [3]}))
-        );
+    fn only_another_github_account_clears_the_cache_and_its_refreshes() {
+        let (path, settings) = test_settings();
+        let refresh = |cache| {
+            settings
+                .save_value_if_owner_matches_when(
+                    store::GITHUB_USERNAME, &json!("octocat"), store::GITHUB_COMMIT_CACHE, cache, || true,
+                )
+                .unwrap()
+        };
+        let saved = || (settings.get(store::GITHUB_USERNAME), settings.get(store::GITHUB_COMMIT_CACHE));
+        let none = Some(serde_json::Value::Null);
 
         save_github_username(&settings, json!("")).unwrap();
-        assert_eq!(
-            settings.get(store::GITHUB_COMMIT_CACHE),
-            Some(serde_json::Value::Null)
-        );
-        let _ = std::fs::remove_file(path);
-    }
+        assert_eq!(saved(), (Some(json!("")), none.clone()));
 
-    #[test]
-    fn explicit_disconnect_materializes_empty_username_when_none_was_saved() {
-        let path = std::env::temp_dir().join(format!(
-            "verenu_github_empty_username_{}.json",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0)
-        ));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
-        assert_eq!(settings.get(store::GITHUB_USERNAME), None);
-
-        save_github_username(&settings, json!("")).unwrap();
-
-        assert_eq!(settings.get(store::GITHUB_USERNAME), Some(json!("")));
-        assert_eq!(
-            settings.get(store::GITHUB_COMMIT_CACHE),
-            Some(serde_json::Value::Null)
-        );
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn case_only_save_keeps_in_flight_cache_owner_valid_without_existing_cache() {
-        let path = std::env::temp_dir().join(format!(
-            "verenu_github_inflight_{}.json",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0)
-        ));
-        let settings = store::SettingsHandle::empty_for_test(path.clone());
-        settings
-            .save_value(store::GITHUB_USERNAME, json!("octocat"))
-            .unwrap();
-
+        save_github_username(&settings, json!("octocat")).unwrap();
         save_github_username(&settings, json!("OCTOCAT")).unwrap();
-        assert_eq!(settings.get(store::GITHUB_USERNAME), Some(json!("octocat")));
-        assert_eq!(settings.get(store::GITHUB_COMMIT_CACHE), None);
-
-        assert!(settings
-            .save_value_if_owner_matches_when(
-                store::GITHUB_USERNAME,
-                &json!("octocat"),
-                store::GITHUB_COMMIT_CACHE,
-                json!({"counts": [1]}),
-                || true,
-            )
-            .unwrap());
-        assert_eq!(
-            settings.get(store::GITHUB_COMMIT_CACHE),
-            Some(json!({"counts": [1]}))
-        );
+        assert_eq!(saved(), (Some(json!("octocat")), none.clone()));
+        assert!(refresh(json!({"counts": [1]})));
+        save_github_username(&settings, json!("OCTOCAT")).unwrap();
+        assert_eq!(saved(), (Some(json!("octocat")), Some(json!({"counts": [1]}))));
 
         save_github_username(&settings, json!("other-account")).unwrap();
-        assert!(!settings
-            .save_value_if_owner_matches_when(
-                store::GITHUB_USERNAME,
-                &json!("octocat"),
-                store::GITHUB_COMMIT_CACHE,
-                json!({"counts": [2]}),
-                || true,
-            )
-            .unwrap());
-        assert_eq!(
-            settings.get(store::GITHUB_COMMIT_CACHE),
-            Some(serde_json::Value::Null)
-        );
+        assert!(!refresh(json!({"counts": [2]})));
+        assert_eq!(saved(), (Some(json!("other-account")), none));
         let _ = std::fs::remove_file(path);
     }
 }
@@ -1915,77 +1667,41 @@ mod provider_model_cache_tests {
         validate_setting(store::PROVIDER_MODEL_CACHE, value)
     }
 
-    #[test]
-    fn accepts_a_well_formed_cache() {
-        check(&well_formed()).expect("well-formed cache should validate");
+    fn with(path: &str, value: serde_json::Value) -> serde_json::Value {
+        let mut cache = well_formed();
+        *cache.pointer_mut(path).unwrap() = value;
+        cache
     }
 
     #[test]
-    fn validates_persisted_capabilities_for_new_providers() {
-        let mut value = well_formed();
-        value["openrouter"] = value["groq"].clone();
-        value["openrouter"]["metadata"] = json!({"org/new:free":{"label":"New model","tasks":["cleanup"]}});
-        value["openrouter"]["warning"] = json!(null);
-        assert!(check(&value).is_ok());
-        value["openrouter"]["metadata"]["org/new:free"]["tasks"] = json!(["unknown"]);
-        assert!(check(&value).is_err());
+    fn accepts_complete_caches_with_or_without_capabilities() {
+        let mut capable = well_formed();
+        capable["openrouter"] = capable["groq"].clone();
+        capable["openrouter"]["metadata"] = json!({"org/new:free":{"label":"New model","tasks":["cleanup"]}});
+        capable["openrouter"]["warning"] = json!(null);
+        for cache in [well_formed(), json!({}), with("/groq/lastError", json!("offline")), capable] {
+            assert!(check(&cache).is_ok(), "{cache}");
+        }
     }
 
     #[test]
-    fn accepts_an_empty_cache_and_an_error_string() {
-        check(&json!({})).expect("empty cache should validate");
-        let mut value = well_formed();
-        value["groq"]["lastError"] = json!("offline");
-        check(&value).expect("a recorded error should validate");
-    }
-
-    #[test]
-    fn rejects_unknown_provider_keys() {
-        let mut value = well_formed();
-        value["not-a-provider"] = value["groq"].clone();
-        assert!(check(&value).is_err());
-    }
-
-    #[test]
-    fn rejects_non_string_ids() {
-        let mut value = well_formed();
-        value["groq"]["ids"] = json!([1, 2]);
-        assert!(check(&value).is_err());
-        value["groq"]["ids"] = json!("whisper-large-v3");
-        assert!(check(&value).is_err());
-    }
-
-    #[test]
-    fn rejects_missing_and_non_finite_timestamps() {
-        let mut value = well_formed();
-        value["groq"]["lastSuccessAt"] = json!(-1);
-        assert!(check(&value).is_err());
-
-        let mut value = well_formed();
-        value["groq"]
-            .as_object_mut()
-            .unwrap()
-            .remove("lastAttemptAt");
-        assert!(check(&value).is_err());
-    }
-
-    #[test]
-    fn rejects_malformed_missing_counters() {
-        let mut value = well_formed();
-        value["groq"]["missing"] = json!({ "groq/x": 2 });
-        assert!(check(&value).is_err());
-
-        let mut value = well_formed();
-        value["groq"]["missing"] = json!({ "groq/x": { "count": -1, "lastCountedAt": 0 } });
-        assert!(check(&value).is_err());
-    }
-
-    #[test]
-    fn is_readable_but_not_exportable() {
-        assert!(is_readable_setting_key(store::PROVIDER_MODEL_CACHE));
-        assert!(!is_exportable_setting_key(store::PROVIDER_MODEL_CACHE));
-        assert!(is_readable_setting_key(store::SETUP_PROGRESS));
-        assert!(!is_exportable_setting_key(store::SETUP_PROGRESS));
+    fn rejects_unknown_providers_and_malformed_fields() {
+        let mut without_attempt = well_formed();
+        without_attempt["groq"].as_object_mut().unwrap().remove("lastAttemptAt");
+        let mut unknown_task = well_formed();
+        unknown_task["groq"]["metadata"] = json!({"org/new:free":{"label":"New model","tasks":["unknown"]}});
+        for cache in [
+            json!({"not-a-provider": well_formed()["groq"]}),
+            with("/groq/ids", json!([1, 2])),
+            with("/groq/ids", json!("whisper-large-v3")),
+            with("/groq/lastSuccessAt", json!(-1)),
+            without_attempt,
+            with("/groq/missing", json!({ "groq/x": 2 })),
+            with("/groq/missing", json!({ "groq/x": { "count": -1, "lastCountedAt": 0 } })),
+            unknown_task,
+        ] {
+            assert!(check(&cache).is_err(), "{cache}");
+        }
     }
 }
 

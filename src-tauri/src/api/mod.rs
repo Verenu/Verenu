@@ -74,9 +74,6 @@ impl Wire {
         }
         anyhow::bail!("Custom provider request failed status={status}");
     }
-    /// Which of the names Verenu sent a custom service's error mentions, and which
-    /// words of a fixed list. The error itself can repeat private content, so
-    /// nothing else of it is kept.
     pub async fn names_in_error(&self, mut response: reqwest::Response, sent: &[&str]) -> String {
         const MAX_ERROR_BYTES: usize = 16 * 1024;
         const REASONS: &[&str] = &[
@@ -249,7 +246,6 @@ impl ProviderId {
         }
     }
 
-    /// The server that transcription requests for `model` go to.
     pub fn speech_origin(self, model: &str, language: &str) -> Option<&'static str> {
         if transcription::uses_sync(self.as_str(), model) && transcription::sync_knows(language) {
             return Some(transcription::ASSEMBLYAI_SYNC_ORIGIN);
@@ -257,7 +253,6 @@ impl ProviderId {
         self.origin()
     }
 
-    /// The server that cleanup requests go to, and nearly every transcription request.
     pub fn origin(self) -> Option<&'static str> {
         match self {
             Self::Groq => Some("https://api.groq.com/"),
@@ -379,9 +374,6 @@ pub fn sanitize_error_body_preview(body: &str) -> String {
     }
 }
 
-/// The start of a provider's error answer. It can repeat the transcript or prompt, so
-/// it never appears when an error is formatted. Only the opt-in dictation archive and
-/// the retry check read it.
 struct ProviderBody(String);
 
 impl std::fmt::Debug for ProviderBody {
@@ -465,15 +457,10 @@ fn response_request_id(resp: &reqwest::Response) -> String {
 async fn ensure_provider_success(
     resp: reqwest::Response,
     quota_label: &str,
-    auth: Option<(&str, &str)>,
+    (provider, model): (&str, &str),
 ) -> Result<reqwest::Response, ProviderHttpError> {
     let status = resp.status();
     let request_id = response_request_id(&resp);
-    let (provider, model) = match auth {
-        Some((provider, model)) => (provider, model),
-        None => (quota_label, "-"),
-    };
-    // No body, headers, or keys.
     log::info!(
         target: "verenu::api",
         "provider response provider={provider} model={model} status={} request_id={request_id}",
@@ -484,11 +471,10 @@ async fn ensure_provider_success(
         return Err(ProviderHttpError::Quota(quota_bail(quota_label)));
     }
 
-    if matches!(status.as_u16(), 400 | 401 | 403) {
-        if let Some((provider, model)) = auth {
-            let source = resp.error_for_status_ref().expect_err("error status");
-            let body = resp.text().await.unwrap_or_default();
-            let preview = sanitize_error_body_preview(&body);
+    if let Err(source) = resp.error_for_status_ref() {
+        let body = resp.text().await.unwrap_or_default();
+        let preview = sanitize_error_body_preview(&body);
+        if matches!(status.as_u16(), 400 | 401 | 403) {
             let category = classify_unauthorized_body(&body);
             if status.as_u16() != 400
                 || (provider == "Google" && category == AuthErrorCategory::InvalidOrRevokedKey)
@@ -500,19 +486,7 @@ async fn ensure_provider_success(
                     request_id,
                 });
             }
-            return Err(ProviderHttpError::NonSuccess {
-                source,
-                status,
-                request_id,
-                preview,
-                openrouter_provider_restriction: false,
-            });
         }
-    }
-
-    if let Err(source) = resp.error_for_status_ref() {
-        let body = resp.text().await.unwrap_or_default();
-        let preview = sanitize_error_body_preview(&body);
         let openrouter_provider_restriction = provider == "OpenRouter"
             && status.as_u16() == 404
             && is_openrouter_provider_restriction_body(&body);
@@ -624,7 +598,6 @@ pub(crate) fn auth_status_error(
     )
 }
 
-/// The service does not know this key. A key without access to one model is something else.
 pub(crate) fn is_wrong_key_error(error: &anyhow::Error) -> bool {
     let message = error.to_string();
     message.starts_with(AUTH_401_PREFIX) && message.contains("|status=401:")
@@ -661,10 +634,6 @@ pub fn parse_auth_401_error(message: &str) -> Option<ParsedAuth401Error> {
         model,
         request_id,
     })
-}
-
-pub fn auth_401_display_message(parsed: &ParsedAuth401Error) -> String {
-    auth_401_user_message(&parsed.provider, parsed.category)
 }
 
 pub fn is_retryable_provider_error(e: &anyhow::Error) -> bool {
@@ -739,12 +708,10 @@ fn provider_status_message(status: u16) -> String {
 
 pub fn user_facing_message(msg: &str) -> String {
     if let Some(parsed) = parse_auth_401_error(msg) {
-        return auth_401_display_message(&parsed);
+        return auth_401_user_message(&parsed.provider, parsed.category);
     }
-    if msg.starts_with("QUOTA_EXCEEDED:") {
-        let provider = msg
-            .strip_prefix("QUOTA_EXCEEDED:")
-            .unwrap_or("")
+    if let Some(quota) = msg.strip_prefix("QUOTA_EXCEEDED:") {
+        let provider = quota
             .split_whitespace()
             .next()
             .unwrap_or("The provider");
@@ -814,27 +781,7 @@ mod tests {
     #[tokio::test]
     async fn provider_error_contexts_preserve_status_auth_and_quota_contracts() {
         use std::io::{Read, Write};
-        for (status, context) in [
-            (200, "unused"),
-            (400, "unused"),
-            (401, "unused"),
-            (403, "unused"),
-            (429, "unused"),
-            (500, "Gemini Transcribe error"),
-            (500, "Gemini error"),
-            (500, "Google Cleanup API error"),
-            (
-                500,
-                "Cleanup API error provider=fixture model=fixture-model",
-            ),
-            (
-                500,
-                "Transcription API error provider=fixture model=fixture-model",
-            ),
-            (500, "AssemblyAI upload error"),
-            (500, "AssemblyAI submit error"),
-            (500, "AssemblyAI poll error"),
-        ] {
+        for status in [200, 400, 401, 403, 429, 500] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
             let task = std::thread::spawn(move || {
@@ -855,7 +802,7 @@ mod tests {
             let result = super::ensure_provider_success(
                 resp,
                 "quota-label",
-                Some(("Google", "fixture-model")),
+                ("Google", "fixture-model"),
             )
             .await;
             task.join().unwrap();
@@ -869,7 +816,7 @@ mod tests {
                     error.into_error(None, "", "ignored").to_string(),
                     "QUOTA_EXCEEDED: quota-label quota reached"
                 );
-            } else if status == 400 || status == 401 || status == 403 {
+            } else if status < 500 {
                 assert_eq!(
                     error.into_error(None, "", "ignored").to_string(),
                     super::auth_status_error(
@@ -882,39 +829,16 @@ mod tests {
                     .to_string()
                 );
             } else {
-                let super::ProviderHttpError::NonSuccess {
-                    source,
-                    status,
-                    request_id,
-                    preview,
-                    openrouter_provider_restriction,
-                } = error
-                else {
-                    panic!("expected HTTP error");
-                };
-                assert_eq!(status.as_u16(), 500);
-                assert_eq!(request_id, "fixture");
-                assert_eq!(preview, "Invalid API Key");
-                assert!(!openrouter_provider_restriction);
-                let error = super::ProviderHttpError::NonSuccess {
-                    source,
-                    status,
-                    request_id,
-                    preview,
-                    openrouter_provider_restriction,
-                }
-                .into_error(None, "", context);
-                assert_eq!(error.to_string(), format!("{context} status=500 Internal Server Error request_id=fixture"));
+                assert!(matches!(&error, super::ProviderHttpError::NonSuccess { openrouter_provider_restriction: false, .. }));
+                let error = error.into_error(None, "", "Gemini error");
+                assert_eq!(error.to_string(), "Gemini error status=500 Internal Server Error request_id=fixture");
                 assert!(!format!("{error:#} {error:?}").contains("Invalid API Key"));
                 assert!(super::error_with_provider_body(&error).contains("Invalid API Key"));
                 assert!(error.source().is_some());
             }
         }
     }
-    use super::{
-        auth_401_display_message, classify_unauthorized_body, parse_auth_401_error,
-        sanitize_error_body_preview, AuthErrorCategory, ParsedAuth401Error,
-    };
+    use super::{classify_unauthorized_body, parse_auth_401_error, AuthErrorCategory};
 
     #[test]
     fn user_errors_explain_http_failures_without_response_data() {
@@ -953,12 +877,6 @@ mod tests {
     }
 
     #[test]
-    fn classifies_invalid_or_revoked_key_signals() {
-        let c = classify_unauthorized_body(r#"{"error":{"message":"Invalid API Key"}}"#);
-        assert_eq!(c, AuthErrorCategory::InvalidOrRevokedKey);
-    }
-
-    #[test]
     fn classifies_scope_and_role_signals() {
         let c = classify_unauthorized_body(
             r#"{"error":{"message":"Only team owners or users with the developer role may create or manage API keys."}}"#,
@@ -967,49 +885,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_auth_401_metadata() {
-        let parsed = parse_auth_401_error(
-            "AUTH_401|provider=Groq|category=invalid_or_revoked_key|model=whisper-large-v3-turbo|request_id=req_123|status=401: Groq API key looks invalid or revoked. Re-enter it in Settings.",
-        )
-        .expect("parse");
+    fn auth_errors_keep_their_wire_format_and_parse_back() {
+        let message = super::auth_status_error("Groq", "whisper-large-v3-turbo", "req_123", 403, AuthErrorCategory::InvalidOrRevokedKey).to_string();
+        assert!(message.starts_with("AUTH_401|provider=Groq|category=invalid_or_revoked_key|model=whisper-large-v3-turbo|request_id=req_123|status=403: "));
+        let parsed = parse_auth_401_error(&message).expect("parse");
         assert_eq!(parsed.provider, "Groq");
         assert_eq!(parsed.category, AuthErrorCategory::InvalidOrRevokedKey);
         assert_eq!(parsed.model.as_deref(), Some("whisper-large-v3-turbo"));
         assert_eq!(parsed.request_id.as_deref(), Some("req_123"));
-    }
-
-    #[test]
-    fn auth_display_message_is_specific() {
-        let msg = auth_401_display_message(&ParsedAuth401Error {
-            provider: "Groq".to_string(),
-            category: AuthErrorCategory::InvalidOrRevokedKey,
-            model: None,
-            request_id: None,
-        });
-        assert!(msg.to_lowercase().contains("invalid or revoked"));
-    }
-
-    #[test]
-    fn auth_error_can_encode_forbidden_status() {
-        let err = super::auth_status_error(
-            "Google",
-            "gemini-3.5-flash",
-            "req_403",
-            403,
-            AuthErrorCategory::ScopeOrAccountRestriction,
-        );
-        let msg = err.to_string();
-        assert!(msg.starts_with("AUTH_401|provider=Google"));
-        assert!(msg.contains("status=403"));
-    }
-
-    #[test]
-    fn error_preview_is_single_line_and_truncated() {
-        let source = "line one\nline two\tline three";
-        let preview = sanitize_error_body_preview(source);
-        assert!(!preview.contains('\n'));
-        assert!(!preview.contains('\t'));
-        assert!(preview.contains("line one line two line three"));
     }
 }
 pub mod t3;

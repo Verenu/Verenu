@@ -4,10 +4,6 @@ import { formatIpcError } from '../errors';
 import { startPolling } from '../polling';
 import { ANDROID_PERMISSION_ORDER, parseGrant, REQUIRED_ANDROID_PERMISSIONS, type AndroidPermissionId, type AndroidPermissionSnapshot } from '../android/permissions';
 
-/**
- * `ask`: the system can still show its prompt. `open`: only its Settings page can change it.
- * `managed`: an organisation decides, so there is nothing to press.
- */
 export type PermissionState = 'checking' | 'granted' | 'ask' | 'open' | 'managed';
 export type SetupPermission = { id: string; name: string; why: string; state: PermissionState; required: boolean };
 
@@ -27,11 +23,9 @@ function macState(id: 'microphone' | 'accessibility', status: MacStatus | undefi
   }
 }
 
-/** What the operating system has to allow before dictation works. Empty on Windows and Linux. */
 export class SetupPermissions {
   error = $state('');
   busy = $state<string | null>(null);
-  /** The person already went to turn on accessibility, so a missing grant may be a stale one. */
   askedAccessibility = $state(false);
   restarting = $state(false);
   private mac = $state<MacSnapshot | null>(null);
@@ -66,7 +60,6 @@ export class SetupPermissions {
   readonly microphoneGranted = $derived(this.items.every((item) => item.id !== 'microphone' || item.state === 'granted'));
   readonly known = $derived(this.items.every((item) => item.state !== 'checking'));
 
-  /** Watches for changes made in the system's own settings. Returns the cleanup. */
   watch(): () => void {
     if (!isMac && !isAndroid) return () => {};
     let stopped = false;
@@ -99,14 +92,13 @@ export class SetupPermissions {
         const next = await invoke<Partial<Record<AndroidPermissionId, string>>>('android_read_permissions');
         if (generation === this.generation) this.applyAndroid(next);
       }
-    } catch { /* The next check in a moment tries again. */ }
+    } catch { }
   }
 
   private applyAndroid(next: Partial<Record<AndroidPermissionId, string>>) {
     this.android = Object.fromEntries(ANDROID_PERMISSION_ORDER.map((id) => [id, parseGrant(next[id] ?? '')])) as AndroidPermissionSnapshot;
   }
 
-  /** Raises the system prompt, or opens the page where the switch is. */
   async request(id: string) {
     if (this.busy) return;
     this.busy = id;
@@ -129,11 +121,6 @@ export class SetupPermissions {
       this.busy = null;
       void this.refresh();
     }
-  }
-
-  async openAccessibilitySettings() {
-    this.askedAccessibility = true;
-    await invoke('open_accessibility_settings').catch((err) => { this.error = formatIpcError(err, 'Could not open System Settings'); });
   }
 
   /** macOS can keep a grant that belongs to an older copy of the app. Clear it so this copy can be added. */

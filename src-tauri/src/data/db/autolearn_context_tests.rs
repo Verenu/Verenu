@@ -1,82 +1,60 @@
 use super::*;
+use crate::data::db::tests::{remove_db, temp_db_path};
 use rusqlite::params;
 use uuid::Uuid;
 
-fn temp_db_path() -> std::path::PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("time")
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "verenu_autolearn_v26_{}_{}.db",
-        std::process::id(),
-        nanos
-    ))
+fn group(db: &Db, name: &str) -> i64 {
+    insert_context_returning(db, name, None, None, None, None, false).unwrap().id
 }
 
-fn remove_db_files(path: &std::path::Path) {
-    let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_file(path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+fn entry(db: &Db, context_id: i64, term: &str) -> Option<DictionaryEntry> {
+    query_dictionary_for_context(db, context_id).unwrap().into_iter().find(|entry| entry.term == term)
+}
+
+fn observe(db: &Db, context_id: i64, wrong: &str, correct: &str, needed: i64) -> AutoLearnPromoteResult {
+    upsert_auto_learn_candidate_for_context(db, context_id, wrong, correct, 0.95).unwrap();
+    auto_learn_promote_for_context(db, context_id, wrong, correct, "high", 2, needed).unwrap()
+}
+
+fn count(conn: &Connection, rows: &str) -> i64 {
+    conn.query_row(&format!("SELECT COUNT(*) FROM {rows}"), [], |row| row.get(0)).expect(rows)
+}
+
+fn correction_uuids(conn: &Connection) -> Vec<String> {
+    query_all(conn, "SELECT uuid FROM dictionary_corrections ORDER BY id", [], |row| row.get(0)).unwrap()
 }
 
 #[test]
 fn v25_reopen_runs_schema_before_scoped_autolearn_migration() {
-    let path = temp_db_path();
+    let path = temp_db_path("autolearn_v26");
     {
         let db = open(&path).expect("create fixture database");
-        let development =
-            insert_context_returning(&db, "Development", None, None, None, None, false)
-                .expect("development context");
+        let development = group(&db, "Development");
+        let share = |term: &str| {
+            let id = query_dictionary(&db).unwrap().into_iter().find(|entry| entry.term == term).expect(term).id;
+            set_dictionary_context_assignment(&db, development, id, true).expect(term);
+        };
         insert_dictionary_entry(&db, "SharedTerm", Some("shared typo")).expect("manual term");
-        let shared_id = query_dictionary(&db)
-            .expect("dictionary")
-            .into_iter()
-            .find(|entry| entry.term == "SharedTerm")
-            .expect("shared canonical row")
-            .id;
-        set_dictionary_context_assignment(&db, development.id, shared_id, true)
-            .expect("share manual term");
+        share("SharedTerm");
         {
-            let conn = lock_conn(&db).expect("collision fixture lock");
-            conn.execute(
+            let conn = lock_conn(&db).unwrap();
+            conn.execute_batch(&format!(
                 "INSERT INTO dictionary (term, mistake, auto_learned, confidence_tier)
-                 VALUES ('AutoCollision', 'shared typo', 1, 'high')",
-                [],
-            )
+                   VALUES ('AutoCollision', 'shared typo', 1, 'high');
+                 INSERT INTO dictionary_contexts (context_id, dictionary_id)
+                   VALUES ({EVERYWHERE_CONTEXT_ID}, last_insert_rowid());"
+            ))
             .expect("legacy automatic collision");
-            let collision_id = conn.last_insert_rowid();
-            conn.execute(
-                "INSERT INTO dictionary_contexts (context_id, dictionary_id)
-                 VALUES (?1, ?2)",
-                params![EVERYWHERE_CONTEXT_ID, collision_id],
-            )
-            .expect("collision Everywhere assignment");
         }
         insert_dictionary_entry_auto_learned(&db, "LegacyLearned", Some("legacy typo"), "high")
             .expect("historical auto-learned term");
-        let legacy_id = query_dictionary(&db)
-            .expect("dictionary after auto-learn")
-            .into_iter()
-            .find(|entry| entry.term == "LegacyLearned")
-            .expect("legacy canonical row")
-            .id;
-        set_dictionary_context_assignment(&db, development.id, legacy_id, true)
-            .expect("share legacy canonical term");
+        share("LegacyLearned");
 
         let conn = lock_conn(&db).expect("fixture lock");
-        conn.execute("DELETE FROM dictionary_corrections", [])
-            .expect("clear v26 child rows");
-        conn.execute(
-            "UPDATE dictionary
-                SET mistake = CASE term
-                    WHEN 'SharedTerm' THEN 'shared typo'
-                    WHEN 'AutoCollision' THEN 'shared typo'
-                    WHEN 'LegacyLearned' THEN 'legacy typo'
-                    ELSE mistake
-                END
-              WHERE term IN ('SharedTerm', 'AutoCollision', 'LegacyLearned')",
-            [],
+        conn.execute_batch(
+            "DELETE FROM dictionary_corrections;
+             UPDATE dictionary SET mistake = 'shared typo' WHERE term IN ('SharedTerm', 'AutoCollision');
+             UPDATE dictionary SET mistake = 'legacy typo' WHERE term = 'LegacyLearned';",
         )
         .expect("restore legacy correction projection");
         conn.execute_batch(
@@ -131,531 +109,213 @@ fn v25_reopen_runs_schema_before_scoped_autolearn_migration() {
 
     let db = open(&path).expect("v25 database must reopen through v26");
     let conn = lock_conn(&db).expect("repaired lock");
-    let version: i64 = conn
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .expect("schema version");
-    assert_eq!(version, crate::data::db::SCHEMA_VERSION);
-    assert!(table_has_column(&conn, "pending_corrections", "context_id").expect("pending scope"));
-    assert!(
-        table_has_column(&conn, "auto_learn_candidates", "context_id").expect("candidate scope")
-    );
-    assert!(table_has_column(&conn, "auto_learn_events", "context_id").expect("event scope"));
-    let transient_rows: i64 = conn
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM pending_corrections)
-                  + (SELECT COUNT(*) FROM auto_learn_candidates)",
-            [],
-            |row| row.get(0),
-        )
-        .expect("transient row count");
-    assert_eq!(transient_rows, 0, "ambiguous v25 evidence is discarded");
-    let global_projection: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM dictionary WHERE mistake IS NOT NULL",
-            [],
-            |row| row.get(0),
-        )
-        .expect("legacy projection count");
-    assert_eq!(global_projection, 0, "global mistake projection is retired");
-    let correction_uuids: Vec<String> = conn
-        .prepare("SELECT uuid FROM dictionary_corrections ORDER BY id")
-        .expect("correction UUID query")
-        .query_map([], |row| row.get(0))
-        .expect("correction UUID rows")
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .expect("correction UUID collection");
-    assert_eq!(
-        correction_uuids.len(),
-        3,
-        "one shared row per assigned Context"
-    );
-    assert!(correction_uuids
-        .iter()
-        .all(|uuid| Uuid::parse_str(uuid).is_ok()));
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    for table in ["pending_corrections", "auto_learn_candidates", "auto_learn_events"] {
+        assert!(table_has_column(&conn, table, "context_id").unwrap(), "{table} scope");
+    }
+    for table in ["pending_corrections", "auto_learn_candidates"] {
+        assert_eq!(count(&conn, table), 0, "ambiguous v25 evidence in {table} is discarded");
+    }
+    assert_eq!(count(&conn, "dictionary WHERE mistake IS NOT NULL"), 0, "global mistake projection is retired");
+    let uuids = correction_uuids(&conn);
+    assert_eq!(uuids.len(), 3, "one shared row per assigned Context");
+    assert!(uuids.iter().all(|uuid| Uuid::parse_str(uuid).is_ok()));
 
-    let shared_id: i64 = conn
-        .query_row(
-            "SELECT id FROM dictionary WHERE term = 'SharedTerm'",
-            [],
-            |row| row.get(0),
+    let mappings = |filter: &str| {
+        count(
+            &conn,
+            &format!(
+                "dictionary_corrections c JOIN dictionary d ON d.id = c.dictionary_id
+                   JOIN contexts ctx ON ctx.id = c.context_id WHERE {filter}"
+            ),
         )
-        .expect("shared id");
-    let shared_contexts: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM dictionary_corrections
-              WHERE dictionary_id = ?1 AND mistake = 'shared typo'",
-            params![shared_id],
-            |row| row.get(0),
-        )
-        .expect("shared mappings");
+    };
     assert_eq!(
-        shared_contexts, 2,
+        mappings("d.term = 'SharedTerm' AND c.mistake = 'shared typo'"), 2,
         "manual sharing is preserved in migration"
     );
-    let automatic_collision_mapping: i64 = conn
-        .query_row(
-            "SELECT COUNT(*)
-               FROM dictionary_corrections c
-               JOIN dictionary d ON d.id = c.dictionary_id
-              WHERE d.term = 'AutoCollision' AND c.mistake = 'shared typo'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("legacy collision mapping");
     assert_eq!(
-        automatic_collision_mapping, 0,
+        mappings("d.term = 'AutoCollision' AND c.mistake = 'shared typo'"), 0,
         "manual legacy correction wins a same-Context automatic collision"
     );
-    let everywhere_mapping: i64 = conn
-        .query_row(
-            "SELECT COUNT(*)
-               FROM dictionary_corrections c
-               JOIN dictionary d ON d.id = c.dictionary_id
-              WHERE d.term = 'LegacyLearned' AND c.context_id = ?1
-                AND c.mistake = 'legacy typo'",
-            params![EVERYWHERE_CONTEXT_ID],
-            |row| row.get(0),
-        )
-        .expect("Everywhere mapping");
     assert_eq!(
-        everywhere_mapping, 1,
+        mappings("d.term = 'LegacyLearned' AND ctx.is_everywhere = 1 AND c.mistake = 'legacy typo'"), 1,
         "legacy promoted data stays in Everywhere"
     );
-    let targeted_legacy_mapping: i64 = conn
-        .query_row(
-            "SELECT COUNT(*)
-               FROM dictionary_corrections c
-               JOIN dictionary d ON d.id = c.dictionary_id
-               JOIN contexts ctx ON ctx.id = c.context_id
-              WHERE d.term = 'LegacyLearned' AND ctx.name = 'Development'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("targeted legacy mapping");
     assert_eq!(
-        targeted_legacy_mapping, 0,
+        mappings("d.term = 'LegacyLearned' AND ctx.name = 'Development'"), 0,
         "ambiguous legacy AutoLearn scope is not copied into Development"
     );
     drop(conn);
     drop(db);
 
     let db = open(&path).expect("reopen migrated database");
-    let conn = lock_conn(&db).expect("second repaired lock");
-    let second_uuids: Vec<String> = conn
-        .prepare("SELECT uuid FROM dictionary_corrections ORDER BY id")
-        .expect("second UUID query")
-        .query_map([], |row| row.get(0))
-        .expect("second UUID rows")
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .expect("second UUID collection");
-    assert_eq!(second_uuids, correction_uuids);
-    drop(conn);
+    assert_eq!(correction_uuids(&lock_conn(&db).unwrap()), uuids);
     drop(db);
-    remove_db_files(&path);
+    remove_db(&path);
 }
 
 #[test]
 fn scoped_promotion_and_rejection_preserve_shared_canonical_identity() {
     let db = open(":memory:").expect("db");
-    let development = insert_context_returning(&db, "Development", None, None, None, None, false)
-        .expect("development");
-    let writing =
-        insert_context_returning(&db, "Writing", None, None, None, None, false).expect("writing");
+    let development = group(&db, "Development");
+    let writing = group(&db, "Writing");
+    let pending = || {
+        count_pending_corrections_recent_for_context(&db, development, "Kubernetez", "Kubernetes", 2).unwrap()
+    };
 
-    for context_id in [development.id, writing.id] {
-        upsert_auto_learn_candidate_for_context(&db, context_id, "Kubernetez", "Kubernetes", 0.6)
-            .expect("candidate");
+    for context_id in [development, writing] {
         assert_eq!(
-            auto_learn_promote_for_context(
-                &db,
-                context_id,
-                "Kubernetez",
-                "Kubernetes",
-                "medium",
-                2,
-                2
-            )
-            .expect("first observation"),
+            observe(&db, context_id, "Kubernetez", "Kubernetes", 2),
             AutoLearnPromoteResult::BelowThreshold { pending_count: 1 }
         );
+        assert!(query_dictionary_for_context(&db, context_id).unwrap().is_empty());
     }
-    assert!(query_dictionary_for_context(&db, development.id)
-        .expect("development before threshold")
-        .is_empty());
-    assert!(query_dictionary_for_context(&db, writing.id)
-        .expect("writing before threshold")
-        .is_empty());
+    assert_eq!(pending(), 1);
+
+    assert_eq!(observe(&db, development, "Kubernetez", "Kubernetes", 2), AutoLearnPromoteResult::Promoted);
+    let learned = entry(&db, development, "Kubernetes").expect("development learned entry");
+    assert_eq!(learned.mistake.as_deref(), Some("Kubernetez"));
+    assert!(learned.corrections[0].auto_learned);
+    assert!(query_dictionary_for_context(&db, writing).unwrap().is_empty(), "writing remains isolated");
+
+    assert_eq!(observe(&db, writing, "Kubernetez", "Kubernetes", 2), AutoLearnPromoteResult::Promoted);
+    let writing_mapping = entry(&db, writing, "Kubernetes").unwrap().corrections[0].id;
     assert_eq!(
-        count_pending_corrections_recent_for_context(
-            &db,
-            development.id,
-            "Kubernetez",
-            "Kubernetes",
-            2,
-        )
-        .expect("development evidence"),
+        delete_auto_learned_corrections_by_ids(&db, development, &[learned.corrections[0].id]).unwrap(),
         1
     );
-
-    upsert_auto_learn_candidate_for_context(&db, development.id, "Kubernetez", "Kubernetes", 0.6)
-        .expect("development second candidate");
-    assert_eq!(
-        auto_learn_promote_for_context(
-            &db,
-            development.id,
-            "Kubernetez",
-            "Kubernetes",
-            "medium",
-            2,
-            2,
-        )
-        .expect("development promotion"),
-        AutoLearnPromoteResult::Promoted
-    );
-    let development_entry = query_dictionary_for_context(&db, development.id)
-        .expect("development dictionary")
-        .into_iter()
-        .find(|entry| entry.term == "Kubernetes")
-        .expect("development learned entry");
-    assert_eq!(development_entry.mistake.as_deref(), Some("Kubernetez"));
-    assert!(development_entry.corrections[0].auto_learned);
-    assert!(query_dictionary_for_context(&db, writing.id)
-        .expect("writing remains isolated")
-        .is_empty());
-
-    upsert_auto_learn_candidate_for_context(&db, writing.id, "Kubernetez", "Kubernetes", 0.6)
-        .expect("writing second candidate");
-    assert_eq!(
-        auto_learn_promote_for_context(&db, writing.id, "Kubernetez", "Kubernetes", "medium", 2, 2,)
-            .expect("writing promotion"),
-        AutoLearnPromoteResult::Promoted
-    );
-
-    let writing_mapping_id = query_dictionary_for_context(&db, writing.id)
-        .expect("writing dictionary")
-        .into_iter()
-        .find(|entry| entry.term == "Kubernetes")
-        .and_then(|entry| entry.corrections.into_iter().next())
-        .expect("writing mapping")
-        .id;
-    assert_eq!(
-        delete_auto_learned_corrections_by_ids(
-            &db,
-            development.id,
-            &[development_entry.corrections[0].id]
-        )
-        .expect("reject development mapping"),
-        1
-    );
-    assert!(query_dictionary_for_context(&db, development.id)
-        .expect("development after rejection")
-        .into_iter()
-        .find(|entry| entry.term == "Kubernetes")
-        .expect("development canonical remains")
-        .corrections
-        .is_empty());
-    let writing_after = query_dictionary_for_context(&db, writing.id)
-        .expect("writing after development rejection")
-        .into_iter()
-        .find(|entry| entry.term == "Kubernetes")
-        .expect("writing mapping remains");
-    assert_eq!(writing_after.corrections[0].id, writing_mapping_id);
-    assert_eq!(
-        count_pending_corrections_recent_for_context(
-            &db,
-            development.id,
-            "Kubernetez",
-            "Kubernetes",
-            2,
-        )
-        .expect("development evidence after rejection"),
-        0
-    );
+    assert!(entry(&db, development, "Kubernetes").expect("canonical remains").corrections.is_empty());
+    assert_eq!(entry(&db, writing, "Kubernetes").unwrap().corrections[0].id, writing_mapping);
+    assert_eq!(pending(), 0);
 }
 
 #[test]
 fn concurrent_promotions_in_different_contexts_keep_independent_mapping_state() {
     let db = open(":memory:").expect("db");
-    let development = insert_context_returning(&db, "Development", None, None, None, None, false)
-        .expect("development");
-    let writing =
-        insert_context_returning(&db, "Writing", None, None, None, None, false).expect("writing");
-
-    let development_db = db.clone();
-    let development_id = development.id;
-    let first = std::thread::spawn(move || {
-        upsert_auto_learn_candidate_for_context(
-            &development_db,
-            development_id,
-            "Kubernetez",
-            "Kubernetes",
-            0.95,
-        )
-        .expect("development candidate");
-        auto_learn_promote_for_context(
-            &development_db,
-            development_id,
-            "Kubernetez",
-            "Kubernetes",
-            "high",
-            2,
-            1,
-        )
-        .expect("development promotion")
+    let contexts = [group(&db, "Development"), group(&db, "Writing")];
+    let threads = contexts.map(|context_id| {
+        let db = db.clone();
+        std::thread::spawn(move || observe(&db, context_id, "Kubernetez", "Kubernetes", 1))
     });
-    let writing_db = db.clone();
-    let writing_id = writing.id;
-    let second = std::thread::spawn(move || {
-        upsert_auto_learn_candidate_for_context(
-            &writing_db,
-            writing_id,
-            "Kubernetez",
-            "Kubernetes",
-            0.95,
-        )
-        .expect("writing candidate");
-        auto_learn_promote_for_context(
-            &writing_db,
-            writing_id,
-            "Kubernetez",
-            "Kubernetes",
-            "high",
-            2,
-            1,
-        )
-        .expect("writing promotion")
-    });
+    for thread in threads {
+        assert_eq!(thread.join().expect("promotion thread"), AutoLearnPromoteResult::Promoted);
+    }
 
-    assert_eq!(
-        first.join().expect("development thread"),
-        AutoLearnPromoteResult::Promoted
-    );
-    assert_eq!(
-        second.join().expect("writing thread"),
-        AutoLearnPromoteResult::Promoted
-    );
-
-    for context_id in [development.id, writing.id] {
-        let entry = query_dictionary_for_context(&db, context_id)
-            .expect("context dictionary")
-            .into_iter()
-            .find(|entry| entry.term == "Kubernetes")
-            .expect("context mapping");
-        assert_eq!(entry.corrections.len(), 1);
-        assert_eq!(entry.corrections[0].correction_count, 1);
-        assert_eq!(entry.corrections[0].context_id, context_id);
+    for context_id in contexts {
+        let corrections = entry(&db, context_id, "Kubernetes").expect("context mapping").corrections;
+        assert_eq!(corrections.len(), 1);
+        assert_eq!(corrections[0].correction_count, 1);
+        assert_eq!(corrections[0].context_id, context_id);
     }
     let conn = lock_conn(&db).expect("lock");
-    let candidates: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM auto_learn_candidates
-              WHERE wrong_word = 'Kubernetez' AND correct_word = 'Kubernetes'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("candidate rows");
-    assert_eq!(candidates, 2);
+    assert_eq!(
+        count(&conn, "auto_learn_candidates WHERE wrong_word = 'Kubernetez' AND correct_word = 'Kubernetes'"),
+        2
+    );
 }
 
 #[test]
 fn moving_a_dictionary_assignment_transfers_only_its_context_mapping() {
     let db = open(":memory:").expect("db");
-    let development = insert_context_returning(&db, "Development", None, None, None, None, false)
-        .expect("development");
-    let writing =
-        insert_context_returning(&db, "Writing", None, None, None, None, false).expect("writing");
-    let entry = insert_dictionary_entry_returning(
-        &db,
-        "Kubernetes",
-        Some("Kubernetez"),
-        Some(development.id),
-    )
-    .expect("entry");
+    let development = group(&db, "Development");
+    let writing = group(&db, "Writing");
+    let id = insert_dictionary_entry_returning(&db, "Kubernetes", Some("Kubernetez"), Some(development))
+        .expect("entry")
+        .id;
 
-    move_dictionary_entry_to_context(&db, entry.id, development.id, writing.id)
-        .expect("move assignment");
+    move_dictionary_entry_to_context(&db, id, development, writing).expect("move assignment");
 
-    assert!(!query_dictionary_for_context(&db, development.id)
-        .expect("development dictionary")
-        .iter()
-        .any(|item| item.id == entry.id));
-    let moved = query_dictionary_for_context(&db, writing.id)
-        .expect("writing dictionary")
-        .into_iter()
-        .find(|item| item.id == entry.id)
-        .expect("moved entry");
+    assert!(entry(&db, development, "Kubernetes").is_none());
+    let moved = entry(&db, writing, "Kubernetes").expect("moved entry");
+    assert_eq!(moved.id, id);
     assert_eq!(moved.mistake.as_deref(), Some("Kubernetez"));
-    assert_eq!(moved.corrections[0].context_id, writing.id);
+    assert_eq!(moved.corrections[0].context_id, writing);
 }
 
 #[test]
 fn correction_rows_capture_stable_sync_identity_and_delete_events() {
     let db = open(":memory:").expect("db");
-    let context = insert_context_returning(&db, "Development", None, None, None, None, false)
-        .expect("context");
-    insert_dictionary_entry_auto_learned_for_context(
-        &db,
-        context.id,
-        "Rust",
-        Some("Russt"),
-        "high",
-    )
-    .expect("mapping");
-
-    let (mapping_id, mapping_uuid): (i64, String) = {
-        let conn = lock_conn(&db).expect("lock");
-        conn.query_row(
-            "SELECT id, uuid FROM dictionary_corrections
-              WHERE context_id = ?1",
-            params![context.id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+    let context = group(&db, "Development");
+    insert_dictionary_entry_auto_learned_for_context(&db, context, "Rust", Some("Russt"), "high")
+        .expect("mapping");
+    let mapping_id = entry(&db, context, "Rust").unwrap().corrections[0].id;
+    let uuid = correction_uuids(&lock_conn(&db).unwrap()).remove(0);
+    assert!(Uuid::parse_str(&uuid).is_ok());
+    let logged = |op: &str| {
+        count(
+            &lock_conn(&db).unwrap(),
+            &format!("sync_log WHERE table_name = 'dictionary_corrections' AND row_uuid = '{uuid}' AND op = '{op}'"),
         )
-        .expect("mapping identity")
     };
-    assert!(Uuid::parse_str(&mapping_uuid).is_ok());
-    let conn = lock_conn(&db).expect("sync log lock");
-    let insert_log: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sync_log
-              WHERE table_name = 'dictionary_corrections'
-                AND row_uuid = ?1 AND op = 'upsert'",
-            params![mapping_uuid],
-            |row| row.get(0),
-        )
-        .expect("insert sync log");
-    assert!(insert_log >= 1);
-    drop(conn);
-    delete_auto_learned_corrections_by_ids(&db, context.id, &[mapping_id]).expect("delete mapping");
-    let conn = lock_conn(&db).expect("delete log lock");
-    let delete_log: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sync_log
-              WHERE table_name = 'dictionary_corrections'
-                AND row_uuid = ?1 AND op = 'delete'",
-            params![mapping_uuid],
-            |row| row.get(0),
-        )
-        .expect("delete sync log");
-    assert!(delete_log >= 1);
+    assert!(logged("upsert") >= 1);
+    delete_auto_learned_corrections_by_ids(&db, context, &[mapping_id]).expect("delete mapping");
+    assert!(logged("delete") >= 1);
 }
 
 #[test]
 fn context_edit_replaces_only_its_mapping_and_ignores_stale_global_projection() {
     let db = open(":memory:").expect("db");
-    let development = insert_context_returning(&db, "Development", None, None, None, None, false)
-        .expect("development");
-    let writing =
-        insert_context_returning(&db, "Writing", None, None, None, None, false).expect("writing");
-    let entry = insert_dictionary_entry_returning(&db, "Groq", Some("grock"), Some(development.id))
-        .expect("manual development mapping");
-    set_dictionary_context_assignment(&db, writing.id, entry.id, true)
-        .expect("share canonical term");
-    insert_dictionary_entry_auto_learned_for_context(
-        &db,
-        writing.id,
-        "Groq",
-        Some("grocker"),
-        "high",
-    )
-    .expect("independent writing mapping");
+    let development = group(&db, "Development");
+    let writing = group(&db, "Writing");
+    let id = insert_dictionary_entry_returning(&db, "Groq", Some("grock"), Some(development))
+        .expect("manual development mapping")
+        .id;
+    set_dictionary_context_assignment(&db, writing, id, true).expect("share canonical term");
+    insert_dictionary_entry_auto_learned_for_context(&db, writing, "Groq", Some("grocker"), "high")
+        .expect("independent writing mapping");
 
-    update_dictionary_entry_for_context(&db, development.id, entry.id, "Groq", Some("grok"))
+    update_dictionary_entry_for_context(&db, development, id, "Groq", Some("grok"))
         .expect("edit development mapping");
-
-    {
-        let conn = lock_conn(&db).expect("stale projection lock");
-        conn.execute(
-            "UPDATE dictionary SET mistake = 'must not leak' WHERE id = ?1",
-            params![entry.id],
-        )
+    lock_conn(&db)
+        .unwrap()
+        .execute("UPDATE dictionary SET mistake = 'must not leak' WHERE id = ?1", params![id])
         .expect("stale projection");
+
+    for (context_id, mistake, auto_learned) in [(development, "grok", false), (writing, "grocker", true)] {
+        let entry = entry(&db, context_id, "Groq").expect(mistake);
+        assert_eq!(entry.mistake.as_deref(), Some(mistake));
+        assert_eq!(entry.corrections.len(), 1, "{mistake}");
+        assert_eq!(entry.corrections[0].auto_learned, auto_learned, "{mistake}");
     }
-
-    let development_entry = query_dictionary_for_context(&db, development.id)
-        .expect("development dictionary")
-        .into_iter()
-        .find(|row| row.id == entry.id)
-        .expect("development entry");
-    assert_eq!(development_entry.mistake.as_deref(), Some("grok"));
-    assert_eq!(development_entry.corrections.len(), 1);
-    assert!(!development_entry.corrections[0].auto_learned);
-
-    let writing_entry = query_dictionary_for_context(&db, writing.id)
-        .expect("writing dictionary")
-        .into_iter()
-        .find(|row| row.id == entry.id)
-        .expect("writing entry");
-    assert_eq!(writing_entry.mistake.as_deref(), Some("grocker"));
-    assert_eq!(writing_entry.corrections.len(), 1);
-    assert!(writing_entry.corrections[0].auto_learned);
 }
 
 #[test]
 fn removing_an_auto_assignment_cleans_orphan_and_scoped_evidence() {
     let db = open(":memory:").expect("db");
-    let context = insert_context_returning(&db, "Development", None, None, None, None, false)
-        .expect("context");
-    insert_dictionary_entry_auto_learned_for_context(
-        &db,
-        context.id,
-        "Kubernetes",
-        Some("kubernetez"),
-        "high",
-    )
-    .expect("mapping");
-    let dictionary_id = query_dictionary_for_context(&db, context.id)
-        .expect("context dictionary")
-        .into_iter()
-        .find(|entry| entry.term == "Kubernetes")
-        .expect("entry")
-        .id;
-    {
-        let conn = lock_conn(&db).expect("evidence lock");
-        conn.execute(
+    let context = group(&db, "Development");
+    insert_dictionary_entry_auto_learned_for_context(&db, context, "Kubernetes", Some("kubernetez"), "high")
+        .expect("mapping");
+    let dictionary_id = entry(&db, context, "Kubernetes").expect("entry").id;
+    lock_conn(&db)
+        .unwrap()
+        .execute_batch(&format!(
             "INSERT INTO pending_corrections (context_id, wrong_word, correct_word)
-             VALUES (?1, 'stale typo', 'Kubernetes')",
-            params![context.id],
-        )
-        .expect("pending evidence");
-        conn.execute(
-            "INSERT INTO auto_learn_candidates
+               VALUES ({context}, 'stale typo', 'Kubernetes');
+             INSERT INTO auto_learn_candidates
                (context_id, wrong_word, correct_word, confidence_sum, confidence_avg, seen_count)
-             VALUES (?1, 'stale typo', 'Kubernetes', 0.8, 0.8, 1)",
-            params![context.id],
-        )
-        .expect("candidate evidence");
+               VALUES ({context}, 'stale typo', 'Kubernetes', 0.8, 0.8, 1);"
+        ))
+        .expect("evidence");
+
+    set_dictionary_context_assignment(&db, context, dictionary_id, false).expect("remove assignment");
+
+    assert!(query_dictionary_for_context(&db, context).unwrap().is_empty());
+    assert!(query_dictionary(&db).unwrap().iter().all(|entry| entry.term != "Kubernetes"));
+    let conn = lock_conn(&db).unwrap();
+    for table in ["pending_corrections", "auto_learn_candidates"] {
+        assert_eq!(count(&conn, &format!("{table} WHERE context_id = {context}")), 0, "{table}");
     }
-
-    set_dictionary_context_assignment(&db, context.id, dictionary_id, false)
-        .expect("remove assignment");
-
-    assert!(query_dictionary_for_context(&db, context.id)
-        .expect("context dictionary after removal")
-        .is_empty());
-    assert!(query_dictionary(&db)
-        .expect("global dictionary after removal")
-        .into_iter()
-        .all(|entry| entry.term != "Kubernetes"));
-    let conn = lock_conn(&db).expect("evidence verification lock");
-    let evidence_rows: i64 = conn
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM pending_corrections WHERE context_id = ?1)
-                    + (SELECT COUNT(*) FROM auto_learn_candidates WHERE context_id = ?1)",
-            params![context.id],
-            |row| row.get(0),
-        )
-        .expect("evidence count");
-    assert_eq!(evidence_rows, 0);
 }
 
 #[test]
 fn context_event_and_backup_helpers_keep_child_mapping_metadata() {
     let db = open(":memory:").expect("db");
-    let context = insert_context_returning(&db, "Development", None, None, None, None, false)
-        .expect("context");
+    let context = group(&db, "Development");
     log_auto_learn_event_for_context(
         &db,
-        context.id,
+        context,
         AutoLearnEventFields {
             event_type: "candidate",
             reason_code: "test",
@@ -666,79 +326,39 @@ fn context_event_and_backup_helpers_keep_child_mapping_metadata() {
         },
     )
     .expect("context event");
-    let event = get_recent_auto_learn_activity(&db, 1)
-        .expect("recent event")
-        .into_iter()
-        .next()
-        .expect("event row");
-    assert_eq!(event.context_id, Some(context.id));
+    assert_eq!(get_recent_auto_learn_activity(&db, 1).unwrap()[0].context_id, Some(context));
 
-    {
-        let conn = lock_conn(&db).expect("backup lock");
-        insert_dictionary_entry_from_backup_conn(
-            &conn,
-            "BackupTerm",
-            Some("BackupTypo"),
-            true,
-            "high",
-            4,
-        )
+    let conn = lock_conn(&db).expect("backup lock");
+    insert_dictionary_entry_from_backup_conn(&conn, "BackupTerm", Some("BackupTypo"), true, "high", 4)
         .expect("backup entry");
-    }
-    let conn = lock_conn(&db).expect("backup verification lock");
-    let (uuid, auto_learned, correction_count, mapping_context): (String, i64, i64, i64) = conn
-        .query_row(
-            "SELECT c.uuid, c.auto_learned, c.correction_count, c.context_id
-               FROM dictionary_corrections c
-               JOIN dictionary d ON d.id = c.dictionary_id
+    let (uuid, auto_learned, correction_count, mapping_context, projection): (String, bool, i64, i64, Option<String>) =
+        conn.query_row(
+            "SELECT c.uuid, c.auto_learned, c.correction_count, c.context_id, d.mistake
+               FROM dictionary_corrections c JOIN dictionary d ON d.id = c.dictionary_id
               WHERE d.term = 'BackupTerm'",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .expect("backup mapping");
     assert!(Uuid::parse_str(&uuid).is_ok());
-    assert_eq!(auto_learned, 1);
-    assert_eq!(correction_count, 4);
-    assert_eq!(mapping_context, EVERYWHERE_CONTEXT_ID);
-    let legacy_projection: Option<String> = conn
-        .query_row(
-            "SELECT mistake FROM dictionary WHERE term = 'BackupTerm'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("backup legacy projection");
-    assert!(legacy_projection.is_none());
+    assert!(auto_learned);
+    assert_eq!((correction_count, mapping_context), (4, EVERYWHERE_CONTEXT_ID));
+    assert!(projection.is_none());
 }
 
 #[test]
 fn auto_learn_conflict_returns_blocked_without_claiming_candidate() {
     let db = open(":memory:").expect("db");
-    let context = insert_context_returning(&db, "Development", None, None, None, None, false)
-        .expect("context");
-    insert_dictionary_entry_returning(&db, "ExistingTerm", Some("shared typo"), Some(context.id))
+    let context = group(&db, "Development");
+    insert_dictionary_entry_returning(&db, "ExistingTerm", Some("shared typo"), Some(context))
         .expect("manual mapping");
-    upsert_auto_learn_candidate_for_context(&db, context.id, "shared typo", "NewTerm", 0.95)
-        .expect("candidate");
 
-    assert_eq!(
-        auto_learn_promote_for_context(&db, context.id, "shared typo", "NewTerm", "high", 2, 1)
-            .expect("promotion result"),
-        AutoLearnPromoteResult::Blocked
+    assert_eq!(observe(&db, context, "shared typo", "NewTerm", 1), AutoLearnPromoteResult::Blocked);
+
+    assert!(entry(&db, context, "NewTerm").is_none());
+    let unclaimed = format!(
+        "auto_learn_candidates WHERE context_id = {context} AND wrong_word = 'shared typo'
+           AND correct_word = 'NewTerm' AND promoted_at IS NULL"
     );
-
-    let conn = lock_conn(&db).expect("verification lock");
-    let promoted_at: Option<String> = conn
-        .query_row(
-            "SELECT promoted_at FROM auto_learn_candidates
-              WHERE context_id = ?1 AND wrong_word = 'shared typo' AND correct_word = 'NewTerm'",
-            params![context.id],
-            |row| row.get(0),
-        )
-        .expect("candidate row");
-    assert!(promoted_at.is_none());
-    drop(conn);
-    assert!(!query_dictionary_for_context(&db, context.id)
-        .expect("context dictionary")
-        .iter()
-        .any(|entry| entry.term == "NewTerm"));
+    assert_eq!(count(&lock_conn(&db).unwrap(), &unclaimed), 1);
 }

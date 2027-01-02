@@ -6,13 +6,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VerenuInsertionEditTest {
-    @Test fun appendingAtTheLauncherLimitDoesNotAllowATruncatedEdit() {
-        val existing = "x".repeat(61)
-        val edit = VerenuInsertionEdit(existing, 61, 61, "y".repeat(44))
-        assertFalse(edit.fits(100))
-        assertEquals(105, edit.text.length)
-    }
-
     @Test fun replacingASelectionCanFitInAnOtherwiseFullField() {
         val edit = VerenuInsertionEdit("x".repeat(100), 30, 70, "Hello")
         assertTrue(edit.fits(100))

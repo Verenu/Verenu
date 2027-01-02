@@ -1,30 +1,20 @@
-/**
- * The words in the hover card: what is happening right now, and the steps that
- * led there. Every row is something the pipeline reported. Pure.
- */
 import { isListening, isWorking, type PillView } from './controller';
 import type { Step } from './steps';
 
 const newest = <T>(list: T[]): T | undefined => list[list.length - 1];
 
 export type Row = {
-  /** The same row keeps its key while its words change. */
   key: string;
   text: string;
-  /** Milliseconds, or the time it began if it is still going. */
   took?: number;
   since?: number;
-  /** Too short to read most of the time, so it only shows if it is still there by then. */
   notBefore?: number;
-  /** Counts in whole seconds, like a recording. */
   clock?: boolean;
   tone: 'ink' | 'muted' | 'danger' | 'warning';
 };
 
-/** What fits above the voice in the pill's window. */
 export const MAX_ROWS = 7;
 
-/** 0.9 s, 12 s, 1:04. */
 export function formatTook(ms: number) {
   if (ms < 50) return '<0.1 s';
   if (ms < 9950) return `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
@@ -53,7 +43,6 @@ export function cleanupLabel(level: string | null) {
 const isAttempt = (step: Step) => step.kind === 'transcribe' || step.kind === 'clean';
 const who = (step: Step) => step.service ?? (step.local ? 'The local model' : 'The service');
 
-/** Whether an attempt follows one that failed, and at the same service. */
 function follows(steps: Step[], step: Step): 'retry' | 'backup' | null {
   const before = newest(steps.slice(0, steps.indexOf(step)).filter((other) =>
     other.kind === step.kind && (other.state === 'failed' || other.state === 'skipped')));
@@ -77,13 +66,11 @@ function whatFailed(step: Step) {
   }
 }
 
-/** A local model loads for the step that was already waiting for it. */
 function loadedFor(steps: Step[], step: Step) {
   const asked = newest(steps.slice(0, steps.indexOf(step)).filter(isAttempt));
   return asked?.kind === 'clean' ? 'cleanup' : 'speech';
 }
 
-/** Who failed and why, when more than one service was asked for the text and none gave it. */
 export function whyNoText(steps: Step[]): string {
   const asked = steps.filter((step) => step.kind === 'transcribe');
   if (asked.some((step) => step.state === 'done')) return '';
@@ -129,7 +116,6 @@ const row = (steps: Step[], step: Step, app: boolean): Row => ({
 
 const endOf = (step: Step) => step.startedAt + (step.took ?? 0);
 
-/** How long the user has waited since they stopped talking. */
 function waited(steps: Step[]) {
   const work = steps.filter((step) => step.kind !== 'record');
   if (!work.length) return 0;
@@ -139,7 +125,6 @@ function waited(steps: Step[]) {
 
 const NAMES = { load: 'Model', transcribe: 'Text', clean: 'Cleanup' } as const;
 
-/** Finished work in one short line, with failed tries counted in. */
 function soFar(steps: Step[], current: Step | undefined) {
   const parts = (['load', 'transcribe', 'clean'] as const).flatMap((kind) => {
     if (kind === current?.kind && current.state === 'running') return [];
@@ -158,7 +143,6 @@ const TROUBLE = {
 } as const;
 export type Trouble = keyof typeof TROUBLE;
 
-/** What is wrong with the microphone, once it has been wrong long enough to say so. */
 export function troubleOf(view: Readonly<PillView>): Trouble | null {
   if (!isListening(view.state) || view.demo) return null;
   if (view.audio === 'muted') return 'muted';
@@ -166,7 +150,6 @@ export function troubleOf(view: Readonly<PillView>): Trouble | null {
 }
 export const troubleText = (trouble: Trouble | null) => trouble ? TROUBLE[trouble][0] : '';
 
-/** Rows for the open card, or none if there is nothing to add. `all` lists every step. */
 export function cardRows(view: Readonly<PillView>, all: boolean): { rows: Row[]; more: boolean } {
   if (isListening(view.state)) {
     const trouble = troubleOf(view);
@@ -190,7 +173,6 @@ export function cardRows(view: Readonly<PillView>, all: boolean): { rows: Row[];
     return { rows, more: true };
   }
   const sub = (text: string): Row => ({ key: 'sub', text, tone: 'muted' });
-  // Getting the recording ready takes a moment. The card waits for real news instead of folding up.
   if (steps.every((step) => step.kind === 'record' || step.kind === 'check')) {
     const checking = steps.some((step) => step.kind === 'check');
     const since = view.workingSince;
@@ -202,7 +184,6 @@ export function cardRows(view: Readonly<PillView>, all: boolean): { rows: Row[];
       more: steps.length > 0,
     };
   }
-  // Two services can be asked at once. The one that is still going is the news.
   const running = steps.filter((step) => step.state === 'running');
   const current = newest(running) ?? newest(steps)!;
   const head = row(steps, current, view.app);

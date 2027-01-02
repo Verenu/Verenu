@@ -1,13 +1,9 @@
-//! When **Sync now** may say that it is done. Two sessions are moved by hand, one message at a
-//! time, so that the other device is always slower than this one. A is where somebody pressed it.
-
 use super::super::link_tests::{join, join_until, Device, A, B};
 use super::super::tests::TestHost;
 use super::hold_tests::{finish, session};
 use super::*;
 use crate::data::db;
 
-/// A pair that is up to date, over a line or over a connection. Messages stay small.
 fn sessions<'a>(a: &'a Device, b: &'a Device, line: bool) -> (Session<'a>, Session<'a>) {
     let (mut left, mut right) = (session(a, B), session(b, A));
     finish(&mut left, &mut right);
@@ -24,7 +20,6 @@ fn press(session: &mut Session) -> oneshot::Receiver<()> {
     finished
 }
 
-/// Moves one message, which is saved at once. False if there was none.
 fn pass(from: &mut Session, to: &mut Session) -> bool {
     let Some(message) = from.next_frame().unwrap() else { return false };
     let frame = to.read(message).unwrap();
@@ -34,7 +29,6 @@ fn pass(from: &mut Session, to: &mut Session) -> bool {
     true
 }
 
-/// Returns how many messages the other device sent until the answer. `meanwhile` runs before each one.
 fn until_answered(a: &mut Session, b: &mut Session, mut answer: oneshot::Receiver<()>, mut meanwhile: impl FnMut()) -> usize {
     for sent in 0..300 {
         while pass(a, b) {}
@@ -49,7 +43,6 @@ fn until_answered(a: &mut Session, b: &mut Session, mut answer: oneshot::Receive
 
 fn words(device: &Device, count: usize) { for index in 0..count { device.word(&format!("Word{index}")); } }
 
-/// Three changes each. Random text hardly gets smaller, so they take several messages.
 fn dictations(device: &Device, count: usize) {
     for _ in 0..count { device.dictate(&std::array::from_fn::<_, 20, _>(|_| uuid::Uuid::new_v4().to_string()).join(" "), "A note."); }
 }
@@ -94,7 +87,6 @@ fn the_answer_waits_for_settings_and_for_rows_that_are_sent_again() {
         a.pair(&b);
         let context = db::insert_context_returning(&b.db, "Mail", None, None, None, Some("Keep the greeting and the closing."), false).unwrap().id;
         let (mut left, mut right) = sessions(&a, &b, line);
-        // A no longer has the version that the next edit builds on.
         a.db.lock().unwrap().execute("DELETE FROM sync_shapes", []).unwrap();
         db::update_context(&b.db, context, "Work mail").unwrap();
         b.host.settings.lock().unwrap().insert("default_tone".into(), "formal".into());
@@ -122,8 +114,6 @@ fn someone_who_keeps_dictating_does_not_hold_up_the_answer() {
     }
 }
 
-/// New changes fill every message, so history never has one to itself. Or there are always so
-/// many more that they would be history themselves.
 #[test]
 fn new_changes_in_every_message_do_not_hold_up_history() {
     for (line, count) in [(false, 4), (true, 4), (false, 20), (true, 20)] {
@@ -137,7 +127,6 @@ fn new_changes_in_every_message_do_not_hold_up_history() {
     }
 }
 
-/// A first sync, where cleaning up the log does not look at what the other device still needs.
 #[test]
 fn the_answer_waits_for_history_that_changed_again() {
     for line in [false, true] {
@@ -147,10 +136,8 @@ fn the_answer_waits_for_history_that_changed_again() {
         words(&b, 60);
         let mut answer = press(&mut left);
         while pass(&mut left, &mut right) {}
-        // Long rows, so eight in a message.
         let mut next = |left: &mut Session| { (right.row_bytes, right.look) = (10_000.0, true); pass(&mut right, left); while pass(left, &mut right) {} right.backfill.is_some() };
         for _ in 0..6 { assert!(next(&mut left), "line {line}: history has to go on"); }
-        // Enough that the new version still waits when history ends.
         dictations(&b, 30);
         {
             let conn = b.db.lock().unwrap();
@@ -164,7 +151,6 @@ fn the_answer_waits_for_history_that_changed_again() {
     }
 }
 
-/// The other device confirmed the question and went silent before its answer.
 #[test]
 fn giving_up_does_not_count_as_in_sync_until_the_answer() {
     let (a, b) = (Device::new(A), Device::new(B));
@@ -178,7 +164,6 @@ fn giving_up_does_not_count_as_in_sync_until_the_answer() {
     left.answer_asks();
     left.report(&mut |event| settled.push(matches!(event, Event::Settled))).unwrap();
     assert!(left.asks.is_empty() && !settled.contains(&true), "{settled:?}");
-    // It is back and confirms something. What it still has comes before its answer.
     left.hear();
     left.report(&mut |event| settled.push(matches!(event, Event::Settled))).unwrap();
     assert!(!settled.contains(&true), "{settled:?}");
@@ -187,7 +172,6 @@ fn giving_up_does_not_count_as_in_sync_until_the_answer() {
     assert_eq!(settled.last(), Some(&true));
 }
 
-/// The other device answers, and what it needs again whole is still on its way to it.
 #[test]
 fn the_answer_waits_until_the_other_device_has_rows_that_are_sent_again() {
     for line in [false, true] {
@@ -198,7 +182,6 @@ fn the_answer_waits_until_the_other_device_has_rows_that_are_sent_again() {
         b.db.lock().unwrap().execute("DELETE FROM sync_shapes", []).unwrap();
         db::update_context(&a.db, context, "Work mail").unwrap();
         let mut answer = press(&mut left);
-        // The edit and the question arrive before the other device says that it needs the row.
         while pass(&mut left, &mut right) {}
         let answered = (0..50).any(|_| {
             while pass(&mut right, &mut left) {}
@@ -212,7 +195,6 @@ fn the_answer_waits_until_the_other_device_has_rows_that_are_sent_again() {
     }
 }
 
-/// More arrives on this device than one message holds, before every message.
 #[test]
 fn someone_who_keeps_adding_here_does_not_hold_up_the_question() {
     for line in [false, true] {
@@ -236,7 +218,6 @@ fn someone_who_keeps_adding_here_does_not_hold_up_the_question() {
     }
 }
 
-/// Only the newest version of a row is sent, and that one comes after what was asked for.
 #[test]
 fn the_answer_waits_for_a_row_that_changed_again_before_it_was_sent() {
     for line in [false, true] {
@@ -248,13 +229,11 @@ fn the_answer_waits_for_a_row_that_changed_again_before_it_was_sent() {
         while pass(&mut left, &mut right) {}
         dictations(&b, 12);
         db::update_context(&b.db, context, "Work mail").unwrap();
-        // Another device has everything, so entries that were replaced are cleaned up.
         let sent = until_answered(&mut left, &mut right, answer, || { sync_store::compact_log(&b.db.lock().unwrap()).unwrap(); });
         assert_eq!(a.count("SELECT COUNT(*) FROM contexts WHERE name='Work mail'"), 1, "line {line}: done after {sent} messages");
     }
 }
 
-/// A version that does not know the question must not get it. It answers as it always did.
 #[test]
 fn an_older_device_is_not_asked() {
     for line in [false, true] {
@@ -308,7 +287,6 @@ async fn a_connection_that_breaks_fails_with_the_usual_reason() {
     link.breaks().await;
 }
 
-/// The system may keep a connection open for an app that no longer runs.
 #[tokio::test(start_paused = true)]
 async fn a_device_that_says_nothing_any_more_ends_the_wait() {
     let (a, b) = (Device::new(A), Device::new(B));
@@ -318,7 +296,6 @@ async fn a_device_that_says_nothing_any_more_ends_the_wait() {
     let (_changes, changed) = watch::channel(0);
     let synced = || a.db.lock().unwrap().query_row("SELECT last_sync_at FROM sync_peers", [], |r| r.get::<_, Option<String>>(0)).unwrap();
     a.db.lock().unwrap().execute("UPDATE sync_peers SET last_sync_at='2020-01-01 00:00:00'", []).unwrap();
-    // An idle hour before that does not count.
     let press = async { tokio::time::sleep(Duration::from_secs(3600)).await; let at = Instant::now(); (tokio::time::timeout(STUCK * 5, handle.flush()).await.expect("it waits forever"), at.elapsed()) };
     let (result, took) = tokio::select! {
         result = press => result,
@@ -329,7 +306,6 @@ async fn a_device_that_says_nothing_any_more_ends_the_wait() {
     assert_eq!(synced().as_deref(), Some("2020-01-01 00:00:00"), "nothing was synced");
 }
 
-/// A request and its answer, and nothing afterwards.
 #[tokio::test]
 async fn the_question_costs_a_few_bytes_and_only_when_asked() {
     let (a, b) = (Device::new(A), Device::new(B));

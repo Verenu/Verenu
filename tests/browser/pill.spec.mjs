@@ -2,7 +2,6 @@ import { test, expect } from './fixtures.mjs';
 
 const LONG = 'The transcription provider rejected this request because the saved key has expired. Open settings, add a new key, then retry. '.repeat(3);
 
-/** Opens pill.html against a stand-in for the native side. */
 async function openPill(page, session, { edge = 'bottom', runs = 99 } = {}) {
   await page.setViewportSize({ width: 400, height: 200 });
   await page.addInitScript(({ edge, runs }) => {
@@ -50,10 +49,6 @@ async function openPill(page, session, { edge = 'bottom', runs = 99 } = {}) {
   };
 }
 
-/**
- * Resolves once the capsule has kept one box, and stopped fading, for a few frames. Frames and not
- * milliseconds, because on a busy machine they come late and the capsule waits for them halfway.
- */
 async function settle(pill) {
   await pill.stage.evaluate(async stage => {
     const capsule = stage.querySelector('.pill');
@@ -76,7 +71,6 @@ test('shows a voice in the accent color', async ({ page, session }) => {
   expect(await voice()).toBe('rgb(0, 0, 0)');
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect.poll(voice).toBe('rgb(255, 255, 255)');
-  // An accent that reads well on the pill is not changed. A dark one is, only as far as it needs.
   await wear('#FF8F80');
   expect(await voice()).toBe('rgb(255, 143, 128)');
   await wear('#3A1010');
@@ -89,7 +83,6 @@ test('shows a voice in the accent color', async ({ page, session }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await wear(null);
   await expect.poll(voice).toBe('rgb(255, 255, 255)');
-  // The picture on screen has the color too, not only the token.
   await wear('#2F9E58');
   await pill.send({ state: 'handsfree' });
   await settle(pill);
@@ -122,7 +115,6 @@ for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
             levels: Array.from({ length: 5 }, () => 0.002 + 0.4 * Math.abs(Math.sin(sample++ * 0.13)) ** 3), voice: true, raw: 0.1,
           }), 50);
         });
-        // Reads one line of pixels through the middle of every bar.
         const read = () => page.evaluate(({ box, edge }) => {
           const canvas = document.querySelector('canvas');
           const ratio = devicePixelRatio;
@@ -255,7 +247,6 @@ for (const reduced of [false, true]) {
     await send('processing', 'transcribing', step(2, 'transcribe', 'Groq', 'running'));
     await page.evaluate(() => window.native.emit('pill-hover', true));
     await expect(row('Sent to Groq')).toHaveCSS('opacity', '1');
-    // The words change and change back before the first ones have faded.
     await page.evaluate(async () => {
       const say = (service) => window.native.send({ steps: [{ id: 2, kind: 'transcribe', service, local: false, state: 'running', reason: null, age: 900, took: null }] });
       say('Gemini');
@@ -326,7 +317,6 @@ test('rotates as one object to another edge, also when it is sent back halfway',
   expect(Math.max(...seen.map(frame => Math.abs(frame.angle)))).toBeGreaterThan(0.6);
   expect(Math.abs(seen.at(-1).angle)).toBeLessThan(0.001);
   for (const [i, frame] of seen.entries()) {
-    // The buttons keep their place in the capsule, and their icons stay upright.
     expect(frame.room).toBeGreaterThan(14.5);
     expect(frame.level).toBeLessThan(24.5);
     expect(Math.min(...frame.bounds.slice(0, 2), 400 - frame.bounds[2], 200 - frame.bounds[3])).toBeGreaterThan(-0.5);
@@ -347,7 +337,6 @@ test('writes nothing where a button still passes, also when an open error is sen
     const found = [];
     const strength = new Map();
     const opacity = node => Number(getComputedStyle(node).opacity);
-    // Words that are on their way out are fine. New ones have to wait.
     const arriving = node => {
       const before = strength.get(node) ?? 0;
       strength.set(node, opacity(node));
@@ -394,10 +383,8 @@ test('clears its words before anything passes them on the way to the opposite ed
     for (const edge of ['right', 'left', 'top', 'bottom']) {
       window.native.send({ edge });
       const start = performance.now();
-      // Four trips have to fit in the five seconds an error stays after the pointer has gone.
       for (let i = 0; i < 45; i++) {
         await new Promise(done => requestAnimationFrame(done));
-        // The old words need a few frames to fade out.
         if (performance.now() - start < 50) continue;
         const buttons = [...document.querySelectorAll('.control:enabled')].filter(node => opacity(node) > 0.3).map(node => [node.ariaLabel, node.getBoundingClientRect()]);
         for (const node of [...document.querySelectorAll('.word, .row')].filter(node => node.textContent && opacity(node) > 0.4)) {
@@ -414,9 +401,7 @@ test('clears its words before anything passes them on the way to the opposite ed
     return found;
   });
   expect(crossings).toEqual([]);
-  // It flew away from the pointer, so it lands closed, with its words back.
   expect((await settle(pill)).height).toBe(32);
-  // The copy that faded out at takeoff keeps its text.
   const strengths = () => page.locator('.word', { hasText: 'Service isn’t answering' })
     .evaluateAll(nodes => nodes.map(node => Number(getComputedStyle(node).opacity)).filter(opacity => opacity > 0));
   await expect.poll(strengths).toEqual([1]);
@@ -438,7 +423,6 @@ test('keeps the sign and its words together while the capsule grows on the right
     }
     return seen;
   });
-  // The sign is held inside the capsule's side, so words that ran ahead of it would touch it.
   expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(2);
   expect((await pill.box()).height).toBeGreaterThan(50);
 });
@@ -476,7 +460,6 @@ test('names the working states for a new user', async ({ page, session }) => {
 
 test('a loading model closes a ring, says which model, and never finishes on its own', async ({ page, session }) => {
   const pill = await openPill(page, session);
-  /** How many of the ring's twelve pieces are lit, read from the pixels. */
   const lit = () => page.locator('canvas').evaluate((canvas) => {
     const box = document.querySelector('.pill').getBoundingClientRect();
     const k = canvas.width / 400;
@@ -497,7 +480,6 @@ test('a loading model closes a ring, says which model, and never finishes on its
   await expect(page.getByRole('status')).toHaveText('');
   await expect(page.getByRole('status')).toHaveText('Loading speech model');
   await page.waitForTimeout(4500);
-  // The last piece keeps pulsing, so it counts in some frames. All twelve would mean it is done.
   for (let i = 0; i < 8; i++) {
     expect([10, 11]).toContain(await lit());
     await page.waitForTimeout(150);

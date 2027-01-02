@@ -3,16 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
-
-const accessFile = process.env.VERENU_SESSION_ACCESS_FILE;
-if (!accessFile) throw new Error('Set VERENU_SESSION_ACCESS_FILE to this worktree session access.json.');
-const access = JSON.parse(await fs.readFile(accessFile, 'utf8'));
-const base = access.localAccessUrl.split('#')[0].replace(/\/$/, '') + '/__verenu_dev';
-async function invoke(command, args = {}) {
-  const response = await fetch(`${base}/invoke`, { method: 'POST', headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-  assert.equal(response.status, 200, `Command failed: ${command}`);
-  return response.json();
-}
+import { access, accessFile, invoke } from './helpers/session.mjs';
 
 test('custom provider editor persists, offers task models, renames, and removes selected references', { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
@@ -20,7 +11,6 @@ test('custom provider editor persists, offers task models, renames, and removes 
   const keys = ['custom_providers', 'transcription_default_model', 'cleanup_default_model', 'transcription_fallback_models', 'cleanup_fallback_models', 'transcription_provider', 'cleanup_provider', 'transcription_model', 'cleanup_model', 'transcription_models_by_provider', 'cleanup_models_by_provider', 'advanced_model_ui', 'model_picker'];
   let id;
   try {
-    // The tile also warns about fallback models, so isolate the keyless primary.
     await invoke('save_setting', { key: 'transcription_fallback_models', value: [] });
     const page = await browser.newPage({ viewport: { width: 1320, height: 860 } });
     const errors = [];

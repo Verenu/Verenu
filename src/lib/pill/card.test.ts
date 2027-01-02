@@ -46,7 +46,6 @@ describe('while working', () => {
   });
   it('waits for real news instead of folding up', () => {
     const since = 2_400_000;
-    // Nothing has been reported yet, or only the recording: the time counts from when it stopped.
     for (const steps of [[], [{ ...recorded, startedAt: since - 45_000, took: 45_000 }]]) {
       const { rows } = cardRows(view({ workingSince: since, steps }), false);
       expect(rows).toHaveLength(2);
@@ -93,7 +92,6 @@ describe('the full list', () => {
       'Recorded', 'Groq took too long', 'Text from Gemini', 'Pasted into Foot', 'Waited in total',
     ]);
     expect(rows[4].took).toBe(1600);
-    // The short card gives the paste its own time too.
     expect(cardRows(view({ state: 'done', steps }), false).rows[0]).toMatchObject({ text: 'Pasted into Foot', took: 100 });
   });
   it('counts the whole wait from the end of the recording, not from the first step', () => {

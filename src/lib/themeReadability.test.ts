@@ -8,7 +8,6 @@ const ids = (draft: Parameters<typeof readabilityIssues>[0]) => readabilityIssue
 describe('theme readability', () => {
   it('has nothing to say about the built-in themes', () => {
     for (const { label, theme } of CUSTOM_THEME_PRESETS) {
-      // Solarized's own text color is a little weak on its sidebar, which is why Verenu darkens it.
       expect(ids({ palette: theme, accent: null }), label).toEqual(label === 'Solarized Light' ? ['text'] : []);
     }
   });

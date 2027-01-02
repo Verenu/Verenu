@@ -179,19 +179,6 @@ export function dictionaryEntryId(entry: Pick<DictionaryEntry, 'id' | 'dictionar
   return entry.dictionary_id ?? entry.id;
 }
 
-export function dictionaryEntryCorrectionIds(entry: Pick<DictionaryEntry, 'correction_id' | 'correction_ids' | 'corrections' | 'context_corrections'>): number[] {
-  if (entry.context_corrections) return entry.context_corrections.map((correction) => correction.id);
-  if (entry.correction_ids?.length) return [...entry.correction_ids];
-  if (entry.corrections?.length) return entry.corrections.map((correction) => correction.id);
-  return entry.correction_id === null || entry.correction_id === undefined
-    ? []
-    : [entry.correction_id];
-}
-
-export function dictionaryEntryCorrectionId(entry: Pick<DictionaryEntry, 'correction_id' | 'correction_ids' | 'corrections' | 'context_corrections'>): number | null {
-  return dictionaryEntryCorrectionIds(entry)[0] ?? null;
-}
-
 export function dictionaryUpdateContextId(payload: unknown): number | null | undefined {
   const row = recordOf(payload);
   if (!row) return undefined;

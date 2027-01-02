@@ -80,7 +80,6 @@
   .menu-trigger { height: 30px; width: 30px; }
   .menu-trigger.open { background: var(--control-active); color: var(--ink-strong); }
   .integration-menu-popover.ui-dropdown-menu { gap: 1px; left: auto; min-width: 176px; padding: 5px; right: 0; top: calc(100% + 6px); }
-  /* Phone settings open menus to the right. This button sits at the right edge, so its menu opens to the left. */
   :global(.app[data-android='true'] .settings-body) .integration-menu .integration-menu-popover.ui-dropdown-menu { left: auto; right: 0; }
   .integration-menu-popover .menu-item { align-items: center; display: flex; gap: 10px; padding: 8px 10px; }
   .menu-item svg { color: var(--ink-mute); flex: 0 0 auto; transition: color var(--ui-duration-fast) var(--ui-ease-out); }

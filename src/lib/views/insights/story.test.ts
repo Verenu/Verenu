@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   barPath, bucketDays, chartUnit, fmtChange, fmtFutureDay, fmtSpokenDuration, fmtWait, labelIndexes, metricValue,
-  keptShare, nextMilestone, niceBand, novelsOf, paceOf, peakHour, savedAgainstTyping,
+  keptShare, nextMilestone, niceBand, paceOf, peakHour, savedAgainstTyping,
 } from './story';
 import { EMPTY_INSIGHTS, type InsightsDay, type InsightsPayload } from './types';
 
 const entry = (day: string, words: number): InsightsDay => ({ day, words, transcriptions: words ? 1 : 0, speaking_ms: words * 400 });
-/** `count` days ending on 2026-11-29, a Sunday. */
 function series(count: number, words: (i: number) => number): InsightsDay[] {
   return Array.from({ length: count }, (_, i) => {
     const date = new Date(2026, 10, 29 - (count - 1 - i), 12);
@@ -62,11 +61,8 @@ describe('main chart buckets', () => {
 
   it('draws nothing for an empty bar', () => {
     expect(barPath(0, 0, 10, 0)).toBe('');
-    // Round at the top, flat where it stands.
     expect(barPath(0, 90, 10, 10)).toBe('M0 100V94Q0 90 4 90H6Q10 90 10 94V100Z');
-    // A bar lower than its corners stays inside its own height.
     expect(barPath(0, 98, 10, 2)).toBe('M0 100V100Q0 98 2 98H8Q10 98 10 100V100Z');
-    // The phone draws every end round.
     expect(barPath(0, 90, 10, 10, 4, true)).toBe('M0 96V94Q0 90 4 90H6Q10 90 10 94V96Q10 100 6 100H4Q0 100 0 96Z');
   });
 });
@@ -79,17 +75,14 @@ describe('words for numbers', () => {
       cleanup: { ...EMPTY_INSIGHTS.cleanup, raw_words: 500, clean_words: 400 },
     };
     expect(savedAgainstTyping(data, 40)).toBe(15 * 60_000);
-    // A fast typist saves nothing, and never "loses" time.
     expect(savedAgainstTyping(data, 400)).toBe(0);
-    // The bars use the same share, so they add up to the figure above them.
     const [bucket] = bucketDays([{ day: '2026-11-02', words: 1_000, transcriptions: 1, speaking_ms: 5 * 60_000 }], 'day');
     expect(metricValue(bucket, 'saved', 40, keptShare(data))).toBeCloseTo(15);
   });
 
-  it('formats spans, waits, and sizes', () => {
+  it('formats spans and waits', () => {
     expect([60_000, 45 * 60_000, 90 * 60_000, 3_600_000 * 128].map(fmtSpokenDuration)).toEqual(['1 minute', '45 minutes', '1.5 hours', '128 hours']);
     expect([0, 420, 12_300, 126_000, 120_000].map(fmtWait)).toEqual(['0 s', '0.4 s', '12 s', '2 min 6 s', '2 min']);
-    expect([100, 40_000, 80_000, 500_000].map(novelsOf)).toEqual([null, '50% of a novel', '1 novel', '6.3 novels']);
     expect(fmtFutureDay(5, new Date(2026, 11, 30))).toMatch(/2027/);
   });
 

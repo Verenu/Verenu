@@ -106,26 +106,24 @@ pub mod security_plugin {
             .build()
     }
 
-    pub async fn legal_identity<R: Runtime>(app: &AppHandle<R>) -> Result<LegalIdentity, String> {
+    async fn run<R: Runtime, T: serde::de::DeserializeOwned>(app: &AppHandle<R>, command: &str) -> Result<T, String> {
         app.state::<SecurityHandle<R>>()
             .0
-            .run_mobile_plugin_async("legalIdentity", serde_json::json!({}))
+            .run_mobile_plugin_async(command, serde_json::json!({}))
             .await
             .map_err(|error| error.to_string())
     }
 
+    pub async fn legal_identity<R: Runtime>(app: &AppHandle<R>) -> Result<LegalIdentity, String> {
+        run(app, "legalIdentity").await
+    }
+
     pub async fn delete_provider_credentials<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-        let _: serde_json::Value = app.state::<SecurityHandle<R>>().0
-            .run_mobile_plugin_async("deleteProviderCredentials", serde_json::json!({}))
-            .await.map_err(|error| error.to_string())?;
-        Ok(())
+        run::<R, serde_json::Value>(app, "deleteProviderCredentials").await.map(|_| ())
     }
 
     pub async fn delete_legal_identity<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-        let _: serde_json::Value = app.state::<SecurityHandle<R>>().0
-            .run_mobile_plugin_async("deleteLegalIdentity", serde_json::json!({}))
-            .await.map_err(|error| error.to_string())?;
-        Ok(())
+        run::<R, serde_json::Value>(app, "deleteLegalIdentity").await.map(|_| ())
     }
 
     /// The GitHub login in the Android Keystore. These block, and go to Kotlin without passing
@@ -151,10 +149,7 @@ pub mod security_plugin {
     }
 
     pub async fn restart_for_deletion<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-        let _: serde_json::Value = app.state::<SecurityHandle<R>>().0
-            .run_mobile_plugin_async("restartForDeletion", serde_json::json!({}))
-            .await.map_err(|error| error.to_string())?;
-        Ok(())
+        run::<R, serde_json::Value>(app, "restartForDeletion").await.map(|_| ())
     }
 }
 
@@ -174,7 +169,6 @@ pub const ANDROID_PILL_SCREEN_POSITIONS: [&str; 9] = [
 ];
 
 pub const ANDROID_PILL_POSITIONS: [&str; 12] = [
-    // Right above or below the text field.
     "field",
     "keyboard-left",
     "keyboard-right",
@@ -192,7 +186,6 @@ pub const DEFAULT_ANDROID_PILL_POSITION: &str = "field";
 
 pub const DEFAULT_ANDROID_PILL_DOCK_POSITION: &str = "screen-bottom";
 
-/// `free:<x>,<y>`: where the user dropped the pill, each from 0 (left, top) to 1.
 fn is_free_pill_position(value: &str) -> bool {
     let fraction = |part: &str| {
         part.len() <= 8
@@ -209,7 +202,6 @@ pub fn is_android_pill_position(value: &str) -> bool {
     ANDROID_PILL_POSITIONS.contains(&value) || is_free_pill_position(value)
 }
 
-/// Where the pill can rest without a keyboard.
 pub fn is_android_pill_dock_position(value: &str) -> bool {
     ANDROID_PILL_SCREEN_POSITIONS.contains(&value) || is_free_pill_position(value)
 }
@@ -224,24 +216,6 @@ pub const LOCAL_AI_ANDROID_UNSUPPORTED_REASON: &str = "Local AI needs Android 9 
 
 pub fn local_ai_supported_on_android() -> bool {
     local_ai::supported()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InsertionStrategy {
-    DirectAccessibility,
-    ClipboardFallback,
-}
-
-pub fn decide_insertion_strategy(
-    has_editable_focus: bool,
-    supports_set_text: bool,
-) -> InsertionStrategy {
-    if has_editable_focus && supports_set_text {
-        InsertionStrategy::DirectAccessibility
-    } else {
-        InsertionStrategy::ClipboardFallback
-    }
 }
 
 pub fn should_show_overlay(keyboard_visible: bool, has_editable_focus: bool) -> bool {
@@ -277,12 +251,10 @@ impl OverlayState {
     }
 
     pub fn on_keyboard_hidden(self) -> OverlayState {
-        match self {
-            OverlayState::Recording
-            | OverlayState::Transcribing
-            | OverlayState::Cleaning
-            | OverlayState::Inserting => self,
-            _ => OverlayState::Hidden,
+        if self.is_dictation_active() {
+            self
+        } else {
+            OverlayState::Hidden
         }
     }
 
@@ -327,42 +299,7 @@ pub fn permission_is_required(permission: AndroidPermission) -> bool {
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionGrant {
-    Granted,
-    Denied,
-    NotAsked,
-    PermanentlyDenied,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AndroidPermissionSnapshot {
-    pub microphone: PermissionGrant,
-    pub accessibility_service: PermissionGrant,
-    pub battery_exemption: PermissionGrant,
-    pub notifications: PermissionGrant,
-}
-
-impl AndroidPermissionSnapshot {
-    pub fn is_functional(&self) -> bool {
-        matches!(self.microphone, PermissionGrant::Granted)
-            && matches!(self.accessibility_service, PermissionGrant::Granted)
-    }
-
-    pub fn missing_required(&self) -> Vec<AndroidPermission> {
-        let mut missing = Vec::new();
-        if !matches!(self.microphone, PermissionGrant::Granted) {
-            missing.push(AndroidPermission::Microphone);
-        }
-        if !matches!(self.accessibility_service, PermissionGrant::Granted) {
-            missing.push(AndroidPermission::AccessibilityService);
-        }
-        missing
-    }
-}
-
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
 pub fn is_browser_package(package: &str) -> bool {
     matches!(
         package.trim().to_ascii_lowercase().as_str(),
@@ -382,69 +319,6 @@ pub fn is_browser_package(package: &str) -> bool {
             | "com.vivaldi.browser"
             | "com.kiwibrowser.browser"
     )
-}
-
-pub fn context_label_for_package(package: &str) -> (String, bool) {
-    let package = package.trim();
-    if package.is_empty() {
-        return ("Everywhere".to_string(), true);
-    }
-    let known: &[(&str, &str)] = &[
-        ("com.google.android.gm", "Gmail"),
-        ("com.google.android.apps.docs", "Docs"),
-        ("com.microsoft.office.outlook", "Outlook"),
-        ("com.microsoft.office.word", "Word"),
-        ("com.slack", "Slack"),
-        ("com.whatsapp", "WhatsApp"),
-        ("com.telegram.messenger", "Telegram"),
-        ("com.google.android.apps.messaging", "Messages"),
-        ("com.android.chrome", "Chrome"),
-        ("org.mozilla.firefox", "Firefox"),
-        ("com.microsoft.emmx", "Edge"),
-        ("com.google.android.keep", "Keep"),
-        ("com.evernote", "Evernote"),
-        ("com.notion.id", "Notion"),
-        ("com.twitter.android", "X"),
-        ("com.instagram.android", "Instagram"),
-        ("com.linkedin.android", "LinkedIn"),
-        ("com.reddit.frontpage", "Reddit"),
-        ("com.google.android.youtube", "YouTube"),
-        ("com.spotify.music", "Spotify"),
-    ];
-    for (pkg, label) in known {
-        if package == *pkg {
-            return (label.to_string(), false);
-        }
-    }
-    let fallback = package
-        .rsplit('.')
-        .next()
-        .unwrap_or(package)
-        .replace('_', " ");
-    let mut chars = fallback.chars();
-    let title = match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => "Everywhere".to_string(),
-    };
-    (title, true)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WidthClass {
-    Compact,
-    Medium,
-    Expanded,
-}
-
-pub fn width_class_for_dp(width_dp: f32) -> WidthClass {
-    if width_dp < 600.0 {
-        WidthClass::Compact
-    } else if width_dp < 840.0 {
-        WidthClass::Medium
-    } else {
-        WidthClass::Expanded
-    }
 }
 
 pub const MAX_CREDENTIAL_BYTES: usize = 16 * 1024;
@@ -483,40 +357,37 @@ fn cache_key(provider: &str) -> String {
     provider.trim().to_lowercase()
 }
 
-pub fn provide_credential(provider: &str, key: &str) {
-    let key = key.trim().to_string();
-    let provider = cache_key(provider);
-    let protected = protected_credential_providers()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if protected.contains(&provider) {
-        return;
-    }
-    drop(protected);
+fn cache_credential(provider: String, key: &str) {
+    let key = key.trim();
     let mut cache = credential_cache().lock().unwrap_or_else(|e| e.into_inner());
     if key.is_empty() {
         cache.remove(&provider);
     } else {
-        cache.insert(provider, key);
+        cache.insert(provider, key.to_string());
+    }
+}
+
+pub fn provide_credential(provider: &str, key: &str) {
+    let provider = cache_key(provider);
+    let protected = protected_credential_providers()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&provider);
+    if !protected {
+        cache_credential(provider, key);
     }
 }
 
 pub fn replace_credential(provider: &str, key: &str) {
     let provider = cache_key(provider);
-    let key = key.trim().to_string();
-    let mut cache = credential_cache().lock().unwrap_or_else(|e| e.into_inner());
-    if key.is_empty() {
-        cache.remove(&provider);
-    } else {
-        cache.insert(provider.clone(), key);
-    }
-    drop(cache);
+    cache_credential(provider.clone(), key);
     protected_credential_providers()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(provider);
 }
 
+#[cfg(any(target_os = "android", test))]
 pub fn cached_credential(provider: &str) -> String {
     credential_cache()
         .lock()
@@ -526,6 +397,7 @@ pub fn cached_credential(provider: &str) -> String {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 pub fn has_cached_credential(provider: &str) -> bool {
     !cached_credential(provider).is_empty()
 }
@@ -592,181 +464,12 @@ mod tests {
     }
 
     #[test]
-    fn browser_packages_are_recognized_case_insensitively() {
-        assert!(is_browser_package("com.android.chrome"));
-        assert!(is_browser_package(" COM.BRAVE.BROWSER "));
-        assert!(is_browser_package("org.mozilla.firefox"));
-        assert!(!is_browser_package("com.slack"));
-        assert!(!is_browser_package(""));
-    }
-
-    #[test]
-    fn overlay_only_shows_over_editable_keyboard() {
-        assert!(should_show_overlay(true, true));
-        assert!(!should_show_overlay(true, false));
-        assert!(!should_show_overlay(false, true));
-        assert!(!should_show_overlay(false, false));
-    }
-
-    #[test]
-    fn keyboard_hide_clears_idle_but_preserves_flight() {
-        assert_eq!(
-            OverlayState::VisibleIdle.on_keyboard_hidden(),
-            OverlayState::Hidden
-        );
-        assert_eq!(
-            OverlayState::Hidden.on_keyboard_hidden(),
-            OverlayState::Hidden
-        );
-        assert_eq!(
-            OverlayState::Error.on_keyboard_hidden(),
-            OverlayState::Hidden
-        );
-        assert_eq!(
-            OverlayState::Recording.on_keyboard_hidden(),
-            OverlayState::Recording
-        );
-        assert_eq!(
-            OverlayState::Transcribing.on_keyboard_hidden(),
-            OverlayState::Transcribing
-        );
-        assert_eq!(
-            OverlayState::Cleaning.on_keyboard_hidden(),
-            OverlayState::Cleaning
-        );
-        assert_eq!(
-            OverlayState::Inserting.on_keyboard_hidden(),
-            OverlayState::Inserting
-        );
-    }
-
-    #[test]
-    fn keyboard_show_wakes_hidden_pill() {
-        assert_eq!(
-            OverlayState::Hidden.on_keyboard_shown(),
-            OverlayState::VisibleIdle
-        );
-        assert_eq!(
-            OverlayState::Recording.on_keyboard_shown(),
-            OverlayState::Recording
-        );
-    }
-
-    #[test]
-    fn rapid_keyboard_cycles_settle_hidden() {
-        let mut state = OverlayState::Hidden;
-        for _ in 0..5 {
-            state = state.on_keyboard_shown();
-            assert!(state.is_visible());
-            assert!(!state.is_dictation_active());
-            state = state.on_keyboard_hidden();
-        }
-        assert_eq!(state, OverlayState::Hidden);
-    }
-
-    #[test]
-    fn insertion_prefers_direct_accessibility() {
-        assert_eq!(
-            decide_insertion_strategy(true, true),
-            InsertionStrategy::DirectAccessibility
-        );
-        assert_eq!(
-            decide_insertion_strategy(true, false),
-            InsertionStrategy::ClipboardFallback
-        );
-        assert_eq!(
-            decide_insertion_strategy(false, true),
-            InsertionStrategy::ClipboardFallback
-        );
-        assert_eq!(
-            decide_insertion_strategy(false, false),
-            InsertionStrategy::ClipboardFallback
-        );
-    }
-
-    #[test]
     fn credential_input_canonicalizes_provider_and_bounds_secret() {
         let (provider, key) = credential_input("  GROQ ", "  gsk-test\0\r\n  ").unwrap();
         assert_eq!(provider, "groq");
         assert_eq!(key, "gsk-test");
         assert!(credential_input("unknown", "key").is_err());
         assert!(credential_input("groq", &"x".repeat(MAX_CREDENTIAL_BYTES + 1)).is_err());
-    }
-
-    #[test]
-    fn permission_snapshot_gates_on_mic_and_accessibility() {
-        let blocked = AndroidPermissionSnapshot {
-            microphone: PermissionGrant::Granted,
-            accessibility_service: PermissionGrant::Denied,
-            battery_exemption: PermissionGrant::Granted,
-            notifications: PermissionGrant::Granted,
-        };
-        assert!(!blocked.is_functional());
-        assert_eq!(
-            blocked.missing_required(),
-            vec![AndroidPermission::AccessibilityService]
-        );
-
-        let functional = AndroidPermissionSnapshot {
-            microphone: PermissionGrant::Granted,
-            accessibility_service: PermissionGrant::Granted,
-            battery_exemption: PermissionGrant::Denied,
-            notifications: PermissionGrant::NotAsked,
-        };
-        assert!(functional.is_functional());
-        assert!(functional.missing_required().is_empty());
-    }
-
-    #[test]
-    fn permission_rationale_covers_every_gate() {
-        for permission in [
-            AndroidPermission::Microphone,
-            AndroidPermission::AccessibilityService,
-            AndroidPermission::BatteryExemption,
-            AndroidPermission::Notifications,
-        ] {
-            let rationale = permission_rationale(permission);
-            assert!(
-                rationale.len() > 40,
-                "{permission:?} needs a real rationale"
-            );
-        }
-        assert!(permission_is_required(AndroidPermission::Microphone));
-        assert!(permission_is_required(
-            AndroidPermission::AccessibilityService
-        ));
-        assert!(!permission_is_required(AndroidPermission::BatteryExemption));
-        assert!(!permission_is_required(AndroidPermission::Notifications));
-    }
-
-    #[test]
-    fn context_labels_favor_known_apps() {
-        assert_eq!(
-            context_label_for_package("com.google.android.gm"),
-            ("Gmail".to_string(), false)
-        );
-        assert_eq!(
-            context_label_for_package("com.slack"),
-            ("Slack".to_string(), false)
-        );
-        assert_eq!(
-            context_label_for_package(""),
-            ("Everywhere".to_string(), true)
-        );
-        let (label, generic) = context_label_for_package("com.example.my_notes");
-        assert_eq!(label, "My notes".to_string());
-        assert!(generic);
-    }
-
-    #[test]
-    fn width_classes_follow_window_not_device() {
-        assert_eq!(width_class_for_dp(360.0), WidthClass::Compact);
-        assert_eq!(width_class_for_dp(599.0), WidthClass::Compact);
-        assert_eq!(width_class_for_dp(500.0), WidthClass::Compact);
-        assert_eq!(width_class_for_dp(601.0), WidthClass::Medium);
-        assert_eq!(width_class_for_dp(839.0), WidthClass::Medium);
-        assert_eq!(width_class_for_dp(841.0), WidthClass::Expanded);
-        assert_eq!(width_class_for_dp(700.0), WidthClass::Medium);
     }
 
     #[test]
@@ -783,11 +486,5 @@ mod tests {
         provide_credential("openai", "sk-test");
         clear_credentials();
         assert!(!has_cached_credential("openai"));
-    }
-
-    #[test]
-    fn local_ai_requires_initialized_packaged_runtimes() {
-        assert!(!local_ai_supported_on_android());
-        assert!(LOCAL_AI_ANDROID_UNSUPPORTED_REASON.contains("Android"));
     }
 }

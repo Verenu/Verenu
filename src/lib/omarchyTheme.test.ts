@@ -50,7 +50,6 @@ describe('applyOmarchyPalette', () => {
     const { root, values } = fakeRoot();
     applyOmarchyPalette(root, solitude);
     expect(values.get('--danger')).toBe('#de6145');
-    // Solitude's greens and yellows are gray, so these come from the standard colors.
     expect(values.get('--success')).toBe('#a7d39b');
     expect(values.get('--warning')).toBe('#f2aa63');
   });

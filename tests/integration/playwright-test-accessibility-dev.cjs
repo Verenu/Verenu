@@ -103,51 +103,17 @@ function auditSurface() {
       findings.push('settings: keyboard: Outage and service checks switch was not found');
     }
     if (await switchControl.count()) {
-      const switchName = await switchControl.evaluate((element) => {
-        const labelledBy = element.getAttribute('aria-labelledby');
-        if (labelledBy) {
-          const value = labelledBy
-            .split(/\s+/)
-            .map((id) => document.getElementById(id)?.textContent || '')
-            .join(' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (value) return value;
-        }
-        const direct = element.getAttribute('aria-label');
-        if (direct?.trim()) return direct.trim();
-        const wrapped = element.closest('label');
-        if (wrapped?.textContent?.trim()) return wrapped.textContent.trim();
-        return (
-          element.getAttribute('title') ||
-          element.textContent?.replace(/\s+/g, ' ').trim() ||
-          'unnamed switch'
-        );
-      });
       const before = await switchControl.getAttribute('aria-checked');
       await switchControl.focus();
       await page.keyboard.press('Space');
       await page.waitForFunction(
-        (initialChecked) => {
-          const activeElement = document.activeElement;
-          const switchElement = activeElement?.getAttribute('role') === 'switch'
-            ? activeElement
-            : document.querySelector('[role="switch"]:focus');
-          const dialog = [...document.querySelectorAll('[role="dialog"]')].some((element) => {
-            const style = getComputedStyle(element);
-            const rect = element.getBoundingClientRect();
-            return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0;
-          });
-          return Boolean(switchElement && switchElement.getAttribute('aria-checked') !== initialChecked) || dialog;
-        },
-        before,
-        { timeout: TIMEOUT },
+        (before) => document.activeElement?.getAttribute('aria-checked') !== before || document.querySelector('[role="dialog"]'),
+        before, { timeout: TIMEOUT },
       ).catch(() => {});
       const after = await switchControl.getAttribute('aria-checked');
       measurements.switchesTested = 1;
       const confirmationOpened = await page.locator('[role="dialog"]:visible').count() > 0;
-      if (before === after && !confirmationOpened) findings.push(`settings: keyboard: Space neither changed "${switchName}" nor opened its confirmation`);
-      measurements.switchName = switchName;
+      if (before === after && !confirmationOpened) findings.push(`settings: keyboard: Space neither changed "Outage and service checks" nor opened its confirmation`);
     }
 
     finish({

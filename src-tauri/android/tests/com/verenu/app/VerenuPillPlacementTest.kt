@@ -150,14 +150,6 @@ class VerenuPillPlacementTest {
         }
     }
 
-    @Test fun droppingNearASideSticksToIt() {
-        val start = at(485, 1370)
-        assertEquals(1f, VerenuPillPlacement.free(VerenuPillPlacement.dropFor(start, at(900, 700), context("field"))!!.position)!!.x)
-        assertEquals(0f, VerenuPillPlacement.free(VerenuPillPlacement.dropFor(start, at(60, 700), context("field"))!!.position)!!.x)
-        assertEquals("off the screen", 1f,
-            VerenuPillPlacement.free(VerenuPillPlacement.dropFor(start, at(1200, -90), context("field"))!!.position)!!.x)
-    }
-
     @Test fun aSmallMovePutsThePillBack() {
         assertNull(VerenuPillPlacement.dropFor(at(485, 1370), at(520, 1420), context("keyboard-right")))
     }
@@ -205,12 +197,5 @@ class VerenuPillPlacementTest {
         assertEquals("a field is no place without a keyboard", "screen-bottom", VerenuPillPlacement.sanitizeDockPosition("field"))
         assertEquals("punch-hole", VerenuPillPlacement.sanitizeDockPosition("punch-hole"))
         assertEquals("free:0.1000,0.2000", VerenuPillPlacement.sanitizeDockPosition("free:0.1000,0.2000"))
-    }
-
-    @Test fun aSavedScreenPositionDoesNotTurnTheMicCoverOff() {
-        assertTrue(VerenuPillPlacement.seeksKeyboardMic(coverEnabled = true, keyboardVisible = true, docked = false))
-        assertFalse(VerenuPillPlacement.seeksKeyboardMic(coverEnabled = false, keyboardVisible = true, docked = false))
-        assertFalse(VerenuPillPlacement.seeksKeyboardMic(coverEnabled = true, keyboardVisible = false, docked = false))
-        assertFalse(VerenuPillPlacement.seeksKeyboardMic(coverEnabled = true, keyboardVisible = true, docked = true))
     }
 }

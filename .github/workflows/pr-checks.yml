@@ -13,18 +13,13 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # A new push replaces a pull request's run. On master the current run finishes
-  # and only the newest waiting merge runs next, so a pile of merges shares one.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # CI needs assertions and panic locations, but no debugger symbol bundles.
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
-  # scripts/ci/pr-plan.mjs holds the rules. Anything it does not recognize, and
-  # every push to master, runs all jobs.
   changes:
     name: Choose affected checks
     runs-on: ubuntu-latest
@@ -183,7 +178,6 @@ jobs:
         with:
           components: clippy
 
-      # Matching the nightly's toolchain setup lets it reuse this cache.
       - name: Set up macOS Rust
         if: runner.os != 'Windows'
         uses: dtolnay/rust-toolchain@1.101.0
@@ -459,13 +453,10 @@ jobs:
           sudo apt-get install -y libclang-dev cmake libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev \
             libssl-dev libayatana-appindicator3-dev libasound2-dev patchelf fuse3
       - name: Run native ARM64 Rust tests
-        # The Tauri build embeds the frontend assets.
         run: |
           npm ci
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml
-      # Pull requests package a debug build, which reuses the crates compiled for
-      # the tests above. Master pushes build the optimized package with full LTO.
       - name: Build ARM64 Debian package
         run: npm run tauri build -- --bundles deb ${{ github.event_name == 'pull_request' && '--debug' || '' }}
       - name: Upload ARM64 Debian package

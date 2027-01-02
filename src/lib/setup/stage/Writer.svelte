@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { LivingMark } from './mark';
-  /** The five bars close up into a cursor, and the cursor uncovers these words as it passes over them. */
   let { text, mark, auto = false, hold = 900, ondone }: { text: string; mark: LivingMark; auto?: boolean; hold?: number; ondone?: () => void } = $props();
   const words = $derived(text.split(' '));
   let spans: HTMLElement[] = $state([]);
@@ -18,7 +17,7 @@
         const x = mark.barX(2);
         for (let i = done; i <= current; i++) {
           const r = spans[i].getBoundingClientRect();
-          const left = r.bottom < spans[current].getBoundingClientRect().top + 2 ? 0 : 1 - (x - r.left) / r.width; // a line above is finished
+          const left = r.bottom < spans[current].getBoundingClientRect().top + 2 ? 0 : 1 - (x - r.left) / r.width;
           if (left <= 0) { spans[i].style.clipPath = 'none'; if (done === i) done++; }
           else if (left < 1) spans[i].style.clipPath = `inset(-20% ${left * 100}% -20% 0)`;
         }

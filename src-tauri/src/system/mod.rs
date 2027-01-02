@@ -87,7 +87,6 @@ pub(crate) fn local_model_download_running(app: &tauri::AppHandle) -> bool {
         || app.state::<crate::local_llm::LocalLlmManager>().is_downloading()
 }
 
-/// A model in memory answers at once. Loading it again would slow down the next dictation.
 #[cfg(lean_tray)]
 pub(crate) fn local_model_loaded(app: &tauri::AppHandle) -> bool {
     use tauri::Manager;

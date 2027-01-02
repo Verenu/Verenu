@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, emit, answerTo, holdCommand } from './fixtures.mjs';
 
 test('Context creation, editing and deletion persist through the UI without touching other groups', async ({ page, session }) => {
   const before = await session.invoke('get_contexts');
@@ -83,59 +83,34 @@ test('an open editor cannot overwrite a concurrent Context update', async ({ pag
 test('refreshing Context items preserves an open item menu', async ({ page, session }) => {
   const context = await session.invoke('create_context', { name: `Menu refresh ${Date.now()}` });
   const word = await session.invoke('create_dictionary_entry', { term: 'MenuRefreshWord', contextId: context.id });
-  let release;
-  const held = new Promise(resolve => { release = resolve; });
-  let received;
-  const requested = new Promise(resolve => { received = resolve; });
-  let releaseContexts;
   try {
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
     await page.locator('.item-row').filter({ hasText: 'MenuRefreshWord' }).getByRole('button', { name: /^More actions for / }).click();
     const edit = page.getByRole('menuitem', { name: 'Edit', exact: true });
     await expect(edit).toBeVisible();
-    // By keyboard, because the dev session panel covers the bottom corner of a phone-sized window.
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).press('Enter');
     await expect(page.getByRole('menuitem', { name: 'Confirm delete', exact: true })).toBeVisible();
-    await page.route('**/__verenu_dev/invoke', async route => {
-      if (route.request().postDataJSON()?.command !== 'get_context_dictionary') return route.continue();
-      const response = await route.fetch();
-      received();
-      await held;
-      await route.fulfill({ response });
-    });
-    await page.evaluate(async () => { const api = await import('/src/lib/tauri.ts'); await api.emit('verenu:agent-contexts-changed'); });
-    await requested;
+    const words = await holdCommand(page, 'get_context_dictionary', null, { answered: true });
+    await emit(page, 'verenu:agent-contexts-changed');
+    await words.sent;
     await expect(page.locator('.tab-panel.is-refreshing')).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toBeDisabled();
-    release();
+    words.release();
     await expect(page.locator('.is-refreshing')).toHaveCount(0);
     await page.evaluate(async () => { await Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {}))); });
     await expect(edit).toBeVisible();
     await page.unrouteAll({ behavior: 'wait' });
-    const heldContexts = new Promise(resolve => { releaseContexts = resolve; });
-    let receivedContexts;
-    const requestedContexts = new Promise(resolve => { receivedContexts = resolve; });
-    await page.route('**/__verenu_dev/invoke', async route => {
-      if (route.request().postDataJSON()?.command !== 'get_contexts') return route.continue();
-      const response = await route.fetch();
-      receivedContexts();
-      await heldContexts;
-      await route.fulfill({ response });
-    });
-    await page.evaluate(async () => { const api = await import('/src/lib/tauri.ts'); await api.emit('verenu:context-updated'); });
-    await requestedContexts;
+    const contexts = await holdCommand(page, 'get_contexts', null, { answered: true });
+    await emit(page, 'verenu:context-updated');
+    await contexts.sent;
     await expect(edit).not.toBeVisible();
     await page.locator('.item-row').filter({ hasText: 'MenuRefreshWord' }).getByRole('button', { name: /^More actions for / }).click();
     await expect(edit).toBeVisible();
-    releaseContexts();
+    contexts.release();
     await expect(edit).not.toBeVisible();
-    await page.unrouteAll({ behavior: 'wait' });
   } finally {
-    release();
-    releaseContexts?.();
-    await page.unrouteAll({ behavior: 'wait' });
     await session.invoke('remove_dictionary_entry', { id: word.id });
     await session.invoke('delete_context', { contextId: context.id });
   }
@@ -144,7 +119,6 @@ test('refreshing Context items preserves an open item menu', async ({ page, sess
 test('refreshing a changed search result closes its item menu', async ({ page, session }) => {
   const context = await session.invoke('create_context', { name: `Menu search ${Date.now()}` });
   const word = await session.invoke('create_dictionary_entry', { term: 'SearchMenuWord', contextId: context.id });
-  // Search only appears once the list is long enough to need it.
   const others = [];
   for (let index = 0; index < 8; index += 1) others.push(await session.invoke('create_dictionary_entry', { term: `Synthetic filler ${index}`, contextId: context.id }));
   try {
@@ -160,8 +134,8 @@ test('refreshing a changed search result closes its item menu', async ({ page, s
     await page.locator('.item-row').filter({ hasText: 'SearchMenuWord' }).getByRole('button', { name: /^More actions for / }).click();
     await expect(page.getByRole('menuitem', { name: 'Edit', exact: true })).toBeVisible();
     await session.invoke('edit_dictionary_entry', { id: word.id, term: 'RenamedMenuWord', contextId: context.id });
-    const refresh = page.waitForResponse(response => response.url().includes('/__verenu_dev/invoke') && response.request().postDataJSON()?.command === 'get_context_dictionary');
-    await page.evaluate(async () => { const api = await import('/src/lib/tauri.ts'); await api.emit('verenu:agent-contexts-changed'); });
+    const refresh = answerTo(page, 'get_context_dictionary');
+    await emit(page, 'verenu:agent-contexts-changed');
     await refresh;
     await expect(page.locator('.item-row').filter({ hasText: 'SearchMenuWord' })).toHaveCount(0);
     await expect(page.getByRole('menuitem', { name: 'Edit', exact: true })).not.toBeVisible();
@@ -181,8 +155,8 @@ test('refreshing Context items preserves an open vocabulary editor', async ({ pa
     const row = page.locator('.item-row').filter({ hasText: 'SyntheticTerm' });
     await row.click();
     await page.locator('#dict-mistake').fill('new spelling');
-    const refresh = page.waitForResponse(response => response.url().includes('/__verenu_dev/invoke') && response.request().postDataJSON()?.command === 'get_context_dictionary');
-    await page.evaluate(async () => { const api = await import('/src/lib/tauri.ts'); await api.emit('verenu:agent-contexts-changed'); });
+    const refresh = answerTo(page, 'get_context_dictionary');
+    await emit(page, 'verenu:agent-contexts-changed');
     await refresh;
     await expect(page.locator('#dict-mistake')).toHaveValue('new spelling');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
@@ -226,8 +200,8 @@ test('refreshing Context items preserves an open snippet editor', async ({ page,
     await page.getByRole('tab', { name: /Snippets/ }).click();
     await page.locator('.item-row').filter({ hasText: 'synthetic snippet' }).click();
     await page.locator('#expansion-input').fill('new expansion');
-    const refresh = page.waitForResponse(response => response.url().includes('/__verenu_dev/invoke') && response.request().postDataJSON()?.command === 'get_context_snippets');
-    await page.evaluate(async () => { const api = await import('/src/lib/tauri.ts'); await api.emit('verenu:agent-contexts-changed'); });
+    const refresh = answerTo(page, 'get_context_snippets');
+    await emit(page, 'verenu:agent-contexts-changed');
     await refresh;
     await expect(page.locator('#expansion-input')).toHaveValue('new expansion');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();

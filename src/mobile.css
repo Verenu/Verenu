@@ -133,7 +133,7 @@
   max-width: none;
 }
 
-.app[data-android='true'] .settings-body :is(.notification-test-controls, .simulation-actions, .actions, .update-controls) {
+.app[data-android='true'] .settings-body :is(.actions, .update-controls) {
   justify-content: flex-start;
 }
 
@@ -148,30 +148,12 @@
   margin-inline: 0;
 }
 
-.app[data-android='true'] .settings-body .advanced-toggle-row {
-  padding: 14px 0;
-}
-
-.app[data-android='true'] .settings-body .adv-label {
-  font-size: 15px;
-  color: var(--ink-strong);
-}
-
-.app[data-android='true'] .settings-body .adv-desc {
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-:root[data-android='true'] :is(.ui-modal-backdrop, .modal-backdrop, .modal-overlay, .context-modal-backdrop) {
+:root[data-android='true'] .ui-modal-backdrop {
   z-index: 84;
 }
 
 :root[data-android='true'] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .context-modal) {
   z-index: 85;
-}
-
-:root[data-android='true'] .field-menu-fixed {
-  z-index: 88;
 }
 
 :root[data-android='true'] :is(.ui-modal-card, .modal-card, .snippet-modal-card) {
@@ -192,11 +174,11 @@
   background: var(--line-strong);
 }
 
-:root[data-android='true'] :is(.ui-modal-head, .modal-header) {
+:root[data-android='true'] .ui-modal-head {
   flex: 0 0 auto;
 }
 
-:root[data-android='true'] :is(.ui-modal-body, .modal-body) {
+:root[data-android='true'] .ui-modal-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -212,22 +194,17 @@
   padding-bottom: 12px;
 }
 
-:root[data-android='true'] :is(.ui-modal-actions, .footer-actions, .pair-actions) {
+:root[data-android='true'] .ui-modal-actions {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
 }
 
-:root[data-android='true'] :is(.ui-modal-actions, .footer-actions, .pair-actions) > button {
+:root[data-android='true'] .ui-modal-actions > button {
   flex: 1 1 140px;
   min-height: 48px;
   font-size: 15px;
   border-radius: 14px;
-}
-
-:root[data-android='true'] .modal-overlay {
-  align-items: flex-end;
-  padding: 12px 0 0;
 }
 
 :root[data-android='true'] .snippet-modal-card {
@@ -274,28 +251,8 @@
   gap: 14px 16px;
 }
 
-.app[data-android='true'] .head-filters .range-picker {
-  margin-top: 0;
-}
-
-.app[data-android='true'] .head-filters .ui-dropdown-trigger {
-  width: 100%;
-  justify-content: space-between;
-}
-
 .app[data-android='true'][data-width-class='compact'] .content-inner > .head {
   align-items: stretch;
-}
-
-.app[data-android='true'][data-width-class='compact'] .head-filters {
-  width: 100%;
-  flex-wrap: nowrap;
-  gap: 10px;
-}
-
-.app[data-android='true'][data-width-class='compact'] .head-filters > * {
-  flex: 1 1 0;
-  max-width: none;
 }
 
 :root[data-android='true'] .modal-card.context-modal {
@@ -366,11 +323,6 @@
   background: var(--paper);
 }
 
-:root[data-android='true'] .picker-head {
-  align-items: center;
-  padding: 16px 16px 8px 20px;
-}
-
 :root[data-android='true'] .picker-title h3 {
   font-size: 22px;
   font-weight: 600;
@@ -402,30 +354,12 @@
   border-radius: 14px;
 }
 
-:root[data-android='true'] .catalog-refresh {
-  padding: 4px 16px 8px;
-  border-bottom: 0;
-  font-size: 12px;
-}
-
-:root[data-android='true'] .catalog-refresh .btn-ghost {
-  min-height: 36px;
-  padding-inline: 12px;
-  font-size: 13px;
-}
-
-:root[data-android='true'] .picker-body {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
 :root[data-android='true'] .picker-card .picker-tabs {
   align-items: center;
   height: auto;
   padding-left: 0;
 }
 
-/* The pills carry the active state here, so the sliding underline is not needed. */
 :root[data-android='true'] .picker-card .rail-ink {
   display: none;
 }
@@ -466,14 +400,6 @@
   overscroll-behavior: contain;
 }
 
-:root[data-android='true'] .group-label {
-  margin: 14px 8px 6px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 :root[data-android='true'] .model-row {
   flex-wrap: nowrap;
   align-items: center;
@@ -495,53 +421,11 @@
   white-space: normal;
 }
 
-:root[data-android='true'] .row-sub {
-  flex-wrap: wrap;
-  font-size: 13px;
-}
-
-:root[data-android='true'] .row-sub code {
-  display: none;
-}
-
-:root[data-android='true'] .row-sub > :not(:first-child)::before {
-  content: none;
-}
-
-:root[data-android='true'] .row-sub > code + *::before {
-  content: none;
-}
-
-:root[data-android='true'] .row-tag,
-:root[data-android='true'] .row-note {
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--control-hover);
-  font-size: 12px;
-}
-
 :root[data-android='true'] .row-state {
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--control-hover);
   font-size: 12.5px;
-}
-
-:root[data-android='true'] .row-state-active {
-  background: var(--accent);
-  color: var(--bg-elev);
-}
-
-:root[data-android='true'] .row-tools {
-  flex: 0 0 auto;
-  padding-right: 8px;
-}
-
-:root[data-android='true'] .row-tools .row-tool {
-  min-height: 44px;
-  padding: 0 16px;
-  border-radius: 12px;
-  font-size: 14px;
 }
 
 :root[data-android='true'] .runtime-note .row-tool {
@@ -551,28 +435,8 @@
   white-space: nowrap;
 }
 
-:root[data-android='true'] .row-add {
-  flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  margin: 0 8px 0 0;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  font-size: 20px;
-  opacity: 1;
-}
-
-:root[data-android='true'] .row-progress {
-  padding: 0 14px 10px;
-}
-
-:root[data-android='true'] .runtime-note,
-:root[data-android='true'] .picker-note {
+:root[data-android='true'] .runtime-note {
   font-size: 13px;
-}
-
-:root[data-android='true'] .more-toggle {
-  min-height: 52px;
 }
 
 :root[data-android='true'] .picker-foot {
@@ -581,8 +445,7 @@
   background: var(--paper);
 }
 
-:root[data-android='true'] .custom-input,
-:root[data-android='true'] .custom-add {
+:root[data-android='true'] .custom-input {
   min-height: 44px;
   font-size: 15px;
   border-radius: 12px;

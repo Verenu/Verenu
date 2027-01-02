@@ -1,5 +1,3 @@
-//! What a screen reader finds in the pill on Linux: a group with a name, a real button for each
-//! one that can be pressed, and a word whenever the pill has something new to say.
 use crate::pipeline::native_pill::layout::{Button, BUTTONS};
 use crate::pipeline::native_pill::pill::Pill;
 use crate::pipeline::native_pill::scene::button_box;
@@ -12,12 +10,10 @@ const SIDE: i32 = 24;
 
 pub(super) struct Speech {
     group: gtk::Fixed,
-    /// Invisible, and out of the pointer's way. A screen reader presses them.
     buttons: Vec<(Button, gtk::Button)>,
     label: String,
     said: String,
     shown: Vec<Option<[i32; 2]>>,
-    /// Where they were in the picture before.
     before: Vec<Option<[i32; 2]>>,
     all: Option<bool>,
 }
@@ -32,7 +28,6 @@ impl Speech {
         if let Some(area) = area.accessible() {
             area.set_role(atk::Role::RedundantObject);
         }
-        // The theme's padding would make them larger than the pill has room for.
         let plain = gtk::CssProvider::new();
         if let Err(error) = plain.load_from_data(b"button { all: unset; min-width: 0; min-height: 0; }") {
             log::warn!("Could not style the pill's hidden buttons: {error}");
@@ -65,7 +60,6 @@ impl Speech {
         Self { group, buttons, label: String::new(), said: String::new(), shown: none.clone(), before: none, all: None }
     }
 
-    /// Puts the names and buttons where the pill has them now.
     pub(super) fn follow(&mut self, pill: &Pill) {
         let label = describe(pill);
         if self.label != label {
@@ -80,8 +74,6 @@ impl Speech {
                 let [x, y, ..] = button_box(engine, *button);
                 [x.round() as i32, y.round() as i32]
             });
-            // On the way to its place it is only moved once it is there. The voice bars go on
-            // moving, so frames alone say nothing about that.
             let on_its_way = std::mem::replace(before, at) != at && engine.wants_frame();
             if at.is_some() == shown.is_some() && (at == *shown || on_its_way) {
                 continue;

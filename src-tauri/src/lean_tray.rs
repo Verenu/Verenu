@@ -24,26 +24,17 @@ use tauri::AppHandle;
 mod system;
 
 const VARIABLE: &str = "VERENU_LEAN_TRAY";
-/// What left memory behind.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Occasion {
-    /// A page and its engine, close to 200 MB.
     Window,
-    /// The speech detector's engine and the audio, about 15 MB in many small gaps.
     Dictation,
 }
 
 impl Occasion {
-    /// Nothing may happen for this long. A window that opens again soon keeps its engine,
-    /// and dictations often come in groups.
     fn quiet(self) -> Duration {
         Duration::from_secs(if self == Self::Window { 12 } else { 120 })
     }
 
-    /// The shortcuts do not work while the next copy starts, for about half a second. So
-    /// it starts when nobody has used the keyboard or mouse for this long. After every
-    /// group of dictations that has to be a real break, or a shortcut would get lost now
-    /// and then.
     fn pause(self) -> Duration {
         Duration::from_secs(if self == Self::Window { 5 } else { 60 })
     }
@@ -51,12 +42,10 @@ impl Occasion {
 
 const CHECK_EVERY: Duration = Duration::from_secs(2);
 
-/// What the next copy continues with.
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct Luggage {
     window: crate::main_window::Kept,
-    /// The user asked for the window while the copy before was ending.
     open_window: bool,
     checks: crate::background_checks::Kept,
     access: Vec<crate::app_access::Kept>,
@@ -68,36 +57,30 @@ struct Luggage {
     sensitivity: u8,
 }
 
-/// The lock and the socket that make this the one running Verenu.
 static INSTANCE: Mutex<Option<[OwnedFd; 2]>> = Mutex::new(None);
 static ARRIVED: OnceLock<Mutex<Luggage>> = OnceLock::new();
 static PACKED: AtomicI32 = AtomicI32::new(-1);
 
-/// Whether this copy continues an earlier one, so it is not a launch.
 pub(crate) fn is_continuation() -> bool {
     ARRIVED.get().is_some()
 }
 
-/// Whether the process is about to turn into its next copy.
 pub(crate) fn is_leaving() -> bool {
     PACKED.load(Ordering::Acquire) >= 0
 }
 
-/// Whether a recording ran in this copy.
 static RECORDED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn recorded() {
     RECORDED.store(true, Ordering::Release);
 }
 
-/// Called regularly while nothing goes on.
 pub(crate) fn after_dictations(app: &AppHandle) {
     if RECORDED.load(Ordering::Acquire) && crate::main_window::page_is_gone(app) {
         settle(app, Occasion::Dictation);
     }
 }
 
-/// Reads what the copy before left. Runs before any thread starts.
 pub(crate) fn arrive() {
     system::started();
     let Some(value) = std::env::var_os(VARIABLE) else { return };
@@ -106,7 +89,6 @@ pub(crate) fn arrive() {
     let Some(number) = numbers.next() else { return };
     let Some(text) = system::load(number) else { return };
     if let (Some(lock), Some(listener)) = (numbers.next(), numbers.next()) {
-        // A program started from here must not hold on to them.
         let files = [lock, listener].map(|number| unsafe {
             libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC);
             OwnedFd::from_raw_fd(number)
@@ -120,7 +102,6 @@ pub(crate) fn arrive() {
             Luggage::default()
         }
     };
-    // Nor may it hold on to the port for other apps, which only starts to be served later.
     if let Some(agents) = &luggage.agents {
         agents.keep_from_children();
     }
@@ -131,7 +112,6 @@ fn take<T: Default>(part: impl FnOnce(&mut Luggage) -> &mut T) -> T {
     ARRIVED.get().map(|luggage| std::mem::take(part(&mut luggage.lock().unwrap_or_else(|error| error.into_inner())))).unwrap_or_default()
 }
 
-/// Puts back what belongs to modules that need nothing else.
 pub(crate) fn unpack(state: &crate::pipeline::SharedState) {
     if !is_continuation() {
         return;
@@ -147,17 +127,14 @@ pub(crate) fn unpack(state: &crate::pipeline::SharedState) {
     }
 }
 
-/// Whether the user is waiting for the window. Only true once.
 pub(crate) fn opens_window() -> bool {
     take(|luggage| &mut luggage.open_window)
 }
 
-/// Apps that may use Verenu for a while only.
 pub(crate) fn access() -> Vec<crate::app_access::Kept> {
     take(|luggage| &mut luggage.access)
 }
 
-/// The same address and secret as before, so apps that dictate through Verenu see no change.
 pub(crate) fn agents() -> Option<crate::agent_api::Kept> {
     take(|luggage| &mut luggage.agents)
 }
@@ -166,15 +143,12 @@ pub(crate) fn instance() -> Option<[OwnedFd; 2]> {
     INSTANCE.lock().unwrap_or_else(|error| error.into_inner()).take()
 }
 
-/// Called when a window and its page are gone, and now and then after a dictation.
 pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
-    /// The newest wait, and whether it still goes on.
     static TURN: AtomicU64 = AtomicU64::new(0);
     static WAITING: AtomicBool = AtomicBool::new(false);
     if crate::is_dev_session() {
         return;
     }
-    // A closed window does not wait for the long break after a dictation.
     if WAITING.swap(true, Ordering::AcqRel) && occasion == Occasion::Dictation {
         return;
     }
@@ -188,7 +162,6 @@ pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
             if !is_newest() {
                 return;
             }
-            // The next window starts this again when it closes.
             if !crate::main_window::page_is_gone(&app) || system::executable().is_none() {
                 break;
             }
@@ -205,7 +178,6 @@ pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
             if !is_newest() {
                 return;
             }
-            // Where nobody can tell, only the memory of a window is worth the risk.
             if occasion == Occasion::Dictation && !paused {
                 quiet = Duration::ZERO;
                 continue;
@@ -219,17 +191,13 @@ pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
                 }
             }
         }
-        // A newer wait may have begun just now.
         if is_newest() {
             WAITING.store(false, Ordering::Release);
         }
     });
 }
 
-/// Ends this copy, unless something began in the meantime. From here on nothing that the
-/// user or another program starts is taken on and then forgotten: it waits for the next copy.
 fn depart(app: &AppHandle) -> std::io::Result<bool> {
-    // An update can have replaced the program while Verenu waited for a quiet moment.
     if system::executable().is_none() {
         return Ok(false);
     }
@@ -263,7 +231,6 @@ fn hold_pairing(app: &AppHandle) -> bool {
 
 fn nothing_would_be_lost(app: &AppHandle) -> bool {
     crate::pipeline::rests(app)
-        // The web pill needs the engine too.
         && !crate::pipeline::pill_is_page(app)
         && !crate::update_restart::is_pending()
         && !crate::system::local_model_download_running(app)
@@ -272,18 +239,13 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !sync(app).is_some_and(|sync| sync.is_pairing() || sync.is_catching_up())
         && !crate::app_access::store(app).is_ok_and(|access| access.has_undeleted())
         && !crate::api::auto_learn::is_watching()
-        // A login from GitHub may be on its way, or not saved yet.
         && !tauri::Manager::try_state::<std::sync::Arc<crate::github_login::Desk>>(app).is_some_and(|desk| desk.is_busy())
-        // The next dictation may continue the text of the last one.
         && crate::core::input_activity::since_last_paste() != crate::core::input_activity::SinceLastPaste::Quiet
         && !crate::system::diagnostics::should_sample_resources()
 }
 
-/// `last` if this copy ends right after it.
 fn pack(app: &AppHandle, last: bool) -> std::io::Result<OwnedFd> {
     use tauri::Manager;
-    // Both stay locked if this is the last time, so they come last, and in the order in
-    // which everybody else takes them.
     let shared = || {
         let agents = crate::agent_api::kept(app, last);
         let access = crate::app_access::store(app).map(|access| if last { access.kept_for_good() } else { access.kept() });
@@ -304,14 +266,11 @@ fn pack(app: &AppHandle, last: bool) -> std::io::Result<OwnedFd> {
     system::store(&serde_json::to_vec(&luggage)?)
 }
 
-/// The last thing the exit handler does. Returns only if it did not work.
 pub(crate) fn leave(app: &AppHandle) {
     let packed = PACKED.load(Ordering::Acquire);
     if packed < 0 {
         return;
     }
-    // Something may have changed since, such as a wish for the window. What was packed before
-    // can hold access that was taken away since, so without this the next copy starts anew.
     let mut files = Vec::new();
     match pack(app, true) {
         Ok(file) => {
@@ -356,7 +315,6 @@ fn become_next(program: Option<PathBuf>, files: &[RawFd]) -> std::io::Error {
 mod tests {
     use super::*;
 
-    /// Runs in a process of its own, started by the test below.
     #[test]
     fn child_process() {
         match std::env::var_os("VERENU_LEAN_TEST") {
@@ -390,7 +348,6 @@ mod tests {
         let port = listener.as_raw_fd();
         let agents = serde_json::json!({ "port": 1, "instance": "", "secret": "", "denied": [], "listener": port });
         let luggage = system::store(serde_json::json!({ "agents": agents }).to_string().as_bytes()).unwrap();
-        // Both reach the next copy, like in `become_next`.
         for number in [port, luggage.as_raw_fd()] {
             unsafe { libc::fcntl(number, libc::F_SETFD, 0) };
         }

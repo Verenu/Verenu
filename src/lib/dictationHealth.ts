@@ -5,7 +5,6 @@ import { cleanupMayBeUsed, hasReadyOfflineSpeech, modelChain, type ReadinessInpu
 import { classifyIpcError, type ErrorKind } from './errors';
 import type { ProviderId } from './settings';
 
-/** The last dictation that a service or model stopped, kept until one works or its cause changes. */
 export type DictationFailure = { kind: ErrorKind; provider: ProviderId | null; message: string };
 
 export type ProblemFix =
@@ -14,7 +13,6 @@ export type ProblemFix =
   | { kind: 'download'; label: string };
 
 export type DictationProblem = {
-  /** `blocked` means dictation cannot produce text. `warning` means it still works, but not as chosen. */
   level: 'blocked' | 'warning';
   title: string;
   detail: string;
@@ -28,13 +26,11 @@ const PROVIDER_NAMES: Record<string, ProviderId> = {
   groq: 'groq', openai: 'openai', google: 'google', gemini: 'google', assemblyai: 'assemblyai', openrouter: 'openrouter', xai: 'xai',
 };
 
-/** Failures that Models & providers can explain and fix. Microphone, storage and typing problems belong elsewhere. */
 const MODEL_FAILURES: ReadonlySet<ErrorKind> = new Set<ErrorKind>([
   'auth-401', 'quota', 'missing-key', 'no-backend', 'model-unavailable', 'local-model-missing', 'local-runtime',
   'provider-unavailable', 'provider-response', 'network', 'timeout',
 ]);
 
-/** Turns an error from the dictation pipeline into something this page can show, or null when it is about something else. */
 export function failureFromError(raw: string): DictationFailure | null {
   const { kind, message } = classifyIpcError(raw);
   if (!MODEL_FAILURES.has(kind)) return null;
@@ -47,7 +43,6 @@ const isCloud = (id: string) => {
   return !!provider && provider !== 'local' && provider !== 'apple-intelligence';
 };
 
-/** What a backup costs while it fills in, or nothing when there is no short true answer. */
 function priceOf(provider: ProviderId | null): string {
   if (provider === 'local') return ' That is free.';
   const facts = provider ? providerFacts(provider) : null;
@@ -77,14 +72,12 @@ function failureProblem(failure: DictationFailure, speech: ProviderId | null): D
     case 'missing-key':
     case 'no-backend':
     case 'local-model-missing':
-      // The readiness check describes these from the current settings.
       return null;
     default:
       return { ...base, level: 'warning', title: 'Your last dictation failed', detail: failure.message, fix: null };
   }
 }
 
-/** Everything wrong with how speech becomes text right now, worst first. Empty when all is well. */
 export function dictationProblems(
   input: ReadinessInput,
   { failure = null, outages = [] }: { failure?: DictationFailure | null; outages?: OutageAlert[] } = {},
@@ -129,7 +122,6 @@ export function dictationProblems(
   }
 
   const failed = failure ? failureProblem(failure, mainProvider) : null;
-  // A failure about a service nobody uses any more says nothing about the next dictation.
   if (failed && (!failed.provider || [...speech, ...modelChain('cleanup', input)].some(model => splitModelId(model.id)?.provider === failed.provider))) {
     problems.push(failed);
   }
@@ -163,7 +155,6 @@ export function dictationProblems(
     const first = cleanup[0];
     if (!cleanup.some(model => model.ready)) {
       const provider = first ? splitModelId(first.id)?.provider ?? null : null;
-      // The same missing key is already listed for speech.
       if (!problems.some(problem => problem.fix?.kind === 'connect' && problem.provider === provider)) {
         problems.push({
           level: 'warning', provider,

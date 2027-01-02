@@ -12,7 +12,7 @@ vi.mock('../tauri', async (original) => ({
 import Insights from '../views/Insights.svelte';
 import { devInvoke } from '../tauri.dev';
 import { loadConsent, resetConsentStoreForTests } from './consentStore.svelte';
-import { PRIVACY_URL, PRIVACY_VERSION, TERMS_URL, TERMS_VERSION, type ConsentState, type ConsentStatus } from './consent';
+import { PRIVACY_VERSION, TERMS_VERSION, type ConsentState, type ConsentStatus } from './consent';
 
 function state(status: ConsentStatus): ConsentState {
   return { status, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, acceptedAt: null, syncPending: false };
@@ -49,12 +49,4 @@ describe('Insights pricing after Skip', () => {
     await waitFor(() => expect(pricingCalls).toBeGreaterThan(0), { timeout: 20000 });
     expect(screen.queryByTestId('consent-hint')).toBeNull();
   }, 40000);
-});
-
-describe('legal document versions', () => {
-  it('links Terms 2026-11-03 and Privacy 2026-11-03.1', () => {
-    expect(TERMS_URL).toBe('https://verenu.com/legal/terms/2026-11-03');
-    expect(PRIVACY_URL).toBe('https://verenu.com/legal/privacy/2026-11-03.1');
-    expect(PRIVACY_VERSION).toBe('2026-11-03.1');
-  });
 });

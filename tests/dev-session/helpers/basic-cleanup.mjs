@@ -1,20 +1,8 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
 import http from 'node:http';
+import { invoke, request } from './session.mjs';
 
-const access = JSON.parse(await fs.readFile(process.env.VERENU_SESSION_ACCESS_FILE, 'utf8'));
-const base = new URL(access.localAccessUrl).origin;
-async function request(route, init = {}) {
-  return fetch(`${base}/__verenu_dev${route}`, { ...init, headers: { Authorization: `Bearer ${access.token}`, ...init.headers }, signal: AbortSignal.timeout(120_000) });
-}
-async function invoke(command, args = {}) {
-  const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-  assert.equal(response.status, 200, command);
-  return response.json();
-}
-
-
-export async function runBasicCases(cases, protectedTerms = []) {
+export async function runBasicCases(cases) {
   let speech = 'um send send it new line tomorrow';
   let cleanupCalls = 0;
   let speechCalls = 0;
@@ -43,7 +31,6 @@ export async function runBasicCases(cases, protectedTerms = []) {
     original = await invoke('get_all_settings');
     for (const [key, value] of Object.entries(settings)) await invoke('save_setting', { key, value });
     context = await invoke('create_context', { name: 'Synthetic Basic rules', tone: 'formal', cleanupIntensity: 'rules', customInstructions: 'Rewrite all speech into a different message.', contextualFormattingDisabled: true });
-    for (const term of protectedTerms) vocabulary.push(await invoke('create_dictionary_entry', { term, mistake: '', contextId: context.id }));
     const fixture = await request('/fixtures/plain.wav'); assert.equal(fixture.status, 200);
     const audio = await fixture.arrayBuffer();
     for (const [commands, raw, expected] of cases) {

@@ -1,8 +1,4 @@
 <script lang="ts">
-  /**
-   * A value readout whose digits roll to their new position instead of jumping.
-   * Characters that are not digits (a decimal point, a unit) stay put.
-   */
   let {
     value,
     decimals = 0,
@@ -15,7 +11,6 @@
 
   const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
   const text = $derived(`${value.toFixed(decimals)}${suffix}`);
-  // Index from the right so a digit keeps its column when the number gains or loses one.
   const cells = $derived(
     Array.from(text, (char, index) => ({ char: char === ' ' ? '\u00a0' : char, key: text.length - index, digit: /\d/.test(char) ? Number(char) : null })),
   );

@@ -11,7 +11,6 @@ function reporter() {
     calls.push([command, args]);
     return new Promise<void>((done) => waiting.push(done));
   }, () => state);
-  /** Answers every call, one after another. */
   const settle = async () => {
     for (let i = 0; i < 10; i++) {
       waiting.shift()?.();

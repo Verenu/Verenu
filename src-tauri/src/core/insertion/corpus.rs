@@ -1,13 +1,3 @@
-//! Replays the scenarios in `corpus/*.jsonl` and gives the engine only what a real app and platform would reveal.
-//!
-//! Each line is one scenario: steps that move the caret, type, wait, switch windows or dictate (`say`), and for each
-//! dictation every acceptable result (`want`, best first; `blind` where the text is hidden, empty when nobody could
-//! know). `README.md` has the format. To see the score, or one scenario:
-//!
-//! ```text
-//! cargo test --lib insertion::corpus -- --nocapture
-//! VERENU_CORPUS_SHOW=a-0050 cargo test --lib insertion::corpus -- --nocapture
-//! ```
 use super::engine::Engine;
 use super::types::*;
 use serde_json::Value;
@@ -20,20 +10,14 @@ const FILES: &[(&str, &str)] = &[
     ("attacks", include_str!("corpus/attacks.jsonl")),
     ("unseen", include_str!("corpus/unseen.jsonl")),
 ];
-/// Dictations the engine gets wrong, with the reason. The test fails when one of them starts to pass, too.
 const KNOWN_MISSES: &str = include_str!("corpus/known_misses.txt");
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 enum Mode {
-    /// The app reveals everything around the caret.
     Full,
-    /// The app reveals one paragraph (contenteditable editors, Electron chat boxes).
     Paragraph,
-    /// The app is late: right after our paste it still shows the text from before it.
     Lagging,
-    /// The app hides its text. The system tells that there was some input.
     Hidden,
-    /// The app hides its text and the system tells nothing but time and window switches.
     Dark,
 }
 const MODES: [Mode; 5] = [
@@ -61,7 +45,6 @@ struct Outcome {
     id: String,
     step: usize,
     ok: bool,
-    /// The engine changed more than the edges, or touched a password.
     harmful: bool,
     report: String,
 }
@@ -93,12 +76,10 @@ fn fold(t: &str) -> String {
         .collect()
 }
 
-/// Only the whitespace at the edges and the case of the first word may change.
 pub(super) fn only_allowed_edits(payload: &str, got: &str) -> bool {
     let after_first_word = |t: &str| -> String {
         let t = t.trim();
         let start = t.find(char::is_alphabetic).unwrap_or(0);
-        // Dutch 's and 't: the case belongs to the next word.
         let article = t[..start].ends_with(['\'', '’'])
             && (t[start..].starts_with("s ") || t[start..].starts_with("t "));
         let start = if article { start + 2 } else { start };
@@ -121,7 +102,6 @@ fn play(line: &str, mode: Mode, out: &mut Vec<Outcome>) {
     let steps = scenario["steps"]
         .as_array()
         .unwrap_or_else(|| panic!("{id}: steps"));
-    // Hidden and late text only test what Verenu remembers, so they need an earlier dictation.
     if mode >= Mode::Lagging
         && steps
             .iter()
@@ -141,7 +121,6 @@ fn play(line: &str, mode: Mode, out: &mut Vec<Outcome>) {
         "browser" => Surface::Browser,
         "code" => Surface::Code,
         "terminal" => Surface::Terminal,
-        // An app that hides its text usually hides the field's role too.
         "password" if mode.hides() => Surface::Browser,
         "password" => Surface::Password,
         _ => Surface::Unknown,
@@ -219,7 +198,6 @@ fn play(line: &str, mode: Mode, out: &mut Vec<Outcome>) {
                 sight,
             };
             let got = engine.decide(payload, &view, &ctx);
-            // Hidden text before the first dictation cannot be known, so it does not count.
             if (said || mode < Mode::Lagging) && !accepted.is_empty() {
                 out.push(Outcome {
                     id: id.clone(),
@@ -336,7 +314,6 @@ fn every_scenario_reads_as_a_careful_person_would_have_typed_it() {
     );
 }
 
-/// Text that is hard on code which counts bytes or changes case.
 const ODD: &[&str] = &[
     "a",
     "Will ",
@@ -406,7 +383,6 @@ const ODD: &[&str] = &[
     "\u{10ffff}",
 ];
 
-/// A panic would close the app, and any other change would damage what was said.
 #[test]
 fn odd_characters_neither_panic_nor_change_anything_but_the_edges() {
     let mut random = 0x2545_f491_4f6c_dd1d_u64;

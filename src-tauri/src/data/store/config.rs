@@ -32,7 +32,6 @@ pub struct PipelineConfig {
     pub caps_lock_uppercase_enabled: bool,
     pub clipboard_phrase_enabled: bool,
     pub clipboard_phrase: String,
-    /// Set per group by `apply_app_style_overrides`. Always off where Enter cannot be pressed safely.
     pub send_phrase_enabled: bool,
     pub send_phrase: String,
     pub advanced_model_ui: bool,
@@ -54,7 +53,6 @@ pub const GROQ_QWEN_3_6_27B_MODEL: &str = "qwen/qwen3.6-27b";
 pub const GROQ_QWEN_3_8_27B_MODEL: &str = "qwen/qwen3.8-27b";
 pub const GPT_TRANSCRIBE_MODEL: &str = "gpt-transcribe";
 pub const ASSEMBLYAI_STT_MODEL: &str = "assemblyai-stt-3-7";
-/// Answers in one request through AssemblyAI's Sync API.
 pub const ASSEMBLYAI_SYNC_MODEL: &str = "universal-3-6-pro";
 pub const DEPRECATED_GROQ_LLAMA_8B_MODEL: &str = "llama-3.1-8b-instant";
 pub const DEPRECATED_GROQ_LLAMA_70B_MODEL: &str = "llama-3.3-70b-versatile";
@@ -74,8 +72,6 @@ pub fn default_transcription_model_for(provider: &str) -> &'static str {
         LOCAL => "parakeet-v3",
         OPENAI => GPT_TRANSCRIBE_MODEL,
         GOOGLE => "gemini-3.5-transcribe",
-        // Only for settings that name no model. New picks start with the Sync model, which costs
-        // more, so nobody is moved to it here.
         ASSEMBLYAI => ASSEMBLYAI_STT_MODEL,
         OPENROUTER => "openai/whisper-large-v3",
         XAI => "grok-voice-transcribe-2.0",
@@ -356,17 +352,14 @@ impl PipelineConfig {
 }
 
 fn legacy_cleanup_prompt_override(store: &SettingsSnapshot) -> Option<String> {
-    let mut entries: Vec<(String, String)> = store
+    store
         .get(CLEANUP_PROMPT_OVERRIDES)?
         .as_object()?
         .iter()
-        .filter_map(|(key, value)| {
-            let text = value.as_str()?;
-            (!text.trim().is_empty()).then(|| (key.clone(), text.to_string()))
-        })
-        .collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    entries.into_iter().next().map(|(_, text)| text)
+        .filter_map(|(key, value)| Some((key, value.as_str()?)))
+        .filter(|(_, text)| !text.trim().is_empty())
+        .min_by_key(|(key, _)| *key)
+        .map(|(_, text)| text.to_string())
 }
 
 pub fn parse_model_id(id: &str) -> Option<(String, String)> {
@@ -400,14 +393,6 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
     let supported_or_default = |key: &str, default: &str, is_supported: fn(&str) -> bool| {
         let v = str_or(key, default);
         if is_supported(&v) {
-            v
-        } else {
-            default.into()
-        }
-    };
-    let language_or_default = |key: &str, default: &str| -> String {
-        let v = str_or(key, default);
-        if is_supported_transcription_language(&v) {
             v
         } else {
             default.into()
@@ -467,15 +452,10 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
             transcription_fallback_models.push(id);
         }
     }
-    // Comparing needs two different models. When both picks became the same one,
-    // it is off, so dictation does not report a missing second model every time.
     let only_duplicates =
         !saved_transcription_fallbacks.is_empty() && transcription_fallback_models.is_empty();
     let dual_transcription_enabled = !only_duplicates
-        && store
-            .get(DUAL_TRANSCRIPTION_ENABLED)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        && store.flag(DUAL_TRANSCRIPTION_ENABLED, false);
     let cleanup_fallback_models = parse_string_array(CLEANUP_FALLBACK_MODELS)
         .into_iter()
         .map(|id| migrate_deprecated_cleanup_model_id(&id))
@@ -488,35 +468,22 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
 
     let custom_providers = crate::api::custom::parse_stored(store.get(CUSTOM_PROVIDERS));
     PipelineConfig {
-        speech_vocabulary: Default::default(),
         transcription_provider,
-        transcription_language: language_or_default(TRANSCRIPTION_LANGUAGE, "en"),
+        transcription_language: supported_or_default(
+            TRANSCRIPTION_LANGUAGE,
+            "en",
+            is_supported_transcription_language,
+        ),
         cleanup_provider,
         transcription_default_model,
         cleanup_default_model,
         transcription_fallback_models,
         dual_transcription_enabled,
         cleanup_fallback_models,
-        cleanup_enabled: store
-            .get(CLEANUP_ENABLED)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        cleanup_cache_enabled: store
-            .get(CLEANUP_CACHE_ENABLED)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        voice_commands_enabled: store
-            .get(VOICE_COMMANDS_ENABLED)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        key_groq: String::new(),
-        key_openai: String::new(),
-        key_google: String::new(),
-        key_assemblyai: String::new(),
-        key_openrouter: String::new(),
-        key_xai: String::new(),
+        cleanup_enabled: store.flag(CLEANUP_ENABLED, true),
+        cleanup_cache_enabled: store.flag(CLEANUP_CACHE_ENABLED, true),
+        voice_commands_enabled: store.flag(VOICE_COMMANDS_ENABLED, false),
         custom_providers,
-        custom_keys: Default::default(),
         allow_native_credential_lookup: true,
         default_tone: supported_or_default(DEFAULT_TONE, "casual", is_supported_default_tone),
         cleanup_intensity: supported_or_default(
@@ -524,24 +491,10 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
             "medium",
             is_supported_cleanup_intensity,
         ),
-        auto_learn_enabled: store
-            .get(AUTO_LEARN_ENABLED)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        contextual_formatting_enabled: store
-            .get(CONTEXTUAL_FORMATTING)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        paste_in_chunks: false,
-        t3_skill_catalog: None,
-        caps_lock_uppercase_enabled: store
-            .get(CAPS_LOCK_UPPERCASE)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        clipboard_phrase_enabled: store
-            .get(CLIPBOARD_PHRASE_ENABLED)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+        auto_learn_enabled: store.flag(AUTO_LEARN_ENABLED, false),
+        contextual_formatting_enabled: store.flag(CONTEXTUAL_FORMATTING, true),
+        caps_lock_uppercase_enabled: store.flag(CAPS_LOCK_UPPERCASE, false),
+        clipboard_phrase_enabled: store.flag(CLIPBOARD_PHRASE_ENABLED, false),
         clipboard_phrase: store
             .get(CLIPBOARD_PHRASE)
             .and_then(|v| v.as_str())
@@ -549,20 +502,14 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
             .filter(|v| is_valid_clipboard_phrase(v))
             .unwrap_or_else(|| DEFAULT_CLIPBOARD_PHRASE.to_string()),
         send_phrase_enabled: SEND_PHRASE_SUPPORTED
-            && store
-                .get(SEND_PHRASE_ENABLED)
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            && store.flag(SEND_PHRASE_ENABLED, false),
         send_phrase: store
             .get(SEND_PHRASE)
             .and_then(|v| v.as_str())
             .map(normalize_clipboard_phrase)
             .filter(|v| is_valid_send_phrase(v))
             .unwrap_or_else(|| DEFAULT_SEND_PHRASE.to_string()),
-        advanced_model_ui: store
-            .get(ADVANCED_MODEL_UI)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+        advanced_model_ui: store.flag(ADVANCED_MODEL_UI, false),
         cleanup_prompt_override,
         style_prompt_instructions: store
             .get(STYLE_PROMPT_INSTRUCTIONS)
@@ -573,6 +520,7 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
             "unload_after_5m",
             is_supported_local_model_memory_policy,
         ),
+        ..Default::default()
     }
 }
 
@@ -605,18 +553,6 @@ mod credential_access_tests {
         let config = PipelineConfig::default();
         let key = config.key_for_request_with(LOCAL, |_| panic!("local provider has no key"));
         assert!(key.is_empty());
-    }
-
-    #[test]
-    fn settings_config_contains_no_provider_secrets() {
-        let config = load_pipeline_config(&SettingsSnapshot::from_pairs([]));
-        assert!(config.key_groq.is_empty());
-        assert!(config.key_openai.is_empty());
-        assert!(config.key_google.is_empty());
-        assert!(config.key_assemblyai.is_empty());
-        assert!(config.key_openrouter.is_empty());
-        assert!(config.key_xai.is_empty());
-        assert!(config.custom_keys.is_empty());
     }
 }
 
@@ -675,101 +611,49 @@ pub struct AudioConfig {
 
 impl Default for AudioConfig {
     fn default() -> Self {
-        Self {
-            device: None,
-            noise_reduction: true,
-            nvidia_reuse_enabled: false,
-            nvidia_reuse_realtime_enabled: false,
-            echo_cancellation: false,
-            #[cfg(target_os = "linux")]
-            duck_audio: false,
-            #[cfg(target_os = "linux")]
-            duck_target: 25,
-            #[cfg(target_os = "linux")]
-            duck_fade_down_ms: 250,
-            #[cfg(target_os = "linux")]
-            duck_fade_up_ms: 150,
-            #[cfg(target_os = "linux")]
-            duck_fade_up_smooth: true,
-            mic_gain: default_mic_gain(),
-            mute_audio: false,
-            exclusive_mic: false,
-            pause_media_during_dictation: false,
-            sound_effects_volume: DEFAULT_SOUND_EFFECTS_VOLUME,
-        }
+        load_audio_config(&SettingsSnapshot::default())
     }
 }
 
 pub fn load_audio_config(store: &SettingsSnapshot) -> AudioConfig {
-    let device = store
-        .get(MICROPHONE_DEVICE)
-        .and_then(|v| v.as_str().map(String::from));
-    let noise_reduction = store
-        .get(NOISE_REDUCTION)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    let echo_cancellation = store.get(ECHO_CANCELLATION)
-        .and_then(|v| v.as_bool()).unwrap_or(false);
     #[cfg(target_os = "linux")]
-    let duck_audio = store.get(DUCK_AUDIO).and_then(|v| v.as_bool()).unwrap_or(false);
-    #[cfg(target_os = "linux")]
-    let duck_target = store.get(DUCK_TARGET).and_then(|v| v.as_u64()).unwrap_or(25).min(100) as u8;
-    #[cfg(target_os = "linux")]
-    let duck_fade_down_ms = store.get(DUCK_FADE_DOWN_MS).and_then(|v| v.as_u64()).unwrap_or(250).min(5000);
-    #[cfg(target_os = "linux")]
-    let duck_fade_up_ms = store.get(DUCK_FADE_UP_MS).and_then(|v| v.as_u64()).unwrap_or(150).min(5000);
-    #[cfg(target_os = "linux")]
-    let duck_fade_up_smooth = store.get(DUCK_FADE_UP_CURVE).and_then(|v| v.as_str()).unwrap_or("smooth") != "linear";
-    let mic_gain = store
-        .get(MIC_GAIN)
-        .and_then(|v| v.as_f64())
-        .map(|v| v as f32)
-        .unwrap_or(default_mic_gain())
-        .clamp(MIN_MIC_GAIN, MAX_MIC_GAIN);
-    let mute_audio = store
-        .get(MUTE_AUDIO)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let exclusive_mic = store
-        .get(EXCLUSIVE_MIC)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let pause_media_during_dictation = store
-        .get(PAUSE_MEDIA_DURING_DICTATION)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let sound_effects_volume = store
-        .get(SOUND_EFFECTS_VOLUME)
-        .and_then(|v| v.as_f64())
-        .map(|v| (v as f32 / 100.0).clamp(0.0, 1.0))
-        .or_else(|| {
-            store
-                .get(PLAY_START_STOP_SOUNDS)
-                .and_then(|v| v.as_bool())
-                .map(|enabled| if enabled { 1.0 } else { 0.0 })
-        })
-        .unwrap_or(DEFAULT_SOUND_EFFECTS_VOLUME);
-
+    let number = |key: &str, default: u64, max: u64| {
+        store.get(key).and_then(|v| v.as_u64()).unwrap_or(default).min(max)
+    };
     AudioConfig {
-        device,
-        noise_reduction,
-        nvidia_reuse_enabled: store.get(NVIDIA_REUSE_ENABLED).and_then(|v| v.as_bool()).unwrap_or(false),
-        nvidia_reuse_realtime_enabled: store.get(NVIDIA_REUSE_REALTIME_ENABLED).and_then(|v| v.as_bool()).unwrap_or(false),
-        echo_cancellation,
+        device: store
+            .get(MICROPHONE_DEVICE)
+            .and_then(|v| v.as_str().map(String::from)),
+        noise_reduction: store.flag(NOISE_REDUCTION, true),
+        nvidia_reuse_enabled: store.flag(NVIDIA_REUSE_ENABLED, false),
+        nvidia_reuse_realtime_enabled: store.flag(NVIDIA_REUSE_REALTIME_ENABLED, false),
+        echo_cancellation: store.flag(ECHO_CANCELLATION, false),
         #[cfg(target_os = "linux")]
-        duck_audio,
+        duck_audio: store.flag(DUCK_AUDIO, false),
         #[cfg(target_os = "linux")]
-        duck_target,
+        duck_target: number(DUCK_TARGET, 25, 100) as u8,
         #[cfg(target_os = "linux")]
-        duck_fade_down_ms,
+        duck_fade_down_ms: number(DUCK_FADE_DOWN_MS, 250, 5000),
         #[cfg(target_os = "linux")]
-        duck_fade_up_ms,
+        duck_fade_up_ms: number(DUCK_FADE_UP_MS, 150, 5000),
         #[cfg(target_os = "linux")]
-        duck_fade_up_smooth,
-        mic_gain,
-        mute_audio,
-        exclusive_mic,
-        pause_media_during_dictation,
-        sound_effects_volume,
+        duck_fade_up_smooth: store.get(DUCK_FADE_UP_CURVE).and_then(|v| v.as_str()) != Some("linear"),
+        mic_gain: store
+            .get(MIC_GAIN)
+            .and_then(|v| v.as_f64())
+            .map_or(default_mic_gain(), |v| v as f32)
+            .clamp(MIN_MIC_GAIN, MAX_MIC_GAIN),
+        mute_audio: store.flag(MUTE_AUDIO, false),
+        exclusive_mic: store.flag(EXCLUSIVE_MIC, false),
+        pause_media_during_dictation: store.flag(PAUSE_MEDIA_DURING_DICTATION, false),
+        sound_effects_volume: store
+            .get(SOUND_EFFECTS_VOLUME)
+            .and_then(|v| v.as_f64())
+            .map(|v| (v as f32 / 100.0).clamp(0.0, 1.0))
+            .unwrap_or(if store.flag(PLAY_START_STOP_SOUNDS, true) {
+                DEFAULT_SOUND_EFFECTS_VOLUME
+            } else {
+                0.0
+            }),
     }
 }

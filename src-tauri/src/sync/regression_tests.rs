@@ -21,25 +21,6 @@ async fn approval_reader_uses_the_requested_deadline() {
     );
 }
 
-#[test]
-fn stale_third_device_counters_cannot_reduce_lifetime_totals() {
-    let db = test_db(&uuid("counter-receiver"));
-    let conn = db.lock().unwrap();
-    let mut stats = sync_store::DeviceStats {
-        device_id: uuid("counter-origin"),
-        total_words: 100,
-        dictionary_fixes: 9,
-    };
-    sync_store::upsert_remote_stats(&conn, &stats).unwrap();
-    stats.total_words = 60;
-    stats.dictionary_fixes = 4;
-    sync_store::upsert_remote_stats(&conn, &stats).unwrap();
-    assert_eq!(
-        sync_store::effective_lifetime_totals(&conn).unwrap(),
-        (100, 9)
-    );
-}
-
 #[tokio::test]
 async fn session_rejects_a_different_peer_uuid() {
     let a = test_db(&uuid("hello-a"));

@@ -126,7 +126,6 @@
   const supportedHere = (row: ModelRow) => row.provider !== 'local' || localModelOffered(local, task, row.id);
   const curated = $derived([...curatedRows(context, pinned), ...discoveredRows(context)].filter(supportedHere));
   const unverified = $derived(unverifiedRows(context).filter(supportedHere));
-  // Providers without a saved key stay out of the picker; "+ Provider" is the way in.
   const usable = (row: ModelRow) => row.remedy !== 'add-key';
 
   const tabProviders = $derived(

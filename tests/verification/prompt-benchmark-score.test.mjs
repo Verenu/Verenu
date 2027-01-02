@@ -96,7 +96,6 @@ test('saying it twice, or keeping an abandoned word, is not free', () => {
   const both = check('can you book the actually scratch that can you cancel the room for Monday', 'Can you cancel the room for Monday?', 'Can you book or cancel the room for Monday?');
   assert.equal(both.pass, false);
   assert.deepEqual(both.why.left_in, ['book']);
-  // Two speech models hearing one word is still one word.
   assert.equal(score({ expected: 'Go.', output: 'Go now now.', spoken: ['go now', 'go now'] }).why.invented.length, 1);
 });
 

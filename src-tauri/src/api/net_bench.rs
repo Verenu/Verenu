@@ -1,6 +1,3 @@
-//! One cloud dictation for scripts/cloud-bench.mjs. It uses the real requests and real
-//! addresses. The script points those at a fake service on a simulated link.
-
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -9,7 +6,6 @@ use std::time::{Duration, Instant};
 use super::ProviderId;
 use crate::local_stt::vocabulary::Vocabulary;
 
-/// Bytes this process has sent and received on the simulated link, headers included.
 fn moved() -> [u64; 2] {
     let output = Command::new("nft").args(["-j", "list", "counters"]).output().unwrap();
     let counters: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -19,7 +15,6 @@ fn moved() -> [u64; 2] {
     })
 }
 
-/// Speech of about `seconds`, 16 kHz mono, cut from the open recordings in `folder`.
 fn speech(folder: &str, seconds: usize, skip: usize) -> Vec<i16> {
     let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect();
     files.sort();
@@ -44,10 +39,8 @@ async fn dictation() {
         for turn in 0..setting("REPS").parse::<usize>().unwrap() {
             let samples: Vec<f32> = speech(&setting("SPEECH"), seconds, turn * 7).into_iter().map(|sample| f32::from(sample) / 32767.0).collect();
             let audio = crate::pipeline::CapturedAudio::from_samples(samples, 16_000, seconds as u64 * 1000);
-            // Long enough for the service to close the last connection.
             tokio::time::sleep(Duration::from_millis(2500)).await;
             let before = moved();
-            // The app connects while the user is still talking.
             let talking = Arc::new(AtomicBool::new(true));
             let still = talking.clone();
             tokio::spawn(super::client::keep_open(provider.origin().unwrap(), move || still.load(Ordering::Relaxed)));

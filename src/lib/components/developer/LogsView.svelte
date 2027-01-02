@@ -11,7 +11,6 @@
     query: string;
     level: string;
     subsystem: string;
-    /** Only lines from one dictation. Older lines carry no id, so its time span counts too. */
     span: { id: string; label: string; from: number; to: number } | null;
     oncopy: (text: string, what: string) => void;
   }

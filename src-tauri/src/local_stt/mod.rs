@@ -9,7 +9,7 @@ mod fluid_download;
 mod fluid_io;
 #[cfg(any(all(target_os = "macos", target_arch = "aarch64"), test))]
 mod fluid_protocol;
-#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), all(test, unix)))]
 mod integrity_cache;
 pub mod manager;
 pub mod model;
@@ -17,8 +17,6 @@ mod moonshine;
 pub mod transcribe;
 pub mod vocabulary;
 
-/// Shown when the selected model has no files on this device.
-/// Analytics matches it exactly to name the cause.
 pub(crate) const MODEL_NOT_DOWNLOADED: &str = "Download the selected local model.";
 
 pub fn fluid_supported() -> bool {

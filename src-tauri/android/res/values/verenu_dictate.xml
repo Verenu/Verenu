@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The light and dark tokens of src/theme.css. -->
     <color name="verenu_dictate_surface">#FFFFFF</color>
     <color name="verenu_dictate_ink">#111110</color>
     <color name="verenu_dictate_mute">#6B6A67</color>

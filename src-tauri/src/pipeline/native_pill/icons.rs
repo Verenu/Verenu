@@ -1,4 +1,3 @@
-//! The pill's icons, from the same paths as `src/lib/icons.ts`.
 use super::raster::Place;
 use std::f64::consts::PI;
 
@@ -11,11 +10,9 @@ pub(super) const COPY: &str =
     "M11 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1";
 pub(super) const MIC_OFF: &str = "M12 19v3M15 9.34V5a3 3 0 0 0-5.68-1.33M16.95 16.95A7 7 0 0 1 5 12v-2M18.89 13.23A7 7 0 0 0 19 12v-2M2 2 22 22M9 9v3a3 3 0 0 0 5.12 2.12";
 pub(super) const WARNING: &str = "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01";
-/// These two are drawn in a box of 16 by 16. The others have 24.
 pub(super) const CHECK: &str = "M4 8.4l2.7 2.7 5.3-6";
 pub(super) const CROSS: &str = "M4.9 4.9l6.2 6.2M11.1 4.9l-6.2 6.2";
 
-/// Reads the commands these icons use: move, line, side, arc and close.
 pub(super) fn lines(path: &str) -> Vec<Line> {
     let mut numbers = Numbers { rest: path };
     let mut out = Vec::new();
@@ -51,7 +48,6 @@ pub(super) fn lines(path: &str) -> Vec<Line> {
     out
 }
 
-/// An arc of a circle, in pieces too short to notice.
 fn arc(out: &mut Vec<Line>, from: [f64; 2], to: [f64; 2], r: f64, large: bool, sweep: bool) {
     let (dx, dy) = ((to[0] - from[0]) / 2.0, (to[1] - from[1]) / 2.0);
     let half = dx.hypot(dy);
@@ -125,7 +121,6 @@ impl Numbers<'_> {
     }
 }
 
-/// Puts an icon's box, `view` wide, around `x`, `y` at `size`.
 pub(super) fn boxed(x: f64, y: f64, size: f64, view: f64) -> Place {
     Place::at(x - size / 2.0, y - size / 2.0).then(Place::sized(size / view))
 }
@@ -134,7 +129,6 @@ pub(super) fn boxed(x: f64, y: f64, size: f64, view: f64) -> Place {
 mod tests {
     use super::*;
 
-    /// The page's icons, so that a change to one reaches the other.
     fn page_icon(name: &str) -> String {
         let icons = include_str!("../../../../src/lib/icons.ts");
         let line = icons.lines().find(|line| line.trim_start().starts_with(&format!("{name}:"))).expect(name);
@@ -168,7 +162,6 @@ mod tests {
         for (name, path) in [("refresh", REFRESH), ("undo", UNDO), ("copy", COPY), ("micOff", MIC_OFF)] {
             assert!(same(&lines(path), &lines(&page_icon(name))), "{name}: {}", page_icon(name));
         }
-        // These two start with a relative move, and all that follows it is relative too.
         for (name, path) in [("chevronUp", CHEVRON_UP), ("warning", WARNING)] {
             let icons = include_str!("../../../../src/lib/icons.ts");
             let first = path.split('M').next().unwrap();

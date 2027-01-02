@@ -1,9 +1,3 @@
-//! Port of `src/lib/pill/engine.ts`: how the pill moves. One persistent capsule
-//! whose body, strokes, words and buttons all ride on springs. This decides where
-//! everything is in each frame; `scene` turns that into something to paint. Frames
-//! are only needed while something moves.
-//!
-//! `golden.rs` plays recorded sessions of the page through it and compares every value.
 use super::audio_status::Status;
 use super::card::{card_rows, row_time, trouble_of, trouble_text, Key, Row, MAX_ROWS};
 use super::controller::{Model, State, View};
@@ -20,22 +14,15 @@ use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 const SLIDE: f64 = 10.0;
-/// How far a sign reaches from its middle.
 const MARK: f64 = 10.0;
 pub(super) const HIDDEN: f64 = 0.04;
-/// Nothing new shows until what it replaces is this faint.
 const CLEAR: f64 = 0.1;
-/// Working states explain themselves after this long, or for a new user.
 const SLOW_MS: f64 = 1500.0;
 const NOTE_MS: f64 = 1700.0;
-/// A load expected to be quick only gets words once it is not.
 const QUICK_LOAD_MS: f64 = 1200.0;
 const LOAD_WORDS_MS: f64 = 400.0;
-/// The bars take on the voice color after this many updates in a row with a voice in them.
 const VOICED_UPDATES: u32 = 2;
 
-// Indices into the spring field. Strokes sit around the glyph centre, CX and CY, and
-// VEIL fades them on their own.
 pub(super) const X: usize = 0;
 pub(super) const Y: usize = STROKES;
 pub(super) const ANGLE: usize = STROKES * 2;
@@ -53,14 +40,11 @@ pub(super) const BUTTON: usize = WORD + WORDS * 3;
 pub(super) const CX: usize = BUTTON + BUTTONS.len() * 3;
 pub(super) const CY: usize = CX + 1;
 pub(super) const VEIL: usize = CX + 2;
-/// AX and AY hold the pill to its edge. FACE swaps the check for a sign, FLIP turns
-/// the arrow. TURN is the angle of the whole pill: 0 lying down, a quarter turn standing up.
 pub(super) const AX: usize = CX + 3;
 pub(super) const AY: usize = CX + 4;
 pub(super) const FACE: usize = CX + 5;
 pub(super) const FLIP: usize = CX + 6;
 pub(super) const TURN: usize = CX + 7;
-/// Each row: strength, x, y, and the strength of its words alone.
 pub(super) const ROWS: usize = MAX_ROWS + 3;
 pub(super) const ROW: usize = CX + 8;
 pub(super) const PER_ROW: usize = 4;
@@ -72,7 +56,6 @@ pub(super) const fn row_at(slot: usize) -> usize {
 
 pub(super) type Rgb = [f64; 3];
 
-/// The colors strokes can take. The scene knows the rest.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Tones {
     pub(super) ink: Rgb,
@@ -92,25 +75,20 @@ impl Tones {
     }
 }
 
-/// What the wiring needs to know about a new resting layout.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Rest {
-    /// x, y, width and height on the canvas.
     pub(super) rect: [f64; 4],
     pub(super) interactive: bool,
-    /// For a screen reader.
     pub(super) text: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Said {
     Rest(Rest),
-    /// The pill has turned to its new edge, so its window has to follow.
     Edge { animate: bool },
     Hidden,
 }
 
-/// A piece of text beside the mark.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Word {
     pub(super) text: String,
@@ -126,14 +104,12 @@ pub(super) struct Slot {
     waits: bool,
     next: String,
     tone: Tone,
-    /// What is on screen.
     pub(super) text: String,
     pub(super) shown_tone: Tone,
     pub(super) time: String,
     pub(super) w: f64,
 }
 
-/// The capsule. `x` and `y` are its corner before it is tilted by `angle` around `px`, `py`, which is drawn at `dx`, `dy`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Pose {
     pub(super) x: f64,
@@ -149,7 +125,6 @@ pub(super) struct Pose {
     pub(super) dy: f64,
 }
 
-/// Measures one line of the pill's text, in CSS pixels.
 pub(super) type Ruler = Box<dyn FnMut(&str) -> f64>;
 
 pub(super) struct Engine {
@@ -161,14 +136,11 @@ pub(super) struct Engine {
     next_edge: PillEdge,
     layout: Option<Layout>,
     reduced: bool,
-    /// Reduced motion and edge changes swap what they must while it is not visible.
     swapping: Option<usize>,
-    /// The pill faded out only to come back on another edge.
     swapped: bool,
     slow: bool,
     note_for: Option<String>,
     known_context: String,
-    /// This recording has said which app it is for.
     app_named: bool,
     slow_at: Option<f64>,
     note_at: Option<f64>,
@@ -185,11 +157,8 @@ pub(super) struct Engine {
     voicing: bool,
     voiced: u32,
     chasing: f64,
-    /// The strokes make up a circle, also while it fades away.
     circling: bool,
-    /// How much they bend for it, from 0 to 1.
     pub(super) circle: f64,
-    /// A model is loading, for this many seconds, and how much of its finish is left to show.
     filling: bool,
     filled: f64,
     bloom: f64,
@@ -206,9 +175,7 @@ pub(super) struct Engine {
     frame: [f64; 2],
     was_working: bool,
     interactive: bool,
-    /// Which sign the finish button has swapped to last.
     pub(super) sign: Face,
-    /// Whether another frame is wanted, and when the one before it was.
     awake: bool,
     before: Option<f64>,
     count_at: Option<f64>,
@@ -216,14 +183,12 @@ pub(super) struct Engine {
     said: Vec<Said>,
 }
 
-/// Syllables inside phrases, for the preview in Settings.
 fn made_up_voice(s: f64) -> f64 {
     let phrase = (1.6 * (s * 1.5 + 0.4).sin() + 0.9).clamp(0.0, 1.0);
     let syllable = 0.5 + 0.5 * (s * 21.0 + 2.2 * (s * 5.3).sin()).sin();
     phrase * (0.16 + 0.84 * syllable * (0.6 + 0.4 * (s * 8.1 + 1.0).sin()))
 }
 
-/// Measured widths are kept, because a card asks for the same words in every update.
 fn measure(ruler: &mut Ruler, measured: &mut HashMap<String, f64>, text: &str) -> f64 {
     if let Some(width) = measured.get(text) {
         return *width;
@@ -240,7 +205,6 @@ fn is_upright(edge: PillEdge) -> bool {
     matches!(edge, PillEdge::Left | PillEdge::Right)
 }
 
-/// What a tilted capsule takes up along one axis.
 fn span(w: f64, h: f64, share: f64) -> f64 {
     let least = w.min(h);
     least + share.abs() * (w - least)
@@ -335,23 +299,18 @@ impl Engine {
         std::mem::take(&mut self.said)
     }
 
-    /// Whether the next screen refresh has to call `tick`.
     pub(super) fn wants_frame(&self) -> bool {
         self.awake
     }
-
-    /* ---------- pixel grid ---------- */
 
     fn grid(&self, at: f64) -> f64 {
         round(at * self.scale) / self.scale
     }
 
-    /// Lands the first bar's side on a device pixel. The whole-pixel pitch does the rest.
     fn on_grid(&self, center: f64) -> f64 {
         self.grid(center - self.lead) + self.lead
     }
 
-    /// An even number of device pixels, so a centred edge lands on one.
     fn even(&self, size: f64) -> f64 {
         round(size * self.scale / 2.0) * 2.0 / self.scale
     }
@@ -373,7 +332,6 @@ impl Engine {
         }
     }
 
-    /// How many pixels the window has for each unit of the canvas.
     pub(super) fn set_ratio(&mut self, ratio: f64) {
         if self.ratio != ratio {
             self.ratio = ratio;
@@ -389,7 +347,6 @@ impl Engine {
         }
     }
 
-    /// The words and times of the card, from top to bottom. A time that still runs is left out.
     pub(super) fn listed(&self) -> Vec<String> {
         let mut rows: Vec<_> = (0..ROWS).filter_map(|i| Some((self.springs.target[row_at(i) + 2], self.slots[i].row.as_ref()?, &self.slots[i]))).collect();
         rows.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -397,7 +354,6 @@ impl Engine {
         let mut in_detail = false;
         for (_, row, slot) in rows {
             let line = if row.took.is_some() && !slot.time.is_empty() { format!("{} {}", row.text, slot.time) } else { row.text.clone() };
-            // One sentence can take several lines.
             let is_detail = matches!(row.key, Key::Detail(_));
             match lines.last_mut().filter(|_| is_detail && in_detail) {
                 Some(before) => *before = format!("{before} {line}"),
@@ -409,7 +365,6 @@ impl Engine {
     }
 
     pub(super) fn set_reduced(&mut self, reduced: bool) {
-        // Systems announce more changes than there are.
         if self.reduced == reduced {
             return;
         }
@@ -423,8 +378,6 @@ impl Engine {
     pub(super) fn is_reduced(&self) -> bool {
         self.reduced
     }
-
-    /* ---------- aiming ---------- */
 
     fn aim_ink(&mut self, l: &Layout, ox: f64, oy: f64, jump: bool) {
         let g = self.glyph(l.glyph);
@@ -442,7 +395,6 @@ impl Engine {
             }
             self.filling = true;
         } else if self.filling {
-            // The model is ready: the whole circle lights up, then starts to turn from the top.
             self.filling = false;
             self.bloom = 1.0;
             self.turn = 1.0 / 3.0;
@@ -453,7 +405,6 @@ impl Engine {
             (_, true) => (self.grid(gx), self.on_grid(gy)),
             _ => (gx, gy),
         };
-        // A sign beside words keeps its distance to them.
         let worded = !l.text.is_empty();
         let s = &mut self.springs;
         s.aim(CX, dx, if worded { self.pace[0] } else { Feel::Grow });
@@ -466,7 +417,6 @@ impl Engine {
             let feel = INK_FEELS[i >> 2];
             s.aim(X + i, g.x, feel);
             s.aim(Y + i, g.y, feel);
-            // The nearest equivalent angle, so a stroke never spins to get there.
             s.aim(ANGLE + i, g.angle + PI * round((s.position[ANGLE + i] - g.angle) / PI), feel);
             s.aim(THICK + i, g.thickness, feel);
             if self.voicing || self.filling {
@@ -574,19 +524,15 @@ impl Engine {
         }
     }
 
-    /* ---------- the card's rows ---------- */
-
     fn set_text(&mut self, i: usize, text: String) {
         let slot = &mut self.slots[i];
         slot.next.clone_from(&text);
         slot.text = text;
-        // The color belongs to the words, so it never reaches the ones that are fading out.
         slot.shown_tone = slot.tone;
     }
 
     fn aim_rows(&mut self, rows: &[Row], l: &Layout, ox: f64, oy: f64, jump: bool) {
         let shown = if l.rows.is_some() { rows } else { &[] };
-        // Older steps go up when a newer one arrives, whichever edge the pill is on.
         for i in 0..ROWS {
             let slot = &mut self.slots[i];
             if slot.row.is_none() || shown.iter().any(|row| Some(&row.key) == slot.key.as_ref()) {
@@ -643,8 +589,6 @@ impl Engine {
             slot.row = Some(row.clone());
             slot.w = place.w;
             slot.tone = row.tone;
-            // The words change in place, so the row and its time never blink. They can
-            // change back while the old ones fade, so this looks at what is on screen.
             slot.next.clone_from(&text);
             if slot.text == text || jump || slot.waits {
                 self.set_text(i, text.clone());
@@ -659,7 +603,6 @@ impl Engine {
             }
             s.aim(o + 1, x, Feel::Move);
             s.aim(o + 2, y, Feel::Move);
-            // With reduced motion, rows fade but never slide.
             if jump || self.reduced {
                 s.snap(o + 1, x);
                 s.snap(o + 2, y);
@@ -672,13 +615,11 @@ impl Engine {
         }
     }
 
-    /// Times count on their own, without a new layout. Returns whether any is still counting.
     fn tell_time(&mut self, now: f64) -> bool {
         let mut counting = false;
         for slot in &mut self.slots {
             let Some(row) = &slot.row else { continue };
             counting |= row.since.is_some();
-            // A time belongs to its words, so it waits while those are being swapped.
             if slot.next == slot.text {
                 slot.time = row_time(row, now);
             }
@@ -686,8 +627,6 @@ impl Engine {
         counting
     }
 
-    /// Lets new words and buttons in once there is room. These are conditions on
-    /// the springs, not timers, so an interruption can never strand one.
     fn open_gates(&mut self, now: f64) -> bool {
         let Some(layout) = &self.layout else { return false };
         let (buttons, rows_shown, layout_w, layout_h, tw, lines) = (layout.buttons, layout.rows.is_some(), layout.w, layout.h, layout.tw, layout.lines);
@@ -700,7 +639,6 @@ impl Engine {
         let left = held(p(AX), CANVAS_W, p(W), self.gap) - off_x;
         let top = held(p(AY), CANVAS_H, p(H), self.gap) - off_y;
         let crossing = |o: usize| (p(o) - s.target[o]).abs() > 18.0 || (p(o + 1) - s.target[o + 1]).abs() > 18.0;
-        // Nothing is written where the mark or a button still has to pass.
         let passing = crossing(CX) || (0..BUTTONS.len()).any(|i| p(BUTTON + i * 3) > CLEAR && crossing(BUTTON + i * 3 + 1));
         let (width, height) = (p(W), p(H));
         for i in 0..ROWS {
@@ -718,7 +656,6 @@ impl Engine {
             }
             let s = &mut self.springs;
             let y = s.target[o + 2];
-            // Not over words that are still on their way out of the same place.
             let taken = leaving || passing || (0..ROWS).any(|k| k != i && s.position[row_at(k)] > CLEAR && (s.position[row_at(k) + 2] - y).abs() < ROW_H - 4.0);
             let inside = y > top - 6.0 && y + ROW_H < top + height + 6.0;
             let not_before = self.slots[i].row.as_ref().map_or(0.0, |row| row.not_before);
@@ -735,7 +672,6 @@ impl Engine {
             let o = WORD + word * 3;
             let at = s.target[o + 1];
             let fits = at > left - 20.0 && at + tw < left + width + 20.0 && height > layout_h - 14.0;
-            // The mark comes to rest just beside them, so its last few pixels count too.
             let tall = lines as f64 * LINE / 2.0;
             let touching = (s.position[CX] - at - tw / 2.0).abs() < tw / 2.0 + MARK
                 && (s.position[CY] - s.target[o + 2] - tall).abs() < tall + MARK;
@@ -767,7 +703,6 @@ impl Engine {
         self.note_for.clone().filter(|_| self.state.is_listening() && !self.view.demo).unwrap_or_default()
     }
 
-    /// `mark_faded` means the old mark has just faded out inside a capsule that stays.
     fn update(&mut self, mark_faded: bool) {
         if self.state == State::Idle {
             return self.leave();
@@ -794,7 +729,6 @@ impl Engine {
         let mut notice = notice_of(&self.view);
         let spoken = notice.as_ref().map(|said| if said.detail.is_empty() { said.text.clone() } else { format!("{}. {}", said.text, said.detail) });
         let tone = if self.state.is_listening() {
-            // The sign has the color of the trouble. The voice stays plain.
             match self.view.audio {
                 Status::Muted if self.state == State::Handsfree => Tone::Ink,
                 Status::Muted => Tone::Danger,
@@ -842,7 +776,6 @@ impl Engine {
         let moved = old.is_none_or(|old| {
             old.w != next.w || old.h != next.h || old.glyph != next.glyph || old.text != next.text || old.rows.map(|rows| rows.n) != next.rows.map(|rows| rows.n)
         });
-        // The capsule stays if only the mark inside it changes.
         let mark_only = old.filter(|old| old.w == next.w && old.h == next.h && old.text == next.text);
         if self.reduced && !entering && moved && !mark_only.is_some_and(|old| mark_faded || old.glyph == next.glyph) {
             let which = if mark_only.is_some() { VEIL } else { SHOWN };
@@ -865,7 +798,6 @@ impl Engine {
         }
         let dw = next.w - self.springs.position[W];
         let dh = next.h - self.springs.position[H];
-        // When one side opens while the other closes, the closing one goes first.
         let turn = dw * dh < 0.0;
         let side = |d: f64| match (d < 0.0, turn) {
             (true, true) => Feel::Fold,
@@ -886,7 +818,6 @@ impl Engine {
             self.sign = next.face;
         }
         s.aim(FACE, if checked { 0.0 } else { 1.0 }, if checked { Feel::FadeIn } else { Feel::Flip });
-        // The arrow points the way the card would grow, or back.
         s.aim(FLIP, if self.view.all == (self.edge == PillEdge::Bottom) { 1.0 } else { 0.0 }, Feel::Flip);
         if jump {
             s.snap(FACE, s.target[FACE]);
@@ -924,19 +855,15 @@ impl Engine {
         self.wake();
     }
 
-    /// The middle of a box of this size, held where the pill is between the edges.
     fn middle(&self, axis: usize, room: f64, size: f64) -> f64 {
         held(self.springs.position[axis], room, size, self.gap) + size / 2.0
     }
 
-    /// Where the capsule's top left corner belongs.
     fn home(&self, l: &Layout) -> [f64; 2] {
         let [ax, ay] = anchors(self.edge);
         [held(ax, CANVAS_W, l.w, self.gap), held(ay, CANVAS_H, l.h, self.gap)]
     }
 
-    /// How far the frame that the contents are laid out in still is from its edge.
-    /// Everything in it travels along.
     pub(super) fn offset(&self) -> [f64; 2] {
         let [ax, ay] = anchors(self.edge);
         [
@@ -945,7 +872,6 @@ impl Engine {
         ]
     }
 
-    /// Changes what positions are counted from, without moving anything on screen.
     fn recount(&mut self, change: impl FnOnce(&mut Self)) {
         let [from_x, from_y] = self.offset();
         change(self);
@@ -967,21 +893,14 @@ impl Engine {
         }
     }
 
-    /// How far the pill still has to rotate until it lies the way its layout is written.
     fn tilt(&self) -> f64 {
         self.springs.position[TURN] - self.springs.target[TURN]
     }
 
-    /// Between a lying and a standing edge, the whole pill rotates like one object.
-    /// The new layout is the old one a quarter turn on, so everything is counted from
-    /// the turned axes, at the same place on screen, and TURN takes it from there.
-    /// Words stay level, so a pill with words changes its shape instead. Returns
-    /// whether it rotates.
     fn rotate(&mut self, from: &Layout, to: &Layout) -> bool {
         if from.w != to.h || from.h != to.w || !from.text.is_empty() || !to.text.is_empty() || from.rows.is_some() || to.rows.is_some() {
             return false;
         }
-        // A card that is still folding up has a shape of its own.
         if (self.springs.position[W] - from.w).abs() > 6.0 || (self.springs.position[H] - from.h).abs() > 6.0 {
             return false;
         }
@@ -1019,12 +938,10 @@ impl Engine {
         true
     }
 
-    /// Words come back once everything is in its new place, so nothing slides across them.
     fn clear_words(&mut self) {
         if let Some(word) = self.word.take() {
             self.springs.aim(WORD + word * 3, 0.0, Feel::FadeOut);
         }
-        // What was written stays on screen while it fades, but nothing new may continue it.
         self.words.iter_mut().for_each(|word| word.text.insert(0, STALE));
         self.word_waits = false;
         for (i, slot) in self.slots.iter_mut().enumerate() {
@@ -1051,7 +968,6 @@ impl Engine {
         if !visible {
             s.velocity[TURN] = 0.0;
         }
-        // It leaves the pointer behind, so nobody points at it any more.
         if visible || self.swapped {
             self.view.open = false;
             self.said.push(Said::Edge { animate: visible });
@@ -1060,7 +976,6 @@ impl Engine {
         self.layout = None;
     }
 
-    /// Starts as a small drop on the edge side that opens inward.
     fn seed(&mut self, l: &Layout) {
         let side = is_upright(self.edge);
         let s = &mut self.springs;
@@ -1098,7 +1013,6 @@ impl Engine {
             s.aim(SHOWN, 0.0, Feel::Leave);
             if !self.reduced {
                 s.aim(SHIFT, SLIDE, Feel::Leave);
-                // A card folds up on its way out instead of fading at full size.
                 for side in [W, H] {
                     if s.target[side] > 90.0 {
                         s.aim(side, 60.0, Feel::Fold);
@@ -1125,8 +1039,6 @@ impl Engine {
         self.wake();
     }
 
-    /* ---------- signals that move the strokes ---------- */
-
     fn sample_voice(&mut self, now: f64, dt: f64) {
         self.spoken += dt;
         let heights = (!self.view.demo).then(|| self.voice.step(now));
@@ -1141,7 +1053,6 @@ impl Engine {
         }
     }
 
-    /// Light runs round the strokes. Nothing rotates.
     fn sample_work(&mut self, dt: f64) {
         self.turn += dt / if self.reduced { 1.8 } else { self.chasing };
         self.bloom = (self.bloom - dt / 0.4).max(0.0);
@@ -1151,8 +1062,6 @@ impl Engine {
         }
     }
 
-    /// Dots light up clockwise and join into an arc. The pace comes from the last
-    /// load and keeps slowing, so the last dot waits for the model itself.
     fn sample_load(&mut self, dt: f64) {
         self.filled += dt;
         let reach = (STROKES as f64 - 0.6) * (1.0 - (-2000.0 * self.filled / self.view.load_ms).exp());
@@ -1179,15 +1088,12 @@ impl Engine {
             x: held(p[AX], CANVAS_W, w, self.gap) + sx,
             y: held(p[AY], CANVAS_H, h, self.gap) + sy,
             w, h, sx, sy, angle,
-            // It rotates around its middle, and stays inside the edges while it does.
             px: self.middle(AX, CANVAS_W, fw) + sx,
             py: self.middle(AY, CANVAS_H, fh) + sy,
             dx: self.middle(AX, CANVAS_W, span(fw, fh, cos)) + sx,
             dy: self.middle(AY, CANVAS_H, span(fh, fw, cos)) + sy,
         }
     }
-
-    /* ---------- the loop ---------- */
 
     fn wake(&mut self) {
         if !self.awake {
@@ -1197,7 +1103,6 @@ impl Engine {
         }
     }
 
-    /// Moves everything to `now`. Call it once for every frame it asks for.
     pub(super) fn tick(&mut self, now: f64) {
         let passed = self.before.map_or(0.0, |before| now - before);
         self.before = Some(now);
@@ -1205,7 +1110,6 @@ impl Engine {
         if self.voicing {
             self.sample_voice(now, dt);
         } else if self.filling {
-            // The ring follows the clock, also when a busy computer drops frames.
             self.sample_load(passed / 1000.0);
         } else if self.chasing > 0.0 {
             self.sample_work(dt);
@@ -1233,15 +1137,11 @@ impl Engine {
             return;
         }
         self.awake = !still || waiting || self.swapping.is_some() || self.voicing || self.filling || self.chasing > 0.0 || self.circle != f64::from(u8::from(self.circling));
-        // Nothing moves, so the time alone needs only as many frames as it has digits.
         if !self.awake && counting {
             self.count_at = Some(now + 100.0);
         }
     }
 
-    /* ---------- from outside ---------- */
-
-    /// Applies the newest view. Call it as often as it changes.
     pub(super) fn show(&mut self, now: f64, next: &View) {
         let from = self.state;
         let rescaled = !self.first && self.scale != next.monitor_scale.unwrap_or(self.ratio);
@@ -1254,7 +1154,6 @@ impl Engine {
         if self.state != from {
             self.slow_at = None;
             self.note_at = None;
-            // Once there are words they stay, so the capsule does not shrink between steps.
             self.slow &= self.state.is_working();
             if !self.state.is_listening() {
                 self.note_for = None;
@@ -1271,8 +1170,6 @@ impl Engine {
                 self.slow_at = Some(now + wait);
             }
         }
-        // Only news gets words: a context that differs from the last dictation's.
-        // An app that starts to record always is.
         if let Some(context) = next.context.as_ref().filter(|_| self.state.is_listening() && !next.demo) {
             let is_news = if next.app { !self.app_named } else { *context != self.known_context };
             if is_news {
@@ -1290,13 +1187,11 @@ impl Engine {
         self.update(false);
     }
 
-    /// A new dictation: forgets the last room and voice. The pill may not be visible yet.
     pub(super) fn listen(&mut self) {
         self.voice = Voice::new();
         self.voiced = 0;
     }
 
-    /// One loudness value per 10 ms, and whether the speech detector hears a voice.
     pub(super) fn hear(&mut self, levels: &[f32], voice: Option<bool>) {
         self.voice.push(levels, voice.unwrap_or(true));
         if self.voiced >= VOICED_UPDATES {
@@ -1312,7 +1207,6 @@ impl Engine {
         [self.slow_at, self.note_at, self.count_at].into_iter().flatten().reduce(f64::min)
     }
 
-    /// Runs the one timer that is due first.
     pub(super) fn fire(&mut self) {
         let Some(first) = self.next_timer() else { return };
         if self.slow_at == Some(first) {
@@ -1330,5 +1224,4 @@ impl Engine {
     }
 }
 
-/// Marks words that are only on screen until they have faded. It is never painted.
 pub(super) const STALE: char = '\u{0}';

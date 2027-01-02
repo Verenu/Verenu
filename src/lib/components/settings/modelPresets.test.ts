@@ -141,7 +141,6 @@ describe('automatic selection and prepared recovery', () => {
     const target = preset.target!;
     expect(target).toMatchObject({ transcriptionDefaultModel: 'openai/gpt-transcribe', transcriptionFallbacks: [], dualTranscription: false });
     expect(preset.tagline).not.toMatch(/compares/);
-    // Saved by an older version, when one model still counted as a comparison.
     expect(matchActivePreset(presets, { ...target, cleanupDefaultModel: target.cleanupDefaultModel!, dualTranscription: true })).toBe('cloud-accurate');
     expect(quality({ installedLocal }).preset.target!.dualTranscription).toBe(true);
   });

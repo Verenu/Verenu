@@ -1,11 +1,3 @@
-/**
- * Scores the pill's voice bars against the clips from make_clips.py.
- *
- *   node scripts/pill-motion/score.ts [--set tune|held] [--visualizer path] [--signal raw|old] [--clips] [--json file]
- *
- * It runs the real visualizer the way the pill does: envelope values arrive in
- * batches, and the bars are read once per frame at 120 Hz.
- */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -13,7 +5,6 @@ import { pathToFileURL } from 'node:url';
 
 export interface Truth { kind: string; speech: boolean; loudness: number[] }
 export type Timed = [atMs: number, level: number];
-/** The live speech detector's answers, saved from the app's own detector. */
 export type Voice = [atMs: number, speech: number][];
 export interface Visualizer {
   pushEnvelope(samples: ArrayLike<number>, speech?: boolean): void;
@@ -23,11 +14,10 @@ export interface Visualizer {
 const FRAME_MS = 1000 / 120;
 const IPC_MS = 4;
 const SPRING = 85;
-/** PipeWire hands the app 1024 samples at a time on this setup. */
 const CALLBACK = 1024;
-export const CLIPS = join(homedir(), '.cache/verenu/pill-motion/clips');
+const CLIPS = join(homedir(), '.cache/verenu/pill-motion/clips');
 
-export function readWav(path: string): { rate: number; samples: Float32Array } {
+function readWav(path: string): { rate: number; samples: Float32Array } {
   const bytes = readFileSync(path);
   const rate = bytes.readUInt32LE(24);
   const at = bytes.indexOf('data', 12, 'latin1') + 8;
@@ -36,7 +26,6 @@ export function readWav(path: string): { rate: number; samples: Float32Array } {
   return { rate, samples };
 }
 
-/** Mirrors `EnvelopeTap` in audio.rs: keep the band where voices carry, then one RMS value per 10 ms. */
 export function envelope({ rate, samples }: { rate: number; samples: Float32Array }, options = { cut: 120, top: 2000 }): Timed[] {
   const window = Math.round(rate / 100);
   const w = 2 * Math.PI * options.cut / rate;
@@ -68,14 +57,12 @@ export function envelope({ rate, samples }: { rate: number; samples: Float32Arra
   return out;
 }
 
-/** The heights of all bars, 0 to 1, for each frame. */
 export function play(signal: Timed[], visualizer: Visualizer, ms: number, everyMs: number, voice?: Voice, tallest = 20): number[][] {
   const frames: number[][] = [];
   const place: number[] = Array(12).fill(0);
   const speed: number[] = Array(12).fill(0);
   const settle = Math.exp(-SPRING * FRAME_MS / 1000);
   let next = 0;
-  // Timers and messages are never exact. The same unevenness every run keeps scores comparable.
   let seed = 7;
   const uneven = (most: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed / 2147483648) * most; };
   let send = 80;
@@ -88,7 +75,6 @@ export function play(signal: Timed[], visualizer: Visualizer, ms: number, everyM
       send += everyMs + uneven(4);
       arrives = Math.max(arrives, send + IPC_MS + (uneven(1) > 0.9 ? uneven(24) : uneven(4)));
     }
-    // The pill's own spring for the bars (`voice` in engine.ts) comes after the visualizer.
     visualizer.step(now + 1).forEach((h, bar) => {
       const goal = (h - 3) / (tallest - 3);
       const off = place[bar] - goal;
@@ -117,7 +103,6 @@ function correlation(a: number[], b: number[]) {
 }
 const at = (frames: number, from: number, to: number) => [Math.max(0, Math.round(from / FRAME_MS)), Math.min(frames, Math.round(to / FRAME_MS))] as const;
 
-/** The share of 300 ms stretches where the middle bar moves by at least `least`. */
 function stretches(level: number[], from: number, to: number, wanted: (ms: number) => boolean): number[] {
   const out: number[] = [];
   for (let ms = from; ms + 300 <= to; ms += 50) {
@@ -131,7 +116,6 @@ function stretches(level: number[], from: number, to: number, wanted: (ms: numbe
 
 export interface Score { total: number; parts: Record<string, number>; facts: Record<string, number> }
 
-/** How much the bars look like talking over a stretch without any: 1 means still. */
 function stillness(level: number[], from: number, to: number) {
   const moves = stretches(level, from, to, () => true);
   const [a, b] = at(level.length, from, to);
@@ -159,7 +143,6 @@ export function score(frames: number[][], truth: Truth): Score {
   let reached = level.findIndex((v, i) => i * FRAME_MS >= first - 30 && v > Math.max(0.3, rest + 0.12));
   const onset = reached < 0 ? 600 : reached * FRAME_MS - first;
 
-  // The bars follow the voice a little late. Judge the shape apart from the delay.
   let tracking = 0, lag = 0;
   for (let late = 0; late <= 240; late += 10) {
     const follow: number[] = [], voice: number[] = [];
@@ -170,7 +153,6 @@ export function score(frames: number[][], truth: Truth): Score {
     const r = correlation(follow, voice);
     if (r > tracking) { tracking = r; lag = late; }
   }
-  // Syllables: the quick rise and fall left after half a second's average is removed.
   const quick = (x: number[]) => {
     const sums = [0];
     for (const v of x) sums.push(sums.at(-1)! + v);
@@ -183,12 +165,10 @@ export function score(frames: number[][], truth: Truth): Score {
   const talking = (t: number) => loud(t) > 0.45;
   const moves = stretches(level, first + 100, last, (t) => [0, 100, 200].some((d) => talking(t - lag + d)));
   const flat = moves.filter((m) => m < 0.18).length / Math.max(1, moves.length);
-  // A row where only the size differs reads as one block. Compare each bar with its own tallest.
   const tallest = frames[0].map((_, bar) => Math.max(0.05, quantile(frames.slice(a, b).map((f) => f[bar]), 0.95)));
   const outer = quantile(frames.slice(a, b).map((f) => f[0]), 0.95) - quantile(frames.slice(a, b).map((f) => f[0]), 0.05);
   let top = 0, low = 0, counted = 0, row = 0;
   for (let i = a; i < b; i++) {
-    // Parked at the top: high, and no visible movement for 100 ms.
     if (level[i] > 0.78 && Math.max(...level.slice(i - 6, i + 7)) - Math.min(...level.slice(i - 6, i + 7)) < 0.03) top++;
     if (talking(i * FRAME_MS - lag)) {
       counted++;
@@ -202,13 +182,11 @@ export function score(frames: number[][], truth: Truth): Score {
   const missed = low / Math.max(1, counted);
   row /= Math.max(1, counted);
 
-  // Shake: what is left after the slow movement a syllable makes (about 90 ms) is removed.
   const half = 5;
   let shake = 0;
   for (let i = a; i < b; i++) shake += Math.abs(level[i] - mean(level.slice(Math.max(0, i - half), i + half + 1)));
   shake /= spoken.length;
 
-  // Stutter: speed that changes between neighbouring frames, as when a batch arrives late.
   let stutter = 0;
   for (let i = a + 2; i < b; i++) stutter += Math.abs(level[i] - 2 * level[i - 1] + level[i - 2]);
   stutter /= spoken.length;
@@ -236,7 +214,6 @@ export function score(frames: number[][], truth: Truth): Score {
   return { total: sum / all, parts, facts: { range, onset, lag, flat, ceiling, missed, tracking, swing, syllables, row, outer, shake, stutter, before: before?.swing ?? 0, after: after.swing } };
 }
 
-/** Mostly the average, partly the worst quarter, so one weak condition cannot hide. */
 export function overall(scores: number[]) {
   const sorted = [...scores].sort((a, b) => a - b);
   return 0.7 * mean(sorted) + 0.3 * mean(sorted.slice(0, Math.ceil(sorted.length / 4)));
@@ -261,7 +238,7 @@ export function total(results: Result[]) {
 }
 
 const voices = new Map<string, Voice>();
-export function voiceOf(dir: string, clip: string): Voice {
+function voiceOf(dir: string, clip: string): Voice {
   const file = join(dir, 'vad', `${clip}.json`);
   if (!voices.has(file)) voices.set(file, JSON.parse(readFileSync(file, 'utf8')));
   return voices.get(file)!;
@@ -273,7 +250,6 @@ export const signals = {
     if (!cache.has(key)) cache.set(key, envelope(readWav(join(dir, `${clip}.wav`))));
     return cache.get(key)!;
   },
-  /** What the pill received before this work: saved from the old capture chain. */
   old: (dir: string, clip: string) => JSON.parse(readFileSync(join(dir, 'old', `${clip}.json`), 'utf8')) as Timed[],
 };
 

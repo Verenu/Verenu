@@ -1,6 +1,5 @@
 export type PillEdge = 'bottom' | 'top' | 'left' | 'right';
 
-/** Mirrors `PILL_EDGE_OPTIONS` in `src-tauri/src/data/store/mod.rs`. */
 export const PILL_EDGES: { id: PillEdge; label: string }[] = [
   { id: 'bottom', label: 'Bottom' },
   { id: 'top', label: 'Top' },

@@ -20,8 +20,6 @@ pub struct ProviderModelCatalog {
     warning: Option<String>,
 }
 
-/// Model details change slowly, so a copy is good for a day. Without one the page waits six
-/// seconds at most. The rest arrives in the background.
 async fn public_json(url: &'static str) -> Result<serde_json::Value, String> {
     use std::time::Duration;
     crate::api::fetch::list(url, Duration::from_secs(86400), Duration::from_secs(6)).await
@@ -92,7 +90,6 @@ fn exceptions(
     Ok(result)
 }
 
-/// The online catalog can add AssemblyAI models, but an older copy of it must not hide one this build knows.
 fn assemblyai_models(online: BTreeMap<String, ModelCapability>) -> Result<BTreeMap<String, ModelCapability>, String> {
     let mut models = bundled_exceptions(store::ASSEMBLYAI)?;
     models.extend(online);
@@ -115,14 +112,24 @@ fn capability(
     label: &str,
     input: Option<&serde_json::Value>,
     output: Option<&serde_json::Value>,
-) -> Option<ModelCapability> {
+) -> ModelCapability {
+    ModelCapability {
+        label: label.chars().take(200).collect(),
+        tasks: model_tasks(provider, id, input, output),
+    }
+}
+
+fn model_tasks(
+    provider: &str,
+    id: &str,
+    input: Option<&serde_json::Value>,
+    output: Option<&serde_json::Value>,
+) -> Vec<String> {
     let lower = id.to_lowercase();
     if provider == store::OPENROUTER && has(input, "audio") && has(output, "transcription") {
-        return Some(ModelCapability {
-            label: label.chars().take(200).collect(),
-            tasks: vec!["transcription".into()],
-        });
+        return vec!["transcription".into()];
     }
+    let mut tasks = Vec::new();
     if [
         "embed",
         "rerank",
@@ -141,9 +148,8 @@ fn capability(
     .any(|term| lower.contains(term))
         || !has(output, "text")
     {
-        return None;
+        return tasks;
     }
-    let mut tasks = Vec::new();
     let multipart_stt = lower.contains("whisper") || lower.contains("transcribe");
     if has(input, "text")
         && !(multipart_stt && !matches!(provider, store::GOOGLE | store::OPENROUTER))
@@ -155,13 +161,7 @@ fn capability(
     {
         tasks.push("transcription".into());
     }
-    if tasks.is_empty() {
-        return None;
-    }
-    Some(ModelCapability {
-        label: label.chars().take(200).collect(),
-        tasks,
-    })
+    tasks
 }
 
 fn catalog_metadata(
@@ -169,37 +169,16 @@ fn catalog_metadata(
     provider: &str,
     ids: &[String],
 ) -> BTreeMap<String, ModelCapability> {
-    let mut result = BTreeMap::new();
-    for id in ids {
-        let Some(model) = value
-            .get(provider)
-            .and_then(|v| v.get("models"))
-            .and_then(|v| v.get(id))
-        else {
-            continue;
-        };
-        if model.pointer("/modalities/input").is_some()
-            && model.pointer("/modalities/output").is_some()
-        {
-            let label = model
-                .get("name")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(id);
-            let info = capability(
-                provider,
-                id,
-                label,
-                model.pointer("/modalities/input"),
-                model.pointer("/modalities/output"),
-            )
-            .unwrap_or(ModelCapability {
-                label: label.chars().take(200).collect(),
-                tasks: Vec::new(),
-            });
-            result.insert(id.clone(), info);
-        }
-    }
-    result
+    let models = value.get(provider).and_then(|v| v.get("models"));
+    ids.iter()
+        .filter_map(|id| {
+            let model = models?.get(id)?;
+            let input = model.pointer("/modalities/input")?;
+            let output = model.pointer("/modalities/output")?;
+            let label = model.get("name").and_then(serde_json::Value::as_str).unwrap_or(id);
+            Some((id.clone(), capability(provider, id, label, Some(input), Some(output))))
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -211,7 +190,6 @@ pub async fn get_provider_model_catalog(
     if !store::PROVIDERS.contains(&provider.as_str()) || provider == store::LOCAL {
         return Err("Unknown cloud provider.".into());
     }
-    // Settings > Privacy can turn off the models.dev lookup. Labels are then omitted.
     let details_online = crate::commands::settings::model_details_online(&app);
     let mut ids = list_provider_models(app, provider.clone()).await?;
     let metadata_fetch = async {
@@ -223,7 +201,6 @@ pub async fn get_provider_model_catalog(
         }
     };
     let (public, remote) = tokio::join!(metadata_fetch, async {
-        // This copy is on GitHub too. Test sessions use the one that Verenu brings along.
         if !crate::api::github_access::Site::Web.is_real() { return Err("GitHub is unavailable in test sessions.".to_owned()); }
         public_json(EXCEPTIONS_URL).await
     });
@@ -290,11 +267,7 @@ pub async fn get_provider_model_catalog(
                 continue;
             }
             let label = model.get("name").and_then(serde_json::Value::as_str).unwrap_or(id);
-            let info = capability(&provider, id, label, input, output).unwrap_or(ModelCapability {
-                label: label.chars().take(200).collect(),
-                tasks: Vec::new(),
-            });
-            metadata.insert(id.into(), info);
+            metadata.insert(id.into(), capability(&provider, id, label, input, output));
         }
     }
     Ok(ProviderModelCatalog {
@@ -311,60 +284,16 @@ mod tests {
     #[test]
     fn multimodal_generation_excludes_realtime_and_embeddings() {
         let input = json!(["text", "audio", "image"]);
-        let output = json!(["text"]);
-        let stt_output = json!(["transcription"]);
-        assert_eq!(
-            capability(
-                "openrouter",
-                "org/speech",
-                "Speech",
-                Some(&input),
-                Some(&stt_output)
-            )
-            .unwrap()
-            .tasks,
-            vec!["transcription"]
-        );
-        assert_eq!(
-            capability(
-                "openrouter",
-                "org/audio-chat",
-                "Chat",
-                Some(&input),
-                Some(&output)
-            )
-            .unwrap()
-            .tasks,
-            vec!["cleanup"]
-        );
-        assert_eq!(
-            capability("google", "gemini-new", "New", Some(&input), Some(&output))
-                .unwrap()
-                .tasks,
-            vec!["cleanup", "transcription"]
-        );
-        assert!(capability(
-            "openai",
-            "gpt-realtime",
-            "Realtime",
-            Some(&input),
-            Some(&output)
-        )
-        .is_none());
-        assert!(capability(
-            "google",
-            "gemini-embedding-2",
-            "Embedding",
-            Some(&input),
-            Some(&output)
-        )
-        .is_none());
-        assert_eq!(
-            capability("openai", "gpt-audio", "Audio", Some(&input), Some(&output))
-                .unwrap()
-                .tasks,
-            vec!["cleanup"]
-        );
+        for (provider, id, output, tasks) in [
+            ("openrouter", "org/speech", "transcription", &["transcription"][..]),
+            ("openrouter", "org/audio-chat", "text", &["cleanup"]),
+            ("google", "gemini-new", "text", &["cleanup", "transcription"]),
+            ("openai", "gpt-realtime", "text", &[]),
+            ("google", "gemini-embedding-2", "text", &[]),
+            ("openai", "gpt-audio", "text", &["cleanup"]),
+        ] {
+            assert_eq!(model_tasks(provider, id, Some(&input), Some(&json!([output]))), tasks, "{id}");
+        }
     }
     #[test]
     fn an_older_online_catalog_does_not_hide_a_bundled_assemblyai_model() {
@@ -397,15 +326,7 @@ mod tests {
             )
             .is_err());
         }
-        assert_eq!(
-            exceptions(
-                &serde_json::from_str(BUNDLED_EXCEPTIONS).unwrap(),
-                "assemblyai"
-            )
-            .unwrap()
-            .len(),
-            3
-        );
+        assert_eq!(bundled_exceptions("assemblyai").unwrap().len(), 3);
         assert!(exceptions(&json!({"version":1,"providers":{"assemblyai":{"wrong-endpoint":{"label":"Wrong","tasks":["cleanup"]}}}}), "assemblyai").is_err());
     }
 }

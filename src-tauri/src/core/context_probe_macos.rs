@@ -8,7 +8,6 @@ use crate::core::context_probe::{
 };
 use crate::core::search_field;
 
-/// At most 480 bytes of UTF-8, which fits the 512-byte buffers.
 const LOOKBEHIND_CHARS: i32 = 160;
 
 const SOURCE_CARET_LOCAL: i32 = 0;
@@ -37,7 +36,6 @@ struct MacosContextProbeResult {
     title: [c_char; 160],
     tail: [c_char; 512],
     head: [c_char; 512],
-    /// The same for every reference to one element, and different for two elements that look alike.
     element_hash: u64,
     description: [c_char; 160],
     placeholder: [c_char; 160],
@@ -53,8 +51,6 @@ unsafe extern "C" {
     fn verenu_macos_wake_accessibility(pid: i32);
 }
 
-/// Ask the app to build its accessibility tree before the text is ready to be
-/// inserted. Returns at once.
 pub fn prewarm(pid: i32) {
     if pid > 0 {
         std::thread::spawn(move || {

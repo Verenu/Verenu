@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 
-/** A GitHub on this computer, for `VERENU_DEV_GITHUB`. Tests never ask the real one. */
 export async function startGithub() {
   const github = { asked: [], limit: null, latest: null, releases: [], signIn: signInPages() };
   const server = http.createServer(async (request, response) => {
@@ -25,7 +24,6 @@ export async function startGithub() {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   github.url = `http://127.0.0.1:${server.address().port}`;
-  /** What was asked since the last call. */
   github.requests = () => github.asked.splice(0);
   github.stop = () => { server.closeAllConnections(); server.close(); };
   return github;
@@ -83,7 +81,6 @@ function calendar(from, to) {
   return `<table><tr>${cells.join('')}</tr></table>`;
 }
 
-/** Counts what would have left this computer, and refuses it. */
 export async function startProxy() {
   const hosts = [];
   const server = http.createServer((request, response) => { hosts.push(request.url); response.writeHead(403).end(); });

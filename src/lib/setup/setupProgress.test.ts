@@ -11,7 +11,6 @@ describe('parseSetupProgress', () => {
   it('drops an unknown provider but keeps the step', () => {
     expect(parseSetupProgress({ version: 2, step: 2, provider: 'mystery' }, providers)).toEqual({ step: 2 });
     expect(parseSetupProgress({ version: 2, step: 4, provider: 'local', downloading: ['moonshine-small', 3] }, providers)).toEqual({ step: 4, provider: 'local', downloading: ['moonshine-small'] });
-    // Without names nobody knows which model that was.
     expect(parseSetupProgress({ version: 2, step: 4, provider: 'local', downloading: true }, providers)).toEqual({ step: 4, provider: 'local' });
   });
 

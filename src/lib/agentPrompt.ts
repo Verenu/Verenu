@@ -1,8 +1,3 @@
-/**
- * What someone pastes into Claude Code, Codex or another agent on their computer. This is the app's only
- * copy; verenu.com shows the same text from `src/content/agentPrompt.js`, so change both together and have
- * an agent do a dry run. Steps 3 and 4 follow Agent-Skills/verenu-control/SKILL.md.
- */
 export const AGENT_PROMPT = `Set up Verenu on this computer. It is a free, open source dictation app.
 
 1. If Verenu is not installed, or has no agent-skill folder, get the newest release from https://github.com/Verenu/Verenu/releases/latest, check it against SHA256SUMS.txt and install it.

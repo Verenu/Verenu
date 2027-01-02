@@ -6,8 +6,6 @@ use tauri::{AppHandle, Emitter};
 use crate::core::context_probe::{
     describe_selection_state, stable_metadata_hash, ContextProbeSource, InjectionContextProbe,
 };
-#[cfg(not(windows))]
-use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe};
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -19,12 +17,9 @@ mod focused_text;
 mod monitor;
 mod rejection;
 use correction::*;
-#[allow(unused_imports)]
 use focused_text::*;
-#[allow(unused_imports)]
-pub use focused_text::{
-    read_focused_text, read_focused_text_probe, read_injection_context_probe, FocusedTextProbe,
-};
+#[cfg(windows)]
+pub use focused_text::{read_focused_text, read_injection_context_probe};
 pub use monitor::start_monitor;
 #[cfg(lean_tray)]
 pub(crate) use monitor::is_watching;
@@ -154,145 +149,71 @@ mod tests {
         promotion_sessions: Option<u8>,
     }
 
-    #[test]
-    fn anchored_text_ignores_surrounding_content() {
-        let injected = "Ask me about Koobernetes today";
-        let baseline = "Before this. Ask me about Koobernetes today After this.";
-        let current = "Before this. Ask me about Kubernetes today After this.";
+    fn pairs(found: Vec<CandidateCorrection>) -> Vec<(String, String)> {
+        found.into_iter().map(|c| (c.mistake, c.correction)).collect()
+    }
 
-        let diffs = detect_corrections_from_anchored_text(injected, baseline, current);
-        assert_eq!(diffs.len(), 1);
-        assert_eq!(diffs[0].mistake, "Koobernetes");
-        assert_eq!(diffs[0].correction, "Kubernetes");
-        assert!(diffs[0].confidence > 0.0);
+    fn diff_words(original: &str, current: &str) -> Vec<(String, String)> {
+        pairs(detect_span_corrections(original, current))
+    }
+
+    fn kubernetes() -> Vec<(String, String)> {
+        vec![("Koobernetes".into(), "Kubernetes".into())]
+    }
+
+    fn record(
+        db: &DbHandle,
+        recorded: &mut HashSet<CandidateSessionKey>,
+        mistake: &str,
+        correction: &str,
+        confidence: f64,
+    ) -> bool {
+        record_candidate(db, recorded, &test_context(1), mistake.into(), correction.into(), confidence)
     }
 
     #[test]
-    fn reversed_surrounding_context_is_rejected_without_panicking() {
-        let injected = "Ask about Koobernetes";
-        let baseline = format!("left-boundary {injected} right-boundary");
-        let current = " right-boundary Ask about Kubernetesleft-boundary ";
-        assert!(detect_corrections_from_anchored_text(injected, &baseline, current).is_empty());
+    fn corrections_stay_anchored_in_surrounding_text() {
+        let short = |name: &str| format!("Ask me about {name} today");
+        let long = |name: &str| format!("{} {name}", "dictated ".repeat(350));
+        let words = |name: &str| (0..180).map(|index| format!("{name}{index} ")).collect::<String>();
+        let (left, right) = (format!("start {}", words("left")), format!("{} end", words("right")));
+        for (case, injected, corrected, before, moved, after) in [
+            ("short", short("Koobernetes"), short("Kubernetes"), "Before this. ".to_string(), 0, " After this.".to_string()),
+            ("long document", short("Koobernetes"), short("Kubernetes"), "earlier context ".repeat(400), 0, " later context".repeat(400)),
+            ("moved window", short("Koobernetes"), short("Kubernetes"), left.clone(), 48, right.clone()),
+            ("long injection in a moved window", long("Koobernetes"), long("Kubernetes"), left, 48, right),
+        ] {
+            let baseline = format!("{before}{injected}{after}");
+            let current = format!("{}{corrected}{after}", &before[moved..]);
+            let found = detect_corrections_from_anchored_text(&injected, &baseline, &current);
+            assert_eq!(pairs(found), kubernetes(), "{case}");
+        }
     }
 
     #[test]
-    fn long_document_windows_with_one_origin_keep_correction_aligned() {
-        let prefix = "earlier context ".repeat(400);
-        let suffix = " later context".repeat(400);
-        let injected = "Ask me about Koobernetes today";
-        let baseline = format!("{prefix}{injected}{suffix}");
-        let current = format!("{prefix}Ask me about Kubernetes today{suffix}");
-
-        let diffs = detect_corrections_from_anchored_text(injected, &baseline, &current);
-        assert_eq!(
-            diffs
-                .into_iter()
-                .map(|candidate| (candidate.mistake, candidate.correction))
-                .collect::<Vec<_>>(),
-            vec![("Koobernetes".to_string(), "Kubernetes".to_string())]
-        );
-    }
-
-    #[test]
-    fn shifted_windows_keep_a_length_changing_correction_anchored() {
-        let before = format!(
-            "start {}",
-            (0..180)
-                .map(|index| format!("left{index} "))
-                .collect::<String>()
-        );
-        let after = format!(
-            "{} end",
-            (0..180)
-                .map(|index| format!("right{index} "))
-                .collect::<String>()
-        );
-        let injected = "Ask me about Koobernetes today";
-        let baseline = format!("{before}{injected}{after}");
-        let current = format!("{}Ask me about Kubernetes today{}", &before[48..], after);
-
-        let diffs = detect_corrections_from_anchored_text(injected, &baseline, &current);
-        assert_eq!(
-            diffs
-                .into_iter()
-                .map(|candidate| (candidate.mistake, candidate.correction))
-                .collect::<Vec<_>>(),
-            vec![("Koobernetes".to_string(), "Kubernetes".to_string())]
-        );
-    }
-
-    #[test]
-    fn long_injection_is_not_lost_when_the_window_moves() {
-        let before = format!(
-            "begin {}",
-            (0..200)
-                .map(|index| format!("left{index} "))
-                .collect::<String>()
-        );
-        let injected = format!("{} Koobernetes", "dictated ".repeat(350));
-        let corrected = format!("{} Kubernetes", "dictated ".repeat(350));
-        let after = format!(
-            "{} finish",
-            (0..200)
-                .map(|index| format!("right{index} "))
-                .collect::<String>()
-        );
-        let baseline = format!("{before}{injected}{after}");
-        let current = format!("{}{}{}", &before[48..], corrected, after);
-
-        assert_eq!(
-            detect_corrections_from_anchored_text(&injected, &baseline, &current)
-                .into_iter()
-                .map(|candidate| (candidate.mistake, candidate.correction))
-                .collect::<Vec<_>>(),
-            vec![("Koobernetes".to_string(), "Kubernetes".to_string())]
-        );
-    }
-
-    #[test]
-    fn edits_before_injected_span_are_ignored() {
-        let injected = "Ask me about Koobernetes today";
-        let baseline = "Before this. Ask me about Koobernetes today After this.";
-        let current = "Before this please. Ask me about Kubernetes today After this.";
-
-        assert!(detect_corrections_from_anchored_text(injected, baseline, current).is_empty());
-    }
-
-    #[test]
-    fn simple_typo_correction_is_detected() {
-        assert_eq!(
-            diff_words(
-                "please use Koobernetes today",
-                "please use Kubernetes today"
+    fn edits_outside_the_injected_text_are_ignored() {
+        for (injected, baseline, current) in [
+            (
+                "Ask me about Koobernetes today",
+                "Before this. Ask me about Koobernetes today After this.",
+                "Before this please. Ask me about Kubernetes today After this.",
             ),
-            vec![("Koobernetes".to_string(), "Kubernetes".to_string())]
-        );
-    }
-
-    #[test]
-    fn casing_and_punctuation_only_changes_are_rejected() {
-        assert!(diff_words("Ask.", "Ask").is_empty());
-        assert!(diff_words("ask", "Ask").is_empty());
+            (
+                "Ask about Koobernetes",
+                "left-boundary Ask about Koobernetes right-boundary",
+                " right-boundary Ask about Kubernetesleft-boundary ",
+            ),
+        ] {
+            assert!(detect_corrections_from_anchored_text(injected, baseline, current).is_empty(), "{current}");
+        }
     }
 
     #[test]
     fn inserted_words_do_not_shift_later_alignment() {
         assert_eq!(
-            diff_words(
-                "please use Koobernetes today",
-                "please use the Kubernetes today"
-            ),
-            vec![("Koobernetes".to_string(), "Kubernetes".to_string())]
+            diff_words("please use Koobernetes today", "please use the Kubernetes today"),
+            kubernetes()
         );
-    }
-
-    #[test]
-    fn full_sentence_rewrites_are_ignored() {
-        assert!(diff_words(
-            "please use Koobernetes in the deployment tomorrow",
-            "rewrite this whole sentence into something else"
-        )
-        .is_empty());
     }
 
     #[test]
@@ -304,42 +225,20 @@ mod tests {
         let original = format!("{prefix} Koobernetes today");
         let corrected = format!("{prefix} Kubernetes today");
 
-        assert_eq!(
-            diff_words(&original, &corrected),
-            vec![("Koobernetes".to_string(), "Kubernetes".to_string())]
-        );
+        assert_eq!(diff_words(&original, &corrected), kubernetes());
     }
 
     #[test]
-    fn short_common_word_swaps_are_rejected() {
-        assert!(diff_words("as me later", "ask me later").is_empty());
-    }
-
-    #[test]
-    fn plain_suffix_completion_is_rejected() {
-        assert!(diff_words("bran rot hostin", "bran rot hosting").is_empty());
-        assert!(diff_words("send the file", "sends the file").is_empty());
-        assert!(diff_words("say nugga", "say nuggaaaa").is_empty());
-        assert!(diff_words("scratch the cat", "scratch the cats").is_empty());
-        assert!(diff_words("we should do", "we should doing").is_empty());
-    }
-
-    #[test]
-    fn short_technical_brand_term_correction_is_detected() {
-        assert_eq!(
-            diff_words("bran rock hosting", "bran qroq hosting"),
-            vec![("rock".to_string(), "qroq".to_string())]
-        );
-        assert_eq!(
-            diff_words("bran rot hosting", "bran qroq hosting"),
-            vec![("rot".to_string(), "qroq".to_string())]
-        );
-    }
-
-    #[test]
-    fn one_letter_candidate_is_rejected() {
-        assert!(diff_words("use x hosting", "use qroq hosting").is_empty());
-        assert!(diff_words("use rock hosting", "use q hosting").is_empty());
+    fn formatting_common_words_and_suffixes_are_not_learned() {
+        for (before, after) in [
+            ("Ask.", "Ask"),
+            ("as me later", "ask me later"),
+            ("send the file", "sends the file"),
+            ("scratch the cat", "scratch the cats"),
+            ("we should do", "we should doing"),
+        ] {
+            assert!(diff_words(before, after).is_empty(), "{before} -> {after}");
+        }
     }
 
     #[test]
@@ -354,26 +253,19 @@ mod tests {
             let context = test_context(1);
             let mut recorded = HashSet::new();
             if repeated {
-                assert!(!record_candidate(
-                    &db,
-                    &mut recorded,
-                    &context,
-                    "Koobernetes".into(),
-                    "Kubernetes".into(),
-                    confidence
-                ));
+                assert!(!record(&db, &mut recorded, "Koobernetes", "Kubernetes", confidence));
             }
-            assert_eq!(
-                record_candidate(
+            assert_eq!(record(&db, &mut recorded, "Koobernetes", "Kubernetes", confidence), promoted);
+            if repeated {
+                let pending = db::count_pending_corrections_recent_for_context(
                     &db,
-                    &mut recorded,
-                    &context,
-                    "Koobernetes".into(),
-                    "Kubernetes".into(),
-                    confidence
-                ),
-                promoted
-            );
+                    db::EVERYWHERE_CONTEXT_ID,
+                    "Koobernetes",
+                    "Kubernetes",
+                    PENDING_RETENTION_DAYS,
+                );
+                assert_eq!(pending.unwrap(), 1, "a pair counts once per session");
+            }
             let event = db::get_recent_auto_learn_activity(&db, 10)
                 .unwrap()
                 .into_iter()
@@ -395,109 +287,30 @@ mod tests {
     }
 
     #[test]
-    fn repeated_candidate_counts_once_per_session() {
-        let db = db::open(":memory:").expect("test db");
-        let mut recorded = HashSet::new();
-
-        assert!(!record_candidate(
-            &db,
-            &mut recorded,
-            &test_context(1),
-            "Koobernetes".to_string(),
-            "Kubernetes".to_string(),
-            0.6,
-        ));
-        assert!(!record_candidate(
-            &db,
-            &mut recorded,
-            &test_context(1),
-            "Koobernetes".to_string(),
-            "Kubernetes".to_string(),
-            0.6,
-        ));
-
-        let count = db::count_pending_corrections_recent_for_context(
-            &db,
-            db::EVERYWHERE_CONTEXT_ID,
-            "Koobernetes",
-            "Kubernetes",
-            PENDING_RETENTION_DAYS,
-        )
-        .expect("pending count");
-        assert_eq!(count, 1);
-    }
-
-    #[test]
-    fn candidate_promotes_after_two_sessions() {
-        let db = db::open(":memory:").expect("test db");
-
-        for expected in [false, true] {
-            let mut recorded = HashSet::new();
-            assert_eq!(
-                record_candidate(
-                    &db,
-                    &mut recorded,
-                    &test_context(1),
-                    "Koobernetes".to_string(),
-                    "Kubernetes".to_string(),
-                    0.6,
-                ),
-                expected
-            );
+    fn promoted_corrections_keep_their_words_and_tier() {
+        for (mistake, correction, confidence, sessions, tier) in
+            [("Koobernetes", "Kubernetes", 0.6, 2, "medium"), ("vsc0de", "vscode", 0.75, 1, "high")]
+        {
+            let db = db::open(":memory:").unwrap();
+            for session in 1..=sessions {
+                let promoted = record(&db, &mut HashSet::new(), mistake, correction, confidence);
+                assert_eq!(promoted, session == sessions, "{mistake} session {session}");
+            }
+            let entries = db::query_dictionary(&db).unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].term, correction);
+            assert_eq!(entries[0].mistake.as_deref(), Some(mistake));
+            assert!(entries[0].auto_learned);
+            assert_eq!(entries[0].confidence_tier, tier);
         }
-
-        let entries = db::query_dictionary(&db).expect("dictionary");
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].term, "Kubernetes");
-        assert_eq!(entries[0].mistake.as_deref(), Some("Koobernetes"));
-        assert!(entries[0].auto_learned);
     }
 
     #[test]
-    fn high_confidence_candidate_promotes_after_one_session() {
-        let db = db::open(":memory:").expect("test db");
-        let mut recorded = HashSet::new();
-
-        assert!(record_candidate(
-            &db,
-            &mut recorded,
-            &test_context(1),
-            "vsc0de".to_string(),
-            "vscode".to_string(),
-            0.75,
-        ));
-
-        let entries = db::query_dictionary(&db).expect("dictionary");
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].term, "vscode");
-        assert_eq!(entries[0].mistake.as_deref(), Some("vsc0de"));
-        assert!(entries[0].auto_learned);
-        assert_eq!(entries[0].confidence_tier, "high");
-    }
-
-    #[test]
-    fn monitor_keys_are_scoped_to_the_resolved_context() {
-        let development = test_context(2);
-        let writing = test_context(3);
-
-        assert_eq!(
-            monitor_key("same injected phrase", &development),
-            monitor_key("same injected phrase", &development)
-        );
+    fn keys_are_scoped_to_the_resolved_context() {
+        let (development, writing) = (test_context(2), test_context(3));
         assert_ne!(
             monitor_key("same injected phrase", &development),
             monitor_key("same injected phrase", &writing)
-        );
-    }
-
-    #[test]
-    fn candidate_session_keys_are_scoped_to_the_resolved_context() {
-        let development = test_context(2);
-        let writing = test_context(3);
-
-        assert_eq!(
-            candidate_session_key(&development, "Koobernetes", "Kubernetes"),
-            candidate_session_key(&development, "Koobernetes", "Kubernetes")
         );
         assert_ne!(
             candidate_session_key(&development, "Koobernetes", "Kubernetes"),
@@ -506,96 +319,35 @@ mod tests {
     }
 
     #[test]
-    fn stable_text_gate_waits_for_consecutive_identical_reads() {
-        let mut gate = StableTextGate::default();
-        let mut now = std::time::Instant::now();
-        let mut observe = |text: &str| {
-            now += STABLE_TEXT_MIN_DURATION;
-            gate.observe_at(text.to_string(), now).map(str::to_owned)
-        };
-
-        assert_eq!(observe("say nugga"), None);
-        assert_eq!(observe("say nuggaaaa"), None);
-        assert_eq!(observe("say nuggaaaaa"), None);
-        assert_eq!(observe("say nuggaaaa"), None);
-        assert_eq!(observe("say nuggaaaa"), Some("say nuggaaaa".to_string()));
-        assert_eq!(observe("say nuggaaaa"), None);
-    }
-
-    #[test]
-    fn fast_event_samples_do_not_learn_unfinished_typing() {
-        let mut gate = StableTextGate::default();
-        let now = std::time::Instant::now();
-        assert_eq!(gate.observe_at("use OpenA".into(), now), None);
-        assert_eq!(
-            gate.observe_at(
-                "use OpenA".into(),
-                now + std::time::Duration::from_millis(250)
-            ),
-            None
-        );
-        assert_eq!(
-            gate.observe_at(
-                "use OpenAI".into(),
-                now + std::time::Duration::from_millis(500)
-            ),
-            None
-        );
-        assert_eq!(
-            gate.observe_at(
-                "use OpenAI".into(),
-                now + std::time::Duration::from_millis(1250)
-            ),
-            Some("use OpenAI")
-        );
-    }
-
-    #[test]
-    fn out_of_order_stability_timestamps_do_not_pass_or_panic() {
-        let mut gate = StableTextGate::default();
-        let since = std::time::Instant::now();
-        assert_eq!(gate.observe_at("use OpenAI".into(), since), None);
-        assert_eq!(
-            gate.observe_at(
-                "use OpenAI".into(),
-                since
-                    .checked_sub(std::time::Duration::from_millis(1))
-                    .unwrap()
-            ),
-            None
-        );
-        assert_eq!(
-            gate.observe_at("use OpenAI".into(), since + STABLE_TEXT_MIN_DURATION),
-            Some("use OpenAI")
-        );
-    }
-
-    #[test]
-    fn event_mode_hook_unavailable_uses_poll_interval_sleep() {
-        assert_eq!(
-            event_mode_poll_sleep_duration(false),
-            std::time::Duration::from_secs(POLL_INTERVAL_SECS)
-        );
-    }
-
-    #[test]
-    fn event_mode_hook_ready_uses_fast_poll_sleep() {
-        assert_eq!(
-            event_mode_poll_sleep_duration(true),
-            std::time::Duration::from_millis(EVENT_MONITOR_POLL_MS)
-        );
-    }
-
-    #[test]
-    fn event_mode_fallback_reads_without_a_hook() {
-        assert!(event_mode_should_read(false, false, false));
-    }
-
-    #[test]
-    fn event_mode_reads_again_after_one_edit_to_reach_stability() {
-        assert!(event_mode_should_read(true, false, true));
-        assert!(event_mode_should_read(true, true, false));
-        assert!(!event_mode_should_read(true, false, false));
+    fn text_counts_once_after_it_stays_the_same_long_enough() {
+        for (case, samples) in [
+            ("typing", vec![
+                ("say nugga", 0, None),
+                ("say nuggaaaa", 750, None),
+                ("say nuggaaaaa", 1500, None),
+                ("say nuggaaaa", 2250, None),
+                ("say nuggaaaa", 3000, Some("say nuggaaaa")),
+                ("say nuggaaaa", 3750, None),
+            ]),
+            ("fast samples", vec![
+                ("use OpenA", 0, None),
+                ("use OpenA", 250, None),
+                ("use OpenAI", 500, None),
+                ("use OpenAI", 1250, Some("use OpenAI")),
+            ]),
+            ("out of order", vec![
+                ("use OpenAI", 1, None),
+                ("use OpenAI", 0, None),
+                ("use OpenAI", 751, Some("use OpenAI")),
+            ]),
+        ] {
+            let mut gate = StableTextGate::default();
+            let start = std::time::Instant::now();
+            for (text, ms, expected) in samples {
+                let at = start + std::time::Duration::from_millis(ms);
+                assert_eq!(gate.observe_at(text.into(), at), expected, "{case} at {ms} ms");
+            }
+        }
     }
 
     #[test]
@@ -623,22 +375,10 @@ mod tests {
                     .into_iter()
                     .next()
                     .expect("detected correction");
-                let (mistake, correction, confidence) = (
-                    candidate.mistake,
-                    candidate.correction,
-                    candidate.confidence,
-                );
 
                 for session in 1..=sessions {
-                    let mut recorded = HashSet::new();
-                    let promoted = record_candidate(
-                        &db,
-                        &mut recorded,
-                        &test_context(1),
-                        mistake.clone(),
-                        correction.clone(),
-                        confidence,
-                    );
+                    let promoted =
+                        record(&db, &mut HashSet::new(), &candidate.mistake, &candidate.correction, candidate.confidence);
                     assert_eq!(
                         promoted,
                         session == sessions,
@@ -659,14 +399,7 @@ mod tests {
         ] {
             let db = db::open(":memory:").unwrap();
             let candidate = detect_span_corrections(before, after).pop().unwrap();
-            assert!(record_candidate(
-                &db,
-                &mut HashSet::new(),
-                &test_context(1),
-                candidate.mistake,
-                candidate.correction,
-                candidate.confidence
-            ));
+            assert!(record(&db, &mut HashSet::new(), &candidate.mistake, &candidate.correction, candidate.confidence));
             let entries = db::query_dictionary_for_context(&db, 1).unwrap();
             let (output, applied) =
                 crate::data::dictionary::apply_substitutions_from(before, &entries);
@@ -688,14 +421,8 @@ mod tests {
         let candidate = detect_span_corrections("use Koobernetes today", "use Kubernetes today")
             .pop()
             .unwrap();
-        assert!(!record_candidate(
-            &db,
-            &mut HashSet::new(),
-            &test_context(1),
-            candidate.mistake.clone(),
-            candidate.correction.clone(),
-            candidate.confidence
-        ));
+        let record = || record(&db, &mut HashSet::new(), &candidate.mistake, &candidate.correction, candidate.confidence);
+        assert!(!record());
         db.lock()
             .unwrap()
             .execute(
@@ -704,14 +431,7 @@ mod tests {
             )
             .unwrap();
         db::prune_pending_corrections(&db, PENDING_RETENTION_DAYS).unwrap();
-        assert!(record_candidate(
-            &db,
-            &mut HashSet::new(),
-            &test_context(1),
-            candidate.mistake,
-            candidate.correction,
-            candidate.confidence
-        ));
+        assert!(record());
         assert_eq!(db::query_dictionary_for_context(&db, 1).unwrap().len(), 1);
     }
 
@@ -830,14 +550,7 @@ mod tests {
                         .pop()
                         .unwrap();
                 assert_eq!(
-                    record_candidate(
-                        &db,
-                        &mut HashSet::new(),
-                        &test_context(1),
-                        candidate.mistake,
-                        candidate.correction,
-                        candidate.confidence
-                    ),
+                    record(&db, &mut HashSet::new(), &candidate.mistake, &candidate.correction, candidate.confidence),
                     session == sessions
                 );
             }

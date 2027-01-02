@@ -46,14 +46,12 @@
     return field === 'accent' ? themeEditor.draft.accent : (themeEditor.draft.palette[field] ?? null);
   }
 
-  /** The color on screen for a field, which for Auto is the one Verenu works out. */
   function shownColor(field: FieldId): string {
     const own = normalizeAccentColor(currentValue(field));
     if (own) return own;
     return (field === 'accent' || field === 'foreground' ? resolved.ink : resolved[field]).toUpperCase();
   }
 
-  // What someone is typing, which may not be a color yet. A field that is not listed shows its current color.
   let typing = $state<Partial<Record<FieldId, string>>>({});
   let invalid = $state<Partial<Record<FieldId, boolean>>>({});
   const anyInvalid = $derived(Object.values(invalid).some(Boolean));
@@ -75,7 +73,6 @@
 
   function commit(field: FieldId, value: string | null) {
     if (field === 'accent') updateThemeDraft({ accent: value });
-    // Until something else is chosen, text follows the background so a new theme is readable from the first pick.
     else if (field === 'background' && value && !hasPaletteOverrides(themeEditor.draft.palette)) {
       updateThemeDraft({ palette: { background: value, foreground: deriveForeground(value), sidebar: null, surface: null } });
     } else updateThemeDraft({ palette: { ...themeEditor.draft.palette, [field]: value } });
@@ -86,7 +83,6 @@
     invalid = {};
   }
 
-  // A color picker reports every pixel of a drag. The window needs one update per frame.
   let pickFrame = 0;
   function pick(field: FieldId, value: string) {
     cancelAnimationFrame(pickFrame);
@@ -115,7 +111,6 @@
     delete typing[field];
   }
 
-  /** Several buttons here go away when used. Focus stays in the editor so Escape and Tab keep working. */
   async function keepFocus() {
     await tick();
     if (form && !form.contains(document.activeElement)) form.focus({ preventScroll: true });
@@ -309,7 +304,6 @@
   .auto:hover { background: var(--control-hover); color: var(--ink); }
   .auto:focus-visible { outline: 2px solid var(--focus); }
 
-  /* Always there, so a warning does not push the buttons around. */
   .readable { align-items: center; border-radius: var(--r-sm); color: var(--ink-mute); display: flex; font-size: var(--fs-small); gap: 8px; line-height: 1.4; min-height: 32px; }
   .readable > span { flex: 1; }
   .readable :global(svg) { color: var(--success); }

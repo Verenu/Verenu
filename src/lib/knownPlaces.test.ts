@@ -3,7 +3,6 @@ import { knownApp, knownSite } from './knownPlaces';
 
 const names = (text: string) => text.split(',').map((name) => name.trim()).filter(Boolean);
 
-/** What devices really report: programs on Windows, app names on a Mac, window classes on Linux, and Android packages. */
 const APPS = {
   email: `outlook.exe, olk.exe, hxoutlook.exe, thunderbird.exe, mailbird.exe, mailclient.exe, foxmail.exe, proton mail.exe,
     mail.app, microsoft outlook.app, airmail.app, mimestream.app, superhuman.app, spark desktop.app, notion mail.app, gmail.app, hey.app, thunderbird beta.app, tuta mail.app,
@@ -23,7 +22,6 @@ const APPS = {
     md.obsidian, notion.id, com.google.android.keep, com.samsung.android.app.notes, com.microsoft.office.onenote, com.evernote`,
 };
 
-/** Apps with a familiar word in their name that are something else, and apps people use for anything. */
 const OTHER_APPS = `notion calendar.app, clock signal.app, platinum notes 10.app, proton mail bridge.app, copilot for xcode.app, minecraft.exe, craft agents.app, mail assistant.app, tunnelbear.app, netnewswire.app, vimcal.app, lineage2.exe,
   notes.exe, mail.exe, spark.exe, notepad.exe, explorer.exe, winword.exe, excel.exe, powerpnt.exe, chatgpt.exe, claude.exe, steam.exe, photoshop.exe, spotify.exe, acrobat.exe, zoom.exe, qr code scanner.exe, teamspeak.exe, teamviewer.exe, codecpack.exe, postman.exe,
   microsoft word.app, pages.app, safari.app, finder.app, preview.app, reminders.app, calendar.app, chatgpt.app, claude.app, things3.app, textedit.app, facetime.app, warppreview.app,

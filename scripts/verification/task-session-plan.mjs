@@ -7,8 +7,6 @@ export function taskSessionPartitions({ browser = true } = {}) {
   return browser ? partitions : partitions.filter(partition => partition.suite !== 'browser');
 }
 
-// Browser partitions always use a synthetic session, even with --live, so the
-// session category already covers them when a task requires both.
 export function taskSessionPlan(category, required) {
   return taskSessionPartitions({ browser: category !== 'pipeline' || !required.includes('session') });
 }

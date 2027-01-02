@@ -9,7 +9,6 @@
 
   let { icon = $bindable(), color = $bindable() }: { icon: string | null; color: string | null } = $props();
 
-  // Swatches are saved data, picked by people for their groups, so they stay the same in every theme.
   const COLORS = [
     { id: 'orange', label: 'Accent', value: 'var(--accent)' },
     { id: 'sage', label: 'Sage', value: 'oklch(0.65 0.09 150)' },

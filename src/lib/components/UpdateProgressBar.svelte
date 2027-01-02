@@ -1,5 +1,4 @@
 <script lang="ts">
-  /** `value` runs from 0 to 1. Without one, the amount of work is unknown. */
   let { value = null, label }: { value?: number | null; label: string } = $props();
 
   const share = $derived(value === null ? null : Math.min(1, Math.max(0, value)));

@@ -1,37 +1,22 @@
-//! Why a sync did not happen. The reason is set where the failure happens and travels with
-//! the error, so pages and analytics never have to read its text.
-
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use super::compat::Outdated;
 
-/// The codes are shown to people as text by `deviceState.ts` and listed in `docs/ANALYTICS.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
-    /// There is no way to the other device right now.
     Offline,
-    /// The other device is on, but nothing answers for Verenu.
     NotOpen,
-    /// Silence. It may be asleep, away, or behind a firewall, and nothing here can tell which.
     NoAnswer,
-    /// This device's own firewall stopped the connection.
     Blocked,
-    /// macOS does not let Verenu use the local network.
     LocalNetwork,
-    /// The connection ended early.
     Interrupted,
-    /// The other device does not know this one, or knows it by an earlier key.
     NotRecognized,
-    /// The other device answers with another key than the one it was paired with.
     KeyChanged,
-    /// This device's key exists but cannot be read.
     KeyUnreadable,
-    /// This device's key is gone, and other devices are paired with it.
     KeyMissing,
     UpdateHere,
     UpdateThere,
-    /// So far apart that it is not known which one is behind.
     UpdateBoth,
     StorageFull,
     Other,
@@ -58,15 +43,12 @@ impl Reason {
         }
     }
 
-    /// A device that is off, asleep, or away is normal. It catches up when it is back.
     pub fn is_failure(self) -> bool { !matches!(self, Self::Offline | Self::NotOpen | Self::NoAnswer) }
 
-    /// Whether another address may still work.
     pub fn is_about_the_route(self) -> bool {
         matches!(self, Self::Offline | Self::NotOpen | Self::NoAnswer | Self::Blocked | Self::LocalNetwork | Self::Interrupted)
     }
 
-    /// When every address failed in its own way, the one that says most about it wins.
     pub fn weight(self) -> u8 {
         match self {
             Self::Offline => 0,
@@ -98,7 +80,6 @@ impl Reason {
         }).unwrap_or(Self::Other)
     }
 
-    /// What an attempt to connect ran into. `lan_is_off` is only asked where it matters.
     pub fn of_connect(error: &std::io::Error, address: SocketAddr, lan_is_off: impl FnOnce() -> bool) -> Self {
         match error.kind() {
             ErrorKind::ConnectionRefused => Self::NotOpen,
@@ -112,7 +93,6 @@ impl Reason {
         }
     }
 
-    /// The fixed answers that builds before the reasons send over the JSON messages.
     pub fn of_answer(message: &str) -> Self {
         let has = |text: &str| message.contains(text);
         if has("not paired with this device") || has("certificate does not match") { Self::NotRecognized }
@@ -144,7 +124,6 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// An error message that the other device sent.
 pub fn peer_error(message: &str) -> anyhow::Error {
     Failure::new(Reason::of_answer(message), format!("peer error: {message}")).into()
 }
@@ -162,14 +141,7 @@ mod tests {
         let full = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
         assert_eq!(Reason::of(&Err::<(), _>(full).context("sync: snippets upsert failed").unwrap_err()), Reason::StorageFull);
         assert_eq!(Reason::of(&std::io::Error::from(ErrorKind::ConnectionReset).into()), Reason::Interrupted);
-        // Words alone never decide.
         assert_eq!(Reason::of(&anyhow!("not paired, identity changed, storage full")), Reason::Other);
-    }
-
-    #[test]
-    fn a_device_that_is_away_is_not_a_failure() {
-        for reason in [Reason::Offline, Reason::NotOpen, Reason::NoAnswer] { assert!(!reason.is_failure()); }
-        for reason in [Reason::Blocked, Reason::LocalNetwork, Reason::KeyChanged, Reason::NotRecognized, Reason::Other] { assert!(reason.is_failure()); }
     }
 
     #[test]

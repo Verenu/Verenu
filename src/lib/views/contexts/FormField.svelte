@@ -5,7 +5,6 @@
   let { label, forId, value, limit, optional = false, hint = '', children }: {
     label: string;
     forId: string;
-    /** With a limit, shows how much of it is used once it is nearly full. */
     value?: string;
     limit?: number;
     optional?: boolean;

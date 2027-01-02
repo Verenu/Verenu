@@ -1,7 +1,6 @@
 import type { Context, ContextSubApp, ContextTarget, ContextWebsiteTarget } from './stores';
 import { normalizeExe } from './appMappings';
 
-/** What the backend keeps of a pasted address: the host, without scheme, sign-in, port, or path. */
 export function normalizeDomainInput(raw: string): string {
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return '';
@@ -15,7 +14,6 @@ export function isLikelyValidDomain(domain: string): boolean {
   return DOMAIN_PATTERN.test(domain);
 }
 
-/** "A", "A and B", "A, B, and 4 more". */
 export function joinNames(names: string[], max = 3): string {
   if (names.length <= 1) return names[0] ?? '';
   const shown = names.length > max ? names.slice(0, max - 1) : names;
@@ -25,7 +23,11 @@ export function joinNames(names: string[], max = 3): string {
   return `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
 }
 
-// Mirrors BROWSER_EXES in src-tauri/src/core/window_context.rs, which decides when a website can match.
+export type ContextAssignment = { id: number; name: string; is_everywhere: boolean };
+
+export const nameContexts = (contexts: ContextAssignment[]) =>
+  joinNames(contexts.map((context) => context.is_everywhere ? 'Everywhere' : context.name), Infinity);
+
 const BROWSER = /^(app\.zen_browser\.|com\.(brave|google)\.|io\.gitlab\.|org\.(mozilla|chromium)\.)?(arc|brave|brave[- ]browser|chrome|chromium|chromium-browser|firefox|google[- ]chrome|librewolf|librewolf-community|microsoft[- ]edge|msedge|opera|safari|vivaldi|waterfox|zen)([-_](beta|bin|dev|esr|nightly|snapshot|stable|unstable))?(\.exe|\.app)?$/;
 
 export function isBrowser(executable: string): boolean {
@@ -39,10 +41,6 @@ export type Overlap = {
   subApps: Pick<ContextSubApp, 'context_id' | 'executable' | 'label'>[];
 };
 
-/**
- * Plain sentences for the places where this group and another one both fit. The backend picks the
- * most specific match: a sub-app, then a website, then the app.
- */
 export function overlapNotes(groupId: number, all: Overlap, appName: (executable: string) => string): string[] {
   const nameOf = (id: number | null) => all.contexts.find((context) => context.id === id)?.name ?? null;
   const same = (a: string, b: string) => normalizeExe(a) === normalizeExe(b);

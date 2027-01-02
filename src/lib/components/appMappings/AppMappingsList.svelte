@@ -99,35 +99,18 @@
   }
 
   function handleRowDropdownKeydown(event: KeyboardEvent) {
-    if ((event.key === 'Enter' || event.key === ' ') && !openRowDropdown) {
-      const key = (event.currentTarget as HTMLElement | null)?.getAttribute('data-dropdown-key');
-      if (key && event.currentTarget instanceof HTMLButtonElement) {
-        event.preventDefault();
-        void openRowDropdownMenu(key, event.currentTarget);
-      }
-      return;
-    }
-    if (event.key === 'ArrowDown') {
-      const key = (event.currentTarget as HTMLElement | null)?.getAttribute('data-dropdown-key');
-      if (key && event.currentTarget instanceof HTMLButtonElement) {
-        event.preventDefault();
-        void openRowDropdownMenu(key, event.currentTarget);
-      }
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      const key = (event.currentTarget as HTMLElement | null)?.getAttribute('data-dropdown-key');
-      if (key && event.currentTarget instanceof HTMLButtonElement) {
-        event.preventDefault();
-        void openRowDropdownMenu(key, event.currentTarget, true);
-      }
-      return;
-    }
     if (event.key === 'Escape' && openRowDropdown) {
       closeRowDropdownMenu();
       lastRowDropdownTrigger?.focus();
       event.stopPropagation();
+      return;
     }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key) && (openRowDropdown || !['Enter', ' '].includes(event.key))) return;
+    const trigger = event.currentTarget;
+    const key = trigger instanceof HTMLButtonElement && trigger.getAttribute('data-dropdown-key');
+    if (!key) return;
+    event.preventDefault();
+    void openRowDropdownMenu(key, trigger as HTMLButtonElement, event.key === 'ArrowUp');
   }
 
   async function selectProfile(exe: string, profile: string) {
@@ -147,20 +130,15 @@
   $effect(() => {
     if (!openRowDropdown) return;
 
-    const handleScroll = () => {
-      openRowDropdown = null;
-      rowDropdownPos = null;
-    };
-
     const timeout = window.setTimeout(() => {
       window.addEventListener('pointerdown', closeRowDropdown);
-      window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
+      window.addEventListener('scroll', closeRowDropdownMenu, { capture: true, passive: true });
     });
 
     return () => {
       window.clearTimeout(timeout);
       window.removeEventListener('pointerdown', closeRowDropdown);
-      window.removeEventListener('scroll', handleScroll, { capture: true });
+      window.removeEventListener('scroll', closeRowDropdownMenu, { capture: true });
     };
   });
 </script>

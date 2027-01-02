@@ -7,9 +7,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 
-pub use crate::api::model_download::ModelEvent as LocalSttModelEventPayload;
 use crate::api::fetch::Download;
-use crate::api::model_download::{self, ensure_not_cancelled, while_wanted};
+use crate::api::model_download::{self, emit_model_event, ensure_not_cancelled, remove_path, while_wanted};
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct LocalSttExtractionProgressPayload {
@@ -71,16 +70,6 @@ fn emit_progress(app: &AppHandle, model_id: &str, downloaded_bytes: u64, total_b
         model_id,
         downloaded_bytes,
         total_bytes,
-    );
-}
-
-fn emit_model_event(app: &AppHandle, event: &str, model_id: &str, error: Option<String>) {
-    let _ = app.emit(
-        event,
-        LocalSttModelEventPayload {
-            model_id: model_id.to_string(),
-            error,
-        },
     );
 }
 
@@ -240,11 +229,7 @@ fn extract_archive(
     ensure_not_cancelled(cancel)?;
     write_extraction_marker(&extracting_dir, manifest.id)?;
     if final_dir.exists() {
-        if final_dir.is_dir() {
-            std::fs::remove_dir_all(&final_dir)?;
-        } else {
-            std::fs::remove_file(&final_dir)?;
-        }
+        remove_path(&final_dir)?;
     }
     std::fs::rename(&extracting_dir, &final_dir)?;
     log::info!(
@@ -346,7 +331,6 @@ pub async fn download_model(
         .truncate(start_bytes == 0)
         .open(&partial_path)
         .await?;
-    // Only now has a download that starts over given back the space of the old one.
     model_download::ensure_disk_space(root, downloaded_bytes, total_bytes)?;
 
     while let Some(chunk) = while_wanted(&cancel, download.chunk()).await? {
@@ -465,85 +449,32 @@ mod tests {
     }
 
     #[test]
-    fn flattens_archive_wrapped_in_single_top_level_folder() {
-        let dir = temp_dir("flatten-nested");
-        let nested = dir.join("parakeet-tdt-0.6b-v3-int8");
-        fs::create_dir_all(&nested).unwrap();
-        fs::write(nested.join("encoder-model.int8.onnx"), b"fake").unwrap();
-        fs::write(nested.join("vocab.txt"), b"fake").unwrap();
+    fn extracted_archives_end_up_flat_and_without_macos_junk() {
+        let cases: &[(&str, &[&str], &[&str])] = &[
+            ("wrapped", &["model/encoder.onnx", "model/vocab.txt"], &["encoder.onnx", "vocab.txt"]),
+            ("flat", &["encoder.onnx", "vocab.txt"], &["encoder.onnx", "vocab.txt"]),
+            ("wrapped beside junk", &["model/encoder.onnx", "model/vocab.txt", "._model"], &["encoder.onnx", "vocab.txt"]),
+            ("wrapped with junk inside", &["model/encoder.onnx", "model/._encoder.onnx"], &["encoder.onnx"]),
+            ("flat with junk", &["encoder.onnx", "._encoder.onnx", ".DS_Store"], &["encoder.onnx"]),
+        ];
+        for (case, files, expected) in cases {
+            let dir = temp_dir("flatten");
+            for file in *files {
+                fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+                fs::write(dir.join(file), b"fake").unwrap();
+            }
 
-        flatten_single_nested_dir(&dir).unwrap();
+            flatten_single_nested_dir(&dir).unwrap();
 
-        assert!(dir.join("encoder-model.int8.onnx").is_file());
-        assert!(dir.join("vocab.txt").is_file());
-        assert!(!nested.exists());
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn leaves_already_flat_archives_untouched() {
-        let dir = temp_dir("flatten-flat");
-        fs::write(dir.join("encoder-model.int8.onnx"), b"fake").unwrap();
-        fs::write(dir.join("vocab.txt"), b"fake").unwrap();
-
-        flatten_single_nested_dir(&dir).unwrap();
-
-        assert!(dir.join("encoder-model.int8.onnx").is_file());
-        assert!(dir.join("vocab.txt").is_file());
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn flattens_a_wrapped_folder_even_with_a_sibling_appledouble_file() {
-        let dir = temp_dir("flatten-nested-with-junk");
-        let nested = dir.join("cohere-int8");
-        fs::create_dir_all(&nested).unwrap();
-        fs::write(nested.join("cohere-encoder.int8.onnx"), b"fake").unwrap();
-        fs::write(nested.join("tokens.txt"), b"fake").unwrap();
-        fs::write(dir.join("._cohere-int8"), b"junk").unwrap();
-
-        flatten_single_nested_dir(&dir).unwrap();
-
-        assert!(dir.join("cohere-encoder.int8.onnx").is_file());
-        assert!(dir.join("tokens.txt").is_file());
-        assert!(!dir.join("._cohere-int8").exists());
-        assert!(!nested.exists());
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn drops_appledouble_siblings_inside_the_flattened_folder() {
-        let dir = temp_dir("flatten-nested-inner-junk");
-        let nested = dir.join("cohere-int8");
-        fs::create_dir_all(&nested).unwrap();
-        fs::write(nested.join("cohere-encoder.int8.onnx"), b"fake").unwrap();
-        fs::write(nested.join("._cohere-encoder.int8.onnx"), b"junk").unwrap();
-
-        flatten_single_nested_dir(&dir).unwrap();
-
-        assert!(dir.join("cohere-encoder.int8.onnx").is_file());
-        assert!(!dir.join("._cohere-encoder.int8.onnx").exists());
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn drops_top_level_appledouble_junk_in_an_already_flat_archive() {
-        let dir = temp_dir("flatten-flat-with-junk");
-        fs::write(dir.join("encoder-model.int8.onnx"), b"fake").unwrap();
-        fs::write(dir.join("._encoder-model.int8.onnx"), b"junk").unwrap();
-        fs::write(dir.join(".DS_Store"), b"junk").unwrap();
-
-        flatten_single_nested_dir(&dir).unwrap();
-
-        assert!(dir.join("encoder-model.int8.onnx").is_file());
-        assert!(!dir.join("._encoder-model.int8.onnx").exists());
-        assert!(!dir.join(".DS_Store").exists());
-
-        let _ = fs::remove_dir_all(&dir);
+            let mut left: Vec<_> = fs::read_dir(&dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            left.sort();
+            assert_eq!(left, *expected, "{case}");
+            assert!(expected.iter().all(|file| dir.join(file).is_file()), "{case}");
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

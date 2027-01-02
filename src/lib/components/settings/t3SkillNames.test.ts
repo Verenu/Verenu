@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { filterSkillNames, isSkillExcluded, skillToken, sortedSkillNames, timeAgo } from './t3SkillNames';
+import { filterSkillNames, isSkillExcluded, sortedSkillNames, timeAgo } from './t3SkillNames';
 
 describe('T3 skill names', () => {
-  it('copies the exact $skill-name token', () => {
-    expect(skillToken('inspect-pr')).toBe('$inspect-pr');
-  });
-
   it('lists unique names alphabetically and drops everything but the name', () => {
     const skills = [
       { name: 'skill-designer', description: 'Create and improve skills.' },
@@ -21,11 +17,6 @@ describe('T3 skill names', () => {
     expect(filterSkillNames(names, '$INSPECT')).toEqual(['inspect-pr', 'pr-inspect']);
     expect(filterSkillNames(names, 'designer')).toEqual(['skill-designer']);
     expect(filterSkillNames(names, '  ')).toEqual(names);
-  });
-
-  it('never matches description text because descriptions are not passed in', () => {
-    const names = sortedSkillNames([{ name: 'inspect-pr' }]);
-    expect(filterSkillNames(names, 'sentinel')).toEqual([]);
   });
 
   it('matches excluded skills case-insensitively', () => {

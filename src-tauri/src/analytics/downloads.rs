@@ -1,4 +1,3 @@
-//! Reports speech and cleanup model downloads, without naming the model.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,11 +17,9 @@ impl DownloadKind {
     }
 }
 
-/// One download from its start to its single final event.
 pub(crate) struct ModelDownload {
     kind: DownloadKind,
     in_setup: bool,
-    /// The analytics session that recorded the start, if any did.
     session: Option<String>,
 }
 
@@ -35,8 +32,6 @@ impl ModelDownload {
     }
 
     pub(crate) fn end<T>(self, app: &tauri::AppHandle, result: &anyhow::Result<T>, cancelled: bool) {
-        // Turning downloads off stops one that is running, and looks like a
-        // plain cancellation in the error.
         let downloads_off = crate::legal_consent::require_local_download().is_err();
         with(app, |analytics| self.report(analytics, result.as_ref().err(), cancelled, downloads_off));
     }
@@ -51,7 +46,6 @@ impl ModelDownload {
     }
 
     fn report(&self, analytics: &Analytics, error: Option<&anyhow::Error>, cancelled: bool, downloads_off: bool) {
-        // An end is only sent with its start, so not after analytics was switched on or off in between.
         if self.session.is_none() || self.session != active_session(analytics) {
             return;
         }
@@ -68,12 +62,10 @@ impl ModelDownload {
     }
 }
 
-/// Changes whenever analytics is switched on or off.
 fn active_session(analytics: &Analytics) -> Option<String> {
     analytics.enabled().then(|| analytics.session_id.lock().ok().map(|id| id.clone())).flatten()
 }
 
-/// Classifies a download error without keeping any of its text.
 fn failure(error: &anyhow::Error) -> &'static str {
     use std::io::ErrorKind;
     for cause in error.chain() {
@@ -131,7 +123,6 @@ mod tests {
         }
     }
 
-    /// Real reqwest errors, from a local server that answers 404, stalls, or is gone.
     #[tokio::test]
     async fn request_errors_become_fixed_reasons() {
         use std::io::{Read, Write};

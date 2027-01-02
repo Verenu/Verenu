@@ -1,4 +1,3 @@
-// Files stay serial within a runner; CI isolates partitions on separate machines.
 export function sessionPartition(args) {
   const value = (flag, fallback) => {
     const index = args.indexOf(flag);

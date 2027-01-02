@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
@@ -44,15 +44,12 @@ use super::transport;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Devices that the Sync page can list as nearby.
 const MOST_NEARBY: usize = 64;
 pub(crate) const MAX_INCOMING_CONNECTIONS: usize = 8;
 pub(crate) const MAX_ACTIVE_MUTE_LEASES: usize = 64;
 pub(crate) fn pairing_busy(has_pending: bool, in_progress: &AtomicBool) -> bool {
     has_pending || in_progress.load(Ordering::Acquire)
 }
-/// No pairing may begin, as this process is about to turn into its next copy. A device that
-/// ends one is still heard.
 static PAIRING_HELD: AtomicBool = AtomicBool::new(false);
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(180);
 const PAIRING_PROMPT_LIFETIME: Duration = Duration::from_secs(180);
@@ -60,13 +57,10 @@ const MAX_BACKOFF: Duration = Duration::from_secs(600);
 const CHANGE_CHECK_INTERVAL: Duration = Duration::from_millis(750);
 const IDLE_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const DISCOVERY_RETRY_INTERVAL: Duration = Duration::from_secs(30);
-/// How often to look whether sync can start after all.
 const START_RETRY: Duration = Duration::from_secs(30);
 /// The system may ask before it hands out the key. After this long, the page says so.
 const KEY_PATIENCE: Duration = Duration::from_secs(3);
-/// During an update the old Verenu may still hold the port for a moment.
 const PORT_PATIENCE: Duration = Duration::from_secs(5);
-/// Addresses kept for each device.
 const MOST_ROUTES: usize = 12;
 const PRIVATE_PORT_START: u16 = 49_152;
 const PRIVATE_PORT_COUNT: u32 = 16_384;
@@ -178,9 +172,7 @@ pub(crate) struct Inner {
     pub pairing_generation: AtomicU64,
     pub sessions: Mutex<HashSet<String>>,
     pub mute_sessions: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    /// The recording that others are asked to be silent for, and what it is called in requests.
     pub mute_dictation: Mutex<Option<(Weak<AtomicBool>, String)>>,
-    /// The devices that this one is silent for.
     pub mute_holders: Mutex<MuteHolders>,
     pub discovered: Mutex<HashMap<String, DiscoveredDevice>>,
     pub status: Mutex<HashMap<String, PeerStatus>>,
@@ -195,18 +187,13 @@ pub(crate) struct Inner {
     pub monitor_started: AtomicBool,
     pub listener_port: AtomicU16,
     pub available: AtomicBool,
-    /// Why sync is not running on this device.
     pub start_trouble: Mutex<Option<Reason>>,
-    /// Something keeps trying to start it.
     pub starting: AtomicBool,
     pub incoming_slots: Arc<Semaphore>,
     pub mute_lease_slots: Arc<Semaphore>,
     pub limits: Arc<Limits>,
-    /// When requests to link were last checked for their age.
     pub introductions_checked: Mutex<Option<Instant>>,
-    /// What the Sync page shows of a sync that is much bigger than normal.
     catching_up: Mutex<HashMap<String, catching_up::Shown>>,
-    /// When the catch-up began that a notification was last considered for.
     catch_ups_told: Mutex<HashMap<String, i64>>,
     pub(super) links: linking::Links,
 }
@@ -335,21 +322,15 @@ fn connection_error(reason: Reason, name: &str, address: SocketAddr, detail: &st
 }
 
 pub(crate) fn should_try_next_address(error: &anyhow::Error) -> bool {
-    Reason::of(error).is_about_the_route() || error.chain().any(|cause| {
-        cause.downcast_ref::<std::io::Error>().is_some_and(|error| matches!(error.kind(),
-            std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset |
-            std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::BrokenPipe |
-            std::io::ErrorKind::TimedOut | std::io::ErrorKind::NotConnected))
-    })
+    Reason::of(error).is_about_the_route()
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct DeviceInfoDto {
     pub uuid: String,
     pub name: String,
     pub port: u16,
     pub tailscale_ips: Vec<String>,
-    /// How the other devices show this one, if another has the same name.
     pub shown_as: Option<String>,
 }
 
@@ -371,17 +352,12 @@ pub struct PeerDto {
     pub last_sync_at: Option<String>,
     pub state: String,
     pub error: Option<String>,
-    /// One of the codes in `failure::Reason`.
     pub reason: Option<&'static str>,
     pub online: bool,
     pub connection_address: Option<String>,
-    /// The kind of network in use right now: `lan` or `tailscale`.
     pub route: Option<&'static str>,
-    /// The device that introduced the two, until they have met directly.
     pub introduced_by: Option<String>,
-    /// It did not let this device silence it the last time.
     pub refuses_mute: bool,
-    /// How far a sync is that is much bigger than normal.
     pub catch_up: Option<super::catch_up::View>,
 }
 
@@ -403,7 +379,6 @@ pub struct SyncStatusSnapshot {
     pub pairing: Option<PairingStateDto>,
     pub discovered: Vec<DiscoveredDto>,
     pub peers: Vec<PeerDto>,
-    /// Devices that a paired device knows.
     pub introductions: Vec<Introduction>,
 }
 
@@ -417,8 +392,7 @@ fn app_badges(app: &AppHandle, data_dir: &std::path::Path) -> Arc<Badges> {
 impl SyncManager {
     pub(crate) fn badges(&self) -> &Badges { &self.inner.badges }
 
-    #[cfg(test)]
-    pub(crate) fn isolated_for_test(app: AppHandle, db: DbHandle, data_dir: PathBuf) -> Self {
+    pub(crate) fn new(app: AppHandle, db: DbHandle, data_dir: PathBuf) -> Self {
         let badges = app_badges(&app, &data_dir);
         Self { inner: Arc::new(Inner {
             db, app, data_dir, badges,
@@ -493,46 +467,7 @@ impl SyncManager {
     }
 
     pub fn start(app: AppHandle, db: DbHandle) -> SyncManager {
-        let data_dir = crate::app_setup::app_data_dir();
-        let inner = Arc::new(Inner {
-            db,
-            app: app.clone(),
-            badges: app_badges(&app, &data_dir),
-            data_dir: data_dir.clone(),
-            identity: RwLock::new(None),
-            pending: tokio::sync::Mutex::new(None),
-            pairing_status: Mutex::new(None),
-            pairing_in_progress: AtomicBool::new(false),
-            pairing_generation: AtomicU64::new(0),
-            sessions: Mutex::new(HashSet::new()),
-            mute_sessions: Mutex::new(HashMap::new()),
-            mute_dictation: Mutex::new(None),
-            mute_holders: Mutex::default(),
-            discovered: Mutex::new(HashMap::new()),
-            status: Mutex::new(HashMap::new()),
-            backoff: Mutex::new(HashMap::new()),
-            dirty: AtomicBool::new(false),
-            last_change: Mutex::new(None),
-            pending_changes: Mutex::new(HashSet::new()),
-            mdns: tokio::sync::Mutex::new(None),
-            page: Mutex::default(),
-            listener_task: tokio::sync::Mutex::new(None),
-            initialize_lock: tokio::sync::Mutex::new(()),
-            monitor_started: AtomicBool::new(false),
-            listener_port: AtomicU16::new(0),
-            available: AtomicBool::new(false),
-            start_trouble: Mutex::new(None),
-            starting: AtomicBool::new(false),
-            incoming_slots: Arc::new(Semaphore::new(MAX_INCOMING_CONNECTIONS)),
-            mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
-            limits: Arc::default(),
-            introductions_checked: Mutex::new(None),
-            catching_up: Mutex::default(),
-            catch_ups_told: Mutex::default(),
-            links: linking::Links::default(),
-        });
-        let manager = SyncManager { inner };
-
+        let manager = Self::new(app, db, crate::app_setup::app_data_dir());
         let init = manager.clone();
         tauri::async_runtime::spawn(async move {
             while crate::legal_consent::require_network().is_err() {
@@ -540,20 +475,15 @@ impl SyncManager {
             }
             init.keep_starting().await;
         });
-        let _ = app;
         manager
     }
 
-    /// Starts sync, and tries again by itself for as long as that can help.
     async fn keep_starting(&self) {
         if self.inner.starting.swap(true, Ordering::AcqRel) { return; }
         while let Err((_, true)) = self.try_start(false).await { tokio::time::sleep(START_RETRY).await; }
         self.inner.starting.store(false, Ordering::Release);
     }
 
-    /// Starts sync if it is not running. An error also says whether trying again by itself can
-    /// help. Nobody wants a system prompt that comes back right after they declined it, and a
-    /// lost key does not return.
     async fn try_start(&self, replace_lost_key: bool) -> std::result::Result<(), (anyhow::Error, bool)> {
         match self.initialize_as(replace_lost_key).await {
             Ok(()) => { self.set_start_trouble(None); Ok(()) }
@@ -568,14 +498,12 @@ impl SyncManager {
         }
     }
 
-    /// Returns what was there before.
     fn set_start_trouble(&self, trouble: Option<Reason>) -> Option<Reason> {
         let last = std::mem::replace(&mut *self.inner.start_trouble.lock().expect("start trouble lock"), trouble);
         if last != trouble { self.inner.emit_devices_changed(); }
         last
     }
 
-    /// For **Try again**: the system may ask for the key once more.
     pub async fn restart(&self) -> Result<()> {
         crate::legal_consent::require_network()?;
         let result = self.try_start(false).await;
@@ -619,7 +547,6 @@ impl SyncManager {
         };
         let identity = read.map_err(|error| anyhow!("identity setup failed: {error}"))??;
         if replace_lost_key && identity.is_ok() {
-            // Agreed with the lost key, so nobody answers there any more. The addresses still hold.
             let conn = self.lock_db()?;
             for line in sync_store::line_keys(&conn)? {
                 if let Some(address) = line.address.and_then(|address| address.parse().ok()) { self.inner.links.remember(&line.device_uuid, address); }
@@ -634,7 +561,6 @@ impl SyncManager {
         loop {
             match TcpListener::bind(("0.0.0.0", preferred)).await {
                 Ok(listener) => return Ok(listener),
-                // Saved addresses use this port, so it is worth a short wait.
                 Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline => tokio::time::sleep(Duration::from_millis(250)).await,
                 Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
                     log::warn!("sync: preferred listener port {preferred} is occupied; using an ephemeral port");
@@ -651,7 +577,6 @@ impl SyncManager {
             let conn = self.lock_db()?;
             let (name, made) = names::choose(stored_device_name(&conn)?.as_deref(), sync_store::made_name(&conn)?.as_deref(), &names::hostname(), &identity.name);
             sync_store::ensure_self_identity(&conn, &identity.uuid, &name)?;
-            // A username from before it was synced has no stamp. Any later choice beats this one.
             let username = store::settings_handle(&self.inner.app).ok().and_then(|settings| settings.get(store::GITHUB_USERNAME));
             if username.is_some_and(|name| name.as_str().is_some_and(|name| !name.is_empty())) && sync_store::get_setting_stamp(&conn, store::GITHUB_USERNAME)?.is_none() {
                 sync_store::set_setting_stamp(&conn, store::GITHUB_USERNAME, 1, &identity.uuid)?;
@@ -666,18 +591,9 @@ impl SyncManager {
             *guard = Some(Arc::new(identity));
         }
 
-        let (uuid, cert, key) = {
-            let guard = self.inner.identity.read().expect("identity lock");
-            let identity = guard.as_ref().ok_or_else(|| anyhow!("identity missing"))?;
-            (
-                identity.uuid.clone(),
-                identity.cert_der().clone(),
-                identity.tls_key(),
-            )
-        };
-        let server_cfg = transport::server_config(cert, key)?;
+        let server_cfg = transport::server_config(identity.cert_der().clone(), identity.tls_key())?;
 
-        let preferred_port = listener_port_for_uuid(&uuid);
+        let preferred_port = listener_port_for_uuid(&identity.uuid);
         let listener = Self::bind_listener(preferred_port).await?;
         let port = listener
             .local_addr()
@@ -692,19 +608,15 @@ impl SyncManager {
             loop {
                 match listener.accept().await {
                     Ok((tcp, from)) => {
-                        // Before anything that costs time or memory.
                         let address = from.ip();
                         let known = accept_inner.links.knows(address);
                         let full = !known && accept_inner.incoming_slots.available_permits() <= limits::RESERVED;
                         if full || !accept_inner.limits.allow_address(Kind::Connect, address) { continue; }
                         let Some(seat) = accept_inner.limits.sit_down(address, known) else { continue };
                         let Ok(consent) = crate::legal_consent::network_permit().await else { continue; };
-                        let permit = match accept_inner.incoming_slots.clone().try_acquire_owned() {
-                            Ok(permit) => permit,
-                            Err(_) => {
-                                log::debug!("sync: incoming connection limit reached");
-                                continue;
-                            }
+                        let Ok(permit) = accept_inner.incoming_slots.clone().try_acquire_owned() else {
+                            log::debug!("sync: incoming connection limit reached");
+                            continue;
                         };
                         let inner = accept_inner.clone();
                         let generation = inner.pairing_generation.load(Ordering::Relaxed);
@@ -757,7 +669,6 @@ impl SyncManager {
             ChangeStamp::read(&conn)?
         };
         *self.inner.last_change.lock().expect("change stamp lock") = Some(initial_change);
-        // The other devices do not notice by themselves that this one is back.
         self.inner.pending_changes.lock().expect("pending changes lock").extend(conn_peers(&self.inner.db).into_iter().map(|peer| peer.device_uuid));
         if !self.inner.monitor_started.swap(true, Ordering::AcqRel) {
             if let Err(error) = self.watch_commits() { log::warn!("sync: changes are only noticed by polling: {error:#}"); }
@@ -787,8 +698,14 @@ impl SyncManager {
             });
         }
 
-        let _ = self.inner.app.emit("verenu:sync-devices-changed", ());
+        self.inner.emit_devices_changed();
         Ok(())
+    }
+
+    fn connector(&self) -> Result<tokio_rustls::TlsConnector> {
+        let guard = self.inner.identity.read().expect("identity lock");
+        let identity = guard.as_ref().ok_or_else(|| anyhow!("sync unavailable"))?;
+        Ok(transport::tls_connector(transport::client_config(identity.cert_der().clone(), identity.tls_key())?))
     }
 
     fn lock_db(&self) -> Result<std::sync::MutexGuard<'_, rusqlite::Connection>> {
@@ -893,7 +810,6 @@ impl SyncManager {
             .unwrap_or_default()
     }
 
-    /// How much of each limit was used at most, in percent.
     #[cfg(test)]
     pub fn limits_used(&self) -> std::collections::BTreeMap<String, u32> {
         self.inner.limits.used.lock().unwrap().iter().map(|(kind, used)| (format!("{kind:?}"), (used * 100.0).ceil() as u32)).collect()
@@ -901,25 +817,17 @@ impl SyncManager {
 
     pub fn device_info(&self) -> DeviceInfoDto {
         let guard = self.inner.identity.read().expect("identity lock");
-        match guard.as_ref() {
-            Some(identity) => DeviceInfoDto {
-                uuid: identity.uuid.clone(),
-                name: identity.name.clone(),
-                port: self.inner.listener_port.load(Ordering::Relaxed),
-                tailscale_ips: if_addrs::get_if_addrs().unwrap_or_default().into_iter()
-                    .filter_map(|interface| match interface.ip() {
-                        IpAddr::V4(ip) if is_tailscale_address(ip) => Some(ip.to_string()),
-                        _ => None,
-                    }).collect(),
-                shown_as: None,
-            },
-            None => DeviceInfoDto {
-                uuid: String::new(),
-                name: String::new(),
-                port: 0,
-                tailscale_ips: Vec::new(),
-                shown_as: None,
-            },
+        let Some(identity) = guard.as_ref() else { return DeviceInfoDto::default() };
+        DeviceInfoDto {
+            uuid: identity.uuid.clone(),
+            name: identity.name.clone(),
+            port: self.inner.listener_port.load(Ordering::Relaxed),
+            tailscale_ips: if_addrs::get_if_addrs().unwrap_or_default().into_iter()
+                .filter_map(|interface| match interface.ip() {
+                    IpAddr::V4(ip) if is_tailscale_address(ip) => Some(ip.to_string()),
+                    _ => None,
+                }).collect(),
+            shown_as: None,
         }
     }
 
@@ -965,7 +873,6 @@ impl SyncManager {
             .map(|peer| {
                 let online = self.inner.links.has(&peer.device_uuid) || discovered.iter().any(|d| d.uuid == peer.device_uuid);
                 let known = status.as_ref().and_then(|s| s.get(&peer.device_uuid)).cloned();
-                // Without its key, this device cannot sync with anyone until they pair again.
                 let state = if start_trouble == Some(Reason::KeyMissing) { PeerStatus { state: PeerState::Error, reason: start_trouble, error: None } } else { known.unwrap_or(PeerStatus {
                         state: PeerState::Offline,
                         reason: None,
@@ -1023,11 +930,8 @@ impl SyncManager {
         }
     }
 
-    /// Tells every device that wants to pair that this one is busy, until `allow_pairing`.
-    /// False if one is pairing already, or if a wrong code still counts.
     #[cfg(lean_tray)]
     pub(crate) fn hold_pairing(&self) -> bool {
-        // Whoever starts pairing looks at all of this while holding this lock.
         self.inner.pending.try_lock().is_ok_and(|pending| {
             let free = !pairing_busy(pending.is_some(), &self.inner.pairing_in_progress) && self.inner.limits.codes_are_settled();
             PAIRING_HELD.store(free, Ordering::Release);
@@ -1040,8 +944,6 @@ impl SyncManager {
         PAIRING_HELD.store(false, Ordering::Release);
     }
 
-    /// Whether the user or another device is in the middle of pairing, or a wrong code still
-    /// counts. The next copy of this process would forget it.
     #[cfg(lean_tray)]
     pub(crate) fn is_pairing(&self) -> bool {
         !self.inner.limits.codes_are_settled() || self.inner.pending.try_lock().map_or(true, |pending| pairing_busy(pending.is_some(), &self.inner.pairing_in_progress))
@@ -1075,13 +977,11 @@ impl SyncManager {
             .map_err(|_| anyhow!("discovery lock poisoned"))?
             .get(&uuid).cloned().unwrap_or_else(|| DiscoveredDevice {
                 uuid, name: "Tailscale device".into(), addresses: vec![address.ip().to_string()],
-                port: address.port(), last_seen_ms: now_ms_u64(),
+                port: address.port(), last_seen_ms: sync_store::now_ms() as u64,
             });
         self.start_pairing_target(target, Some(address)).await
     }
 
-    /// Pairs with a device again that is still in the list. Both keep everything they have.
-    /// This is also what replaces this device's own key after it was lost.
     pub async fn pair_again(&self, peer_uuid: &str) -> Result<String> {
         let name = {
             let conn = self.lock_db()?;
@@ -1094,7 +994,7 @@ impl SyncManager {
         let Some(first) = addresses.first() else {
             return Err(Failure::new(Reason::Offline, "Device is offline or not visible on this network").into());
         };
-        let target = DiscoveredDevice { uuid: peer_uuid.to_string(), name, port: first.port(), addresses: addresses.iter().map(SocketAddr::to_string).collect(), last_seen_ms: now_ms_u64() };
+        let target = DiscoveredDevice { uuid: peer_uuid.to_string(), name, port: first.port(), addresses: addresses.iter().map(SocketAddr::to_string).collect(), last_seen_ms: sync_store::now_ms() as u64 };
         self.start_pairing_target(target, None).await
     }
 
@@ -1141,18 +1041,7 @@ impl SyncManager {
             if let Err(err) = result {
                 log::warn!("sync: pairing failed: {}", format!("{err:#}").replace(&target.name, "the device"));
                 manager.inner.fail_pairing(generation, format!("{err:#}"));
-                manager
-                    .inner
-                    .app
-                    .emit(
-                        "verenu:sync-pair-result",
-                        serde_json::json!({
-                            "uuid": target.uuid,
-                            "ok": false,
-                            "message": format!("{err:#}"),
-                        }),
-                    )
-                    .ok();
+                manager.inner.emit_pair_result(&target.uuid, false, format!("{err:#}"));
             }
             manager.clear_pending_if_generation(generation).await;
             manager.inner.emit_devices_changed();
@@ -1185,12 +1074,7 @@ impl SyncManager {
         if target.addresses.is_empty() {
             return Err(anyhow!("device has no reachable address"));
         }
-        let client_cfg = {
-            let guard = self.inner.identity.read().expect("identity lock");
-            let identity = guard.as_ref().ok_or_else(|| anyhow!("sync unavailable"))?;
-            transport::client_config(identity.cert_der().clone(), identity.tls_key())?
-        };
-        let connector = transport::tls_connector(client_cfg);
+        let connector = self.connector()?;
         let mut tls = None;
         let mut failures = Vec::new();
         let mut reached = Reason::Offline;
@@ -1252,7 +1136,6 @@ impl SyncManager {
             )
             .await?
             {
-                // Whoever answers has made one guess at the code, whatever comes next.
                 Message::PairAccept { spake_msg } if self.inner.limits.try_code() => spake_msg,
                 Message::PairAccept { .. } => return Err(anyhow!(limits::TOO_MANY_CODES)),
                 Message::PairReject { reason } if [nearby::PAGE_CLOSED, limits::TOO_MANY_TRIES, limits::TOO_MANY_CODES].contains(&reason.as_str()) => return Err(anyhow!(reason)),
@@ -1279,94 +1162,42 @@ impl SyncManager {
     }
 
     pub async fn respond_to_pairing(&self, code: String, approve: bool) -> Result<()> {
-        let pending = {
+        let (peer_uuid, peer_name, spake_msg, mut stream, permit, created, generation) = {
             let mut guard = self.inner.pending.lock().await;
             let pending = match guard.take() {
-                Some(PendingPairing::Incoming {
-                    peer_uuid,
-                    peer_name,
-                    spake_msg,
-                    stream,
-                    permit,
-                    created,
-                    generation,
-                }) => {
-                    let mut stream = stream;
-                    if !approve {
-                        let _ = send_message(
-                            &mut stream,
-                            Message::PairReject {
-                                reason: "declined".to_string(),
-                            },
-                        )
-                        .await;
-                        self.inner
-                            .app
-                            .emit(
-                                "verenu:sync-pair-result",
-                                serde_json::json!({ "uuid": peer_uuid, "ok": false, "message": "Pairing declined" }),
-                            )
-                            .ok();
-                        self.inner.clear_pairing_status(generation);
-                        return Ok(());
-                    }
-                    (
-                        peer_uuid, peer_name, spake_msg, stream, created, generation, permit,
-                    )
-                }
-                Some(outgoing @ PendingPairing::Outgoing { .. }) => {
-                    *guard = Some(outgoing);
-                    return Err(anyhow!("no incoming pairing request to respond to"));
-                }
-                None => {
+                Some(PendingPairing::Incoming { peer_uuid, peer_name, spake_msg, stream, permit, created, generation }) =>
+                    (peer_uuid, peer_name, spake_msg, stream, permit, created, generation),
+                other => {
+                    *guard = other;
                     return Err(anyhow!("no incoming pairing request to respond to"));
                 }
             };
+            if !approve {
+                let (peer_uuid, .., mut stream, _permit, _, generation) = pending;
+                reject(&mut stream, "declined").await;
+                self.inner.emit_pair_result(&peer_uuid, false, "Pairing declined".into());
+                self.inner.clear_pairing_status(generation);
+                return Ok(());
+            }
             self.inner
                 .pairing_in_progress
                 .store(true, Ordering::Release);
             pending
         };
         let _pairing_guard = PairingInProgressGuard(&self.inner.pairing_in_progress);
-        let (peer_uuid, peer_name, spake_msg, mut stream, created, generation, permit) = pending;
         self.inner.update_pairing_phase(generation, "verifying");
-        let identity = match self.identity_exchange() {
-            Ok(identity) => identity,
+        let prepared = self.identity_exchange().and_then(|identity| {
+            let (responder_msg, cipher) = pairing::responder_start(&code, &spake_msg)?;
+            if !self.inner.limits.try_code() { return Err(anyhow!(limits::TOO_MANY_CODES)); }
+            Ok((identity, responder_msg, cipher))
+        });
+        let (identity, responder_msg, cipher) = match prepared {
+            Ok(prepared) => prepared,
             Err(err) => {
-                self.restore_incoming_pairing(PendingPairing::Incoming {
-                    peer_uuid,
-                    peer_name,
-                    spake_msg,
-                    stream,
-                    permit,
-                    created,
-                    generation,
-                })
-                .await;
+                self.restore_incoming_pairing(PendingPairing::Incoming { peer_uuid, peer_name, spake_msg, stream, permit, created, generation }).await;
                 return Err(err);
             }
         };
-        let (responder_msg, cipher) = match pairing::responder_start(&code, &spake_msg) {
-            Ok(result) => result,
-            Err(err) => {
-                self.restore_incoming_pairing(PendingPairing::Incoming {
-                    peer_uuid,
-                    peer_name,
-                    spake_msg,
-                    stream,
-                    permit,
-                    created,
-                    generation,
-                })
-                .await;
-                return Err(err);
-            }
-        };
-        // Another attempt may have used up the last one since the request came in.
-        if !self.inner.limits.try_code() {
-            self.restore_incoming_pairing(PendingPairing::Incoming { peer_uuid, peer_name, spake_msg, stream, permit, created, generation }).await;
-            return Err(anyhow!(limits::TOO_MANY_CODES));
-        }
         let result = match tokio::time::timeout(
             PAIRING_TIMEOUT,
             pairing::responder_exchange(&mut stream, &cipher, responder_msg, &identity, &peer_uuid),
@@ -1384,36 +1215,18 @@ impl SyncManager {
                 });
                 if let Err(err) = self.complete_pairing(outcome, generation).await {
                     self.inner.fail_pairing(generation, format!("{err:#}"));
-                    let _ = send_message(
-                        &mut stream,
-                        Message::Error {
-                            message: "Could not save paired device trust".to_string(),
-                        },
-                    )
-                    .await;
+                    refuse(&mut stream, "Could not save paired device trust").await;
                     return Err(err);
                 }
                 if let Some(route) = route {
                     self.remember_routes(&peer_uuid, &[route], true);
                 }
                 send_message(&mut stream, Message::PairComplete).await?;
-                self.inner
-                    .app
-                    .emit(
-                        "verenu:sync-pair-result",
-                        serde_json::json!({ "uuid": peer_uuid, "ok": true, "message": format!("Paired with {peer_name}") }),
-                    )
-                    .ok();
+                self.inner.emit_pair_result(&peer_uuid, true, format!("Paired with {peer_name}"));
             }
             Err(err) => {
                 self.inner.fail_pairing(generation, format!("{err:#}"));
-                self.inner
-                    .app
-                    .emit(
-                        "verenu:sync-pair-result",
-                        serde_json::json!({ "uuid": peer_uuid, "ok": false, "message": format!("{err:#}") }),
-                    )
-                    .ok();
+                self.inner.emit_pair_result(&peer_uuid, false, format!("{err:#}"));
                 return Err(err);
             }
         }
@@ -1421,39 +1234,21 @@ impl SyncManager {
     }
 
     async fn restore_incoming_pairing(&self, pending_pairing: PendingPairing) {
-        let PendingPairing::Incoming {
-            peer_uuid,
-            peer_name,
-            spake_msg,
-            stream,
-            permit,
-            created,
-            generation,
-        } = pending_pairing
-        else {
-            return;
-        };
         let mut pending = self.inner.pending.lock().await;
-        if pending.is_none() && self.inner.pairing_generation.load(Ordering::Relaxed) == generation
+        let PendingPairing::Incoming { peer_uuid, peer_name, generation, .. } = &pending_pairing else { return };
+        if pending.is_none() && self.inner.pairing_generation.load(Ordering::Relaxed) == *generation
         {
-            *pending = Some(PendingPairing::Incoming {
-                peer_uuid: peer_uuid.clone(),
-                peer_name: peer_name.clone(),
-                spake_msg,
-                stream,
-                permit,
-                created,
-                generation,
-            });
-            self.inner.set_pairing_status(PairingStatus {
+            let status = PairingStatus {
                 kind: "incoming",
                 phase: "awaiting_code",
                 peer_uuid: peer_uuid.clone(),
                 peer_name: peer_name.clone(),
                 code: None,
                 error: None,
-                generation,
-            });
+                generation: *generation,
+            };
+            *pending = Some(pending_pairing);
+            self.inner.set_pairing_status(status);
             self.inner.emit_devices_changed();
         }
     }
@@ -1480,15 +1275,12 @@ impl SyncManager {
             sync_store::seed_setting_stamps(&tx, &self.device_uuid(), &keys)?;
             tx.commit()?;
         }
-        // A link from an earlier pairing remembers positions that no longer hold.
         self.inner.links.close(&outcome.device_uuid);
         drop(_pairing_generation_guard);
-        // Whether to look around depends on whether there is anyone to look for.
         self.update_nearby(false).await;
         if let Ok(routes) = self.addr_candidates_for_peer(&outcome.device_uuid) {
             self.remember_routes(&outcome.device_uuid, &routes, false);
         }
-        // Pairing the same device again keeps what someone chose since.
         let muting = is_new && self.turn_on_muting();
         self.clear_pending_if_generation(generation).await;
         self.inner.clear_pairing_status(generation);
@@ -1541,12 +1333,7 @@ impl SyncManager {
 
     async fn clear_pending_if_generation(&self, generation: u64) {
         let mut guard = self.inner.pending.lock().await;
-        let stored_generation = match guard.as_ref() {
-            Some(PendingPairing::Outgoing { generation: g, .. }) => Some(*g),
-            Some(PendingPairing::Incoming { generation: g, .. }) => Some(*g),
-            None => None,
-        };
-        if stored_generation == Some(generation) {
+        if matches!(guard.as_ref(), Some(PendingPairing::Outgoing { generation: stored, .. } | PendingPairing::Incoming { generation: stored, .. }) if *stored == generation) {
             *guard = None;
         }
     }
@@ -1557,13 +1344,10 @@ impl SyncManager {
             return Err(anyhow!("Wait for pairing to finish before removing a device"));
         }
         let addresses = self.addr_candidates_for_peer(&peer_uuid)?;
-        let peer = {
+        let (peer, pairing_id) = {
             let conn = self.lock_db()?;
-            sync_store::get_peer(&conn, &peer_uuid)?.ok_or_else(|| anyhow!("that device is not paired"))?
-        };
-        let pairing_id = {
-            let conn = self.lock_db()?;
-            sync_store::pairing_id(&conn, &peer_uuid)?.flatten()
+            let peer = sync_store::get_peer(&conn, &peer_uuid)?.ok_or_else(|| anyhow!("that device is not paired"))?;
+            (peer, sync_store::pairing_id(&conn, &peer_uuid)?.flatten())
         };
         if let Err(err) = self.send_unpair(&peer, &addresses, pairing_id).await {
             log::info!("sync: unpair notification to {peer_uuid} failed (harmless): {err:#}");
@@ -1580,28 +1364,15 @@ impl SyncManager {
             forget_routes(&self.inner.app, &peer_uuid);
         }
         drop(pending);
-        {
-            let mut status = self
-                .inner
-                .status
-                .lock()
-                .map_err(|_| anyhow!("status lock poisoned"))?;
-            status.remove(&peer_uuid);
-        }
+        self.inner.status.lock().map_err(|_| anyhow!("status lock poisoned"))?.remove(&peer_uuid);
         self.update_nearby(false).await;
-        // The others hear that this device no longer knows it.
         self.inner.links.look();
         self.inner.emit_devices_changed();
         Ok(())
     }
 
     async fn send_unpair(&self, peer: &SyncPeer, addresses: &[SocketAddr], pairing_id: Option<String>) -> Result<()> {
-        let (cert, key) = {
-            let guard = self.inner.identity.read().expect("identity lock");
-            let identity = guard.as_ref().ok_or_else(|| anyhow!("sync unavailable"))?;
-            (identity.cert_der().clone(), identity.tls_key())
-        };
-        let connector = transport::tls_connector(transport::client_config(cert, key)?);
+        let connector = self.connector()?;
         for addr in addresses {
             let consent = crate::legal_consent::network_permit().await?;
             let tcp = match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)).await {
@@ -1653,7 +1424,6 @@ impl SyncManager {
         Ok(unique_routes(addresses))
     }
 
-    /// `newest` moves known ones to the front as well.
     fn remember_routes(&self, peer_uuid: &str, addresses: &[SocketAddr], newest: bool) {
         let Ok(conn) = self.lock_db() else { return };
         if !matches!(sync_store::get_peer(&conn, peer_uuid), Ok(Some(_))) { return; }
@@ -1778,7 +1548,6 @@ impl SyncManager {
         Ok(())
     }
 
-    /// A paired device says what it is called.
     fn note_peer_name(&self, peer_uuid: &str, name: &str) {
         let name = names::tidy(name);
         if name.is_empty() { return; }
@@ -1794,7 +1563,6 @@ impl SyncManager {
         self.inner.links.check_soon();
     }
 
-    /// Notes local changes for every paired device and wakes the running links.
     fn check_for_changes(&self) {
         let stamp = self.lock_db().and_then(|conn| ChangeStamp::read(&conn));
         let mut dirty = self.inner.dirty.swap(false, Ordering::Relaxed);
@@ -1848,7 +1616,6 @@ impl SyncManager {
                         || self.addr_candidates_for_peer(&peer.device_uuid).is_ok_and(|routes| !routes.is_empty())
                 })
                 .filter(|peer| {
-                    // One of the two starts. If the other one cannot see this device, it is always this one.
                     let waits_for_us = hidden && discovered.contains(&peer.device_uuid) && !should_auto_initiate(&device_uuid, &peer.device_uuid);
                     let (starts, waits) = if waits_for_us { (&peer.device_uuid, &device_uuid) } else { (&device_uuid, &peer.device_uuid) };
                     automatic_session_due(
@@ -1885,7 +1652,6 @@ impl SyncManager {
         }
     }
 
-    /// `trigger` is `manual` for Sync now and `automatic` for background syncs.
     pub async fn sync_to_peer(&self, peer_uuid: &str, trigger: &'static str) -> Result<()> {
         crate::legal_consent::require_network()?;
         if peer_uuid == self.device_uuid() {
@@ -1894,7 +1660,6 @@ impl SyncManager {
         let replacing = trigger == linking::REPLACE;
         if !replacing && trigger != linking::CONNECT && self.inner.links.has(peer_uuid) {
             let result = self.await_link(peer_uuid, None, trigger == "manual").await;
-            // A connection may still get through where packets do not.
             if result.is_ok() || !self.inner.links.uses_packets(peer_uuid) {
                 if let Err(error) = &result { self.set_problem(peer_uuid, Reason::of(error), &format!("{error:#}")); }
                 return result;
@@ -1926,7 +1691,6 @@ impl SyncManager {
         }?;
 
         if replacing {
-            // Whichever gets through first wins: the old connection or a new one.
             return tokio::select! {
                 () = self.unstuck(peer_uuid) => Ok(()),
                 result = self.run_client_session(&peer, &addrs, false, if self.inner.links.uses_packets(peer_uuid) { linking::ONCE } else { linking::PATIENTLY }) => result.map(|_| ()),
@@ -1935,7 +1699,6 @@ impl SyncManager {
         if trigger == linking::CONNECT {
             let result = self.run_client_session(&peer, &addrs, false, linking::BRIEFLY).await.map(|_| ());
             if let Err(error) = &result {
-                // The line still open belongs to a key that is no longer in use there.
                 if Reason::of(error) == Reason::KeyChanged {
                     self.inner.links.close(peer_uuid);
                     self.bump_backoff(peer_uuid);
@@ -1966,28 +1729,11 @@ impl SyncManager {
             }
             Ok(Some(summary)) => {
                 self.remember_routes(peer_uuid, &addrs, false);
-                {
-                    let conn = self.lock_db()?;
-                    let _ = sync_store::mark_peer_synced(&conn, peer_uuid, 0);
-                    let _ = sync_store::compact_log(&conn);
-                }
-                self.reset_backoff(peer_uuid);
-                self.set_status(peer_uuid, PeerState::Synced);
-                if summary.applied.applied > 0 || summary.settings_applied > 0 {
-                    self.inner
-                        .app
-                        .emit(
-                            "verenu:sync-data-changed",
-                            serde_json::json!({ "tables": summary.applied.touched_tables() }),
-                        )
-                        .ok();
-                }
+                self.finish_session(Some(self.lock_db()?), peer_uuid, &summary);
                 Ok(())
             }
-            // The other device got through first, or a silent line is still waiting for its signal.
             Err(dialed) if self.inner.links.has(peer_uuid) => {
                 let result = self.await_link(peer_uuid, None, manual).await;
-                // The attempt to connect knows more about why than the silence does.
                 if result.is_err() { self.set_problem(peer_uuid, Reason::of(&dialed), &format!("{dialed:#}")); }
                 result
             }
@@ -1996,6 +1742,18 @@ impl SyncManager {
                 self.note_failure(peer_uuid, "session failed", &err);
                 Err(err)
             }
+        }
+    }
+
+    fn finish_session(&self, conn: Option<std::sync::MutexGuard<'_, rusqlite::Connection>>, peer_uuid: &str, summary: &engine::SessionSummary) {
+        if let Some(conn) = conn {
+            let _ = sync_store::mark_peer_synced(&conn, peer_uuid, 0);
+            let _ = sync_store::compact_log(&conn);
+        }
+        self.reset_backoff(peer_uuid);
+        self.set_status(peer_uuid, PeerState::Synced);
+        if summary.applied.applied > 0 || summary.settings_applied > 0 {
+            let _ = self.inner.app.emit("verenu:sync-data-changed", serde_json::json!({ "tables": summary.applied.touched_tables() }));
         }
     }
 
@@ -2027,7 +1785,6 @@ impl SyncManager {
 
     fn set_status(&self, peer_uuid: &str, state: PeerState) { self.show(peer_uuid, PeerStatus { state, reason: None, error: None }); }
 
-    /// A device that is away is offline, not in trouble.
     fn set_problem(&self, peer_uuid: &str, reason: Reason, error: &str) {
         let state = if reason.is_failure() { PeerState::Error } else { PeerState::Offline };
         self.show(peer_uuid, PeerStatus { state, reason: Some(reason), error: Some(error.to_string()) });
@@ -2044,11 +1801,9 @@ impl SyncManager {
         self.inner.app.emit("verenu:sync-status", news).ok();
     }
 
-    /// Logs, saves, and shows why a device could not be synced with.
     fn note_failure(&self, peer_uuid: &str, what: &str, error: &anyhow::Error) {
         let (reason, message) = (Reason::of(error), format!("{error:#}"));
         let level = if reason.is_failure() { log::Level::Warn } else { log::Level::Info };
-        // What a device is called is for the screen, not for the log.
         let name = self.lock_db().ok().and_then(|conn| sync_store::get_peer(&conn, peer_uuid).ok().flatten()).map(|peer| peer.name).filter(|name| !name.is_empty());
         let logged = name.map_or_else(|| message.clone(), |name| message.replace(&name, "the device"));
         log::log!(level, "sync: {what} with {peer_uuid} ({}): {logged}", reason.as_str());
@@ -2071,7 +1826,6 @@ impl SyncManager {
     fn keeps_failing(&self, peer_uuid: &str) -> bool { self.inner.backoff.lock().is_ok_and(|backoff| backoff.get(peer_uuid).is_some_and(|entry| entry.failures > 1)) }
 
     fn bump_backoff(&self, peer_uuid: &str) {
-        // A call goes on by itself and costs less than looking for a connection.
         let calling = self.can_call(peer_uuid);
         let waiting = !calling && self.has_changes_for(peer_uuid);
         let mut backoff = match self.inner.backoff.lock() {
@@ -2091,7 +1845,6 @@ impl SyncManager {
         let secs = base
             .saturating_mul(1u64 << entry.failures.saturating_sub(1).min(if calling { 9 } else { 5 }))
             .min(MAX_BACKOFF.as_secs());
-        // Changes that wait are worth a few small packets every now and then.
         let urgent = entry.failures < 60 && waiting;
         entry.next_attempt = Instant::now() + if urgent { Duration::from_secs(secs).min(linking::URGENT_RETRY) } else { Duration::from_secs(secs) };
     }
@@ -2118,6 +1871,10 @@ impl Drop for PairingInProgressGuard<'_> {
 impl Inner {
     pub(crate) fn emit_devices_changed(&self) {
         let _ = self.app.emit("verenu:sync-devices-changed", ());
+    }
+
+    fn emit_pair_result(&self, uuid: &str, ok: bool, message: String) {
+        let _ = self.app.emit("verenu:sync-pair-result", serde_json::json!({ "uuid": uuid, "ok": ok, "message": message }));
     }
 
     fn set_pairing_status(&self, status: PairingStatus) {
@@ -2173,31 +1930,12 @@ pub(crate) fn connection_candidates(
     peer_uuid: &str,
 ) -> Vec<SocketAddr> {
     let stable_port = listener_port_for_uuid(peer_uuid);
-    let mut candidates = Vec::new();
-    for address in addresses {
-        let Ok(parsed) = address.parse::<SocketAddr>() else {
-            let Ok(ip) = address.parse::<std::net::IpAddr>() else {
-                continue;
-            };
-            for port in [stable_port, advertised_port] {
-                let candidate = SocketAddr::new(ip, port);
-                if !candidates.contains(&candidate) {
-                    candidates.push(candidate);
-                }
-            }
-            continue;
-        };
-        for port in [stable_port, advertised_port] {
-            let candidate = SocketAddr::new(parsed.ip(), port);
-            if !candidates.contains(&candidate) {
-                candidates.push(candidate);
-            }
-        }
-    }
-    candidates
+    let candidates = addresses.iter()
+        .filter_map(|address| address.parse::<SocketAddr>().map(|address| address.ip()).or_else(|_| address.parse::<IpAddr>()).ok())
+        .flat_map(|ip| [stable_port, advertised_port].map(|port| SocketAddr::new(ip, port)));
+    unique_routes(candidates)
 }
 
-/// The newest are at the end, and the oldest make room.
 pub(crate) fn add_routes(saved: &mut Vec<serde_json::Value>, addresses: &[SocketAddr], newest: bool) {
     for address in addresses.iter().rev() {
         let ip = address.ip();
@@ -2217,7 +1955,7 @@ pub(crate) fn route_kind(address: SocketAddr) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn unique_routes(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+pub(crate) fn unique_routes(addresses: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
     let mut unique = Vec::new();
     for address in addresses {
         if !unique.contains(&address) {
@@ -2268,13 +2006,6 @@ pub(crate) fn discovered_addresses(
     result
 }
 
-fn now_ms_u64() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn state_string(state: PeerState) -> String {
     match state {
         PeerState::Offline => "offline".to_string(),
@@ -2286,32 +2017,21 @@ fn state_string(state: PeerState) -> String {
 }
 
 fn conn_peers(db: &DbHandle) -> Vec<SyncPeer> {
-    let conn = match db.lock() {
-        Ok(conn) => conn,
-        Err(_) => return Vec::new(),
-    };
-    sync_store::list_peers(&conn).unwrap_or_default()
+    db.lock().ok().and_then(|conn| sync_store::list_peers(&conn).ok()).unwrap_or_default()
 }
 
 fn stored_device_name(conn: &rusqlite::Connection) -> Result<Option<String>> {
-    let name: Option<String> = conn
-        .query_row("SELECT name FROM sync_identity LIMIT 1", [], |r| r.get(0))
-        .optional()?;
-    Ok(name)
+    Ok(conn.query_row("SELECT name FROM sync_identity LIMIT 1", [], |r| r.get(0)).optional()?)
+}
+
+fn listed_uuid(fullname: &str) -> &str {
+    let instance = fullname.split('.').next().unwrap_or("");
+    instance.strip_prefix("verenu-").unwrap_or(instance)
 }
 
 fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
-    let uuid = info
-        .get_property_val_str("uuid")
-        .map(str::to_string)
-        .or_else(|| {
-            let instance_name = info.get_fullname().split('.').next().unwrap_or("");
-            let instance = instance_name
-                .strip_prefix("verenu-")
-                .unwrap_or(instance_name);
-            (!instance.is_empty()).then(|| instance.to_string())
-        });
-    let Some(uuid) = uuid else { return };
+    let listed = listed_uuid(info.get_fullname());
+    let uuid = info.get_property_val_str("uuid").unwrap_or(listed).to_string();
     let self_uuid = {
         let guard = inner.identity.read().expect("identity lock");
         match guard.as_ref() {
@@ -2320,8 +2040,7 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
         }
     };
     // An entry is taken off the list by its instance name, so the two have to agree.
-    let instance = info.get_fullname().split('.').next().unwrap_or("");
-    if uuid == self_uuid || uuid.is_empty() || instance.strip_prefix("verenu-").unwrap_or(instance) != uuid {
+    if uuid == self_uuid || uuid.is_empty() || listed != uuid {
         return;
     }
     let name = info
@@ -2336,66 +2055,31 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
         port,
     );
 
-    // Asked before the list is locked, which others wait for.
     let paired = inner.db.lock().is_ok_and(|conn| sync_store::get_peer(&conn, &uuid).is_ok_and(|peer| peer.is_some()));
     let changed = {
         let mut map = match inner.discovered.lock() {
             Ok(map) => map,
             Err(_) => return,
         };
-        match map.get(&uuid) {
-            Some(existing) => {
-                let changed = existing.name != name
-                    || existing.port != port
-                    || existing.addresses != addresses;
-                let entry = map.get_mut(&uuid).expect("checked above");
-                entry.name = name.clone();
-                entry.port = port;
-                entry.addresses = addresses.clone();
-                entry.last_seen_ms = now_ms_u64();
-                changed
-            }
-            // Anyone can announce as many devices as they like.
-            None if map.len() >= MOST_NEARBY && !paired => return,
-            None => {
-                map.insert(
-                    uuid.clone(),
-                    DiscoveredDevice {
-                        uuid: uuid.clone(),
-                        name: name.clone(),
-                        addresses: addresses.clone(),
-                        port,
-                        last_seen_ms: now_ms_u64(),
-                    },
-                );
-                true
-            }
-        }
+        let known = map.get(&uuid);
+        if known.is_none() && map.len() >= MOST_NEARBY && !paired { return; }
+        let changed = known.is_none_or(|known| known.name != name || known.port != port || known.addresses != addresses);
+        map.insert(uuid.clone(), DiscoveredDevice { uuid: uuid.clone(), name, addresses: addresses.clone(), port, last_seen_ms: sync_store::now_ms() as u64 });
+        changed
     };
     if changed {
         inner.emit_devices_changed();
     }
 
-    // A line that runs over another network may be faster here.
     if changed && paired { inner.links.lines.learn(&uuid, connection_candidates(&addresses, port, &uuid)); }
-    // Versions before this one cannot see this device while its page is closed, so they wait for it.
     let hidden = !inner.page.lock().expect("page lock").is_open(Instant::now());
     if !paired || !(hidden || should_auto_initiate(&self_uuid, &uuid)) {
         return;
     }
-    let due = inner
-        .backoff
-        .lock()
-        .map(|backoff| match backoff.get(&uuid) {
-            Some(entry) => Instant::now() >= entry.next_attempt,
-            None => true,
-        })
-        .unwrap_or(false);
-    if !due {
+    if !inner.backoff.lock().is_ok_and(|backoff| backoff.get(&uuid).is_none_or(|entry| Instant::now() >= entry.next_attempt)) {
         return;
     }
     let inner = inner.clone();
-    let uuid = uuid.clone();
     tauri::async_runtime::spawn(async move {
         let _ = SyncManager { inner }.sync_to_peer(&uuid, "automatic").await;
     });
@@ -2422,7 +2106,6 @@ async fn handle_connection(
             return;
         }
     };
-    // A paired device has proven who it is, and counts for itself from here on.
     let paired = conn_peers(&inner.db).into_iter().find(|peer| peer.cert_fp == peer_fp);
     if let Some(peer) = &paired {
         inner.limits.give_back(Kind::Connect, address);
@@ -2435,7 +2118,6 @@ async fn handle_connection(
         },
         None => None,
     };
-    // Kept for as long as the connection takes one of the few places.
     let permit = (permit, seat, device_seat);
     if tls.get_ref().1.alpn_protocol() == Some(transport::LINK) {
         transport::keep_open(tls.get_ref().0);
@@ -2496,15 +2178,17 @@ async fn handle_connection(
             }
         }
         _ => {
-            let _ = send_message(
-                &mut tls,
-                Message::Error {
-                    message: "unexpected first message".to_string(),
-                },
-            )
-            .await;
+            refuse(&mut tls, "unexpected first message").await;
         }
     }
+}
+
+async fn refuse(tls: &mut TlsStream<tokio::net::TcpStream>, message: impl Into<String>) {
+    let _ = send_message(tls, Message::Error { message: message.into() }).await;
+}
+
+async fn reject(tls: &mut TlsStream<tokio::net::TcpStream>, reason: impl Into<String>) {
+    let _ = send_message(tls, Message::PairReject { reason: reason.into() }).await;
 }
 
 async fn handle_incoming_pairing(
@@ -2517,28 +2201,18 @@ async fn handle_incoming_pairing(
     permit: limits::Place,
 ) {
     if protocol != PROTOCOL_VERSION {
-        let _ = send_message(
-            &mut tls,
-            Message::PairReject {
-                reason: format!("One of these devices has a much older Verenu. Update Verenu on both and try again. (protocol version {protocol} not supported)"),
-            },
-        )
-        .await;
-        return;
+        return reject(&mut tls, format!("One of these devices has a much older Verenu. Update Verenu on both and try again. (protocol version {protocol} not supported)")).await;
     }
-    // Whoever knows the address must not get further than whoever only sees the list.
     if !inner.page.lock().expect("page lock").is_open(Instant::now()) {
         log::info!("sync: a pairing request was refused, because the Sync page is not open");
-        let _ = send_message(&mut tls, Message::PairReject { reason: nearby::PAGE_CLOSED.to_string() }).await;
-        return;
+        return reject(&mut tls, nearby::PAGE_CLOSED).await;
     }
     let Ok(address) = tls.get_ref().0.peer_addr().map(|from| from.ip()) else { return };
     let too_often = if !inner.limits.may_try_code() { Some(limits::TOO_MANY_CODES) }
         else if !inner.limits.allow_address(Kind::Pair, address) { Some(limits::TOO_MANY_TRIES) } else { None };
     if let Some(reason) = too_often {
         log::info!("sync: a pairing request was refused, because there were too many");
-        let _ = send_message(&mut tls, Message::PairReject { reason: reason.to_string() }).await;
-        return;
+        return reject(&mut tls, reason).await;
     }
     let peer_name = Some(names::tidy(&peer_name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "Verenu device".to_string());
     let generation;
@@ -2548,10 +2222,8 @@ async fn handle_incoming_pairing(
             let _ = send_message(&mut tls, Message::PairBusy).await;
             return;
         }
-        // The page may have closed while this waited for its turn.
         if !inner.page.lock().expect("page lock").is_open(Instant::now()) {
-            let _ = send_message(&mut tls, Message::PairReject { reason: nearby::PAGE_CLOSED.to_string() }).await;
-            return;
+            return reject(&mut tls, nearby::PAGE_CLOSED).await;
         }
         generation = inner.pairing_generation.fetch_add(1, Ordering::Relaxed) + 1;
         *pending = Some(PendingPairing::Incoming {
@@ -2609,55 +2281,28 @@ async fn handle_sync_hello(
             .flatten()
     })();
     let Some(peer) = peer else {
-        let _ = send_message(
-            &mut tls,
-            Message::Error {
-                message: "not paired with this device".to_string(),
-            },
-        )
-        .await;
-        return;
+        return refuse(&mut tls, "not paired with this device").await;
     };
     if peer.cert_fp != peer_fp {
         log::warn!(
             "sync: fingerprint mismatch for {} - rejecting connection",
             hello.device_uuid
         );
-        let _ = send_message(
-            &mut tls,
-            Message::Error {
-                message: "certificate does not match the paired device".to_string(),
-            },
-        )
-        .await;
-        return;
+        return refuse(&mut tls, "certificate does not match the paired device").await;
     }
     if hello.protocol != PROTOCOL_VERSION {
-        let _ = send_message(
-            &mut tls,
-            Message::Error {
-                message: format!(
-                    "One of these devices has a much older Verenu. Update Verenu on both and try again. (peer speaks sync protocol v{}, this device speaks v{PROTOCOL_VERSION})",
-                    hello.protocol
-                ),
-            },
-        )
+        return refuse(&mut tls, format!(
+            "One of these devices has a much older Verenu. Update Verenu on both and try again. (peer speaks sync protocol v{}, this device speaks v{PROTOCOL_VERSION})",
+            hello.protocol
+        ))
         .await;
-        return;
     }
     let session_available = {
         let mut sessions = inner.sessions.lock().expect("sessions lock");
         sessions.insert(hello.device_uuid.clone())
     };
     if !session_available {
-        let _ = send_message(
-            &mut tls,
-            Message::Error {
-                message: "a sync session with this device is already running".to_string(),
-            },
-        )
-        .await;
-        return;
+        return refuse(&mut tls, "a sync session with this device is already running").await;
     }
     let _session_guard = SessionGuard(inner.clone(), hello.device_uuid.clone());
     let manager = SyncManager {
@@ -2676,20 +2321,7 @@ async fn handle_sync_hello(
         Err(_) => Err(Failure::new(Reason::NoAnswer, format!("sync session with {} timed out", peer.name)).into()),
     };
     match result {
-        Ok(summary) => {
-            if let Ok(conn) = inner.db.lock() {
-                let _ = sync_store::mark_peer_synced(&conn, &peer.device_uuid, 0);
-                let _ = sync_store::compact_log(&conn);
-            }
-            manager.reset_backoff(&peer.device_uuid);
-            manager.set_status(&peer.device_uuid, PeerState::Synced);
-            if summary.applied.applied > 0 || summary.settings_applied > 0 {
-                let _ = inner.app.emit(
-                    "verenu:sync-data-changed",
-                    serde_json::json!({ "tables": summary.applied.touched_tables() }),
-                );
-            }
-        }
+        Ok(summary) => manager.finish_session(inner.db.lock().ok(), &peer.device_uuid, &summary),
         Err(err) => {
             manager.note_failure(&peer.device_uuid, "incoming session failed", &err);
         }
@@ -2742,7 +2374,6 @@ impl SyncHost for ManagerHost {
     }
 
     fn hear_news(&self, key: &str, value: &serde_json::Value) {
-        // Others may not be connected to the device that said it.
         let new = if key == "github" { crate::commands::github::hear_contributions(&self.settings, value) } else { crate::commands::hear_about_updates(&self.settings, key, value) };
         if new {
             if let Some(manager) = self.app.try_state::<SyncManager>() { manager.mark_dirty(); }

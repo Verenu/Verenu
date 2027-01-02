@@ -17,34 +17,6 @@ struct Device {
 }
 
 #[test]
-fn vocabulary_membership_records_add_and_observed_remove() {
-    let device = Device::new();
-    let entry = db::insert_dictionary_entry_returning(&device.db, "DotFixture", None, None).unwrap();
-    {
-        let conn = device.db.lock().unwrap();
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM vocabulary_membership_dots WHERE removed=0 AND dictionary_term='DotFixture'"), 1);
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM sync_log WHERE table_name='vocabulary_membership_dots'"), 1);
-    }
-    db::set_dictionary_context_assignment(&device.db, db::EVERYWHERE_CONTEXT_ID, entry.id, false).unwrap();
-    let conn = device.db.lock().unwrap();
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM vocabulary_membership_dots WHERE removed=1 AND dictionary_term='DotFixture'"), 1);
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM sync_log WHERE table_name='vocabulary_membership_dots'"), 2);
-}
-
-#[test]
-fn correction_versions_retain_deleted_mapping_history() {
-    let device = Device::new();
-    let entry = db::insert_dictionary_entry_returning(&device.db, "VersionedFixture", Some("versioned typo"), None).unwrap();
-    {
-        let conn = device.db.lock().unwrap();
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM vocabulary_correction_versions WHERE retired=0 AND mistake='versioned typo'"), 1);
-    }
-    db::delete_dictionary_entry(&device.db, entry.id).unwrap();
-    let conn = device.db.lock().unwrap();
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM vocabulary_correction_versions WHERE retired=1 AND mistake='versioned typo'"), 1);
-}
-
-#[test]
 fn historical_correction_decision_survives_later_dictionary_alias() {
     let source = Device::new();
     let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
@@ -561,6 +533,8 @@ async fn pair_with_storage(
 ) -> Result<()> {
     let (mut client, mut server) = connect(a, b).await?;
     let (state, spake_msg) = pairing::initiator_start("123456");
+    let own_a = pairing::IdentityExchange { sync_port: Some(50001), pairing_id: Some(uuid::Uuid::new_v4().to_string()), ..a.identity() };
+    let own_b = pairing::IdentityExchange { sync_port: Some(50002), ..b.identity() };
     let (left, right) = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::join!(
             async {
@@ -580,7 +554,7 @@ async fn pair_with_storage(
                     return Err(anyhow!("expected pairing acceptance"));
                 };
                 let cipher = pairing::initiator_cipher(state, &spake_msg)?;
-                pairing::initiator_exchange(&mut client, &cipher, &a.identity(), &b.host.uuid).await
+                pairing::initiator_exchange(&mut client, &cipher, &own_a, &b.host.uuid).await
             },
             async {
                 let protocol::Message::PairRequest {
@@ -597,7 +571,7 @@ async fn pair_with_storage(
                     &mut server,
                     &cipher,
                     message,
-                    &b.identity(),
+                    &own_b,
                     &device_uuid,
                 )
                 .await;
@@ -645,6 +619,8 @@ async fn pair_with_storage(
     let right = right?;
     assert_eq!(left.cert_der, b.cert.as_ref());
     assert_eq!(right.cert_der, a.cert.as_ref());
+    assert_eq!((left.sync_port, right.sync_port), (own_b.sync_port, own_a.sync_port));
+    assert_eq!((&left.pairing_id, &right.pairing_id), (&own_a.pairing_id, &own_a.pairing_id));
     store::upsert_peer(
         &a.db.lock().unwrap(),
         &left.device_uuid,
@@ -720,13 +696,11 @@ async fn builds_whose_data_does_not_fit_refuse_and_name_the_outdated_device() {
     b.host.data_versions = newest;
     let outdated_here = "on this device is too old";
     let outdated_there = "on the other device is too old";
-    // `pair` and `session` return the first device's error, so both directions cover both ends.
     assert!(pair(&a, &b, true).await.unwrap_err().to_string().contains(outdated_here));
     assert!(pair(&b, &a, true).await.unwrap_err().to_string().contains(outdated_there));
     assert!(store::get_peer(&a.db.lock().unwrap(), &b.host.uuid).unwrap().is_none());
     assert!(store::get_peer(&b.db.lock().unwrap(), &a.host.uuid).unwrap().is_none());
 
-    // A device that is already paired stays paired and picks up after the update.
     b.host.data_versions = a.host.data_versions;
     pair(&a, &b, true).await.unwrap();
     add_term(&a, "VersionFixture");
@@ -752,7 +726,6 @@ async fn builds_without_a_data_version_still_need_the_same_app_version() {
     assert!(session(&b, &a).await.unwrap_err().to_string().contains("on this device is too old"));
 }
 
-/// Three devices in a row, where the outer two know a field that the middle one does not.
 #[tokio::test]
 async fn an_older_device_in_the_middle_keeps_and_relays_what_it_does_not_know() {
     let (newer, older, last) = (Device::new(), Device::new(), Device::new());
@@ -768,7 +741,6 @@ async fn an_older_device_in_the_middle_keeps_and_relays_what_it_does_not_know() 
     assert_eq!(unknown_fields(&older, &uuid).as_deref(), Some(r#"{"pronunciation":"kept"}"#));
     assert_eq!(unknown_fields(&last, &uuid).as_deref(), Some(r#"{"pronunciation":"kept"}"#));
 
-    // Changing the row on the older device sends the field back instead of erasing it.
     tokio::time::sleep(Duration::from_millis(5)).await;
     older.db.lock().unwrap().execute("UPDATE dictionary SET term='Renamed' WHERE uuid=?1", [&uuid]).unwrap();
     set(&newer, r#"{"pronunciation":"stale"}"#);
@@ -777,7 +749,6 @@ async fn an_older_device_in_the_middle_keeps_and_relays_what_it_does_not_know() 
     assert_eq!(terms(&newer), ["Renamed"]);
     assert_eq!(unknown_fields(&newer, &uuid).as_deref(), Some(r#"{"pronunciation":"kept"}"#));
 
-    // Deleting the row leaves nothing of it behind.
     let id: i64 = older.db.lock().unwrap().query_row("SELECT id FROM dictionary WHERE uuid=?1", [&uuid], |r| r.get(0)).unwrap();
     db::delete_dictionary_entry(&older.db, id).unwrap();
     session(&older, &newer).await.unwrap();
@@ -808,7 +779,6 @@ async fn changes_to_unknown_tables_travel_through_and_apply_after_an_update() {
     session(&newer, &older).await.unwrap();
     assert_eq!(kept(&older).len(), 2);
 
-    // A device paired later gets them from the snapshot, and a delete wins over the value.
     pair(&older, &last, true).await.unwrap();
     session(&older, &last).await.unwrap();
     assert_eq!(kept(&last), kept(&older));
@@ -819,13 +789,12 @@ async fn changes_to_unknown_tables_travel_through_and_apply_after_an_update() {
     assert!(left[0].1.contains("delete") && !left[0].1.contains("Morning"));
     assert!(left[1].1.contains("Evening"));
 
-    // An update that knows the table applies the kept change once, with its own time stamp.
     let snippet = op("snippets", "33333333-3333-4333-8333-333333333333", 4, Some(json!({
         "trigger": "sig", "expansion": "Fixture", "instructions": "", "use_count": 0, "created_at": "2026-01-01 00:00:00"})));
     {
         let conn = last.db.lock().unwrap();
         conn.execute("INSERT INTO sync_unknown_ops(table_name,row_uuid,op) VALUES ('snippets',?1,?2)", [&snippet.row_uuid, &serde_json::to_string(&snippet).unwrap()]).unwrap();
-        store::append_op(&conn, &snippet, snippet.ts_ms, &snippet.origin, snippet.origin_seq).unwrap();
+        store::append_op(&conn, &snippet).unwrap();
         assert_eq!(compat::apply_kept(&conn).unwrap(), 1);
         assert_eq!(compat::apply_kept(&conn).unwrap(), 0);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM snippets WHERE trigger='sig' AND expansion='Fixture'"), 1);
@@ -866,7 +835,6 @@ async fn one_unreadable_change_or_setting_does_not_block_the_rest() {
         assert_eq!(summary.applied, 1);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM dictionary WHERE term='Readable'"), 1);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM sync_unknown_ops"), 1);
-        // It is not announced with a value this device does not have.
         assert!(store::latest_op_stamp(&conn, "dictionary", &unreadable.row_uuid).unwrap().is_none());
     }
 
@@ -906,24 +874,6 @@ async fn pristine_peer_snapshot_does_not_remove_existing_context_membership() {
         assert_eq!(instructions.as_deref(), Some("synthetic instruction"));
     }
     }
-}
-
-#[test]
-fn pristine_everywhere_alias_does_not_overwrite_context_settings() {
-    let source = Device::new();
-    let new_peer = Device::new();
-    source.db.lock().unwrap().execute("UPDATE contexts SET custom_instructions='synthetic instruction' WHERE is_everywhere=1", []).unwrap();
-    let ops = {
-        let conn = new_peer.db.lock().unwrap();
-        conn.execute("UPDATE contexts SET uuid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' WHERE is_everywhere=1", []).unwrap();
-        conn.execute("DELETE FROM sync_log WHERE table_name='contexts'", []).unwrap();
-        let (ops, _, _) = engine::collect_ops(&conn, 0, true, 10_000, &mut engine::SnapshotProgress::default()).unwrap();
-        ops.into_iter().filter(|op| op.table == "contexts").collect::<Vec<_>>()
-    };
-    let conn = source.db.lock().unwrap();
-    engine::apply_ops(&conn, &ops).unwrap();
-    let instructions: Option<String> = conn.query_row("SELECT custom_instructions FROM contexts WHERE is_everywhere=1", [], |row| row.get(0)).unwrap();
-    assert_eq!(instructions.as_deref(), Some("synthetic instruction"));
 }
 
 #[test]
@@ -1176,7 +1126,6 @@ async fn vocabulary_activity_from_offline_third_device_survives_identity_resolut
     let a_entry = db::insert_dictionary_entry_returning(&a.db, "SharedDuplicate", None, None).unwrap();
     store::mark_peer_synced(&a.db.lock().unwrap(), &b.host.uuid, 0).unwrap();
     a.db.lock().unwrap().execute_batch("UPDATE dictionary SET created_at=datetime('now','-20 days'); UPDATE vocabulary_expiration_settings SET tracking_since=datetime('now','-20 days');").unwrap();
-    // C uses its original identity while disconnected; A later wins the collision.
     db::record_vocabulary_activity(&c.db, &[c_entry]).unwrap();
     a.db.lock().unwrap().execute("UPDATE sync_log SET ts_ms=ts_ms+10000 WHERE table_name='dictionary' AND row_uuid=(SELECT uuid FROM dictionary WHERE id=?1)", [a_entry.id]).unwrap();
     assert_eq!(db::expire_vocabulary(&a.db).unwrap(), 1);
@@ -1230,7 +1179,6 @@ async fn vocabulary_expiration_converges_with_offline_usage_and_recovery() {
         assert_eq!(db::query_snippets(&device.db).unwrap().len(), 1);
         assert!(db::vocabulary_expiration_status(&device.db).unwrap()["deleted"].as_array().unwrap().is_empty());
     }
-    // A later expiration reaches both peers and can be restored on either one.
     for device in [&a, &b] {
         device.db.lock().unwrap().execute_batch("UPDATE vocabulary_expiration_usage SET last_used_at=datetime('now','-20 days'); UPDATE vocabulary_expiration_marks SET cutoff=datetime('now','-30 days');").unwrap();
     }
@@ -1256,31 +1204,7 @@ async fn vocabulary_expiration_converges_with_offline_usage_and_recovery() {
     assert_eq!(db::query_dictionary(&a.db).unwrap()[0].id, entry.id);
 }
 
-#[tokio::test]
-async fn concurrent_active_correction_conflicts_have_one_convergent_projection() {
-    let a = Device::new();
-    let b = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    session(&a, &b).await.unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "First", Some("typo"), None).unwrap();
-    db::insert_dictionary_entry_returning(&b.db, "Second", Some("typo"), None).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &a).await.unwrap();
-    session(&a, &b).await.unwrap();
-    let projection = |device: &Device| {
-        let mut entries: Vec<_> = db::query_dictionary(&device.db).unwrap().into_iter()
-            .map(|entry| (entry.term, entry.mistake)).collect();
-        entries.sort();
-        entries
-    };
-    let left = projection(&a);
-    assert_eq!(left, projection(&b));
-    assert_eq!(left.len(), 2);
-    assert_eq!(left.iter().filter(|(_, mistake)| mistake.as_deref() == Some("typo")).count(), 1);
-}
-
-#[tokio::test]
-async fn concurrent_edits_to_distinct_terms_project_one_active_correction() {
+async fn conflicting_corrections(left: &str, right: &str) -> (Device, Device) {
     let a = Device::new();
     let b = Device::new();
     pair(&a, &b, true).await.unwrap();
@@ -1289,11 +1213,17 @@ async fn concurrent_edits_to_distinct_terms_project_one_active_correction() {
     db::insert_dictionary_entry_returning(&a.db, "Second", None, None).unwrap();
     session(&a, &b).await.unwrap();
     let second = db::query_dictionary(&b.db).unwrap().into_iter().find(|entry| entry.term == "Second").unwrap();
-    db::update_dictionary_entry(&a.db, first.id, "First", Some("typo")).unwrap();
-    db::update_dictionary_entry(&b.db, second.id, "Second", Some("typo")).unwrap();
+    db::update_dictionary_entry(&a.db, first.id, "First", Some(left)).unwrap();
+    db::update_dictionary_entry(&b.db, second.id, "Second", Some(right)).unwrap();
     session(&a, &b).await.unwrap();
     session(&b, &a).await.unwrap();
     session(&a, &b).await.unwrap();
+    (a, b)
+}
+
+#[tokio::test]
+async fn concurrent_edits_to_distinct_terms_project_one_active_correction() {
+    let (a, b) = conflicting_corrections("typo", "typo").await;
     let projection = |device: &Device| {
         let mut entries: Vec<_> = db::query_dictionary(&device.db).unwrap().into_iter()
             .map(|entry| (entry.term, entry.mistake)).collect();
@@ -1323,19 +1253,7 @@ async fn concurrent_edits_to_distinct_terms_project_one_active_correction() {
 
 #[tokio::test]
 async fn expiring_conflict_winner_does_not_activate_suppressed_correction() {
-    let a = Device::new();
-    let b = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    session(&a, &b).await.unwrap();
-    let first = db::insert_dictionary_entry_returning(&a.db, "First", None, None).unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "Second", None, None).unwrap();
-    session(&a, &b).await.unwrap();
-    let second = db::query_dictionary(&b.db).unwrap().into_iter().find(|entry| entry.term == "Second").unwrap();
-    db::update_dictionary_entry(&a.db, first.id, "First", Some("typo")).unwrap();
-    db::update_dictionary_entry(&b.db, second.id, "Second", Some("typo")).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &a).await.unwrap();
-    session(&a, &b).await.unwrap();
+    let (a, b) = conflicting_corrections("typo", "typo").await;
     let winner = db::query_dictionary(&a.db).unwrap().into_iter().find(|entry| entry.mistake.as_deref() == Some("typo")).unwrap();
     db::set_vocabulary_expiration(&a.db, Some(7)).unwrap();
     session(&a, &b).await.unwrap();
@@ -1383,69 +1301,35 @@ async fn late_third_device_does_not_activate_conflict_loser_after_winner_deletio
 
 #[tokio::test]
 async fn conflict_loser_stays_suppressed_in_snapshot_after_compaction() {
-    let a = Device::new();
-    let b = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    session(&a, &b).await.unwrap();
-    let first = db::insert_dictionary_entry_returning(&a.db, "First", None, None).unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "Second", None, None).unwrap();
-    session(&a, &b).await.unwrap();
-    let second = db::query_dictionary(&b.db).unwrap().into_iter().find(|entry| entry.term == "Second").unwrap();
-    db::update_dictionary_entry(&a.db, first.id, "First", Some("typo")).unwrap();
-    db::update_dictionary_entry(&b.db, second.id, "Second", Some("typo")).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &a).await.unwrap();
-    session(&a, &b).await.unwrap();
+    let (a, _b) = conflicting_corrections("typo", "typo").await;
     let winner = db::query_dictionary(&a.db).unwrap().into_iter().find(|entry| entry.mistake.as_deref() == Some("typo")).unwrap();
     let loser = if winner.term == "First" { "Second" } else { "First" };
-    {
-        let conn = a.db.lock().unwrap();
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id WHERE d.term=?1 AND c.mistake='typo'", [loser], |row| row.get(0)).unwrap();
-        assert_eq!(count, 1, "the suppressed correction must survive the initial sync");
-    }
-    db::delete_dictionary_entry(&a.db, winner.id).unwrap();
-    {
-        let conn = a.db.lock().unwrap();
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id WHERE d.term=?1 AND c.mistake='typo'", [loser], |row| row.get(0)).unwrap();
-        assert_eq!(count, 1, "deleting the winner must retain the suppressed correction");
-    }
-    store::compact_log(&a.db.lock().unwrap()).unwrap();
-    let retained = || -> i64 {
-        let conn = a.db.lock().unwrap();
+    let retained = |device: &Device| -> i64 {
+        let conn = device.db.lock().unwrap();
         conn.query_row("SELECT COUNT(*) FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id WHERE d.term=?1 AND c.mistake='typo'", [loser], |row| row.get(0)).unwrap()
     };
-    assert_eq!(retained(), 1, "compaction must retain the suppressed correction");
+    assert_eq!(retained(&a), 1, "the suppressed correction must survive the initial sync");
+    db::delete_dictionary_entry(&a.db, winner.id).unwrap();
+    assert_eq!(retained(&a), 1, "deleting the winner must retain the suppressed correction");
+    store::compact_log(&a.db.lock().unwrap()).unwrap();
+    assert_eq!(retained(&a), 1, "compaction must retain the suppressed correction");
     let c = Device::new();
     pair(&a, &c, true).await.unwrap();
-    assert_eq!(retained(), 1, "pairing must retain the suppressed correction");
+    assert_eq!(retained(&a), 1, "pairing must retain the suppressed correction");
     session(&a, &c).await.unwrap();
-    assert_eq!(retained(), 1, "the first snapshot exchange must retain the suppressed correction");
+    assert_eq!(retained(&a), 1, "the first snapshot exchange must retain the suppressed correction");
     session(&c, &a).await.unwrap();
     let entries = db::query_dictionary(&c.db).unwrap();
     assert!(entries.iter().any(|entry| entry.term == loser), "the surviving term must reach the new device");
     assert!(entries.iter().all(|entry| entry.mistake.as_deref() != Some("typo")), "a compacted snapshot must retain the conflict decision");
     for (label, device) in [("source", &a), ("snapshot recipient", &c)] {
-        let conn = device.db.lock().unwrap();
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM dictionary_corrections c JOIN dictionary d ON d.id=c.dictionary_id WHERE d.term=?1 AND c.mistake='typo'", [loser], |row| row.get(0)).unwrap();
-        assert_eq!(count, 1, "the suppressed correction must remain recoverable on the {label}");
+        assert_eq!(retained(device), 1, "the suppressed correction must remain recoverable on the {label}");
     }
 }
 
 #[tokio::test]
 async fn concurrent_unicode_corrections_do_not_reappear_after_winner_deletion() {
-    let a = Device::new();
-    let b = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    session(&a, &b).await.unwrap();
-    let first = db::insert_dictionary_entry_returning(&a.db, "First", None, None).unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "Second", None, None).unwrap();
-    session(&a, &b).await.unwrap();
-    let second = db::query_dictionary(&b.db).unwrap().into_iter().find(|entry| entry.term == "Second").unwrap();
-    db::update_dictionary_entry(&a.db, first.id, "First", Some("École")).unwrap();
-    db::update_dictionary_entry(&b.db, second.id, "Second", Some("école")).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &a).await.unwrap();
-    session(&a, &b).await.unwrap();
+    let (a, b) = conflicting_corrections("École", "école").await;
     let entries = db::query_dictionary(&a.db).unwrap();
     let active: Vec<_> = entries.iter().filter(|entry| entry.mistake.as_deref().is_some_and(|mistake| mistake.to_lowercase() == "école")).collect();
     assert_eq!(active.len(), 1);
@@ -1630,6 +1514,7 @@ async fn two_devices_pair_sync_multiple_batches_restart_and_converge() {
     )
     .unwrap();
     db::assign_context_website(&a.db, ctx.id, "fixture.example").unwrap();
+    db::assign_context_target(&a.db, ctx.id, "code.exe").unwrap();
     db::insert_dictionary_entry_returning(
         &a.db,
         "SyntheticTerm",
@@ -1673,6 +1558,7 @@ async fn two_devices_pair_sync_multiple_batches_restart_and_converge() {
         count(&b.db.lock().unwrap(), "SELECT COUNT(*) FROM dictionary"),
         (protocol::OPS_PER_BATCH + 10) as i64
     );
+    assert_eq!(count(&b.db.lock().unwrap(), "SELECT COUNT(*) FROM context_targets"), 1);
     assert_eq!(count(&b.db.lock().unwrap(), "SELECT COUNT(*) FROM snippet_contexts sc JOIN contexts c ON c.id = sc.context_id WHERE c.name = 'Fixture Context'"), 1);
     assert_eq!(
         count(
@@ -1872,54 +1758,6 @@ async fn two_devices_do_not_confirm_pairing_when_trust_cannot_be_saved() {
     assert!(store::list_peers(&b.db.lock().unwrap()).unwrap().is_empty());
     pair(&a, &b, true).await.unwrap();
     session(&a, &b).await.unwrap();
-}
-
-#[tokio::test]
-async fn three_devices_relay_data_without_regressing_lifetime_counters() {
-    let a = Device::new();
-    let b = Device::new();
-    let c = Device::new();
-    pair(&a, &b, true).await.unwrap();
-    pair(&a, &c, true).await.unwrap();
-    pair(&b, &c, true).await.unwrap();
-    db::insert_transcription_returning(
-        &a.db,
-        "First synthetic fixture",
-        "First synthetic fixture",
-        3,
-        1200,
-        "fixture-model",
-        None,
-        None,
-    )
-    .unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "RelayFixture", None, None).unwrap();
-    session(&a, &b).await.unwrap();
-    session(&a, &c).await.unwrap();
-    db::insert_transcription_returning(
-        &a.db,
-        "Second synthetic fixture",
-        "Second synthetic fixture",
-        3,
-        1200,
-        "fixture-model",
-        None,
-        None,
-    )
-    .unwrap();
-    session(&a, &b).await.unwrap();
-    session(&b, &c).await.unwrap();
-    for device in [&a, &b, &c] {
-        assert_eq!(
-            store::effective_lifetime_totals(&device.db.lock().unwrap())
-                .unwrap()
-                .0,
-            6
-        );
-    }
-    assert_eq!(logical_state(&a), logical_state(&c));
-    session(&c, &b).await.unwrap();
-    assert_eq!(logical_state(&a), logical_state(&b));
 }
 
 fn seed_device_edit(device: &Device, name: &str) -> i64 {

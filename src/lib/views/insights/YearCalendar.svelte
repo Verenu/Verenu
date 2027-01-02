@@ -9,13 +9,11 @@
   let { daily, historyStartedOn, onweeks }: {
     daily: InsightsDay[];
     historyStartedOn: string | null;
-    /** How many weeks fit, so the heading never promises more than is shown. */
     onweeks?: (weeks: number) => void;
   } = $props();
 
   const TOP = 20;
   const LEFT = 32;
-  /** The smallest square, with its gap, that still reads as a day. */
   const MIN_STEP = 7.5;
   const LEVELS = [0, 1, 2, 3, 4] as const;
 
@@ -24,7 +22,6 @@
   let last = $state<number | null>(null);
   const following = follows(() => active !== null);
 
-  // The whole year wherever it fits, with smaller squares when it has to. A phone gets fewer weeks it can still tap.
   const weeks = $derived((width - LEFT) / 53 >= MIN_STEP ? 53 : Math.max(8, Math.floor((width - LEFT) / 14)));
   const GAP = $derived((width - LEFT) / weeks < 11 ? 2 : 3);
   const step = $derived(Math.min(19, (width - LEFT + GAP) / weeks));
@@ -37,7 +34,6 @@
   const top = (i: number) => TOP + (i % 7) * step;
   const height = $derived(TOP + 7 * step - GAP);
 
-  /** One path per shade. A year is 365 squares, and that many elements slow every page change. */
   const paths = $derived.by(() => {
     const shapes: Record<string, string> = {};
     const r = Math.min(3, cell / 4);
@@ -50,11 +46,9 @@
     return shapes;
   });
 
-  /** The label hangs under the squares, clear of them and of the month names. A finger would hide it there. */
   const below = $derived(!phone.on);
   let tipWidth = $state(0);
   let legendWidth = $state(0);
-  /** It shares that row with the legend, which steps aside when the label comes near. */
   const crowded = $derived(below && active !== null && Math.max(tipWidth, left(current) + (cell + tipWidth) / 2) > width - legendWidth - 12);
 
   const activeDays = $derived(grid.days.filter((entry) => entry.words > 0).length);
@@ -137,7 +131,6 @@
   .ring.following { transition: opacity 120ms var(--ui-ease-out), transform 180ms var(--ui-ease-out); }
   @media (prefers-reduced-motion: reduce) { .ring.ring { transition: none; } }
   .legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; width: fit-content; margin: var(--s-3) 0 0 auto; color: var(--ink-mute); font-size: var(--fs-caption); transition: opacity 140ms var(--ui-ease-out) 200ms; }
-  /* Gives way to the label at once, and fades back in after it has left. */
   .legend.crowded { opacity: 0; transition: none; }
   .legend i { width: 11px; height: 11px; border-radius: 3px; background: var(--shade); }
   .legend i:first-of-type { margin-left: 5px; }

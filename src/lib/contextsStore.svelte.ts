@@ -22,7 +22,6 @@ export const contextsStore = $state({
   loaded: false,
   error: '',
   modalRequest: null as null | { mode: 'create'; from?: PageId } | { mode: 'edit'; id: number },
-  /** The Style page's app-wide defaults, which Everywhere uses. */
   defaults: { cleanup: 'medium', tone: 'casual', formatting: true } as StyleDefaults,
   sendPhrase: DEFAULT_SEND_PHRASE,
   installedApps: [] as InstalledApp[],
@@ -104,7 +103,6 @@ export async function loadStyleDefaults(): Promise<void> {
   contextsStore.sendPhrase = phrase ?? DEFAULT_SEND_PHRASE;
 }
 
-/** Names an app gave itself stay as they are, such as GIMP. Only bare file names are tidied up. */
 function displayName(name: string): string {
   const trimmed = name.trim();
   return /\.exe$/i.test(trimmed) || !/\p{Lu}/u.test(trimmed) || /_/.test(trimmed) ? cleanAppName(trimmed) : trimmed;
@@ -127,8 +125,7 @@ export function appLabel(executable: string, savedName?: string | null): string 
   return displayName(installed?.name || savedName || appBadges.names[exe] || executable);
 }
 
-/** Saves run one at a time, so a quick second change starts from the result of the first. */
-let saving: Promise<unknown> = Promise.resolve();
+let saveQueue: Promise<unknown> = Promise.resolve();
 
 export type ContextPatch = Partial<Pick<Context,
   'name' | 'icon' | 'color' | 'tone' | 'cleanup_intensity' | 'custom_instructions' | 'contextual_formatting_override' | 'send_phrase_override' | 'paste_in_chunks' | 't3_skill_mentions_disabled'>>;
@@ -146,12 +143,11 @@ export function saveContextChanges(id: number, patch: ContextPatch): Promise<voi
       throw error;
     }
   };
-  const next = saving.then(run, run);
-  saving = next.catch(() => {});
+  const next = saveQueue.then(run, run);
+  saveQueue = next.catch(() => {});
   return next;
 }
 
-/** Lets the Style page's setting win again. A failure shows the same message as a setting that did not save. */
 async function clearEverywhere(id: number, patch: ContextPatch): Promise<void> {
   try {
     await saveContextChanges(id, patch);
@@ -161,10 +157,6 @@ async function clearEverywhere(id: number, patch: ContextPatch): Promise<void> {
   }
 }
 
-/**
- * Everywhere and the Style page are the same thing, so both write the app-wide default. A value an
- * older version saved on Everywhere itself would keep winning over it, so that is cleared as well.
- */
 export async function saveEverywhereStyle(change: { cleanup: string } | { tone: string } | { formatting: boolean } | { send: boolean }): Promise<void> {
   const everywhere = contextsStore.contexts.find((context) => context.is_everywhere);
   const apply = () => { contextsStore.defaults = { ...contextsStore.defaults, ...change }; };
@@ -189,7 +181,6 @@ export async function saveEverywhereStyle(change: { cleanup: string } | { tone: 
   }
 }
 
-/** Each assign returns the group it was taken from, or null. Something can only belong to one group. */
 export async function assignApp(contextId: number, app: InstalledApp): Promise<number | null> {
   const exe = normalizeExe(app.exe);
   const from = contextsStore.targets.find((target) => normalizeExe(target.executable) === exe)?.context_id ?? null;

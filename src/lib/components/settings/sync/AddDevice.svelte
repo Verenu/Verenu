@@ -13,9 +13,7 @@
 
   let { nearby, linkable, first, thisName, busyUuid, pairing, detectedIp, port, uuid, onpair, onpaired }: {
     nearby: DiscoveredDevice[];
-    /** Known through a paired device, but not suggested any more. */
     linkable: Introduction[];
-    /** No device is paired yet, so explain the whole thing. */
     first: boolean;
     thisName: string;
     busyUuid: string;
@@ -95,7 +93,6 @@
   .found-name { color: var(--ink-strong); flex: 1; font-size: var(--fs-body); font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
   .looking { align-items: center; color: var(--ink-mute); display: flex; font-size: 13px; gap: 14px; line-height: 1.45; min-height: 52px; padding: 8px var(--s-4); }
   .wide .looking { padding: 8px 12px; }
-  /* It looks for as long as the page is open, but the dot comes to rest after a while. */
   .pulse { animation: look 1.5s ease-in-out 8 alternate; background: var(--voice); border-radius: 50%; flex: 0 0 auto; height: 8px; margin: 0 6px; width: 8px; }
 
   .more { border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; padding: 8px var(--s-4); }

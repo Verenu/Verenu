@@ -1,9 +1,7 @@
-//! Lines of single packets to the paired devices (see `office`), on the UDP port with the
-//! same number as the TCP port. Where packets do not get through, a connection takes over.
-
 use std::future::Future;
 use std::net::SocketAddrV4;
 use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
 
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot};
@@ -16,28 +14,16 @@ use crate::sync::line::{Keys, MOST_PLACES};
 use crate::sync::link::{self, Arrival, Event, OtherHistory, Setup};
 use crate::sync::office::{News, Office, Order, Post, Target, EVERYONE};
 
-/// How long a connection waits for a call to be answered.
 const CALL_PATIENCE: Duration = Duration::from_secs(3);
-/// How long to stay on a connection where packets do not get through. Doubles each time, until
-/// the device is on another network.
 const DETOUR: Duration = Duration::from_secs(600);
 const LONGEST_DETOUR: Duration = Duration::from_secs(24 * 3600);
-/// The app looks around more often than this unless the device was asleep.
 const ASLEEP: Duration = Duration::from_secs(20);
 
-/// "Where are you?", to a paired device that no known address leads to and that cannot be
-/// called, because that takes a key from an earlier meeting. Versions up to 0.21.0
-/// looked for each other all the time and noted no address, so after an update of both devices
-/// neither would know where the other one is. Only the other device can tell who asks for whom.
 const WHERE: u8 = 0xc8;
 const WHERE_LENGTH: usize = 27;
-/// Pauses between two of these packets. The last one repeats.
 const ASK_AGAIN: [Duration; 4] = [Duration::from_secs(5), Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(600)];
-/// Anyone can send such packets, and each one that is looked at costs a little work.
-/// A device that has lost several others asks for all of them at once.
 const MOST_A_SECOND: u32 = 16;
 
-/// `from` and `to` are the fingerprints that the two devices noted when they were paired.
 fn where_are_you(from: &str, to: &str, port: u16, nonce: [u8; 8]) -> Vec<u8> {
     use sha2::{Digest, Sha256};
     let head = [&[WHERE], &nonce[..], &port.to_be_bytes()].concat();
@@ -45,14 +31,12 @@ fn where_are_you(from: &str, to: &str, port: u16, nonce: [u8; 8]) -> Vec<u8> {
     [&head[..], &proof[..16]].concat()
 }
 
-/// The port of the device `from`, if it asks for the device `to`.
 fn asks_for(packet: &[u8], from: &str, to: &str) -> Option<u16> {
     if packet.len() != WHERE_LENGTH || packet[0] != WHERE { return None; }
     let port = u16::from_be_bytes([packet[9], packet[10]]);
     (packet == where_are_you(from, to, port, packet[1..9].try_into().expect("eight bytes"))).then_some(port)
 }
 
-/// Counts a packet. `heard` is when this second began, and how many came since.
 fn has_room(heard: &mut (Option<Instant>, u32), now: Instant) -> bool {
     if heard.0.is_none_or(|since| now - since >= Duration::from_secs(1)) { *heard = (Some(now), 0); }
     heard.1 += 1;
@@ -61,10 +45,8 @@ fn has_room(heard: &mut (Option<Instant>, u32), now: Instant) -> bool {
 
 struct Detour { until: Instant, times: u32 }
 
-/// A place that takes orders for the office.
 struct Desk { orders: mpsc::UnboundedSender<Order>, public: [u8; 32], open: bool, task: tauri::async_runtime::JoinHandle<()> }
 
-/// How often lost devices were asked for, and when to do it again.
 #[derive(Default)]
 struct Asking { times: usize, next: Option<Instant> }
 
@@ -72,31 +54,24 @@ struct Asking { times: usize, next: Option<Instant> }
 pub(super) struct Lines {
     asking: Mutex<Asking>,
     desk: Mutex<Option<Desk>>,
-    /// Whether each device still has to show that it shares this one's history.
     teach: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    /// Devices that should forget the line they believe in.
     recalls: Mutex<HashSet<String>>,
     detours: Mutex<HashMap<String, Detour>>,
-    /// Calls that have not been answered, and who wants to know when they are.
     ringing: Mutex<HashMap<String, Vec<oneshot::Sender<()>>>>,
     looked: Mutex<Option<SystemTime>>,
-    /// This device's own addresses, as the office knows them.
     here: Mutex<Vec<SocketAddrV4>>,
-    /// For devices that no known address leads to.
     group: Mutex<Option<Arc<Group>>>,
 }
 
 impl Lines {
     fn order(&self, order: Order) { if let Some(desk) = &*self.desk.lock().expect("desk lock") { let _ = desk.orders.send(order); } }
 
-    /// What a connection to this device needs to know.
     pub fn setup(&self, peer: &str, quota: Quota) -> Setup {
         Setup { card: self.desk.lock().expect("desk lock").as_ref().filter(|desk| desk.open).map(|desk| desk.public), teach: self.teach(peer), quota }
     }
 
     fn is_open(&self) -> bool { self.desk.lock().expect("desk lock").as_ref().is_some_and(|desk| desk.open) }
 
-    /// Tells everyone who waits for this call whether it was answered.
     fn picked_up(&self, peer: &str, answered: bool) {
         let waiting = self.ringing.lock().expect("ringing lock").remove(peer).unwrap_or_default();
         if answered { for tell in waiting { let _ = tell.send(()); } }
@@ -112,13 +87,10 @@ impl Lines {
     }
     pub fn learn(&self, peer: &str, addresses: Vec<SocketAddr>) { self.order(Order::Learn(peer.to_string(), addresses)); }
 
-    /// Passes on this device's own addresses when they change. The other devices are told.
     pub fn here(&self, interfaces: &[if_addrs::Interface], port: u16) {
         if let Some(group) = &*self.group.lock().expect("group lock") { group.follow(interfaces); }
         let mut found: Vec<_> = interfaces.iter().filter(|interface| is_own_route(&interface.name, interface.ip(), interface.is_p2p()))
             .filter_map(|interface| match interface.ip() { IpAddr::V4(ip) => Some(SocketAddrV4::new(ip, port)), IpAddr::V6(_) => None }).collect();
-        // Always in the same order, so that nobody is told the same again. Tailscale's first,
-        // because it is the one that works from everywhere.
         found.sort_unstable_by_key(|place| (!is_tailscale_address(*place.ip()), *place.ip()));
         found.dedup();
         found.truncate(MOST_PLACES);
@@ -128,10 +100,8 @@ impl Lines {
         self.order(Order::Here(found));
     }
 
-    /// Tells the other devices what this one is called.
     pub fn call_me(&self, name: &str) { self.order(Order::Name(name.to_string())); }
 
-    /// Packets do not get through to this device, or not from there to here.
     pub fn take_detour(&self, peer: &str) {
         let mut detours = self.detours.lock().expect("detours lock");
         let times = detours.get(peer).map_or(0, |detour| detour.times + 1);
@@ -140,8 +110,6 @@ impl Lines {
 
     fn on_detour(&self, peer: &str) -> bool { self.detours.lock().expect("detours lock").get(peer).is_some_and(|detour| detour.until > Instant::now()) }
 
-    /// Called several times a minute. Tells the other devices when this one has woken up or
-    /// `moved` to another network, so that they do not wait for their next attempt.
     pub fn look_around(&self, moved: bool) {
         let now = SystemTime::now();
         let last = self.looked.lock().expect("looked lock").replace(now);
@@ -152,8 +120,6 @@ impl Lines {
     }
 }
 
-/// Waits for a call to be answered, and starts `otherwise` next to it when that takes long.
-/// Returns `None` once the call is answered.
 async fn answered_or<T>(mut told: oneshot::Receiver<()>, wait: bool, otherwise: impl Future<Output = T>) -> Option<T> {
     if wait {
         match tokio::time::timeout(CALL_PATIENCE, &mut told).await {
@@ -184,7 +150,6 @@ impl Post for Mailbox {
             };
             match arrived {
                 Ok((WHERE_LENGTH, from)) if buffer[0] == WHERE => {
-                    // Only those to everyone come from port 0.
                     if from.port() == 0 && has_room(&mut self.heard.lock().expect("heard lock"), Instant::now()) { self.manager.hear_where(&buffer[..WHERE_LENGTH], from.ip()); }
                 }
                 Ok((length, from)) => return (buffer[..length].to_vec(), from),
@@ -197,7 +162,6 @@ impl Post for Mailbox {
     async fn send(&self, packet: Vec<u8>, to: SocketAddr, unused_port: bool) {
         if crate::legal_consent::require_network().is_err() { return; }
         #[cfg(test)] if std::env::var_os("TRACE").is_some() { eprintln!("{} packet to {to}: {} bytes, head {:02x}", chrono::Utc::now().format("%M:%S%.3f"), packet.len(), packet[0]); }
-        // Whatever cannot leave now counts as lost and is sent again later.
         if to == EVERYONE { if let Some(group) = &self.group { group.send(&packet); } }
         else if !unused_port { let _ = self.socket.send_to(&packet, to).await; }
         else if let Ok(socket) = UdpSocket::bind("0.0.0.0:0").await { let _ = socket.send_to(&packet, to).await; }
@@ -210,7 +174,6 @@ impl SyncManager {
             let guard = self.inner.identity.read().expect("identity lock");
             Keys::from_identity(guard.as_ref().ok_or_else(|| anyhow!("identity missing"))?.tls_key().secret_pkcs8_der())?
         };
-        // An office that was told to stop still has the port for a moment.
         let last = self.inner.links.lines.desk.lock().expect("desk lock").take();
         if let Some(last) = last { let _ = last.task.await; }
         let socket = UdpSocket::bind(("0.0.0.0", port)).await?;
@@ -234,7 +197,6 @@ impl SyncManager {
         self.inner.identity.read().expect("identity lock").as_ref().map(|identity| identity::fingerprint_of(identity.cert_der()))
     }
 
-    /// Called several times a minute. Asks everyone on this network, if there is no other way.
     pub(super) fn ask_for_lost_devices(&self) {
         let lines = &self.inner.links.lines;
         let Some(group) = lines.group.lock().expect("group lock").clone() else { return };
@@ -247,7 +209,6 @@ impl SyncManager {
         };
         let Some(own) = self.own_fingerprint() else { return };
         let port = self.inner.listener_port.load(Ordering::Relaxed);
-        // The next few first each time, because nobody hears more than that at once.
         let mut peers = conn_peers(&self.inner.db);
         let turn = (times - 1) * MOST_A_SECOND as usize % peers.len().max(1);
         peers.rotate_left(turn);
@@ -259,8 +220,6 @@ impl SyncManager {
         }
     }
 
-    /// A packet that may come from a paired device which has lost this one. Whoever answers at
-    /// that address still has to show the certificate of that device.
     fn hear_where(&self, packet: &[u8], ip: IpAddr) {
         let Some(own) = self.own_fingerprint() else { return };
         let Some((peer, port)) = conn_peers(&self.inner.db).into_iter().find_map(|peer| asks_for(packet, &peer.cert_fp, &own).map(|port| (peer.device_uuid, port))) else { return };
@@ -270,7 +229,6 @@ impl SyncManager {
         tauri::async_runtime::spawn(async move { let _ = manager.sync_to_peer(&peer, "automatic").await; });
     }
 
-    /// Goodbyes from the sessions still go out.
     pub(super) fn close_lines(&self) {
         self.inner.links.lines.order(Order::Stop);
         self.inner.links.lines.group.lock().expect("group lock").take();
@@ -282,18 +240,16 @@ impl SyncManager {
         self.lock_db().ok().and_then(|conn| sync_store::line_keys(&conn).ok())?.into_iter().find(|key| key.device_uuid == peer)
     }
 
-    /// Whether a call will find this device as soon as it is back.
     pub(super) fn can_call(&self, peer: &str) -> bool {
         let lines = &self.inner.links.lines;
         lines.is_open() && !lines.on_detour(peer) && self.line_key(peer).is_some()
     }
 
-    /// Calls a device, if it has met this one before. The receiver resolves once a line is up.
     fn call(&self, peer: &str, addresses: &[SocketAddr], brief: bool) -> Option<oneshot::Receiver<()>> {
         let links = &self.inner.links;
         if !links.lines.is_open() || links.lines.on_detour(peer) { return None; }
         let key = self.line_key(peer)?;
-        let addresses: Vec<SocketAddr> = unique_routes(links.last_address(peer).into_iter().chain(addresses.iter().copied()).filter(SocketAddr::is_ipv4).collect());
+        let addresses: Vec<SocketAddr> = unique_routes(links.last_address(peer).into_iter().chain(addresses.iter().copied()).filter(SocketAddr::is_ipv4));
         if addresses.is_empty() { return None; }
         let recall = links.lines.recalls.lock().expect("recalls lock").remove(peer);
         let (tell, told) = oneshot::channel();
@@ -307,10 +263,8 @@ impl SyncManager {
         Some(told)
     }
 
-    /// Reaches a device over a line, or else over a connection.
     pub(super) async fn reach(&self, peer: &SyncPeer, addresses: &[SocketAddr], finish: bool, patience: Duration) -> Result<Option<engine::SessionSummary>> {
         let uuid = peer.device_uuid.as_str();
-        // One call goes on until the other device is there. Wait for it only at first.
         let ringing = self.inner.links.lines.ringing.lock().expect("ringing lock").contains_key(uuid);
         let connect = self.run_client_session(peer, addresses, finish, patience);
         let Some(told) = self.call(uuid, addresses, false) else { return connect.await };
@@ -320,11 +274,9 @@ impl SyncManager {
         }
     }
 
-    /// Moves settled connections over to lines, which cost nothing while idle.
     pub(super) fn leave_connections(&self) {
         for peer in self.inner.links.settled_connections() {
             if self.inner.links.lines.on_detour(&peer) { continue; }
-            // Holds until the call is answered or given up.
             self.inner.links.lines.detours.lock().expect("detours lock").entry(peer.clone()).or_insert(Detour { until: Instant::now(), times: 0 });
             let addresses = self.addr_candidates_for_peer(&peer).unwrap_or_default();
             let calling = self.call(&peer, &addresses, true).is_some();
@@ -364,7 +316,6 @@ impl SyncManager {
         }
     }
 
-    /// Starts over with a device that has lost track of this one, or the other way round.
     fn call_again(&self, peer: &str) {
         self.inner.links.lines.recalls.lock().expect("recalls lock").insert(peer.to_string());
         let addresses = self.addr_candidates_for_peer(peer).unwrap_or_default();
@@ -383,7 +334,6 @@ impl SyncManager {
                 if matches!(event, Event::Ready) && !greeted {
                     greeted = true;
                     links.replace(&peer, Running::new(id, handle.clone(), Carrier::Packets { silent: None, redial: Instant::now() }));
-                    // Unpairing ends only the links it can see, and this one was not there yet.
                     let paired = manager.lock_db().and_then(|conn| sync_store::get_peer(&conn, &peer)).is_ok_and(|peer| peer.is_some());
                     if !paired { handle.close(); }
                     if let Some(detour) = links.lines.detours.lock().expect("detours lock").get_mut(&peer) { detour.until = Instant::now(); }

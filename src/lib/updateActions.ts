@@ -24,7 +24,6 @@ function followProgress(): Promise<() => void> {
   });
 }
 
-/** Verenu restarts by itself. The restart may already have said what it waits for. */
 function markInstalled() {
   appStore.updateInstalled = true;
   appStore.updateProgress = restartLabel(updateFlow.restart);

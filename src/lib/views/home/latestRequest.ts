@@ -22,7 +22,6 @@ export function createLatestRefresher<T>(
       const value = await fetch();
       if (gate.isLatest(stamp)) apply(value);
     } catch {
-      // A failed refresh keeps the last good value.
     }
   };
 }

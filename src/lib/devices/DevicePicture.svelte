@@ -1,6 +1,5 @@
 <script lang="ts" module>
   export type DeviceKind = 'phone' | 'laptop' | 'monitor';
-  /** talk: one listens, two go quiet. pair: two side by side. seek: the other one is not there yet. linked: two that belong together. card: a small still, with a phone that talks. */
   export type PictureScene = 'talk' | 'pair' | 'seek' | 'linked' | 'card';
 </script>
 
@@ -10,13 +9,8 @@
   import { isAndroid } from '../platform';
   import type { LivingMark } from '../setup/stage/mark';
 
-  /**
-   * Your devices, drawn. `size` is the height of a phone and everything else follows from it.
-   * With `mark`, the bars of setup move into the device that is this one. Without it they are drawn here.
-   */
   let { scene, other = 'phone', size, narrow = false, plus = false, mark }: {
     scene: PictureScene; other?: DeviceKind; size: number; narrow?: boolean;
-    /** The other device is missing because it has no Verenu. */
     plus?: boolean;
     mark?: LivingMark;
   } = $props();
@@ -30,14 +24,12 @@
   const devices = $derived<DeviceKind[]>(scene === 'talk' ? ['laptop', 'phone', 'monitor'] : scene === 'card' ? ['monitor', 'phone'] : [here, other]);
   const own = $derived(scene === 'talk' || scene === 'card' ? 1 : 0);
   const unit = $derived(size / 196);
-  /** Three in a row on a phone only fit with smaller computers. */
   const desk = $derived(unit * (scene === 'talk' && narrow ? 0.66 : 1));
   const bars = $derived(scene === 'talk' || scene === 'card' ? size * 0.27 : (here === 'phone' ? size * 0.24 : desk * 48));
 
   const gap = $derived((scene === 'talk' ? (narrow ? 12 : 30) : scene === 'card' ? 22 : narrow ? 26 : 64) * unit);
 
   let slot = $state<HTMLElement | null>(null);
-  /** Someone talks into the phone. In between, what they said has landed on all three. */
   let talking = $state(true);
   let landed = $state(false);
 
@@ -51,7 +43,6 @@
       landed = false;
       timer = setTimeout(() => { talking = false; landed = true; timer = setTimeout(() => (++round < ROUNDS ? talk() : rest()), LANDED_MS); }, TALK_MS);
     };
-    // Ends on the whole story in one still picture, and costs nothing from then on.
     const rest = () => { talking = true; landed = true; done = true; };
     talk();
     return () => clearTimeout(timer);
@@ -64,7 +55,6 @@
     const kind = scene !== 'talk' || done || bearer.reduced ? 'mark' : talking ? 'listen' : 'rest';
     const pose = () => bearer.set({ kind, h, el });
     pose();
-    // The picture is still sliding into place at first.
     const settled = setTimeout(pose, 420);
     const voice = kind === 'listen' ? setInterval(() => { const t = performance.now() / 1000; bearer.level = 0.45 + 0.3 * Math.sin(t * 9) + 0.25 * Math.sin(t * 23); }, 40) : undefined;
     return () => { clearTimeout(settled); clearInterval(voice); bearer.level = 0; };
@@ -98,7 +88,6 @@
 </div>
 
 <style>
-  /* Lengths are in drawn pixels: --u for the phone, --d for computers. */
   .picture { display: flex; gap: var(--gap); align-items: flex-end; justify-content: center; }
   .device { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; }
   .screen { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: calc(var(--k) * 11); overflow: hidden; border: max(2px, calc(var(--k) * 3)) solid var(--ink); background: var(--card); }
@@ -126,7 +115,6 @@
   .missing .stand { background: var(--ink-faint); }
   .plus { color: var(--ink-mute); }
 
-  /* Reaches from one to the other without moving them apart. */
   .link { align-self: center; flex: none; width: var(--gap); height: max(2px, calc(var(--u) * 3)); margin-inline: calc(var(--gap) * -1); border-radius: 99px; background: var(--ink); transform-origin: 0 50%; animation: join 520ms var(--ui-ease-out) 260ms backwards; }
   @keyframes join { from { transform: scaleX(0); } }
   @media (prefers-reduced-motion: reduce) {

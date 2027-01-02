@@ -280,12 +280,12 @@ export function formatIpcError(err: unknown, action?: string): string {
     ? `${action.replace(/[.!?]+$/, '')}. ${message}` : message;
 }
 
-/** Which device needs a newer Verenu before the two can sync, or null when that is not the problem. */
+const LEGACY_SAME_VERSION_REFUSAL = /protocol version \d+ not supported|peer (?:speaks|runs) sync protocol/i;
+
 export function outdatedDevice(raw: string): 'here' | 'there' | 'either' | null {
   if (/verenu on this device is too old/i.test(raw)) return 'here';
-  // Only versions that refuse every other version still send the second message.
   if (/verenu on the other device is too old|must run the same verenu version/i.test(raw)) return 'there';
-  if (/protocol version \d+ not supported|peer (?:speaks|runs) sync protocol/i.test(raw)) return 'either';
+  if (LEGACY_SAME_VERSION_REFUSAL.test(raw)) return 'either';
   return null;
 }
 
@@ -377,7 +377,6 @@ const WARNING_KINDS: ReadonlySet<ErrorKind> = new Set([
   'too-quiet',
 ]);
 
-/** Transient, fixable-in-settings, or nothing-heard problems read as warnings; everything else is an error. */
 export function severityForKind(kind: ErrorKind): 'warning' | 'error' {
   return WARNING_KINDS.has(kind) ? 'warning' : 'error';
 }
@@ -395,13 +394,11 @@ const FIX_LABELS: Partial<Record<ErrorKind, string>> = {
   'provider-response': 'Choose a model',
 };
 
-/** Label for the button that opens the settings section that fixes this kind of error. */
 export function fixLabelForKind(kind: ErrorKind): string | null {
   if (!settingsSectionForKind(kind)) return null;
   return FIX_LABELS[kind] ?? 'Fix in Settings';
 }
 
-/** The kind of a thrown value, for analytics. Never its message or stack. */
 export function errorClass(cause: unknown): string {
   if (cause instanceof DOMException) return 'DOMException';
   return cause instanceof Error ? cause.name : typeof cause;

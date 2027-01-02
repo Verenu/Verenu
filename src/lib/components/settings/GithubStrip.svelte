@@ -2,7 +2,6 @@
   import { fmtNumber, parseLocalDay } from '../../views/insights/helpers';
   import { activityLabel, type GithubSnapshot } from '../../views/insights/github';
 
-  /** The last half year of what Verenu read, so it is clear that it works and what it sees. */
   let { snapshot }: { snapshot: GithubSnapshot } = $props();
 
   const WEEKS = 26;
@@ -10,7 +9,6 @@
     const all = snapshot.daily;
     const last = all[all.length - 1];
     if (!last) return [];
-    // Whole weeks from Sunday, so every row is one weekday. The current week ends where it is.
     return all.slice(-((WEEKS - 1) * 7 + parseLocalDay(last.day).getDay() + 1));
   });
   const most = $derived(Math.max(1, ...days.map((day) => day.commits ?? 0)));

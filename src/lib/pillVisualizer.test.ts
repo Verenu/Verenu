@@ -18,7 +18,6 @@ interface Frame {
   h: number[];
 }
 
-/** Feeds a sound the way the backend does, in batches, and reads the bars once per frame. */
 function play(
   sound: Sound,
   durationMs: number,
@@ -47,7 +46,6 @@ function noise(level: number, seed = 7): Sound {
   };
 }
 
-/** Four syllables a second with a gap between phrases, 24 dB from vowel to gap. */
 const voice =
   (level: number): Sound =>
   (t) => {

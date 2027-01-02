@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-// Verenu cancels a recording after 15 s without a status call.
 const POLL_MS = 5_000;
 const LEVEL_INTERVAL_MS = 100;
 
@@ -158,7 +157,6 @@ export class Verenu {
   }
 }
 
-/** Folders where Verenu may publish the port of its local API. */
 function dataDirs() {
   const home = os.homedir();
   if (process.env.VERENU_APP_DATA_DIR_OVERRIDE) return [process.env.VERENU_APP_DATA_DIR_OVERRIDE];
@@ -170,10 +168,6 @@ function dataDirs() {
 
 const notRunning = () => new VerenuError('not_running', 'Verenu is not running.');
 
-/**
- * Allows one connection and never opens a second. Another program can take the port as soon
- * as Verenu exits, so the token must go to the same connection that gave the proof.
- */
 function singleConnection() {
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   const open = agent.createConnection;
@@ -186,14 +180,11 @@ function singleConnection() {
   return agent;
 }
 
-/** Finds a running Verenu and returns the connection it proved itself on. */
 async function findVerenu(dataDir) {
   for (const dir of dataDir ? [dataDir] : dataDirs()) {
     const file = await readPrivateFile(path.join(dir, 'agent-session.json'));
     if (!file) continue;
     const { port, secret } = JSON.parse(file);
-    // The file can outlive Verenu, and another program can then take the port.
-    // Only Verenu can answer with this proof, so check it before sending a token.
     const nonce = randomBytes(32).toString('hex');
     const verenu = { port, secret, agent: singleConnection() };
     const status = await request(verenu, 'GET', `/v1/status?nonce=${nonce}`).catch(() => null);

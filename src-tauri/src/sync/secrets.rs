@@ -6,17 +6,13 @@ const MAC_SERVICE: &str = "com.verenu.app";
 const MAC_ACCOUNT: &str = "sync.identity";
 const FALLBACK_FILE: &str = "sync-identity.key";
 
-/// A key that is not there and one that cannot be read are different things: only the first
-/// may be replaced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoredKey {
     Found(Vec<u8>),
     Missing,
-    /// `denied` when someone has to agree first, so asking again by itself is no use.
     Unreadable { denied: bool, detail: String },
 }
 
-/// What a Keychain error says about the key.
 #[cfg(any(test, target_os = "macos"))]
 fn keychain_error(code: i32) -> StoredKey {
     match code {
@@ -27,7 +23,6 @@ fn keychain_error(code: i32) -> StoredKey {
     }
 }
 
-/// What a Windows Credential Manager error says about the key.
 #[cfg(any(test, target_os = "windows"))]
 fn credential_error(code: u32) -> StoredKey {
     match code {
@@ -52,7 +47,6 @@ pub fn store_identity_key(app_data_dir: &std::path::Path, key_der: &[u8]) -> Res
     }
 }
 
-/// The key in the system's store, and the one in the file that is used without such a store.
 pub fn load_identity_keys(app_data_dir: &std::path::Path) -> [StoredKey; 2] {
     #[cfg(all(target_os = "windows", not(test)))]
     let system = win_store::load(WIN_TARGET);
@@ -202,7 +196,6 @@ mod win_store {
                 std::slice::from_raw_parts(credential.CredentialBlob, size).to_vec()
             };
             CredFree(p_cred.cast());
-            // Damaged text is no key. The caller sees that it does not fit the certificate.
             StoredKey::Found(decode(&blob).unwrap_or_default())
         }
     }
@@ -229,7 +222,6 @@ mod mac_store {
         app_data_dir: &Path,
         key_der: &[u8],
     ) -> Result<(), String> {
-        // An item that cannot be written stays. It may be a key that only cannot be read now.
         if let Err(err) = set_generic_password(service, account, key_der) {
             log::warn!("sync: Keychain write failed; using app data fallback: {err}");
             return super::store_fallback(app_data_dir, key_der);

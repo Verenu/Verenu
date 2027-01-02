@@ -1,7 +1,3 @@
-/**
- * Opens a menu toward the side with room, and never past the edge of the area that scrolls or holds it.
- * It fits itself again when the window changes size. The menu sits inside its trigger's wrapper.
- */
 export function fitMenu(menu: HTMLElement, preferAbove = false) {
   const wrapper = menu.parentElement!;
   function place() {

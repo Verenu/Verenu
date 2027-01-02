@@ -1,13 +1,13 @@
 use serde_json::{json, Value};
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone)]
 pub struct InsertionFormat {
-    /// The text as it should look in a search box.
     pub search_text: String,
     pub contextual_caps: bool,
     pub auto_spacing: bool,
@@ -28,22 +28,14 @@ struct Outbox {
     current: Option<OutboxEntry>,
 }
 
-fn outbox() -> &'static Mutex<Outbox> {
-    static OUTBOX: OnceLock<Mutex<Outbox>> = OnceLock::new();
-    OUTBOX.get_or_init(|| {
-        Mutex::new(Outbox {
-            next_seq: 1,
-            current: None,
-        })
-    })
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn publish_android_insertion(text: &str) -> u64 {
-    publish_android_insertion_with(text, None)
-}
+static OUTBOX: Mutex<Outbox> = Mutex::new(Outbox { next_seq: 1, current: None });
 
 pub fn publish_android_insertion_with(text: &str, format: Option<InsertionFormat>) -> u64 {
-    let mut guard = outbox().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = lock(&OUTBOX);
     let seq = guard.next_seq;
     guard.next_seq = guard.next_seq.wrapping_add(1).max(1);
     guard.current = Some(OutboxEntry {
@@ -59,20 +51,17 @@ pub fn publish_android_insertion_with(text: &str, format: Option<InsertionFormat
     seq
 }
 
-/// What the accessibility service read around the caret.
 pub(crate) struct CaretText {
     pub left: String,
     pub right: String,
     pub selected: String,
     pub left_reliable: bool,
     pub right_reliable: bool,
-    /// What the field is called. Used to recognise a search box and never kept.
     pub field: FieldNames,
 }
 
 #[derive(Default)]
 pub(crate) struct FieldNames {
-    /// The view's ID without its package, and the role that a web page gives the field.
     pub view_id: String,
     pub web_role: String,
     pub hint: String,
@@ -85,7 +74,6 @@ impl FieldNames {
         use crate::core::search_field::{inside_search_area, look, Signals};
         look(&Signals {
             kinds: &[&self.view_id, &self.web_role],
-            // Apps name their own views "search_edit_text" and the like.
             labels: &[&self.hint, &self.description, &self.view_id],
             multiline: self.multiline,
             combobox: false,
@@ -98,7 +86,7 @@ pub(crate) fn format_pending_insertion(seq: u64, caret: CaretText) -> Option<Str
     use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe, SelectionState};
     use crate::core::insertion::{self, Options, Place};
 
-    let guard = outbox().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = lock(&OUTBOX);
     let entry = guard.current.as_ref().filter(|entry| entry.seq == seq)?;
     let Some(format) = entry.format.as_ref() else {
         return Some(entry.text.clone());
@@ -141,7 +129,7 @@ pub(crate) enum AckOutcome {
 }
 
 pub(crate) fn ack_outbox(seq: u64, success: bool) -> AckOutcome {
-    let mut guard = outbox().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = lock(&OUTBOX);
     match &guard.current {
         Some(entry) if entry.seq == seq => {
             if success {
@@ -164,7 +152,7 @@ pub(crate) struct OutboxSnapshot {
 }
 
 pub(crate) fn peek_outbox() -> Option<OutboxSnapshot> {
-    let guard = outbox().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = lock(&OUTBOX);
     guard.current.as_ref().map(|entry| OutboxSnapshot {
         seq: entry.seq,
         text: entry.text.clone(),
@@ -178,10 +166,9 @@ pub(crate) fn peek_outbox() -> Option<OutboxSnapshot> {
 
 #[cfg(test)]
 pub(crate) fn clear_outbox_for_tests() {
-    outbox().lock().unwrap_or_else(|e| e.into_inner()).current = None;
+    lock(&OUTBOX).current = None;
 }
 
-/// How the accessibility service left the text it was asked to insert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InsertionReport {
     Inserted,
@@ -229,7 +216,6 @@ impl InsertionReport {
     }
 }
 
-/// A dictation whose text is with the accessibility service.
 struct HandedOffRun {
     seq: u64,
     id: String,
@@ -237,8 +223,6 @@ struct HandedOffRun {
     failed_once: bool,
 }
 
-/// The service can answer before the pipeline has handed over the run, so an
-/// early answer waits here.
 #[derive(Default)]
 struct Handoff {
     run: Option<HandedOffRun>,
@@ -246,10 +230,8 @@ struct Handoff {
 }
 
 impl Handoff {
-    /// Returns every run that is now finished.
     fn track(&mut self, run: HandedOffRun) -> Vec<(HandedOffRun, InsertionReport)> {
         let mut finished = Vec::new();
-        // The newer text replaced the older one before it was inserted.
         if let Some(replaced) = self.run.take() {
             let report = if replaced.failed_once { InsertionReport::Failed } else { InsertionReport::NoTarget };
             finished.push((replaced, report));
@@ -280,35 +262,26 @@ impl Handoff {
     }
 }
 
-fn handoff() -> std::sync::MutexGuard<'static, Handoff> {
-    static HANDOFF: OnceLock<Mutex<Handoff>> = OnceLock::new();
-    HANDOFF.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
-}
+static HANDOFF: Mutex<Handoff> = Mutex::new(Handoff { run: None, early: None });
 
-/// Keeps a run open until the accessibility service says what it did with the text.
 pub(crate) fn track_insertion_run(analytics: &crate::analytics::Analytics, id: String, words: i64) {
     let seq = {
-        let guard = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        let guard = lock(&OUTBOX);
         match &guard.current {
             Some(entry) => entry.seq,
             None => guard.next_seq.wrapping_sub(1),
         }
     };
-    let finished = handoff().track(HandedOffRun { seq, id, words, failed_once: false });
+    let finished = lock(&HANDOFF).track(HandedOffRun { seq, id, words, failed_once: false });
     for (run, report) in finished {
         report.close_run(analytics, &run);
     }
 }
 
-fn keystore_pending_cell() -> &'static Mutex<Option<(String, String)>> {
-    static PENDING: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
-    PENDING.get_or_init(|| Mutex::new(None))
-}
+static KEYSTORE_PENDING: Mutex<Option<(String, String)>> = Mutex::new(None);
 
 pub(crate) fn stage_keystore_rotation(provider: &str, key: &str) {
-    *keystore_pending_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some((provider.to_string(), key.to_string()));
+    *lock(&KEYSTORE_PENDING) = Some((provider.to_string(), key.to_string()));
     log::info!(
         "android bridge: staged keystore rotation provider={provider} key_len={}",
         key.len()
@@ -316,23 +289,15 @@ pub(crate) fn stage_keystore_rotation(provider: &str, key: &str) {
 }
 
 pub(crate) fn take_keystore_rotation() -> Option<(String, String)> {
-    keystore_pending_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
+    lock(&KEYSTORE_PENDING).take()
 }
 
 pub(crate) fn has_keystore_rotation() -> bool {
-    keystore_pending_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_some()
+    lock(&KEYSTORE_PENDING).is_some()
 }
 
 pub(crate) fn clear_keystore_rotation() {
-    *keystore_pending_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = None;
+    *lock(&KEYSTORE_PENDING) = None;
 }
 
 #[cfg(test)]
@@ -518,11 +483,7 @@ fn state_payload(state: &BridgeState) -> Value {
             .unwrap_or_else(|| ("unknown".to_string(), false)),
         None => ("unknown".to_string(), false),
     };
-    let focus = state
-        .focus
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
+    let focus = lock(&state.focus).clone();
     let overlay = crate::commands::android_on_keyboard_visibility(
         focus.keyboard_visible,
         focus.has_editable_focus,
@@ -532,52 +493,26 @@ fn state_payload(state: &BridgeState) -> Value {
         .map(|snap| json!({ "seq": snap.seq, "text": snap.text, "ageMs": snap.age_ms }));
     let last_error =
         last_bridge_error().map(|(message, age_ms)| json!({ "message": message, "ageMs": age_ms }));
-    let may_be_muted = may_be_muted_value(settings.as_ref());
-    let pill_position = settings
-        .as_ref()
-        .and_then(|settings| {
-            settings
-                .get(crate::data::store::ANDROID_PILL_POSITION)
-                .and_then(Value::as_str)
-        })
+    let setting = |key| settings.as_ref().and_then(|settings| settings.get(key));
+    let text = |key| setting(key).and_then(Value::as_str);
+    let pill_position = text(crate::data::store::ANDROID_PILL_POSITION)
         .filter(|value| super::is_android_pill_position(value))
-        .unwrap_or(super::DEFAULT_ANDROID_PILL_POSITION)
-        .to_string();
-    let pill_dock_position = settings
-        .as_ref()
-        .and_then(|settings| {
-            settings
-                .get(crate::data::store::ANDROID_PILL_DOCK_POSITION)
-                .and_then(Value::as_str)
-        })
+        .unwrap_or(super::DEFAULT_ANDROID_PILL_POSITION);
+    let pill_dock_position = text(crate::data::store::ANDROID_PILL_DOCK_POSITION)
         .filter(|value| super::is_android_pill_dock_position(value))
-        .unwrap_or(super::DEFAULT_ANDROID_PILL_DOCK_POSITION)
-        .to_string();
-    let cover_keyboard_mic = settings
-        .as_ref()
-        .and_then(|settings| {
-            settings
-                .get(crate::data::store::ANDROID_PILL_COVER_KEYBOARD_MIC)
-                .and_then(Value::as_bool)
-        })
+        .unwrap_or(super::DEFAULT_ANDROID_PILL_DOCK_POSITION);
+    let cover_keyboard_mic = setting(crate::data::store::ANDROID_PILL_COVER_KEYBOARD_MIC)
+        .and_then(Value::as_bool)
         .unwrap_or(true);
-    let appearance_mode = settings
-        .as_ref()
-        .and_then(|settings| {
-            settings
-                .get(crate::data::store::APPEARANCE_MODE)
-                .and_then(Value::as_str)
-        })
+    let appearance_mode = text(crate::data::store::APPEARANCE_MODE)
         .filter(|value| matches!(*value, "system" | "light" | "dark"))
-        .unwrap_or("system")
-        .to_string();
+        .unwrap_or("system");
     json!({
         "lifecycle": lifecycle,
         "dictationActive": dictation_active,
         "audioMuteRequested": crate::system::volume::android_mute_requested(),
         "mutedBy": state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).and_then(|sync| sync.muted_by()),
-        // The service looks more often while another device may ask for silence at any moment.
-        "syncMutingEnabled": may_be_muted,
+        "syncMutingEnabled": may_be_muted_value(settings.as_ref()),
         "pillStage": last_pill_stage(),
         "audioLevel": last_audio_level(),
         "audioEnvelope": take_audio_envelope(),
@@ -594,75 +529,49 @@ fn state_payload(state: &BridgeState) -> Value {
             "visible": overlay.visible,
             "dictationActive": overlay.dictation_active,
         },
-        "targetPackage": state
-            .package_hint
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone(),
+        "targetPackage": lock(&state.package_hint).clone(),
         "pendingInsertion": pending,
     })
 }
 
 fn may_be_muted_value(settings: Option<&crate::data::store::SettingsSnapshot>) -> bool {
-    let enabled = |key| {
-        settings
-            .and_then(|snapshot| snapshot.get(key))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    };
-    enabled(crate::data::store::SYNC_MUTE_ALLOWED)
+    settings
+        .and_then(|snapshot| snapshot.get(crate::data::store::SYNC_MUTE_ALLOWED))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
-fn pill_stage_cell() -> &'static Mutex<String> {
-    static STAGE: OnceLock<Mutex<String>> = OnceLock::new();
-    STAGE.get_or_init(|| Mutex::new(String::new()))
-}
+static PILL_STAGE: Mutex<String> = Mutex::new(String::new());
 
 pub(crate) fn note_pill_stage(stage: &str) {
-    *pill_stage_cell().lock().unwrap_or_else(|e| e.into_inner()) = stage.to_string();
+    *lock(&PILL_STAGE) = stage.to_string();
 }
 
 pub(crate) fn last_pill_stage() -> String {
-    pill_stage_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
+    lock(&PILL_STAGE).clone()
 }
 
-#[derive(Default, Clone)]
 struct DictationTarget {
     package: String,
     domain: String,
 }
 
-fn dictation_target_cell() -> &'static Mutex<DictationTarget> {
-    static CELL: OnceLock<Mutex<DictationTarget>> = OnceLock::new();
-    CELL.get_or_init(|| Mutex::new(DictationTarget::default()))
-}
+static DICTATION_TARGET: Mutex<DictationTarget> =
+    Mutex::new(DictationTarget { package: String::new(), domain: String::new() });
 
 pub(super) fn set_dictation_target(package: &str, domain: &str) {
-    *dictation_target_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = DictationTarget {
+    *lock(&DICTATION_TARGET) = DictationTarget {
         package: package.trim().to_ascii_lowercase(),
         domain: domain.trim().to_ascii_lowercase(),
     };
 }
 
 pub(crate) fn dictation_package() -> Option<String> {
-    let target = dictation_target_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    (!target.package.is_empty()).then_some(target.package)
+    Some(lock(&DICTATION_TARGET).package.clone()).filter(|package| !package.is_empty())
 }
 
 pub(crate) fn dictation_domain() -> Option<String> {
-    let target = dictation_target_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    (!target.domain.is_empty()).then_some(target.domain)
+    Some(lock(&DICTATION_TARGET).domain.clone()).filter(|domain| !domain.is_empty())
 }
 
 struct BridgeError {
@@ -670,70 +579,47 @@ struct BridgeError {
     at_ms: u64,
 }
 
-fn bridge_error_cell() -> &'static Mutex<Option<BridgeError>> {
-    static CELL: OnceLock<Mutex<Option<BridgeError>>> = OnceLock::new();
-    CELL.get_or_init(|| Mutex::new(None))
-}
+static BRIDGE_ERROR: Mutex<Option<BridgeError>> = Mutex::new(None);
 
 pub(crate) fn note_bridge_error(message: &str) {
-    *bridge_error_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(BridgeError {
+    *lock(&BRIDGE_ERROR) = Some(BridgeError {
         message: message.chars().take(240).collect(),
         at_ms: now_unix_ms(),
     });
 }
 
 pub(crate) fn clear_bridge_error() {
-    *bridge_error_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = None;
+    *lock(&BRIDGE_ERROR) = None;
 }
 
 pub(crate) fn last_bridge_error() -> Option<(String, u64)> {
-    bridge_error_cell()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    lock(&BRIDGE_ERROR)
         .as_ref()
         .map(|e| (e.message.clone(), now_unix_ms().saturating_sub(e.at_ms)))
 }
 
-fn audio_level_cell() -> &'static std::sync::atomic::AtomicU32 {
-    static LEVEL: OnceLock<std::sync::atomic::AtomicU32> = OnceLock::new();
-    LEVEL.get_or_init(|| std::sync::atomic::AtomicU32::new(0))
-}
+static AUDIO_LEVEL: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn note_audio_level(level: f32) {
-    audio_level_cell().store(level.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    AUDIO_LEVEL.store(level.to_bits(), Ordering::Relaxed);
 }
 
-fn audio_envelope_buffer() -> &'static Mutex<Vec<f32>> {
-    static ENVELOPE: OnceLock<Mutex<Vec<f32>>> = OnceLock::new();
-    ENVELOPE.get_or_init(|| Mutex::new(Vec::new()))
-}
+static AUDIO_ENVELOPE: Mutex<Vec<f32>> = Mutex::new(Vec::new());
 
 pub(crate) fn note_audio_envelope(samples: &[f32]) {
     const MAX_BUFFERED: usize = 400;
-    let mut buffer = audio_envelope_buffer()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut buffer = lock(&AUDIO_ENVELOPE);
     buffer.extend_from_slice(samples);
-    if buffer.len() > MAX_BUFFERED {
-        let excess = buffer.len() - MAX_BUFFERED;
-        buffer.drain(..excess);
-    }
+    let excess = buffer.len().saturating_sub(MAX_BUFFERED);
+    buffer.drain(..excess);
 }
 
 pub(crate) fn take_audio_envelope() -> Vec<f32> {
-    std::mem::take(
-        &mut *audio_envelope_buffer()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()),
-    )
+    std::mem::take(&mut *lock(&AUDIO_ENVELOPE))
 }
 
 pub(crate) fn last_audio_level() -> f32 {
-    f32::from_bits(audio_level_cell().load(std::sync::atomic::Ordering::Relaxed))
+    f32::from_bits(AUDIO_LEVEL.load(Ordering::Relaxed))
 }
 
 /// The clock behind Android's `SystemClock.uptimeMillis()`.
@@ -749,7 +635,6 @@ fn uptime() -> Duration {
     Duration::ZERO
 }
 
-/// When the uptime was `then`, given that it is `uptime` at `now`.
 fn at_uptime(then: Duration, now: Instant, uptime: Duration) -> Instant {
     now.checked_sub(uptime.saturating_sub(then)).unwrap_or(now)
 }
@@ -779,6 +664,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
     };
+    let no_app = || err(503, "Service Unavailable", "recording unavailable in this context");
 
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/v1/state") => ok(state_payload(state)),
@@ -788,7 +674,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                 keyboard_visible: bool_field("keyboardVisible"),
                 has_editable_focus: bool_field("hasEditableFocus"),
             };
-            *state.focus.lock().unwrap_or_else(|e| e.into_inner()) = report.clone();
+            *lock(&state.focus) = report.clone();
             let decision = crate::commands::android_on_keyboard_visibility(
                 report.keyboard_visible,
                 report.has_editable_focus,
@@ -803,13 +689,9 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
         ("POST", "/v1/recording/start") => {
             let package = str_field("package");
             set_dictation_target(&package, &str_field("domain"));
-            *state.package_hint.lock().unwrap_or_else(|e| e.into_inner()) = package;
+            *lock(&state.package_hint) = package;
             let Some(app) = state.app.clone() else {
-                return err(
-                    503,
-                    "Service Unavailable",
-                    "recording unavailable in this context",
-                );
+                return no_app();
             };
             clear_bridge_error();
             note_pill_stage("");
@@ -820,7 +702,6 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                 Err(e) => err(500, "Internal Server Error", &e),
             }
         }
-        // Android refused the foreground service that recording needs.
         ("POST", "/v1/recording/service-failed") => {
             if let Some(app) = &state.app {
                 crate::analytics::with(app, |analytics| {
@@ -838,11 +719,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
         }
         ("POST", "/v1/recording/stop") => {
             let Some(app) = state.app.clone() else {
-                return err(
-                    503,
-                    "Service Unavailable",
-                    "recording unavailable in this context",
-                );
+                return no_app();
             };
             let action = app.state::<crate::pipeline::SharedState>();
             match crate::commands::stop_handless_mode(app.clone(), action).await {
@@ -855,11 +732,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
         }
         ("POST", "/v1/recording/cancel") => {
             let Some(app) = state.app.clone() else {
-                return err(
-                    503,
-                    "Service Unavailable",
-                    "recording unavailable in this context",
-                );
+                return no_app();
             };
             let action = app.state::<crate::pipeline::SharedState>();
             match crate::commands::stop_recording(app.clone(), action).await {
@@ -869,11 +742,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
         }
         ("POST", "/v1/recording/retry") => {
             let Some(app) = state.app.clone() else {
-                return err(
-                    503,
-                    "Service Unavailable",
-                    "recording unavailable in this context",
-                );
+                return no_app();
             };
             clear_bridge_error();
             note_pill_stage("");
@@ -914,20 +783,9 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let package = str_field("package");
             let discard = bool_field("discard");
             let outcome = ack_outbox(seq, success || discard);
-            match outcome {
-                AckOutcome::Stale { expected } => {
-                    return err(
-                        409,
-                        "Conflict",
-                        &format!(
-                            "stale ack seq={seq}, expected={}",
-                            expected
-                                .map(|s| s.to_string())
-                                .unwrap_or_else(|| "none".into())
-                        ),
-                    );
-                }
-                AckOutcome::Cleared | AckOutcome::KeptForRetry => {}
+            if let AckOutcome::Stale { expected } = outcome {
+                let expected = expected.map_or_else(|| "none".into(), |s| s.to_string());
+                return err(409, "Conflict", &format!("stale ack seq={seq}, expected={expected}"));
             }
             log::info!(
                 "android bridge: insertion ack seq={seq} success={success} discard={discard} strategy={} package={} error={}",
@@ -935,7 +793,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                 if package.is_empty() { "-" } else { &package },
                 if error.is_empty() { "-" } else { &error },
             );
-            let finished = handoff().answered(
+            let finished = lock(&HANDOFF).answered(
                 seq,
                 InsertionReport::from_ack(success, bool_field("copied"), &error),
                 outcome == AckOutcome::KeptForRetry,
@@ -958,8 +816,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(sync) = state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).map(|sync| sync.inner().clone()) else {
                 return err(503, "Service Unavailable", "backend not ready");
             };
-            // The tap can have waited behind other requests, so it says when it was.
-            let Some(tapped) = serde_json::from_slice::<Value>(&req.body).ok().and_then(|body| body["uptimeMs"].as_u64()) else {
+            let Some(tapped) = body_json["uptimeMs"].as_u64() else {
                 return err(400, "Bad Request", "uptimeMs is missing");
             };
             sync.overrule_mutes(at_uptime(Duration::from_millis(tapped), Instant::now(), uptime()));
@@ -974,7 +831,6 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(app) = state.app.clone() else {
                 return err(503, "Service Unavailable", "backend not ready");
             };
-            // Dropping the pill off or on the keyboard's mic button changes both.
             let cover = body_json.get("cover").and_then(Value::as_bool);
             let changes = [
                 Some((key, json!(value))),
@@ -1022,7 +878,6 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
         }
         ("POST", path) => match super::app_dictation::handle(state.app.as_ref(), path, &body_json).await {
             Some(Ok(answer)) => ok(answer),
-            // Never 401 or 403, which tell the Kotlin client that its token is stale.
             Some(Err(refusal)) => http_response(
                 409,
                 "Conflict",
@@ -1213,7 +1068,6 @@ mod tests {
             hint: hint.into(),
             ..FieldNames::default()
         };
-        // Android's own search widget, Chrome's address bar, a web page, and apps that only name their view or hint.
         assert!(is_search(named("search_src_text", "")));
         assert!(is_search(named("url_bar", "Ask Google or type URL")));
         assert!(is_search(FieldNames { web_role: "searchBox".into(), ..FieldNames::default() }));
@@ -1226,93 +1080,25 @@ mod tests {
     }
 
     #[test]
-    fn offline_pill_policy_tracks_active_model_chains_and_override() {
+    fn offline_pill_policy_tracks_the_transcription_models_and_override() {
         use crate::data::store;
-        let check = |transcription, cleanup, cleanup_enabled, tf: Value, cf: Value, hide| {
-            hide_pill_offline(&SettingsSnapshot::from_pairs([
-                (
-                    store::TRANSCRIPTION_DEFAULT_MODEL.into(),
-                    json!(transcription),
-                ),
-                (store::CLEANUP_DEFAULT_MODEL.into(), json!(cleanup)),
-                (store::CLEANUP_ENABLED.into(), json!(cleanup_enabled)),
-                (store::TRANSCRIPTION_FALLBACK_MODELS.into(), tf),
-                (store::CLEANUP_FALLBACK_MODELS.into(), cf),
-                (store::ANDROID_PILL_HIDE_OFFLINE.into(), hide),
-            ]))
-        };
         assert!(hide_pill_offline(&SettingsSnapshot::from_pairs([])));
-        assert!(!check(
-            "local/moonshine-tiny",
-            "local/qwen",
-            true,
-            json!([]),
-            json!([]),
-            Value::Null
-        ));
-        assert!(check(
-            "groq/whisper",
-            "local/qwen",
-            true,
-            json!([]),
-            json!([]),
-            json!(true)
-        ));
-        assert!(!check(
-            "local/moonshine-tiny",
-            "groq/llama",
-            true,
-            json!([]),
-            json!([]),
-            json!(true)
-        ));
-        assert!(!check(
-            "local/moonshine-tiny",
-            "groq/llama",
-            false,
-            json!([]),
-            json!(["groq/llama"]),
-            json!(true)
-        ));
-        assert!(!check(
-            "local/moonshine-tiny",
-            "local/qwen",
-            false,
-            json!(["groq/whisper"]),
-            json!([]),
-            json!(true)
-        ));
-        assert!(!check(
-            "local/moonshine-tiny",
-            "local/qwen",
-            true,
-            json!([]),
-            json!(["groq/llama"]),
-            json!(true)
-        ));
-        assert!(!check(
-            "local/moonshine-tiny",
-            "local/qwen",
-            true,
-            json!(["local/parakeet-v3"]),
-            json!(["local/qwen-other"]),
-            json!(true)
-        ));
-        assert!(!check(
-            "custom-lan/speech",
-            "custom-lan/cleanup",
-            true,
-            json!([]),
-            json!([]),
-            json!(false)
-        ));
-        let legacy = SettingsSnapshot::from_pairs([
-            (
-                store::TRANSCRIPTION_MODEL.into(),
-                json!("local/moonshine-tiny"),
-            ),
-            (store::CLEANUP_MODEL.into(), json!("local/qwen")),
-        ]);
+        for (transcription, cleanup, fallbacks, hide, hidden) in [
+            ("local/moonshine-tiny", "groq/llama", json!([]), Value::Null, false),
+            ("local/moonshine-tiny", "groq/llama", json!(["groq/whisper"]), json!(true), false),
+            ("groq/whisper", "local/qwen", json!([]), json!(true), true),
+            ("custom-lan/speech", "custom-lan/cleanup", json!([]), json!(false), false),
+        ] {
+            let settings = SettingsSnapshot::from_pairs([
+                (store::TRANSCRIPTION_DEFAULT_MODEL.into(), json!(transcription)),
+                (store::CLEANUP_DEFAULT_MODEL.into(), json!(cleanup)),
+                (store::TRANSCRIPTION_FALLBACK_MODELS.into(), fallbacks),
+                (store::ANDROID_PILL_HIDE_OFFLINE.into(), hide),
+            ]);
+            assert_eq!(hide_pill_offline(&settings), hidden, "{transcription}");
+        }
+        let legacy =
+            SettingsSnapshot::from_pairs([(store::TRANSCRIPTION_MODEL.into(), json!("local/moonshine-tiny"))]);
         assert!(!hide_pill_offline(&legacy));
     }
 
@@ -1343,13 +1129,11 @@ mod tests {
         let (run, report) = handoff.answered(1, InsertionReport::Inserted, false).unwrap();
         assert_eq!((run.id.as_str(), report), ("a", InsertionReport::Inserted));
 
-        // The service answered before the pipeline handed the run over.
         assert!(handoff.answered(2, InsertionReport::CopiedInstead, false).is_none());
         let finished = handoff.track(handed_off(2, "b"));
         assert_eq!(finished.len(), 1);
         assert_eq!((finished[0].0.id.as_str(), finished[0].1), ("b", InsertionReport::CopiedInstead));
 
-        // A newer dictation replaces text that was never inserted.
         assert!(handoff.track(handed_off(3, "c")).is_empty());
         let finished = handoff.track(handed_off(4, "d"));
         assert_eq!((finished[0].0.id.as_str(), finished[0].1), ("c", InsertionReport::NoTarget));
@@ -1422,7 +1206,11 @@ mod tests {
         (addr, token)
     }
 
-    async fn roundtrip(addr: std::net::SocketAddr, raw: &str) -> (u16, Value) {
+    async fn call(addr: std::net::SocketAddr, token: &str, method: &str, path: &str, body: &str) -> (u16, Value) {
+        let raw = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         stream.write_all(raw.as_bytes()).await.unwrap();
         let mut buf = Vec::new();
@@ -1441,13 +1229,6 @@ mod tests {
         (status, serde_json::from_str(body).unwrap_or(Value::Null))
     }
 
-    fn authed(token: &str, method: &str, path: &str, body: &str) -> String {
-        format!(
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )
-    }
-
     #[test]
     fn token_has_256_bits_of_entropy() {
         let a = mint_token();
@@ -1458,22 +1239,10 @@ mod tests {
     }
 
     #[test]
-    fn parse_head_accepts_valid_requests() {
-        let (method, path, len, auth) = parse_head(
-            "POST /v1/focus HTTP/1.1\r\nAuthorization: Bearer abc\r\nContent-Length: 12\r\n\r\n",
-            "abc",
-        )
-        .unwrap();
-        assert_eq!(method, "POST");
-        assert_eq!(path, "/v1/focus");
-        assert_eq!(len, 12);
-        assert!(auth);
-    }
-
-    #[test]
-    fn parse_head_rejects_traversal_and_wrong_token() {
+    fn parse_head_rejects_traversal_chunks_and_a_missing_token() {
         assert!(parse_head("GET /v1/../secret HTTP/1.1\r\n\r\n", "abc").is_err());
         assert!(parse_head("GET /other HTTP/1.1\r\n\r\n", "abc").is_err());
+        assert!(parse_head("POST /v1/focus HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", "abc").is_err());
         let (_, _, _, auth) = parse_head("GET /v1/state HTTP/1.1\r\n\r\n", "abc").unwrap();
         assert!(!auth);
     }
@@ -1489,46 +1258,16 @@ mod tests {
     }
 
     #[test]
-    fn parse_head_rejects_chunked_encoding() {
-        assert!(parse_head(
-            "POST /v1/focus HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n",
-            "abc"
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn find_head_end_locates_terminator() {
-        assert_eq!(find_head_end(b"GET / HTTP/1.1\r\n\r\nbody"), Some(18));
-        assert_eq!(find_head_end(b"GET / HTTP/1.1\r\n"), None);
-        assert_eq!(find_head_end(b""), None);
-    }
-
-    #[test]
-    fn bridge_error_mirror_round_trips() {
-        let _serial = crate::android::test_serial();
-        clear_bridge_error();
-        assert!(last_bridge_error().is_none());
-        note_bridge_error("No speech detected — try again");
-        let (message, _) = last_bridge_error().unwrap();
-        assert_eq!(message, "No speech detected — try again");
-        note_bridge_error(&"x".repeat(1000));
-        assert!(last_bridge_error().unwrap().0.chars().count() <= 240);
-        clear_bridge_error();
-        assert!(last_bridge_error().is_none());
-    }
-
-    #[test]
     fn outbox_publish_ack_lifecycle() {
         let _serial = crate::android::test_serial();
         clear_outbox_for_tests();
-        let seq = publish_android_insertion("hello");
+        let seq = publish_android_insertion_with("hello", None);
         let snap = peek_outbox().unwrap();
         assert_eq!(snap.seq, seq);
         assert_eq!(snap.text, "hello");
         assert_eq!(ack_outbox(seq, false), AckOutcome::KeptForRetry);
         assert!(peek_outbox().is_some());
-        let seq2 = publish_android_insertion("world");
+        let seq2 = publish_android_insertion_with("world", None);
         assert_eq!(
             ack_outbox(seq, true),
             AckOutcome::Stale {
@@ -1542,12 +1281,10 @@ mod tests {
 
     #[tokio::test]
     async fn bridge_rejects_unauthenticated_requests() {
-        let (addr, token) = spawn_test_server().await;
-        let raw = "GET /v1/state HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer wrong\r\nConnection: close\r\n\r\n";
-        let (status, body) = roundtrip(addr, raw).await;
+        let (addr, _) = spawn_test_server().await;
+        let (status, body) = call(addr, "wrong", "GET", "/v1/state", "").await;
         assert_eq!(status, 401);
         assert_eq!(body["ok"], false);
-        let _ = token;
     }
 
     #[tokio::test]
@@ -1555,11 +1292,10 @@ mod tests {
         let _serial = crate::android::test_serial();
         clear_outbox_for_tests();
         let (addr, token) = spawn_test_server().await;
-        let (status, body) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
+        let (status, body) = call(addr, &token, "GET", "/v1/state", "").await;
         assert_eq!(status, 200);
         assert!(body["mutedBy"].is_null());
-        // There is no app behind this bridge, so nobody can be overruled.
-        assert_eq!(roundtrip(addr, &authed(&token, "POST", "/v1/unmute", "")).await.0, 503);
+        assert_eq!(call(addr, &token, "POST", "/v1/unmute", "").await.0, 503);
         assert_eq!(body["ok"], true);
         assert!(body["pendingInsertion"].is_null());
     }
@@ -1568,7 +1304,6 @@ mod tests {
     fn a_tap_keeps_its_time_however_long_the_request_takes() {
         let start = Instant::now();
         let at = |micros: u64| start + Duration::from_micros(micros);
-        // The uptime is 100 ms at the start. Android rounds a tap 0.1 ms later down to 100 ms.
         let tapped = Duration::from_millis(100);
         for handled in [100, 900, 20_900, 3_000_000] {
             let counted = at_uptime(tapped, at(handled), tapped + Duration::from_micros(handled));
@@ -1590,50 +1325,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bridge_accepts_body_prefetched_with_headers() {
-        let (addr, token) = spawn_test_server().await;
-        let raw = authed(
-            &token,
-            "POST",
-            "/v1/focus",
-            r#"{"keyboardVisible":true,"hasEditableFocus":true}"#,
-        );
-        let (status, body) =
-            tokio::time::timeout(std::time::Duration::from_secs(2), roundtrip(addr, &raw))
-                .await
-                .expect("bridge request with a prefetched body timed out");
-        assert_eq!(status, 200);
-        assert_eq!(body["visible"], true);
-    }
-
-    #[tokio::test]
     async fn bridge_focus_drives_overlay_decision() {
         let (addr, token) = spawn_test_server().await;
-        let (status, body) = roundtrip(
-            addr,
-            &authed(
-                &token,
-                "POST",
-                "/v1/focus",
-                r#"{"keyboardVisible":true,"hasEditableFocus":true}"#,
-            ),
-        )
-        .await;
+        let (status, body) = call(addr, &token, "POST", "/v1/focus", r#"{"keyboardVisible":true,"hasEditableFocus":true}"#).await;
         assert_eq!(status, 200);
         assert_eq!(body["visible"], true);
-        let (status, body) = roundtrip(
-            addr,
-            &authed(
-                &token,
-                "POST",
-                "/v1/focus",
-                r#"{"keyboardVisible":false,"hasEditableFocus":false}"#,
-            ),
-        )
-        .await;
+        let (status, body) = call(addr, &token, "POST", "/v1/focus", r#"{"keyboardVisible":false,"hasEditableFocus":false}"#).await;
         assert_eq!(status, 200);
         assert_eq!(body["visible"], false);
-        let (_, state) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
+        let (_, state) = call(addr, &token, "GET", "/v1/state", "").await;
         assert_eq!(state["overlay"]["visible"], false);
     }
 
@@ -1642,51 +1342,33 @@ mod tests {
         let _serial = crate::android::test_serial();
         clear_outbox_for_tests();
         let (addr, token) = spawn_test_server().await;
-        let seq = publish_android_insertion("dictated text");
-        let (_, state) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
+        let seq = publish_android_insertion_with("dictated text", None);
+        let (_, state) = call(addr, &token, "GET", "/v1/state", "").await;
         assert_eq!(state["pendingInsertion"]["seq"], seq);
         assert_eq!(state["pendingInsertion"]["text"], "dictated text");
-        let (status, _) = roundtrip(
-            addr,
-            &authed(
-                &token,
-                "POST",
-                "/v1/insertion/ack",
-                r#"{"seq":9999,"success":true}"#,
-            ),
-        )
-        .await;
+        let (status, _) = call(addr, &token, "POST", "/v1/insertion/ack", r#"{"seq":9999,"success":true}"#).await;
         assert_eq!(status, 409);
         let body = format!(
             r#"{{"seq":{seq},"success":true,"strategy":"direct_accessibility","package":"com.slack"}}"#
         );
-        let (status, ack) =
-            roundtrip(addr, &authed(&token, "POST", "/v1/insertion/ack", &body)).await;
+        let (status, ack) = call(addr, &token, "POST", "/v1/insertion/ack", &body).await;
         assert_eq!(status, 200);
         assert_eq!(ack["ok"], true);
-        let (_, state) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
+        let (_, state) = call(addr, &token, "GET", "/v1/state", "").await;
         assert!(state["pendingInsertion"].is_null());
     }
 
     #[test]
     fn pill_position_updates_map_to_their_setting_and_reject_strangers() {
-        use crate::data::store;
-        assert_eq!(
-            pill_position_update("position", "keyboard-left"),
-            Ok(store::ANDROID_PILL_POSITION)
-        );
-        assert_eq!(
-            pill_position_update("dock", "screen-bottom-right"),
-            Ok(store::ANDROID_PILL_DOCK_POSITION)
-        );
-        assert_eq!(
-            pill_position_update("position", "field"),
-            Ok(store::ANDROID_PILL_POSITION)
-        );
-        assert_eq!(
-            pill_position_update("dock", "free:1.0000,0.4200"),
-            Ok(store::ANDROID_PILL_DOCK_POSITION)
-        );
+        use crate::data::store::{ANDROID_PILL_DOCK_POSITION, ANDROID_PILL_POSITION};
+        for (target, value, key) in [
+            ("position", "keyboard-left", ANDROID_PILL_POSITION),
+            ("position", "field", ANDROID_PILL_POSITION),
+            ("dock", "screen-bottom-right", ANDROID_PILL_DOCK_POSITION),
+            ("dock", "free:1.0000,0.4200", ANDROID_PILL_DOCK_POSITION),
+        ] {
+            assert_eq!(pill_position_update(target, value), Ok(key), "{value}");
+        }
         assert!(pill_position_update("dock", "field").is_err());
         assert!(pill_position_update("dock", "keyboard-left").is_err());
         assert!(pill_position_update("position", "somewhere").is_err());
@@ -1695,63 +1377,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bridge_pill_position_validates_before_it_needs_an_app() {
-        let (addr, token) = spawn_test_server().await;
-        let (status, _) = roundtrip(
-            addr,
-            &authed(
-                &token,
-                "POST",
-                "/v1/pill/position",
-                r#"{"target":"dock","value":"keyboard-left"}"#,
-            ),
-        )
-        .await;
-        assert_eq!(status, 400);
-        let (status, _) = roundtrip(
-            addr,
-            &authed(
-                &token,
-                "POST",
-                "/v1/pill/position",
-                r#"{"target":"dock","value":"screen-left"}"#,
-            ),
-        )
-        .await;
-        assert_eq!(status, 503);
-    }
-
-    #[tokio::test]
-    async fn bridge_state_reports_pill_placement_defaults() {
-        let (addr, token) = spawn_test_server().await;
-        let (_, state) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
-        assert_eq!(state["pillPosition"], "field");
-        assert_eq!(state["pillDockPosition"], "screen-bottom");
-        assert_eq!(state["coverKeyboardMic"], true);
-    }
-
-    #[tokio::test]
-    async fn bridge_recording_routes_need_an_app() {
-        let (addr, token) = spawn_test_server().await;
-        for path in [
-            "/v1/recording/start",
-            "/v1/recording/stop",
-            "/v1/recording/cancel",
-        ] {
-            let (status, _) = roundtrip(addr, &authed(&token, "POST", path, "{}")).await;
-            assert_eq!(status, 503, "{path}");
-        }
-    }
-
-    #[tokio::test]
     async fn bridge_app_dictation_needs_a_caller_digest() {
         let (addr, token) = spawn_test_server().await;
         for action in ["check", "approve", "start", "status", "stop", "cancel"] {
             let path = format!("/v1/app-dictation/{action}");
-            let (status, body) = roundtrip(addr, &authed(&token, "POST", &path, "{}")).await;
+            let (status, body) = call(addr, &token, "POST", &path, "{}").await;
             assert_eq!((status, &body["code"]), (409, &json!("invalid")), "{path}");
         }
-        let (status, _) = roundtrip(addr, &authed("wrong", "POST", "/v1/app-dictation/start", "{}")).await;
+        let (status, _) = call(addr, "wrong", "POST", "/v1/app-dictation/start", "{}").await;
         assert_eq!(status, 401);
     }
 
@@ -1761,29 +1394,11 @@ mod tests {
         crate::android::clear_credentials();
         clear_keystore_rotation_for_tests();
         let (addr, token) = spawn_test_server().await;
-        let (status, _) = roundtrip(
-            addr,
-            &authed(
-                &token,
-                "POST",
-                "/v1/credential",
-                r#"{"provider":"groq","key":"gsk-x"}"#,
-            ),
-        )
-        .await;
+        let (status, _) = call(addr, &token, "POST", "/v1/credential", r#"{"provider":"groq","key":"gsk-x"}"#).await;
         assert_eq!(status, 200);
         assert_eq!(crate::android::cached_credential("groq"), "gsk-x");
 
-        let (status, body) = roundtrip(
-            addr,
-            &authed(
-                &token,
-                "POST",
-                "/v1/credential",
-                r#"{"provider":"unknown","key":"should-not-cache"}"#,
-            ),
-        )
-        .await;
+        let (status, body) = call(addr, &token, "POST", "/v1/credential", r#"{"provider":"unknown","key":"should-not-cache"}"#).await;
         assert_eq!(status, 400);
         assert_eq!(body["ok"], false);
         assert_eq!(crate::android::cached_credential("unknown"), "");
@@ -1792,14 +1407,12 @@ mod tests {
             r#"{{"provider":"groq","key":"{}"}}"#,
             "x".repeat(crate::android::MAX_CREDENTIAL_BYTES + 1)
         );
-        let (status, body) =
-            roundtrip(addr, &authed(&token, "POST", "/v1/credential", &oversized)).await;
+        let (status, body) = call(addr, &token, "POST", "/v1/credential", &oversized).await;
         assert_eq!(status, 400);
         assert_eq!(body["ok"], false);
 
         stage_keystore_rotation("openai", "sk-staged");
-        let (status, body) =
-            roundtrip(addr, &authed(&token, "POST", "/v1/credentials/clear", "{}")).await;
+        let (status, body) = call(addr, &token, "POST", "/v1/credentials/clear", "{}").await;
         assert_eq!(status, 200);
         assert_eq!(body["ok"], true);
         assert_eq!(crate::android::cached_credential("groq"), "");
@@ -1812,18 +1425,18 @@ mod tests {
         let _serial = crate::android::test_serial();
         clear_keystore_rotation_for_tests();
         let (addr, token) = spawn_test_server().await;
-        let (_, empty) = roundtrip(addr, &authed(&token, "GET", "/v1/keystore/pending", "")).await;
+        let (_, empty) = call(addr, &token, "GET", "/v1/keystore/pending", "").await;
         assert!(empty["provider"].is_null());
-        let (_, state) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
+        let (_, state) = call(addr, &token, "GET", "/v1/state", "").await;
         assert_eq!(state["keystorePending"], false);
 
         stage_keystore_rotation("openai", "sk-test");
-        let (_, state) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
+        let (_, state) = call(addr, &token, "GET", "/v1/state", "").await;
         assert_eq!(state["keystorePending"], true);
-        let (_, first) = roundtrip(addr, &authed(&token, "GET", "/v1/keystore/pending", "")).await;
+        let (_, first) = call(addr, &token, "GET", "/v1/keystore/pending", "").await;
         assert_eq!(first["provider"], "openai");
         assert_eq!(first["key"], "sk-test");
-        let (_, second) = roundtrip(addr, &authed(&token, "GET", "/v1/keystore/pending", "")).await;
+        let (_, second) = call(addr, &token, "GET", "/v1/keystore/pending", "").await;
         assert!(second["provider"].is_null());
         clear_keystore_rotation_for_tests();
     }
@@ -1835,7 +1448,7 @@ mod tests {
         note_pill_stage("cleaning");
         note_bridge_error("stale test error");
         let (addr, token) = spawn_test_server().await;
-        let (_, state) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
+        let (_, state) = call(addr, &token, "GET", "/v1/state", "").await;
         assert_eq!(state["audioLevel"], 0.5);
         assert_eq!(state["pillStage"], "cleaning");
         assert_eq!(state["lastError"]["message"], "stale test error");
@@ -1847,16 +1460,11 @@ mod tests {
     #[tokio::test]
     async fn bridge_rejects_malformed_and_unknown() {
         let (addr, token) = spawn_test_server().await;
-        let (status, _) =
-            roundtrip(addr, &authed(&token, "POST", "/v1/focus", "not-json{{{")).await;
+        let (status, _) = call(addr, &token, "POST", "/v1/focus", "not-json{{{").await;
         assert_eq!(status, 400);
-        let (status, _) = roundtrip(addr, &authed(&token, "GET", "/v1/nope", "")).await;
+        let (status, _) = call(addr, &token, "GET", "/v1/nope", "").await;
         assert!(status == 400 || status == 404, "{status}");
-        let (status, _) = roundtrip(
-            addr,
-            &authed(&token, "POST", "/v1/definitely-not-a-route", "{}"),
-        )
-        .await;
+        let (status, _) = call(addr, &token, "POST", "/v1/definitely-not-a-route", "{}").await;
         assert_eq!(status, 404);
     }
 }

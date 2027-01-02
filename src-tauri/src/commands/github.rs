@@ -2,10 +2,8 @@ use super::*;
 use crate::api::github::{ActivitySource, CommitSnapshot};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// One device reads the calendar for all with the same username, so this is how often GitHub is asked.
 const CACHE_SECONDS: i64 = 60 * 60;
 const RETRY_SECONDS: i64 = 15 * 60;
-/// Clocks of paired devices differ a little.
 const CLOCKS: i64 = 10 * 60;
 const REFRESH_COOLDOWN_SECONDS: i64 = 60;
 const MAX_TZ_OVERRIDE_BYTES: usize = 4096;
@@ -176,13 +174,10 @@ fn refresh_attempt_is_throttled(
     (0..cooldown).contains(&elapsed).then_some(cooldown)
 }
 
-/// The saved form of counts that were read just now.
 pub(crate) fn to_cache(snapshot: CommitSnapshot) -> serde_json::Value {
     serde_json::json!(CachedCommitSnapshot { snapshot, timezone_id: current_timezone_id() })
 }
 
-/// What paired devices get to know: whose contributions, when they were read, the last day, and
-/// one number for each day. Only GitHub's own calendar, which is the same for everybody who asks.
 pub(crate) fn told(cache: serde_json::Value, username: &str) -> Option<serde_json::Value> {
     let snapshot = cached_snapshot_for_user(Some(cache), username)?.snapshot;
     if snapshot.source != ActivitySource::Contributions || !snapshot.complete { return None; }
@@ -190,7 +185,6 @@ pub(crate) fn told(cache: serde_json::Value, username: &str) -> Option<serde_jso
     Some(serde_json::json!([snapshot.username, snapshot.fetched_at, snapshot.end_day, counts]))
 }
 
-/// Where and when this device is.
 pub(crate) struct Here { pub now: i64, pub today: chrono::NaiveDate, pub offset: i32, pub timezone: Option<String> }
 
 impl Here {
@@ -200,10 +194,8 @@ impl Here {
     }
 }
 
-/// The saved form of what another device read, if it is about the same user and day, and news.
 pub(crate) fn heard(cache: Option<serde_json::Value>, username: &str, value: &serde_json::Value, here: &Here) -> Option<serde_json::Value> {
     use crate::api::github::{CommitDay, HISTORY_DAYS};
-    /// More than anybody does in a day.
     const MOST: u64 = 100_000;
     // The public numbers of another device must not replace what this one counts while signed in.
     if cache.as_ref().is_some_and(crate::github_login::is_private) { return None; }
@@ -235,7 +227,6 @@ pub(crate) fn contributions_to_tell(settings: &store::SettingsHandle) -> Option<
     told(settings.get(store::GITHUB_COMMIT_CACHE)?, &saved_username(settings)?)
 }
 
-/// Another device read the contributions of a user.
 pub(crate) fn hear_contributions(settings: &store::SettingsHandle, value: &serde_json::Value) -> bool {
     let generation = REFRESH_GENERATION.load(Ordering::Acquire);
     let Some(username) = saved_username(settings) else { return false };
@@ -440,10 +431,8 @@ where
     fetch.await
 }
 
-/// Another device answered while this one waited. Nobody reads this, the cache has the answer.
 const HEARD: &str = "A paired device already read the contributions.";
 
-/// Right after the start, paired devices need a moment to say what they know.
 async fn others_may_know(app: &AppHandle, settings: &store::SettingsHandle, username: &str) -> bool {
     static WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !app.try_state::<crate::sync::SyncManager>().is_some_and(|manager| manager.has_peers()) || WAITED.swap(true, Ordering::AcqRel) { return false; }
@@ -679,206 +668,42 @@ mod cache_tests {
     }
 
     #[test]
-    fn automatic_failures_wait_fifteen_minutes_for_unchanged_timezone_context() {
-        let known = RefreshAttempt {
-            username: "octocat".to_owned(),
-            attempted_at: 100,
-            timezone_id: Some("iana:America/Los_Angeles".to_owned()),
-            utc_offset: -28_800,
-            generation: 0,
-        };
-        for now in [160, 999] {
+    fn refresh_cooldown_depends_on_who_asked_and_when() {
+        const ZONE: Option<&str> = Some("iana:America/Los_Angeles");
+        const OTHER: Option<&str> = Some("iana:America/Lima");
+        const LONG: Option<i64> = Some(RETRY_SECONDS);
+        const SHORT: Option<i64> = Some(REFRESH_COOLDOWN_SECONDS);
+        for (case, zone, attempted_at, user, now, manual, current_zone, offset, expected) in [
+            ("automatic, other letter case", ZONE, 100, "OCTOCAT", 160, false, ZONE, -28_800, LONG),
+            ("automatic, last second", ZONE, 100, "octocat", 999, false, ZONE, -28_800, LONG),
+            ("automatic, 15 minutes", ZONE, 100, "octocat", 1_000, false, ZONE, -28_800, None),
+            ("unknown zone, last second", None, 100, "octocat", 999, false, None, -28_800, LONG),
+            ("unknown zone, 15 minutes", None, 100, "octocat", 1_000, false, None, -28_800, None),
+            ("manual, last second", ZONE, 100, "octocat", 159, true, ZONE, -28_800, SHORT),
+            ("manual, one minute", ZONE, 100, "octocat", 160, true, ZONE, -28_800, None),
+            ("zone changed, last second", ZONE, 100, "octocat", 159, false, OTHER, -28_800, SHORT),
+            ("zone changed, one minute", ZONE, 100, "octocat", 160, false, OTHER, -28_800, None),
+            ("offset changed, one minute", ZONE, 100, "octocat", 160, false, ZONE, -25_200, None),
+            ("another account", ZONE, 100, "other-user", 101, false, None, -28_800, None),
+            ("clock went back, automatic", ZONE, 100, "octocat", 99, false, ZONE, -28_800, None),
+            ("clock went back, manual", ZONE, 100, "octocat", 99, true, ZONE, -28_800, None),
+            ("retried after rollback, automatic", ZONE, 99, "octocat", 100, false, ZONE, -28_800, LONG),
+            ("retried after rollback, manual", ZONE, 99, "octocat", 100, true, ZONE, -28_800, SHORT),
+            ("overflow", ZONE, i64::MAX, "octocat", i64::MIN, false, ZONE, -28_800, None),
+        ] {
+            let last = RefreshAttempt {
+                username: "octocat".to_owned(),
+                attempted_at,
+                timezone_id: zone.map(str::to_owned),
+                utc_offset: -28_800,
+                generation: 0,
+            };
             assert_eq!(
-                refresh_attempt_is_throttled(
-                    Some(&known),
-                    "OCTOCAT",
-                    now,
-                    false,
-                    Some("iana:America/Los_Angeles"),
-                    -28_800,
-                    0
-                ),
-                Some(RETRY_SECONDS),
-                "known-zone retries remain throttled at {now}"
+                refresh_attempt_is_throttled(Some(&last), user, now, manual, current_zone, offset, 0),
+                expected,
+                "{case}"
             );
         }
-        assert_eq!(
-            refresh_attempt_is_throttled(
-                Some(&known),
-                "octocat",
-                1_000,
-                false,
-                Some("iana:America/Los_Angeles"),
-                -28_800,
-                0
-            ),
-            None,
-            "known-zone automatic refresh is allowed at 15 minutes"
-        );
-
-        let unknown = RefreshAttempt {
-            timezone_id: None,
-            ..known
-        };
-        assert_eq!(
-            refresh_attempt_is_throttled(Some(&unknown), "octocat", 999, false, None, -28_800, 0),
-            Some(RETRY_SECONDS)
-        );
-        assert_eq!(
-            refresh_attempt_is_throttled(Some(&unknown), "octocat", 1_000, false, None, -28_800, 0),
-            None
-        );
-    }
-
-    #[test]
-    fn manual_refresh_and_changed_attempt_context_keep_one_minute_retry() {
-        let last = RefreshAttempt {
-            username: "octocat".to_owned(),
-            attempted_at: 100,
-            timezone_id: Some("unix-tz-sha256:new-york".to_owned()),
-            utc_offset: -18_000,
-            generation: 0,
-        };
-        assert_eq!(
-            refresh_attempt_is_throttled(
-                Some(&last),
-                "octocat",
-                159,
-                true,
-                Some("unix-tz-sha256:new-york"),
-                -18_000,
-                0
-            ),
-            Some(REFRESH_COOLDOWN_SECONDS)
-        );
-        assert_eq!(
-            refresh_attempt_is_throttled(
-                Some(&last),
-                "octocat",
-                160,
-                true,
-                Some("unix-tz-sha256:new-york"),
-                -18_000,
-                0
-            ),
-            None
-        );
-        assert_eq!(
-            refresh_attempt_is_throttled(
-                Some(&last),
-                "octocat",
-                159,
-                false,
-                Some("unix-tz-sha256:lima"),
-                -18_000,
-                0
-            ),
-            Some(REFRESH_COOLDOWN_SECONDS),
-            "a zone identity change keeps the short cooldown"
-        );
-        assert_eq!(
-            refresh_attempt_is_throttled(
-                Some(&last),
-                "octocat",
-                160,
-                false,
-                Some("unix-tz-sha256:lima"),
-                -18_000,
-                0
-            ),
-            None
-        );
-        assert_eq!(
-            refresh_attempt_is_throttled(
-                Some(&last),
-                "octocat",
-                160,
-                false,
-                Some("unix-tz-sha256:new-york"),
-                -25_200,
-                0
-            ),
-            None,
-            "an offset change keeps the short cooldown"
-        );
-        assert_eq!(
-            refresh_attempt_is_throttled(Some(&last), "other-user", 101, false, None, -18_000, 0),
-            None,
-            "a new account is independent of the previous account's attempt"
-        );
-    }
-
-    #[test]
-    fn clock_rollback_expires_old_attempt_then_throttles_from_the_new_attempt() {
-        let old_attempt = RefreshAttempt {
-            username: "octocat".to_owned(),
-            attempted_at: 100,
-            timezone_id: Some("iana:America/Los_Angeles".to_owned()),
-            utc_offset: -28_800,
-            generation: 0,
-        };
-
-        for manual_refresh in [false, true] {
-            assert_eq!(
-                refresh_attempt_is_throttled(
-                    Some(&old_attempt),
-                    "octocat",
-                    99,
-                    manual_refresh,
-                    Some("iana:America/Los_Angeles"),
-                    -28_800,
-                    0
-                ),
-                None,
-                "a future timestamp after clock rollback is treated as expired"
-            );
-        }
-
-        let retried_at_rollback = RefreshAttempt {
-            attempted_at: 99,
-            ..old_attempt.clone()
-        };
-        assert_eq!(
-            refresh_attempt_is_throttled(
-                Some(&retried_at_rollback),
-                "octocat",
-                100,
-                true,
-                Some("iana:America/Los_Angeles"),
-                -28_800,
-                0
-            ),
-            Some(REFRESH_COOLDOWN_SECONDS)
-        );
-        assert_eq!(
-            refresh_attempt_is_throttled(
-                Some(&retried_at_rollback),
-                "octocat",
-                100,
-                false,
-                Some("iana:America/Los_Angeles"),
-                -28_800,
-                0
-            ),
-            Some(RETRY_SECONDS)
-        );
-
-        let overflowed_attempt = RefreshAttempt {
-            attempted_at: i64::MAX,
-            ..old_attempt
-        };
-        assert_eq!(
-            refresh_attempt_is_throttled(
-                Some(&overflowed_attempt),
-                "octocat",
-                i64::MIN,
-                false,
-                Some("iana:America/Los_Angeles"),
-                -28_800,
-                0
-            ),
-            None
-        );
     }
 
     #[tokio::test]
@@ -1092,68 +917,33 @@ mod cache_tests {
     }
 
     #[test]
-    fn offset_change_forces_refresh_and_failed_refresh_keeps_cached_buckets() {
-        let cached = cache("octocat", -28_800, Some("America/Los_Angeles"));
+    fn timezone_changes_force_a_refresh_and_a_failed_one_keeps_cached_buckets() {
+        const ZONE: Option<&str> = Some("iana:America/Los_Angeles");
+        const MISMATCH: &str = "time-zone identity does not match";
+        const MISSING: &str = "identity is missing or unavailable";
         let today = chrono::Local::now().date_naive();
-        assert!(cache_is_fresh(
-            &cached,
-            "octocat",
-            today,
-            -28_800,
-            Some("America/Los_Angeles"),
-            200
-        ));
-        assert!(!cache_is_fresh(
-            &cached,
-            "octocat",
-            today,
-            -25_200,
-            Some("America/Los_Angeles"),
-            200
-        ));
-
-        let stale = cached_failure_snapshot(
-            cached.clone(),
-            "GitHub is unavailable.",
-            -25_200,
-            Some("America/Los_Angeles"),
-        );
-        assert_eq!(stale.utc_offset, cached.snapshot.utc_offset);
-        assert_eq!(stale.daily[0].day, cached.snapshot.daily[0].day);
-        assert_eq!(stale.daily[0].commits, Some(4));
-        let warning = stale.warning.unwrap();
-        assert!(warning.contains("Showing cached counts"));
-        assert!(warning.contains("UTC offset changed"));
-        assert!(warning.contains("original daily buckets are retained"));
-    }
-
-    #[test]
-    fn same_current_offset_with_different_timezone_rules_forces_refresh_and_warns_on_fallback() {
-        let new_york = timezone_id_for_sources(Some(b"America/New_York"), None).unwrap();
-        let lima = timezone_id_for_sources(Some(b"America/Lima"), None).unwrap();
-        let cached = cache("octocat", -18_000, Some(&new_york));
-        let today = chrono::Local::now().date_naive();
-        assert!(!cache_is_fresh(
-            &cached,
-            "octocat",
-            today,
-            -18_000,
-            Some(&lima),
-            200
-        ));
-
-        let stale = cached_failure_snapshot(
-            cached.clone(),
-            "GitHub is unavailable.",
-            -18_000,
-            Some(&lima),
-        );
-        assert_eq!(stale.utc_offset, -18_000);
-        assert_eq!(stale.daily[0].day, cached.snapshot.daily[0].day);
-        assert_eq!(stale.daily[0].commits, Some(4));
-        let warning = stale.warning.unwrap();
-        assert!(warning.contains("time-zone identity does not match"));
-        assert!(warning.contains("original daily buckets are retained"));
+        assert!(cache_is_fresh(&cache("octocat", -28_800, ZONE), "octocat", today, -28_800, ZONE, 200));
+        let without_zone = serde_json::to_value(snapshot("octocat", -28_800)).unwrap();
+        let without_zone = cached_snapshot_for_user(Some(without_zone), "octocat").unwrap();
+        assert!(without_zone.timezone_id.is_none());
+        for (case, cached, offset, zone, note) in [
+            ("offset changed", cache("octocat", -28_800, ZONE), -25_200, ZONE, "UTC offset changed"),
+            ("same offset, other rules", cache("octocat", -28_800, ZONE), -28_800, Some("iana:America/Lima"), MISMATCH),
+            ("cached without a namespace", cache("octocat", -28_800, Some("America/Los_Angeles")), -28_800, ZONE, MISMATCH),
+            ("cached without a zone", without_zone.clone(), -28_800, ZONE, MISSING),
+            ("no zone at all", without_zone, -28_800, None, MISSING),
+            ("current zone unknown", cache("octocat", -28_800, ZONE), -28_800, None, MISSING),
+        ] {
+            assert!(!cache_is_fresh(&cached, "octocat", today, offset, zone, 200), "{case}");
+            let day = cached.snapshot.daily[0].day.clone();
+            let stale = cached_failure_snapshot(cached, "GitHub is unavailable.", offset, zone);
+            assert_eq!(stale.utc_offset, -28_800, "{case}");
+            assert_eq!((&stale.daily[0].day, stale.daily[0].commits), (&day, Some(4)), "{case}");
+            let warning = stale.warning.unwrap();
+            for part in ["Showing cached counts", note, "original daily buckets are retained"] {
+                assert!(warning.contains(part), "{case}: {warning}");
+            }
+        }
     }
 
     #[test]
@@ -1177,70 +967,6 @@ mod cache_tests {
             None
         );
         assert_eq!(timezone_id_for_sources(None, None), None);
-    }
-
-    #[test]
-    fn legacy_cache_without_timezone_identity_is_stale_but_remains_fallback_data() {
-        let old_value = serde_json::to_value(snapshot("octocat", 0)).unwrap();
-        let legacy = cached_snapshot_for_user(Some(old_value.clone()), "octocat").unwrap();
-        assert!(legacy.timezone_id.is_none());
-
-        let today = chrono::Local::now().date_naive();
-        assert!(!cache_is_fresh(
-            &legacy,
-            "octocat",
-            today,
-            0,
-            Some("America/Los_Angeles"),
-            200
-        ));
-        assert!(!cache_is_fresh(&legacy, "octocat", today, 0, None, 200));
-
-        let stale = cached_failure_snapshot(
-            legacy,
-            "GitHub is unavailable.",
-            0,
-            Some("America/Los_Angeles"),
-        );
-        assert_eq!(stale.daily[0].commits, Some(4));
-        let warning = stale.warning.unwrap();
-        assert!(warning.contains("identity is missing or unavailable"));
-        assert!(warning.contains("original daily buckets are retained"));
-    }
-
-    #[test]
-    fn older_un_namespaced_timezone_identity_is_stale_with_an_identity_warning() {
-        let legacy = cache("octocat", 0, Some("America/Los_Angeles"));
-        let today = chrono::Local::now().date_naive();
-        assert!(!cache_is_fresh(
-            &legacy,
-            "octocat",
-            today,
-            0,
-            Some("iana:America/Los_Angeles"),
-            200
-        ));
-        let stale = cached_failure_snapshot(
-            legacy,
-            "GitHub is unavailable.",
-            0,
-            Some("iana:America/Los_Angeles"),
-        );
-        let warning = stale.warning.unwrap();
-        assert!(warning.contains("time-zone identity does not match"));
-        assert!(warning.contains("original daily buckets are retained"));
-    }
-
-    #[test]
-    fn unknown_current_timezone_is_never_fresh_and_warns_on_fallback() {
-        let cached = cache("octocat", 0, Some("Etc/UTC"));
-        let today = chrono::Local::now().date_naive();
-        assert!(!cache_is_fresh(&cached, "octocat", today, 0, None, 200));
-        let stale = cached_failure_snapshot(cached, "GitHub is unavailable.", 0, None);
-        assert!(stale
-            .warning
-            .unwrap()
-            .contains("identity is missing or unavailable"));
     }
 
     #[test]

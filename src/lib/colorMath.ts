@@ -2,7 +2,6 @@
 
 export const READABLE = 4.5;
 export const COMFORTABLE = 7;
-/** Enough for icons, toggles, and focus rings, not for text. */
 export const VISIBLE = 3;
 
 export function channels(hex: string): number[] {
@@ -32,7 +31,6 @@ export function worstContrast(color: string, surfaces: readonly string[]): numbe
   return Math.min(...surfaces.map((surface) => contrast(color, surface)));
 }
 
-/** The first step from `color` toward `toward` that is readable on every surface, or `toward` itself. */
 export function readableOn(color: string, surfaces: readonly string[], minimum: number, toward: string): string {
   for (let step = 0; step < 20; step += 1) {
     const candidate = step === 0 ? color : mixHex(color, toward, step * 0.05);
@@ -41,7 +39,6 @@ export function readableOn(color: string, surfaces: readonly string[], minimum: 
   return toward;
 }
 
-/** The first step from `color` toward `toward` that is readable on `paper` tinted with that same color, as in a badge. */
 export function readableOnWash(color: string, paper: string, wash: number, toward: string): string {
   for (let step = 0; step < 20; step += 1) {
     const candidate = step === 0 ? color : mixHex(color, toward, step * 0.05);

@@ -71,10 +71,14 @@ async function linuxProcessTree(rootPid) {
   return processes;
 }
 
-async function nativeNavigationReader(session) {
-  const logName = (await fs.readdir(session.testDirectory)).find(name => /^startup-\d+\.log$/.test(name));
+async function startupLog(directory) {
+  const logName = (await fs.readdir(directory)).find(name => /^startup-\d+\.log$/.test(name));
   assert.ok(logName, 'Owned session log missing');
-  const file = path.join(session.testDirectory, logName);
+  return path.join(directory, logName);
+}
+
+async function nativeNavigationReader(session) {
+  const file = await startupLog(session.testDirectory);
   return async () => ({ log: await fs.readFile(file, 'utf8'), active: await linuxProcessTree(session.child.pid) });
 }
 
@@ -249,9 +253,7 @@ void webkit_web_context_register_uri_scheme(WebKitWebContext *context, const gch
 }
 
 async function rendererForPage(directory, renderers, origin, kind) {
-  const logName = (await fs.readdir(directory)).find(name => /^startup-\d+\.log$/.test(name));
-  assert.ok(logName, 'Owned session log missing');
-  const log = await fs.readFile(path.join(directory, logName), 'utf8');
+  const log = await fs.readFile(await startupLog(directory), 'utf8');
   const reports = [...log.matchAll(/^VERENU_NATIVE_PAGE pid=(\d+) start=(\d+) page=(\d+) kind=(main|pill|other) port=(\d+)$/gm)]
     .map(match => ({ pid: Number(match[1]), start: match[2], page: match[3], kind: match[4], port: Number(match[5]) }));
   const latestByPage = new Map();
@@ -368,11 +370,9 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
   }
   const appExecutable = await fs.realpath(path.resolve(root, cargoTargetDirectory(), 'debug', 'verenu'));
   let previousRenderer, originalApp, firstTermination;
-  // The main window's renderer ends first, then the pill's three times.
   for (let attempt = -1; attempt < 3; attempt++) {
     const endsMain = attempt < 0;
     if (attempt >= 1) {
-      // Select the pill before starting its ten-second dismissal timer.
       await browser.command('POST', '/window', { handle: 'pill' });
       const started = performance.now();
       const initialBackend = await invoke('native_test_pill', { state: 'paste_failed', message: 'Partly pasted' });
@@ -473,9 +473,7 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
     if (endsMain) report.checks.push({ name: 'Main window crash restores it and leaves the pill alone', status: 'passed' });
     if (attempt === 1) report.checks.push({ name: 'Pill-only crash preserves unsaved main input', status: 'passed' });
   }
-  const logName = (await fs.readdir(session.testDirectory)).find(name => /^startup-\d+\.log$/.test(name));
-  assert.ok(logName, 'Owned session log missing');
-  const logPath = path.join(session.testDirectory, logName);
+  const logPath = await startupLog(session.testDirectory);
   await waitUntil(async () => /^VERENU_NATIVE_OBSERVE_END page=\d+ time=\d+$/m.test(await fs.readFile(logPath, 'utf8')),
     'Native manual-reload observation');
   verifyManualReloadObservation(await fs.readFile(logPath, 'utf8'));
@@ -571,14 +569,14 @@ try {
     }
     assert.equal(await browser.execute('return document.documentElement.dataset.theme;'), 'dark');
     report.checks.push({ name: '32 real theme selections including System to Custom on native Linux WebKitGTK', status: 'passed' });
-    const pillRead = process.platform === 'linux' ? await nativeNavigationReader(session) : null;
-    const pillBefore = pillRead ? await pillRead() : null;
+    const pillRead = await nativeNavigationReader(session);
+    const pillBefore = await pillRead();
     const pillScreenshots = await verifyNativePill({ browser, invoke, directory, screenshot: file => browser.saveScreenshot(file),
-      waitForPillLoad: pillRead ? () => waitForNativeNavigation(async () => {
+      waitForPillLoad: () => waitForNativeNavigation(async () => {
         const current = await pillRead();
         assert.ok(current.log.startsWith(pillBefore.log), 'Native session log changed while opening pill');
         return current;
-      }, { kind: 'pill', port: Number(new URL(session.access.localAccessUrl).port) }) : undefined });
+      }, { kind: 'pill', port: Number(new URL(session.access.localAccessUrl).port) }) });
     const renderers = (await linuxProcessTree(session.child.pid)).filter(process => process.name === 'WebKitWebProces');
     const origin = new URL(session.access.localAccessUrl).origin;
     const mainRenderer = await rendererForPage(directory, renderers, origin, 'main');
@@ -589,7 +587,6 @@ try {
     report.checks.push({ name: 'Main and pill each have their own WebKit renderer', status: 'passed' });
   }
   if (process.platform === 'win32') {
-    // The window opens without it too, so nothing else here notices a runtime that does not start.
     const titleBar = await invoke('get_native_titlebar_metrics');
     assert.equal(titleBar.extendsContent, true, 'Verenu fell back to the standard Windows title bar: the Windows App SDK files it ships did not work');
     report.checks.push({ name: 'Title bar works with the shipped Windows App SDK files', status: 'passed' });

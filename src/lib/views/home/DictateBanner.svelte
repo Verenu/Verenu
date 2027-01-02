@@ -1,5 +1,4 @@
 <script module lang="ts">
-  // The keys show themselves once per run of the app, not on every visit.
   let introduced = false;
 </script>
 
@@ -11,10 +10,8 @@
   import DictateHint from './DictateHint.svelte';
   import { dictation, followDictation } from './dictationPhase.svelte';
 
-  /** The shortcut, kept in view on Home. While someone dictates, it says so and the keys stay down. */
   let { keyLabels, android = false }: { keyLabels: string[]; android?: boolean } = $props();
 
-  /** Why the keys press themselves: to show they are keys, or to answer the mouse. Never again just because a dictation ended. */
   let press = $state<'intro' | 'hover' | null>(introduced ? null : 'intro');
   introduced = true;
 
@@ -32,7 +29,6 @@
 </div>
 
 <style>
-  /* Dark in every theme, like the pill it stands for. `--hero-accent` is the accent as it reads on that. */
   .dictate-banner {
     position: relative;
     isolation: isolate;
@@ -77,7 +73,6 @@
   .hint :global(kbd:nth-of-type(3)) { animation-delay: 140ms; transition-delay: 90ms; }
   .hint :global(kbd:nth-of-type(4)) { animation-delay: 210ms; transition-delay: 135ms; }
 
-  /* Held down for as long as the shortcut is. */
   .hint.away :global(kbd) { border-color: color-mix(in srgb, var(--hero-accent) 70%, transparent); background: color-mix(in srgb, var(--hero-accent) 34%, transparent); box-shadow: 0 0 0 rgb(255 255 255 / 0%); transform: translateY(1px); }
 
   .now { margin: 0 0 0 auto; color: rgb(255 255 255 / 78%); font-size: 13px; line-height: 20px; white-space: nowrap; }

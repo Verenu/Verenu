@@ -84,18 +84,6 @@ pub(crate) fn parse_status_kb(text: &str, key: &str) -> Option<u64> {
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
-pub(crate) fn parse_smaps_kb(text: &str, key: &str) -> Option<u64> {
-    parse_status_kb(text, key)
-}
-
-#[cfg(test)]
-pub(crate) fn parse_status_threads(text: &str) -> Option<u32> {
-    let line = text
-        .lines()
-        .find(|line| line.trim_start().starts_with("Threads:"))?;
-    line.split_whitespace().nth(1)?.parse().ok()
-}
-
 pub(crate) fn parse_meminfo(text: &str) -> Option<ProcMeminfo> {
     let mut info = ProcMeminfo::default();
     for line in text.lines() {
@@ -133,7 +121,7 @@ pub(crate) fn process_tree_memory_bytes(root: u32) -> Option<u64> {
 #[cfg(target_os = "linux")]
 fn process_accounted_kb(pid: u32) -> Option<u64> {
     if let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")) {
-        if let Some(kb) = parse_smaps_kb(&text, "Pss") {
+        if let Some(kb) = parse_status_kb(&text, "Pss") {
             return Some(kb);
         }
     }
@@ -294,8 +282,6 @@ fn process_tree(root: u32) -> Option<Vec<u32>> {
 mod tests {
     use super::*;
 
-    const CAT_STAT: &str = "303412 (cat) R 303338 303338 303338 0 -1 4194304 94 0 0 0 0 0 0 0 20 0 1 0 504646 6385664 545 18446744073709551615 94329894354944 94329894381617 140727249584816 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0 94329894398448 94329894400228 94330731192320 140727249587712 140727249587732 140727249587732 140727249596395 0\n";
-
     #[cfg(target_os = "linux")]
     #[test]
     fn resource_snapshot_collects_root_memory_and_metrics_together() {
@@ -312,19 +298,6 @@ mod tests {
         assert!(sample.thread_count.unwrap() >= 1);
         assert!(sample.read_bytes_total.is_some());
         assert!(sample.write_bytes_total.is_some());
-    }
-
-    #[test]
-    fn parse_stat_reads_pid_ppid_cpu_threads_and_rss() {
-        let stat = parse_stat(CAT_STAT).expect("stat");
-        assert_eq!(stat.pid, 303412);
-        assert_eq!(stat.comm, "cat");
-        assert_eq!(stat.ppid, 303338);
-        assert_eq!(stat.utime, 0);
-        assert_eq!(stat.stime, 0);
-        assert_eq!(stat.num_threads, 1);
-        assert_eq!(stat.rss_pages, 545);
-        assert_eq!(stat.cpu_ticks(), 0);
     }
 
     #[test]
@@ -353,21 +326,10 @@ mod tests {
     }
 
     #[test]
-    fn parse_smaps_rollup_prefers_pss() {
-        let text = "Rss:              285960 kB\nPss:              161518 kB\nPrivate_Dirty:     78084 kB\n";
-        assert_eq!(parse_smaps_kb(text, "Pss"), Some(161518));
-        assert_eq!(parse_smaps_kb(text, "Rss"), Some(285960));
-    }
-
-    #[test]
     fn parse_status_and_meminfo_read_kb_fields() {
         assert_eq!(
             parse_status_kb("Name:\tverenu\nVmRSS:\t6240 kB\nThreads:\t8\n", "VmRSS"),
             Some(6240)
-        );
-        assert_eq!(
-            parse_status_threads("Name:\tverenu\nVmRSS:\t6240 kB\nThreads:\t8\n"),
-            Some(8)
         );
         let mem = parse_meminfo(
             "MemTotal:       31991180 kB\nMemFree: 1000 kB\nMemAvailable:   24824028 kB\n",

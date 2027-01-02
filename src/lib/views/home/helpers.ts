@@ -15,14 +15,12 @@ export interface Entry {
 }
 export interface Stats { total_words: number; words_today?: number; avg_wpm: number; day_streak: number; }
 
-/** `label` is the day an item belongs to, so the sticky heading can name the day in view. */
 export type RenderItem =
   | { type: 'header'; key: string; label: string }
   | { type: 'row'; key: string; label: string; entry: Entry };
 
 export const HISTORY_PAGE_SIZE = 100;
 
-/** What an app is called here, or on the device it was used on. */
 export function knownAppName(value: string, installedApps: InstalledApp[] = []): string | null {
   const identity = normalizeExe(value);
   const installed = installedApps.find((app) => normalizeExe(app.exe) === identity);
@@ -75,14 +73,12 @@ export function installActionLabel(update: UpdateInfo): string {
   return updateActionLabel(update);
 }
 
-/** Where an item belongs in the whole history, newest first. A heading comes before anything that can be said on its day. */
 export function itemOrder(item: RenderItem): [time: number, id: number] {
   if (item.type === 'row') return [parseTimestamp(item.entry.created_at).getTime() || 0, item.entry.id];
   const [, year, month, day] = item.key.split('-').map(Number);
   return [(fromWallClock(Date.UTC(year, month - 1, day + 1)) || 0) - 0.5, 0];
 }
 
-/** Rows with a heading before each new day. The first day has none, because the sticky heading shows it. */
 export function historyItems(entries: readonly Entry[]): RenderItem[] {
   const items: RenderItem[] = [];
   let day = '';

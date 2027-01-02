@@ -194,7 +194,6 @@ describe('GroupSuggestion', () => {
     dictation.phase = 'ready';
     await settle();
     expect(title()).not.toBeNull();
-    // Once it is there, the next dictation does not move the page.
     dictation.phase = 'listening';
     await settle();
     expect(title()).not.toBeNull();
@@ -208,7 +207,6 @@ describe('GroupSuggestion', () => {
     listeners.get('verenu:transcribed')!({ payload: {} });
     await settle();
     expect(title()).toBeNull();
-    // Another app has the focus, and the backend is still finishing that dictation.
     focused = false;
     usage.dictating = true;
     listeners.get('verenu:transcribed')!({ payload: {} });
@@ -272,7 +270,6 @@ describe('GroupSuggestion', () => {
 
   it('checks for a dictation when the card is about to appear, not before', async () => {
     const view = await show({ blocked: true });
-    // The main window hears nothing about the pill, so only the backend knows.
     usage.dictating = true;
     await view.rerender({ blocked: false });
     await settle();

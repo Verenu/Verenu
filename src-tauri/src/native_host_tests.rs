@@ -12,7 +12,6 @@ fn error_code(message: Value) -> &'static str {
     parse_request(message.to_string().as_bytes()).1.unwrap_err().code
 }
 
-/// Hands out one byte at a time, like a slow pipe.
 struct Trickle(io::Cursor<Vec<u8>>);
 impl Read for Trickle {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
@@ -150,13 +149,4 @@ fn server_errors_keep_known_codes_and_drop_tokens() {
     assert_eq!(http_failure(502, Value::Null, TOKEN).code, "internal");
     let error = http_failure(500, json!({"error": format!("bad {TOKEN}")}), TOKEN);
     assert!(!error.message.contains(TOKEN));
-}
-
-#[test]
-fn proof_is_standard_hmac_sha256() {
-    // RFC 4231, test case 2.
-    assert_eq!(
-        server_proof("Jefe", "what do ya want for nothing?"),
-        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-    );
 }

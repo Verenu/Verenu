@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Compares cleanup prompts and models on made-up cases or on your own labelled
-// dictations. See docs/PROMPT_BENCHMARK.md.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -11,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { archiveCases, assertOutsideRepository, canReplayRecorded, checkoutPromptVersion, defaultArchive, fixtureCases, SPLITS } from './prompt-benchmark/cases.mjs';
 import { answersText, compare, comparisonText, scoreTable, summarize } from './prompt-benchmark/report.mjs';
-import { estimateCost } from '../src/lib/views/insights/pricing.ts';
+import { CHARS_PER_TOKEN, estimateCost } from '../src/lib/views/insights/pricing.ts';
 
 const ANSWER = 'VERENU_BENCHMARK_ANSWER=';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -88,7 +86,6 @@ function prompts(names) {
   });
 }
 
-/** Repeats are interleaved so a slow minute at a provider does not fall on one prompt. */
 function plan(cases, prompts_, models, repeat) {
   const jobs = [];
   for (let run = 1; run <= repeat; run += 1) {
@@ -100,7 +97,6 @@ function plan(cases, prompts_, models, repeat) {
           jobs.push({
             case: id, run, prompt: prompt.name, model, spoken, alternate, profile, intensity, instructions, evidence,
             template: prompt.name === 'recorded' ? recorded : prompt.template,
-            // A recorded template already contains the saved style instructions.
             style: prompt.name === 'recorded' ? null : style ?? null,
           });
         }
@@ -110,10 +106,6 @@ function plan(cases, prompts_, models, repeat) {
   return jobs;
 }
 
-/**
- * The Rust runner builds and sends each request with the app's own cleanup code. Jobs and
- * answers go through pipes, so held-back text never touches the disk, even if a run stops.
- */
 function runJobs(jobs, onAnswer) {
   return new Promise((resolve, reject) => {
     const child = spawn('cargo', ['test', '--manifest-path', path.join(root, 'src-tauri', 'Cargo.toml'), '--lib', 'prompt_benchmark_runner', '--', '--ignored', '--exact', 'api::prompt_benchmark::prompt_benchmark_runner', '--nocapture'], {
@@ -121,7 +113,6 @@ function runJobs(jobs, onAnswer) {
     });
     const answers = [];
     let passed = false;
-    // The test harness prints its own text, sometimes on the same line.
     createInterface({ input: child.stdout }).on('line', (line) => {
       passed ||= /\b1 passed/.test(line);
       const start = line.indexOf(ANSWER);
@@ -131,7 +122,7 @@ function runJobs(jobs, onAnswer) {
       onAnswer(answer);
       process.stderr.write(`\r${answers.length} of ${jobs.length} answers`);
     });
-    child.stdin.on('error', () => {}); // The exit code explains a runner that never read its jobs.
+    child.stdin.on('error', () => {});
     child.stdin.end(JSON.stringify(jobs));
     child.on('error', reject);
     child.on('close', (code) => {
@@ -146,12 +137,10 @@ function runJobs(jobs, onAnswer) {
 function costOf({ model, input_tokens: input, output_tokens: output }) {
   if (input == null || output == null) return null;
   const [provider, ...rest] = model.split('/');
-  // The shared price list estimates four characters per token, so exact counts are scaled.
-  const usage = { provider, model: rest.join('/'), task: 'cleanup', input_chars: input * 4, output_chars: output * 4, audio_ms: 0 };
+  const usage = { provider, model: rest.join('/'), task: 'cleanup', input_chars: input * CHARS_PER_TOKEN, output_chars: output * CHARS_PER_TOKEN, audio_ms: 0 };
   return estimateCost([usage]).rows[0].cost;
 }
 
-/** Counts how often each held-back set was used, since every look makes it less independent. */
 function recordHoldoutUse(base, cases, prompts_) {
   const file = path.join(base, 'holdout-uses.jsonl');
   const set = createHash('sha256').update(cases.map((entry) => entry.id).sort().join('\n')).digest('hex').slice(0, 12);
@@ -202,7 +191,6 @@ async function main() {
     .map((group) => compare(groups.find((other) => other.prompt === chosen[0].name && other.model === group.model), group));
   const sections = [`# Cleanup prompt benchmark, ${split} cases`, '', scoreTable(groups), ''];
   if (args.holdout) {
-    // Naming cases or quoting text here would let the next prompt be fitted to them.
     const uses = recordHoldoutUse(base, cases, chosen);
     sections.push(`This held-back set has been scored ${uses} ${uses === 1 ? 'time' : 'times'}. Label new cases if you keep tuning after seeing these totals.`, '',
       ...comparisons.map((result) => `${result.before} compared with ${result.after}: ${result.worse.length} cases got worse, ${result.better.length} got better.`));

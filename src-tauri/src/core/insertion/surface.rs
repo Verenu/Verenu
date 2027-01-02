@@ -1,7 +1,5 @@
-//! What kind of text a window holds, from its process name or window class.
 use super::Surface;
 
-/// `foot`, `org.wezfurlong.wezterm`, `windowsterminal.exe`, `iterm2.app`: matched as a part of the name.
 const TERMINALS: &[&str] = &[
     "foot",
     "kitty",
@@ -24,7 +22,6 @@ const TERMINALS: &[&str] = &[
     "iterm",
     "warp.app",
 ];
-/// Names too short to look for inside others.
 const TERMINALS_EXACT: &[&str] = &["cmd", "hyper", "warp", "terminal"];
 const EDITORS: &[&str] = &[
     "vscod",
@@ -89,15 +86,11 @@ fn listed(name: &str, parts: &[&str], exact: &[&str]) -> bool {
         || exact.contains(&name.trim_end_matches(".exe").trim_end_matches(".app"))
 }
 
-fn is_terminal(app: &str) -> bool {
-    listed(&app.to_ascii_lowercase(), TERMINALS, TERMINALS_EXACT)
-}
-
 pub fn of(app: &str, target_id: usize) -> Surface {
     let name = app.to_ascii_lowercase();
     if name.is_empty() {
         Surface::Unknown
-    } else if is_terminal(&name) {
+    } else if listed(&name, TERMINALS, TERMINALS_EXACT) {
         Surface::Terminal
     } else if listed(&name, EDITORS, EDITORS_EXACT) {
         Surface::Code

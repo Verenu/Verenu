@@ -16,10 +16,6 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import java.util.Locale
 
-/**
- * What the phone layout asks of Android: the back gesture, touch feedback, sharing, the color behind the
- * status bar, and where the dictation pill sits. The page reaches it as `window.VerenuShell`.
- */
 class VerenuShell(private val activity: ComponentActivity, private val webView: WebView) {
 
   /**
@@ -32,7 +28,6 @@ class VerenuShell(private val activity: ComponentActivity, private val webView: 
     override fun handleOnBackCancelled() = tell("cancel", 0f)
     override fun handleOnBackPressed() {
       webView.evaluateJavascript("window.__verenuBack ? (window.__verenuBack('back', 0), 1) : 0") { handled ->
-        // A page that is still loading has nothing to close.
         if (handled != "1") leaveApp()
       }
     }
@@ -57,7 +52,6 @@ class VerenuShell(private val activity: ComponentActivity, private val webView: 
     activity.runOnUiThread { leaveApp() }
   }
 
-  /** Uses the system's own effects, so the phone's touch feedback setting decides whether anything is felt. */
   @JavascriptInterface
   fun haptic(kind: String) {
     val effect = when (kind) {
@@ -91,7 +85,6 @@ class VerenuShell(private val activity: ComponentActivity, private val webView: 
   private var dimmed = 0f
   private var dimming: ValueAnimator? = null
 
-  /** The page stops below the status bar, so a sheet that dims the page has to dim the bar here as well. */
   @JavascriptInterface
   fun setDim(on: Boolean, color: String) {
     val shade = try { Color.parseColor(color) } catch (_: IllegalArgumentException) { return }
@@ -138,7 +131,6 @@ class VerenuShell(private val activity: ComponentActivity, private val webView: 
     private const val DIM_MS = 260L
     private fun prefs(context: Context) = context.getSharedPreferences("verenu_shell", Context.MODE_PRIVATE)
 
-    /** Colors the bars like the page was last time, so the app does not open in the other theme for a moment. */
     fun paintLast(activity: ComponentActivity): Boolean {
       val saved = prefs(activity)
       if (!saved.contains(COLOR)) return false

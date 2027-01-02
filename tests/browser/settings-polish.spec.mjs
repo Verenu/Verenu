@@ -1,75 +1,46 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openSettings } from './fixtures.mjs';
 
-async function openSettings(page, section) {
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator(`[data-debug-id="settings.${section}"]`).click();
-}
-
-test('the About footer is removed when another section is selected', async ({ page }) => {
-  await openSettings(page, 'privacy');
-  await expect(page.getByRole('heading', { name: 'Privacy', exact: true })).toBeVisible();
-  await page.locator('[data-debug-id="settings.about"]').click();
+test('the About footer disappears while an unopened section loads', async ({ page }) => {
+  const delayed = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  await page.route('**/PrivacySection.svelte*', async route => {
+    requested.resolve();
+    await delayed.promise;
+    await route.continue();
+  });
+  await openSettings(page, 'about');
   await expect(page.getByRole('heading', { name: 'About', exact: true })).toBeVisible();
   await expect(page.locator('.settings-foot')).toBeVisible();
   await page.locator('[data-debug-id="settings.privacy"]').click();
+  await requested.promise;
   const state = await page.evaluate(() => ({
     selected: document.querySelector('.settings-nav-item.active')?.getAttribute('data-debug-id'),
     footers: document.querySelectorAll('.settings-foot').length,
   }));
   expect(state).toEqual({ selected: 'settings.privacy', footers: 0 });
-});
-
-test('the About footer disappears while an unopened section loads', async ({ page }) => {
-  let release;
-  const delayed = new Promise(resolve => { release = resolve; });
-  let markRequested;
-  const requested = new Promise(resolve => { markRequested = resolve; });
-  await page.route('**/PrivacySection.svelte*', async route => {
-    markRequested();
-    await delayed;
-    await route.continue();
-  });
-  try {
-    await openSettings(page, 'about');
-    await expect(page.getByRole('heading', { name: 'About', exact: true })).toBeVisible();
-    await expect(page.locator('.settings-foot')).toBeVisible();
-    await page.locator('[data-debug-id="settings.privacy"]').click();
-    await requested;
-    const state = await page.evaluate(() => ({
-      selected: document.querySelector('.settings-nav-item.active')?.getAttribute('data-debug-id'),
-      footers: document.querySelectorAll('.settings-foot').length,
-    }));
-    expect(state).toEqual({ selected: 'settings.privacy', footers: 0 });
-  } finally {
-    release();
-  }
+  delayed.resolve();
   await expect(page.getByRole('heading', { name: 'Privacy', exact: true })).toBeVisible();
 });
 
 test('Audio values roll their digits and advanced fades disclose smoothly', async ({ page, session }) => {
   test.skip(process.platform !== 'linux', 'The volume control is Linux only');
-  const previous = await session.invoke('get_setting', { key: 'duck_target' });
-  try {
-    await session.invoke('save_setting', { key: 'duck_target', value: 40 });
-    await openSettings(page, 'advanced');
-    const slider = page.getByRole('slider', { name: 'Volume of audio while dictating' });
-    const value = page.locator('.sound-volume-value').first();
-    await expect(value.locator('.rolling-sr')).toHaveText('40%');
-    await slider.fill('73');
-    await expect(value.locator('.rolling-sr')).toHaveText('73%');
-    await expect(value.locator('.rolling-strip').first()).toHaveCSS('transition-property', 'transform');
+  await session.save({ duck_target: 40 });
+  await openSettings(page, 'advanced');
+  const slider = page.getByRole('slider', { name: 'Volume of audio while dictating' });
+  const value = page.locator('.sound-volume-value').first();
+  await expect(value.locator('.rolling-sr')).toHaveText('40%');
+  await slider.fill('73');
+  await expect(value.locator('.rolling-sr')).toHaveText('73%');
+  await expect(value.locator('.rolling-strip').first()).toHaveCSS('transition-property', 'transform');
 
-    const fades = page.getByRole('button', { name: 'Fade timing' });
-    await expect(fades).toHaveAttribute('aria-expanded', 'false');
-    await fades.click();
-    await expect(fades).toHaveAttribute('aria-expanded', 'true');
-    await expect(fades).toHaveAttribute('aria-controls', 'volume-fades-details');
-    await expect(page.locator('#volume-fades-details').getByText('Fade down duration')).toBeVisible();
-    await fades.click();
-    await expect(page.locator('#volume-fades-details')).toHaveCount(0);
-  } finally {
-    await session.invoke('save_setting', { key: 'duck_target', value: previous ?? 100 });
-  }
+  const fades = page.getByRole('button', { name: 'Fade timing' });
+  await expect(fades).toHaveAttribute('aria-expanded', 'false');
+  await fades.click();
+  await expect(fades).toHaveAttribute('aria-expanded', 'true');
+  await expect(fades).toHaveAttribute('aria-controls', 'volume-fades-details');
+  await expect(page.locator('#volume-fades-details').getByText('Fade down duration')).toBeVisible();
+  await fades.click();
+  await expect(page.locator('#volume-fades-details')).toHaveCount(0);
 });
 
 test('Switching Settings pages never shows the old and new page together', async ({ page }) => {

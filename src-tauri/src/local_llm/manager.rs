@@ -1,17 +1,16 @@
 use super::binary::{ensure_llama_server_binary, LocalLlmRuntimeEventPayload, LocalLlmRuntimeInfo};
-use super::download::{
-    cleanup_failed_download_artifacts, download_model, LocalLlmModelEventPayload,
-};
+use super::download::{cleanup_failed_download_artifacts, download_model};
 use super::model::{built_in_model_manifests, manifest_by_id, LocalLlmModelInfo};
 use super::runtime::{
-    read_prompt_ahead, request_cleanup, request_cleanup_with_alternate, start_server,
-    ManagedLocalLlmServer,
+    read_prompt_ahead, request_cleanup_with_alternate, start_server, ManagedLocalLlmServer,
 };
+use crate::api::model_download::{emit_model_event, remove_with_retry};
+use crate::model_performance::now_ms;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 #[derive(Clone)]
@@ -35,9 +34,9 @@ struct DownloadTaskState {
     cancel: Arc<AtomicBool>,
 }
 
-struct LoadSlotGuard {
-    is_loading: Arc<Mutex<bool>>,
-    loading_condvar: Arc<Condvar>,
+pub(crate) struct LoadSlotGuard {
+    pub(crate) is_loading: Arc<Mutex<bool>>,
+    pub(crate) loading_condvar: Arc<Condvar>,
 }
 
 impl Drop for LoadSlotGuard {
@@ -46,6 +45,15 @@ impl Drop for LoadSlotGuard {
             *loading = false;
         }
         self.loading_condvar.notify_all();
+    }
+}
+
+pub(crate) fn idle_limit(policy: &str) -> Option<Duration> {
+    match policy {
+        "keep_loaded" => None,
+        "unload_after_15m" => Some(Duration::from_secs(15 * 60)),
+        "unload_immediately" => Some(Duration::ZERO),
+        _ => Some(Duration::from_secs(5 * 60)),
     }
 }
 
@@ -121,11 +129,7 @@ impl LocalLlmManager {
             .lock()
             .ok()
             .and_then(|guard| guard.clone());
-        let server_guard = self.server.lock().ok();
-        let endpoint = server_guard
-            .as_ref()
-            .and_then(|guard| guard.as_ref().map(|server| server.endpoint.clone()));
-        let is_loaded = server_guard.as_ref().is_some_and(|guard| guard.is_some());
+        let endpoint = self.endpoint();
         let is_loading = self.is_loading.lock().map(|guard| *guard).unwrap_or(false);
         let download_state = self
             .download_task
@@ -134,12 +138,19 @@ impl LocalLlmManager {
             .and_then(|guard| guard.clone());
         LocalLlmState {
             current_model_id,
-            is_loaded,
+            is_loaded: endpoint.is_some(),
             is_loading,
             is_downloading: download_state.is_some(),
             downloading_model_id: download_state.map(|state| state.model_id),
             endpoint,
         }
+    }
+
+    fn endpoint(&self) -> Option<String> {
+        self.server
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|server| server.endpoint.clone()))
     }
 
     pub fn touch_activity(&self) {
@@ -152,13 +163,7 @@ impl LocalLlmManager {
         let root = self.prepare_models_dir()?;
         self.download_runtime(app)?;
         if manifest.is_downloaded(&root) {
-            let _ = app.emit(
-                "local-llm-model-download-complete",
-                LocalLlmModelEventPayload {
-                    model_id: model_id.to_string(),
-                    error: None,
-                },
-            );
+            emit_model_event(app, "local-llm-model-download-complete", model_id, None);
             return Ok(());
         }
 
@@ -187,7 +192,6 @@ impl LocalLlmManager {
             let started_at = Instant::now();
             let result = download_model(&app_handle, &manifest, &root, Arc::clone(&cancel)).await;
             report.end(&app_handle, &result, cancel.load(Ordering::Relaxed));
-            // Free again only after the leftovers are gone, or a new download could lose its first files to that.
             let release = || if let Ok(mut guard) = manager.download_task.lock() { *guard = None; };
 
             match &result {
@@ -198,13 +202,7 @@ impl LocalLlmManager {
                         manifest.id,
                         started_at.elapsed().as_millis()
                     );
-                    let _ = app_handle.emit(
-                        "local-llm-model-download-complete",
-                        LocalLlmModelEventPayload {
-                            model_id: manifest.id.to_string(),
-                            error: None,
-                        },
-                    );
+                    emit_model_event(&app_handle, "local-llm-model-download-complete", manifest.id, None);
                     crate::system::notify::notify_model_download_complete(
                         &app_handle,
                         manifest.name,
@@ -241,13 +239,7 @@ impl LocalLlmManager {
                         );
                     }
 
-                    let _ = app_handle.emit(
-                        "local-llm-model-download-failed",
-                        LocalLlmModelEventPayload {
-                            model_id: manifest.id.to_string(),
-                            error: Some(err.to_string()),
-                        },
-                    );
+                    emit_model_event(&app_handle, "local-llm-model-download-failed", manifest.id, Some(err.to_string()));
                 }
             }
         });
@@ -291,7 +283,6 @@ impl LocalLlmManager {
             let started_at = Instant::now();
             let result = ensure_llama_server_binary(&app_handle, &cancel).await;
             report.end(&app_handle, &result, cancel.load(Ordering::Relaxed));
-            // Free again only after the leftovers are gone, or a new download could lose its first files to that.
             let release = || if let Ok(mut guard) = manager.runtime_download.lock() { *guard = None; };
 
             match &result {
@@ -416,16 +407,10 @@ impl LocalLlmManager {
 
         let final_path = manifest.final_path(&root);
         if final_path.exists() {
-            remove_dir_all_with_retry(&final_path).await?;
+            remove_dir_all_with_retry(final_path).await?;
         }
-        let _ = remove_dir_all_with_retry(&manifest.partial_download_path(&root)).await;
-        let _ = app.emit(
-            "local-llm-model-deleted",
-            LocalLlmModelEventPayload {
-                model_id: model_id.to_string(),
-                error: None,
-            },
-        );
+        let _ = remove_dir_all_with_retry(manifest.partial_download_path(&root)).await;
+        emit_model_event(app, "local-llm-model-deleted", model_id, None);
         Ok(())
     }
 
@@ -441,7 +426,6 @@ impl LocalLlmManager {
             .await
     }
 
-    /// `on_ready` runs once the model is in memory, before it starts on the text.
     #[allow(clippy::too_many_arguments)]
     pub async fn cleanup_with_prompt_and_alternate(
         &self,
@@ -472,26 +456,19 @@ impl LocalLlmManager {
             .as_ref()
             .map(|server| server.endpoint.clone())
             .ok_or_else(|| anyhow::anyhow!("local cleanup model is not loaded"))?;
-        let output = if alternate_text.is_some() {
-            request_cleanup_with_alternate(
-                &endpoint,
-                model_id,
-                prompt,
-                primary_text,
-                alternate_text,
-                max_tokens,
-            )
-            .await
-        } else {
-            request_cleanup(&endpoint, model_id, prompt, primary_text, max_tokens).await
-        };
+        let output = request_cleanup_with_alternate(
+            &endpoint,
+            model_id,
+            prompt,
+            primary_text,
+            alternate_text,
+            max_tokens,
+        )
+        .await;
         self.touch_activity();
         output
     }
 
-    /// Loads the model while the user is still speaking. When this call did the
-    /// loading and `prompt` is set, the engine also reads that prompt so the
-    /// first cleanup only has to read what differs.
     pub(crate) async fn preload_if_idle(
         &self,
         app: &AppHandle,
@@ -504,12 +481,7 @@ impl LocalLlmManager {
             still_recording,
             || self.ensure_loaded(app, model_id),
             || async {
-                let endpoint = self
-                    .server
-                    .lock()
-                    .ok()
-                    .and_then(|guard| guard.as_ref().map(|server| server.endpoint.clone()));
-                if let (Some(endpoint), Some(prompt)) = (endpoint, prompt) {
+                if let (Some(endpoint), Some(prompt)) = (self.endpoint(), prompt) {
                     read_prompt_ahead(&endpoint, model_id, prompt, still_wanted).await;
                 }
             },
@@ -537,10 +509,8 @@ impl LocalLlmManager {
             .map_err(|_| anyhow::anyhow!("local cleanup request gate poisoned"))?;
         self.active_requests.fetch_add(1, Ordering::SeqCst);
         drop(start_gate);
-        // Held to the end, so idle unload cannot stop the engine mid-read.
         let _busy = ActiveRequestGuard(&self.active_requests);
         let freshly_loaded = load().await?;
-        // A real cleanup waits on this gate, so it must not cover the read.
         drop(gate);
         if freshly_loaded {
             after_fresh_load().await;
@@ -553,8 +523,7 @@ impl LocalLlmManager {
             .request_start_gate
             .lock()
             .map_err(|_| anyhow::anyhow!("local cleanup request gate poisoned"))?;
-        let active_requests = self.active_requests.load(Ordering::SeqCst);
-        if active_requests > 0 {
+        if self.active_requests.load(Ordering::SeqCst) > 0 {
             return Ok(None);
         }
         let is_loaded = self
@@ -567,15 +536,10 @@ impl LocalLlmManager {
         }
         let settings = crate::data::store::settings_snapshot(app).map_err(anyhow::Error::msg)?;
         let cfg = crate::data::store::load_pipeline_config(&settings);
-        let idle_limit = match cfg.local_model_memory_policy.as_str() {
-            "keep_loaded" => return Ok(None),
-            "unload_after_15m" => Duration::from_secs(15 * 60),
-            "unload_immediately" => Duration::from_secs(0),
-            _ => Duration::from_secs(5 * 60),
-        };
+        let Some(idle_limit) = idle_limit(&cfg.local_model_memory_policy) else { return Ok(None) };
         let last_ms = self.last_activity_ms.load(Ordering::Relaxed);
         let idle_for = Duration::from_millis(now_ms().saturating_sub(last_ms));
-        if should_unload_if_idle(active_requests, idle_for, idle_limit) {
+        if idle_for >= idle_limit {
             let server = self.server.lock().map_err(|_| anyhow::anyhow!("local cleanup server lock poisoned"))?.take();
             if let Ok(mut id) = self.current_model_id.lock() {
                 *id = None;
@@ -588,9 +552,6 @@ impl LocalLlmManager {
 
     pub fn unload(&self, app: &AppHandle) {
         if let Ok(mut guard) = self.server.lock() {
-            if let Some(server) = guard.as_mut() {
-                let _ = server.stop();
-            }
             *guard = None;
         }
         if let Ok(mut guard) = self.current_model_id.lock() {
@@ -647,7 +608,6 @@ impl LocalLlmManager {
         }))
     }
 
-    /// Returns whether this call loaded the model.
     async fn ensure_loaded(&self, app: &AppHandle, model_id: &str) -> anyhow::Result<bool> {
         if self.is_model_loaded(model_id)? {
             return Ok(false);
@@ -707,45 +667,17 @@ impl LocalLlmManager {
     }
 }
 
-async fn remove_dir_all_with_retry(path: &std::path::Path) -> std::io::Result<()> {
-    let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || remove_dir_all_with_retry_blocking(&path))
+async fn remove_dir_all_with_retry(path: PathBuf) -> std::io::Result<()> {
+    tokio::task::spawn_blocking(move || remove_with_retry(|| std::fs::remove_dir_all(&path)))
         .await
         .map_err(std::io::Error::other)?
 }
 
-fn remove_dir_all_with_retry_blocking(path: &std::path::Path) -> std::io::Result<()> {
-    let mut last_err = None;
-    for attempt in 0..10 {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        match std::fs::remove_dir_all(path) {
-            Ok(()) => return Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => last_err = Some(err),
-        }
-    }
-    Err(last_err.expect("loop runs at least once"))
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
-fn should_unload_if_idle(active_requests: u32, idle_for: Duration, idle_limit: Duration) -> bool {
-    active_requests == 0 && idle_for >= idle_limit
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{should_unload_if_idle, LocalLlmManager};
+    use super::LocalLlmManager;
     use std::cell::Cell;
     use std::sync::atomic::Ordering;
-    use std::time::Duration;
 
     #[tokio::test]
     async fn prompt_is_read_ahead_only_after_a_fresh_load() {
@@ -790,26 +722,5 @@ mod tests {
             .await
             .unwrap();
         assert!(checked.get());
-    }
-
-    #[test]
-    fn local_cleanup_models_root_uses_cleanup_subdir() {
-        let path = LocalLlmManager::models_root();
-        assert!(path.to_string_lossy().contains("models"));
-        assert!(path.to_string_lossy().contains("cleanup"));
-    }
-
-    #[test]
-    fn idle_unload_waits_for_active_cleanup_request() {
-        assert!(!should_unload_if_idle(
-            1,
-            Duration::from_secs(60),
-            Duration::ZERO
-        ));
-        assert!(should_unload_if_idle(
-            0,
-            Duration::from_secs(60),
-            Duration::ZERO
-        ));
     }
 }

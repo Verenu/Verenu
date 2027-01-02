@@ -85,7 +85,6 @@ pub async fn get_app_icon(app: AppHandle, exe: String) -> Option<String> {
     .flatten()
 }
 
-/// Names of apps that only another device has, by ID.
 #[tauri::command]
 pub async fn get_app_badge_names(app: AppHandle) -> std::collections::BTreeMap<String, String> {
     run_blocking("get_app_badge_names", move || Ok(app.try_state::<crate::sync::SyncManager>().map(|sync| sync.badges().names()).unwrap_or_default()))
@@ -329,17 +328,6 @@ pub async fn get_auto_learn_status_summary(
         "get_auto_learn_status_summary",
         db::get_auto_learn_status_summary,
     )
-    .await
-}
-
-#[tauri::command]
-pub async fn get_recent_auto_learn_activity(
-    app: AppHandle,
-    limit: Option<i64>,
-) -> Result<Vec<db::AutoLearnEvent>, String> {
-    run_db(&app, "get_recent_auto_learn_activity", move |db| {
-        db::get_recent_auto_learn_activity(db, limit.unwrap_or(20))
-    })
     .await
 }
 

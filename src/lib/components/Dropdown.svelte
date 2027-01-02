@@ -70,7 +70,6 @@
     options[index].focus();
   }
 
-  /** Typing on a closed select opens it at the closest option, as native selects do. */
   export async function type(event: KeyboardEvent) {
     if (open || !search.takes(event)) return;
     event.preventDefault();

@@ -19,7 +19,6 @@ export const CUSTOM_THEME_FIELDS: { id: CustomThemeField; label: string; optiona
   { id: 'surface', label: 'Cards', optional: true },
 ];
 
-/** `voice` is the palette's own hue for live and measured things. See docs/colors.md. */
 export const CUSTOM_THEME_PRESETS: { label: string; voice: string; theme: CustomTheme }[] = [
   { label: 'Catppuccin Mocha', voice: '#89B4FA', theme: { background: '#1E1E2E', foreground: '#CDD6F4', sidebar: '#181825', surface: '#313244' } },
   { label: 'Tokyo Night', voice: '#7AA2F7', theme: { background: '#1A1B26', foreground: '#C0CAF5', sidebar: '#16161E', surface: '#24283B' } },
@@ -72,7 +71,6 @@ export function defaultCustomTheme(dark: boolean): CustomTheme {
   return { background, foreground, sidebar: null, surface: null };
 }
 
-/** The standard light and dark page, so a new theme starts from what is on screen. */
 const BASIC_BACKGROUND = { light: '#FBFAF9', dark: '#151413' };
 
 export function paletteFromBackground(background: string): CustomTheme {
@@ -92,7 +90,6 @@ export function customPalette(custom: CustomTheme | null): OmarchyTheme | null {
   };
   if (theme.sidebar) colors.dark_background = theme.sidebar.toLowerCase();
   if (theme.surface) colors.lighter_background = theme.surface.toLowerCase();
-  // Matched by background, so a customized copy of a built-in theme keeps its hue.
   const voice = CUSTOM_THEME_PRESETS.find((preset) => preset.theme.background === theme.background)?.voice;
   if (voice) colors.voice = voice.toLowerCase();
   return { name: 'custom', mode: isDarkColor(theme.background) ? 'dark' : 'light', colors, customText: true };

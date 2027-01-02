@@ -10,7 +10,6 @@ pub(super) struct PipelineTelemetry {
     analytics: Option<Analytics>,
     run_id: Option<String>,
     stage: Mutex<(Stage, Instant)>,
-    /// Cleanup often has nothing to do, so it counts as skipped until it starts.
     cleanup_result: Mutex<StageResult>,
     finished: AtomicBool,
     started: Instant,
@@ -18,12 +17,9 @@ pub(super) struct PipelineTelemetry {
     log_failures: Mutex<Vec<serde_json::Value>>,
     usage: crate::api::usage::Collector,
     archive: Option<crate::data::archive::Draft>,
-    /// The app waiting for this dictation. Every way a run can end passes through here,
-    /// so the app always gets an outcome.
     app: Option<AppSession>,
     transcription_error: AtomicBool,
     record: Mutex<DictationRecord>,
-    /// The pill's hover card, for dictations that show a pill.
     steps: Option<StepFeed>,
 }
 
@@ -61,12 +57,10 @@ impl PipelineTelemetry {
         }
     }
 
-    /// A provider is about to be asked.
     pub(super) fn attempt(&self, stage: Stage, provider: &str) {
         self.steps(|steps| steps.attempt(stage, provider));
     }
 
-    /// A provider answered, which does not have to end the stage.
     pub(super) fn answered(&self, stage: Stage, provider: &str) {
         self.steps(|steps| steps.answered(stage, provider));
     }
@@ -89,7 +83,6 @@ impl PipelineTelemetry {
         }
     }
 
-    /// Adds to the text-free record that agents can read with `diagnostics.dictations`.
     pub(super) fn record(&self, update: impl FnOnce(&mut DictationRecord)) {
         if let Ok(mut record) = self.record.lock() {
             update(&mut record);
@@ -118,7 +111,6 @@ impl PipelineTelemetry {
         self
     }
 
-    /// Adds to the opt-in dictation archive. The closure only runs while it is on.
     pub(super) fn archive(&self, record: impl FnOnce(&crate::data::archive::Draft)) {
         if let Some(draft) = &self.archive {
             record(draft);
@@ -192,7 +184,6 @@ impl PipelineTelemetry {
         }
     }
 
-    /// Everything between the end of the recording and the first step, such as closing the microphone.
     pub(super) fn capture_closed(&self) {
         let duration_ms = self.started.elapsed().as_millis().min(u64::MAX as u128) as u64;
         let stage = Stage::Capture.as_str();
@@ -247,7 +238,6 @@ impl PipelineTelemetry {
         }
     }
 
-    /// Records why a provider that was called gave no result.
     pub(super) fn provider_failed(&self, stage: Stage, provider: &str, model: &str, error: &anyhow::Error) {
         self.note_transcription_error(stage);
         let category = FailureCategory::from_provider_error(provider, error);
@@ -257,7 +247,6 @@ impl PipelineTelemetry {
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, true));
     }
 
-    /// Records a called provider whose answer could not be used.
     pub(super) fn provider_unusable(&self, stage: Stage, provider: &str, model: &str, category: FailureCategory) {
         self.archive_error(stage.as_str(), Some((provider, model)), category, None);
         self.steps(|steps| steps.failed(stage, provider, category));
@@ -265,7 +254,6 @@ impl PipelineTelemetry {
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, true));
     }
 
-    /// Records a provider that was passed over without being called.
     pub(super) fn provider_skipped(&self, stage: Stage, provider: &str, model: &str, category: FailureCategory) {
         self.note_transcription_error(stage);
         self.archive_error(stage.as_str(), Some((provider, model)), category, Some("Skipped without being called.".into()));
@@ -324,7 +312,6 @@ impl PipelineTelemetry {
         });
     }
 
-    /// Leaves the run open for the Android service, which reports the insertion.
     #[cfg(target_os = "android")]
     pub(super) fn handed_off(&self, words: i64) {
         if self.finished.swap(true, Ordering::AcqRel) {
@@ -342,10 +329,7 @@ impl PipelineTelemetry {
         });
     }
 
-    /// Ends the run with the provider error that stopped transcription. If every
-    /// provider answered but heard nothing, that is an expected rejection.
     pub(super) fn transcription_failed(&self) {
-        // Analytics can be off, so the app's reason does not come from there.
         if self.transcription_error.load(Ordering::Acquire) {
             self.app_failed(AppFailure::TranscriptionFailed);
         }
@@ -358,7 +342,6 @@ impl PipelineTelemetry {
             None | Some(FailureCategory::EmptyResponse) => self.discarded(FailureCategory::EmptyResponse),
             Some(category) => self.failed(category),
         }
-        // Without analytics there is no run to ask, and a provider failure would read as silence.
         if let (None, Some(recorded)) = (category, recorded) {
             if recorded != FailureCategory::EmptyResponse.as_str() {
                 self.record(|record| {
@@ -376,7 +359,6 @@ impl PipelineTelemetry {
         self.failed(category);
     }
 
-    /// Ends the run because the recording held nothing to insert.
     pub(super) fn discarded(&self, category: FailureCategory) {
         self.app_failed(category.into());
         if self.finished.swap(true, Ordering::AcqRel) {
@@ -388,7 +370,6 @@ impl PipelineTelemetry {
         self.with_run(|analytics, id| analytics.recording_discarded(id, category));
     }
 
-    /// Ends the run because stopping the microphone gave no recording.
     pub(super) fn capture_ended(&self, category: FailureCategory) {
         if category == FailureCategory::AudioTooShort {
             self.discarded(category);

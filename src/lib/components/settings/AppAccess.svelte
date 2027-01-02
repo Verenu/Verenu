@@ -9,7 +9,6 @@
   import Icon from '../Icon.svelte';
   import IntegrationConfirmDialog from './IntegrationConfirmDialog.svelte';
 
-  /** The list as it is now, or null while nobody knows it. */
   let { known = $bindable(null) }: { known?: AccessGrant[] | null } = $props();
 
   let grants = $state<AccessGrant[] | null>(null);

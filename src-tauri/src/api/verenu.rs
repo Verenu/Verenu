@@ -1,9 +1,3 @@
-//! The only place that builds api.verenu.com URLs.
-//!
-//! Debug builds (dev sessions, `tauri dev`, `cargo test`, native WebView tests)
-//! and anything launched under CI get no URL, so they cannot send a request.
-//! Callers answer with the same empty result the browser mocks give.
-
 pub(crate) fn url(path: &str) -> Option<String> {
     if cfg!(any(test, debug_assertions)) || std::env::var_os("CI").is_some() {
         return None;
@@ -20,7 +14,6 @@ mod tests {
         assert_eq!(super::url("/v1/health"), None);
     }
 
-    /// A URL written anywhere else would skip the guard above.
     #[test]
     fn no_other_source_file_spells_out_the_verenu_origin() {
         fn scan(directory: &Path, found: &mut Vec<String>) {

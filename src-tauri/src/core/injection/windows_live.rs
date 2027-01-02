@@ -28,7 +28,6 @@ fn tap(key: ::windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) {
     unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
 }
 
-/// What the paste code used to insist on: does the window's thread name a control with the focus?
 fn has_classic_focus(target: &WindowTarget) -> bool {
     use ::windows::Win32::Foundation::HWND;
     use ::windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO};
@@ -51,7 +50,6 @@ async fn writes_into_a_real_field() {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     let target = WindowTarget::capture_foreground();
-    // Somebody else's window must never get the text.
     let in_start = |target: &WindowTarget| {
         target.process_name().is_some_and(|name| {
             let name = name.to_lowercase();
@@ -87,7 +85,6 @@ async fn writes_into_a_real_field() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     let after = read_injection_context_probe().await;
     let shown = format!("{}{}", after.context_tail, after.context_head);
-    // Start may complete the query behind the caret.
     let arrived = if start { after.context_tail.ends_with(expected) } else { shown.trim_end().ends_with(expected) };
     println!(
         "VERENU_LIVE after result={} ms={took} process={:?} source={} arrived={arrived} clipboard_kept={}",

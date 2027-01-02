@@ -54,7 +54,6 @@ test('every file compiled into the Rust app runs Rust checks', () => {
 test('processor-specific Rust code runs on ARM64', () => {
   const specific = tracked.filter(file => /^src-tauri\/src\/.*\.rs$/.test(file) && /target_arch|aarch64|arm64/.test(fs.readFileSync(path.join(root, file), 'utf8')));
   assert.ok(specific.length > 0);
-  // The Android job builds for ARM64 itself.
   assert.deepEqual(specific.filter(file => !file.includes('/android/') && !areasOf(file).includes('macos-only Rust') && !plan([file]).run['linux-arm64']), []);
 });
 
@@ -89,7 +88,6 @@ test('the gate accepts a skip only when the plan chose it', () => {
   assert.deepEqual(gateProblems(needs({ android: 'skipped', 'rust-partitions': 'skipped', 'workflow-tests': 'success' })), []);
   for (const result of ['failure', 'cancelled']) assert.deepEqual(gateProblems(needs({ android: result })), [`android: ${result}`]);
   assert.deepEqual(gateProblems(needs({ android: 'skipped' }, plan(null))), ['android: skipped']);
-  // Jobs that always run are not in the plan, so skipping one blocks.
   assert.deepEqual(gateProblems(needs({ 'blob-size-guard': 'skipped' })), ['blob-size-guard: skipped']);
   for (const result of ['failure', 'cancelled', 'skipped']) assert.deepEqual(gateProblems(needs({ android: 'skipped' }, docs, result)), [`changes: ${result}`]);
   assert.deepEqual(gateProblems({ changes: { result: 'success', outputs: {} }, android: { result: 'skipped' } }), ['changes: no readable plan']);
@@ -103,7 +101,6 @@ test('each planned job reads its own entry and the gates cover all of them', () 
     if (matrices[job]) assert.equal(jobs[job].strategy.matrix.include, `\${{ fromJSON(needs.changes.outputs.plan).matrix['${job}'] }}`);
   }
   const gated = new Set(['required', 'rust', 'all-in-one-fast'].flatMap(job => jobs[job].needs));
-  // The triage job was never required. A failed backend build skips its planned sessions, which blocks.
   assert.deepEqual([...switches, ...Object.keys(matrices)].filter(job => !gated.has(job)), ['triage-cli', 'session-backend']);
   assert.deepEqual(Object.keys(jobs).filter(job => !jobs[job].if).sort(), ['blob-size-guard', 'changes', 'workflow-tests']);
 });

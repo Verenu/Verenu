@@ -4,20 +4,10 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { accessFile, invoke, request } from './helpers/session.mjs';
 
-const accessFile = process.env.VERENU_SESSION_ACCESS_FILE;
-const access = JSON.parse(await fs.readFile(accessFile, 'utf8'));
-const base = new URL(access.localAccessUrl).origin;
 const archive = path.join(path.dirname(accessFile), 'data', 'dictation-archive');
 
-async function request(route, init = {}) {
-  return fetch(`${base}/__verenu_dev${route}`, { ...init, headers: { Authorization: `Bearer ${access.token}`, ...init.headers }, signal: AbortSignal.timeout(60_000) });
-}
-async function invoke(command, args = {}) {
-  const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-  assert.equal(response.status, 200, command);
-  return response.json();
-}
 function records() {
   const db = new DatabaseSync(path.join(archive, 'archive.db'), { readOnly: true });
   try { return db.prepare('SELECT payload, audio_file FROM records ORDER BY created_at').all().map((row) => ({ ...JSON.parse(row.payload), audio_file: row.audio_file })); }

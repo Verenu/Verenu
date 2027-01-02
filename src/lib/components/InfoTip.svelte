@@ -30,7 +30,6 @@
 />
 
 {#if phone.on}
-  <!-- A bubble next to a finger is hard to read and easy to lose, so a phone shows the same text in a sheet. -->
   <button type="button" class="info-tip on-phone" aria-label={label} aria-haspopup="dialog" onclick={(event) => { event.stopPropagation(); haptic('light'); open = true; }}><Icon name="info" size={16} /></button>
   {#if open}<Dialog title={label.replace(/^About /, '')} layer={90} onclose={hide}><p class="ph-info">{text}</p></Dialog>{/if}
 {:else}

@@ -4,11 +4,6 @@
   import { portal } from '../portal';
   import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../motion';
 
-  /**
-   * A security question: something outside Verenu asks for access.
-   * Deny has the focus, and Escape and a click outside also deny. Everything the person needs to decide is on
-   * screen: who asks, the code to compare, what it gets, and for how long. Never move any of it behind a disclosure.
-   */
   let {
     title,
     asker,
@@ -23,9 +18,7 @@
     children,
     allow,
   }: {
-    /** Names what asks, in full. Long names wrap. */
     title: string;
-    /** Says that the request comes from outside Verenu. */
     asker: string;
     code: string;
     duration: string;
@@ -33,12 +26,9 @@
     width?: number;
     busy?: boolean;
     error?: string;
-    /** For screen readers, on the area outside the dialog. */
     denyLabel?: string;
     ondeny: () => void;
-    /** What it can and cannot do. */
     children: Snippet;
-    /** The Allow buttons. They stay plain, so none of them looks like the default. */
     allow: Snippet;
   } = $props();
 

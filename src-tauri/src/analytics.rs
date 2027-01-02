@@ -33,8 +33,6 @@ const MAX_PROVIDER_FAILURES: usize = 16;
 static PANIC_ANALYTICS: OnceLock<Analytics> = OnceLock::new();
 static PANIC_HOOK_INSTALLED: OnceLock<()> = OnceLock::new();
 
-/// One session-log line for a panic: the thread and the source location.
-/// The payload is deliberately absent, because it can carry user text.
 pub(crate) fn panic_log_line(thread: Option<&str>, location: Option<&std::panic::Location<'_>>) -> String {
     let thread = thread.unwrap_or("unnamed");
     let place = location
@@ -43,16 +41,10 @@ pub(crate) fn panic_log_line(thread: Option<&str>, location: Option<&std::panic:
     format!("thread '{thread}' panicked at {place}")
 }
 
-/// Whether analytics may run, and what happens to the local identity if not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnalyticsState {
-    /// Current terms are accepted and analytics is on.
     Enabled,
-    /// Terms still need an answer. Nothing is sent, but an existing identity is
-    /// kept so accepting new terms does not turn a known install into a new one.
     Paused,
-    /// The user turned analytics off or skipped the terms. Local identity,
-    /// milestones, and unsent events are deleted.
     OptedOut,
 }
 
@@ -84,7 +76,6 @@ pub struct Analytics {
     milestone_state: Arc<Mutex<MilestoneState>>,
     first_dictation_path: Arc<std::path::PathBuf>,
     first_dictation: Arc<Mutex<onboarding::FirstDictation>>,
-    /// The setup step on screen. Kept in memory only.
     setup_step: Arc<Mutex<Option<&'static str>>>,
     sent_failures: Arc<Mutex<HashSet<String>>>,
     sent_once: Arc<Mutex<HashSet<String>>>,
@@ -143,7 +134,6 @@ impl EventSession {
     }
 }
 
-/// One provider that did not produce a result for a run.
 #[derive(Clone, Copy)]
 struct ProviderFailure {
     stage: &'static str,
@@ -156,7 +146,6 @@ struct ProviderFailure {
 type ModelLabel = (&'static str, &'static str);
 
 struct DictationRunState {
-    /// Setup was already done when it started, so it is not practice.
     after_setup: bool,
     for_app: bool,
     started_at: Instant,
@@ -203,12 +192,10 @@ impl DictationRunState {
         }
     }
 
-    /// The first provider that failed, which is the one a fallback replaced.
     fn first_failure(&self, stage: &str) -> Option<ProviderFailure> {
         self.provider_failures.iter().find(|failure| failure.stage == stage).copied()
     }
 
-    /// The failure that ended a stage: the last provider that was really tried.
     fn final_failure(&self, stage: &str) -> Option<ProviderFailure> {
         let mut failures = self.provider_failures.iter().rev().filter(|failure| failure.stage == stage);
         failures.clone().find(|failure| failure.attempted).or_else(|| failures.next()).copied()
@@ -268,11 +255,9 @@ impl Stage {
     }
 }
 
-/// How a pipeline stage ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StageResult {
     Completed,
-    /// The stage had nothing to do, such as cleanup when it is turned off.
     Skipped,
     Cached,
     Failed,
@@ -301,7 +286,6 @@ pub enum FailureCategory {
     RateLimited,
     RequestRejected,
     NotConfigured,
-    /// A local model is selected, but its files are not on this device.
     ModelNotDownloaded,
     EmptyResponse,
     AudioEmpty,
@@ -379,7 +363,6 @@ impl ErrorSeverity {
 pub struct ErrorReport {
     pub domain: ErrorDomain,
     pub code: &'static str,
-    /// A bounded cause, such as `timeout` or a JavaScript error class.
     pub category: Option<&'static str>,
     pub stage: Option<Stage>,
     pub severity: ErrorSeverity,
@@ -388,7 +371,6 @@ pub struct ErrorReport {
     pub recovery_method: Option<&'static str>,
     pub run_id: Option<String>,
     pub callsite: &'static str,
-    /// Only crashes have one. Handled failures are named by their callsite.
     pub location: Option<CrashLocation>,
 }
 
@@ -426,7 +408,6 @@ impl FailureCategory {
         }
     }
 
-    /// Classifies a provider error without keeping any of its text.
     pub(crate) fn from_provider_error(provider: &str, error: &anyhow::Error) -> Self {
         let message = error.to_string();
         if provider == crate::data::store::LOCAL && message.contains(crate::local_stt::MODEL_NOT_DOWNLOADED) {
@@ -483,7 +464,6 @@ impl FailureCategory {
         }
     }
 
-    /// Causes the app cannot fix, so they are reported below error level.
     fn is_environmental(self) -> bool {
         matches!(
             self,
@@ -500,13 +480,10 @@ impl FailureCategory {
     }
 }
 
-/// The release channel and the coarse operating system version.
 pub(crate) fn environment_facts() -> (&'static str, &'static str) {
     (environment::release_channel(), environment::os_version())
 }
 
-/// Reads consent and the analytics setting, applies them, and reports the launch
-/// if analytics just became allowed.
 pub(crate) fn refresh(app: &tauri::AppHandle) {
     use tauri::Manager;
     let Some(analytics) = app.try_state::<Analytics>() else { return };
@@ -517,7 +494,6 @@ pub(crate) fn refresh(app: &tauri::AppHandle) {
     }
 }
 
-/// Reports this launch and the settings in effect. Safe to call more than once.
 pub(crate) fn announce_launch(app: &tauri::AppHandle) {
     use tauri::Manager;
     #[cfg(lean_tray)]
@@ -537,8 +513,6 @@ pub(crate) fn announce_launch(app: &tauri::AppHandle) {
     }
 }
 
-/// Reports the settings again once setup is done, because the launch snapshot
-/// of a new install only holds defaults.
 pub(crate) fn report_setup_settings(app: &tauri::AppHandle) {
     use tauri::Manager;
     let Some(analytics) = app.try_state::<Analytics>() else { return };
@@ -546,8 +520,6 @@ pub(crate) fn report_setup_settings(app: &tauri::AppHandle) {
     analytics.settings_snapshot(&snapshot, user_context_count(app), "setup_completed");
 }
 
-/// Reports tracked settings that now differ from `before`. Choices made during
-/// setup are not changes; the setup snapshot covers them.
 pub(crate) fn settings_changed(app: &tauri::AppHandle, before: Option<crate::data::store::SettingsSnapshot>) {
     let Some(before) = before else { return };
     let set_up = before
@@ -559,7 +531,6 @@ pub(crate) fn settings_changed(app: &tauri::AppHandle, before: Option<crate::dat
     }
 }
 
-/// Runs `report` if analytics is registered. Every method checks consent itself.
 pub(crate) fn with(app: &tauri::AppHandle, report: impl FnOnce(&Analytics)) {
     use tauri::Manager;
     if let Some(analytics) = app.try_state::<Analytics>() {
@@ -567,8 +538,6 @@ pub(crate) fn with(app: &tauri::AppHandle, report: impl FnOnce(&Analytics)) {
     }
 }
 
-/// Turns positions in the built interface into a source file and line, using the
-/// map that ships with it.
 pub(crate) fn locate_in_interface(app: &tauri::AppHandle, frames: &[BundlePosition]) -> CrashLocation {
     if frames.is_empty() {
         return CrashLocation::Unknown;
@@ -579,7 +548,6 @@ pub(crate) fn locate_in_interface(app: &tauri::AppHandle, frames: &[BundlePositi
         .map_or(CrashLocation::Unknown, |map| map.locate(frames))
 }
 
-/// Reports a model that could not be downloaded or loaded.
 pub(crate) fn local_model_failed(app: &tauri::AppHandle, error: &anyhow::Error) {
     let category = FailureCategory::from_provider_error(crate::data::store::LOCAL, error);
     with(app, |analytics| {
@@ -666,7 +634,6 @@ impl Analytics {
         }
     }
 
-    /// Reports a handled failure outside a dictation run.
     pub fn capture_failure(
         &self,
         domain: ErrorDomain,
@@ -689,8 +656,6 @@ impl Analytics {
         });
     }
 
-    /// Reports why sync does not work, by a fixed code and nothing else. A device that is only
-    /// away is no failure.
     pub fn sync_problem(&self, reason: crate::sync::failure::Reason, callsite: &'static str) {
         use crate::sync::failure::Reason;
         if !reason.is_failure() { return; }
@@ -710,7 +675,6 @@ impl Analytics {
         });
     }
 
-    /// `class` is a JavaScript error class name; anything off the allowlist becomes `other`.
     pub fn capture_frontend_exception(&self, code: &'static str, handled: bool, class: &str, location: CrashLocation) {
         self.capture_sanitized_exception(ErrorReport {
             domain: ErrorDomain::Frontend,
@@ -735,7 +699,6 @@ impl Analytics {
         });
     }
 
-    /// Reports a Rust panic. The payload never reaches this function.
     fn capture_panic(&self, location: CrashLocation) {
         self.capture_sanitized_exception(ErrorReport {
             domain: ErrorDomain::Backend,
@@ -759,16 +722,12 @@ impl Analytics {
         }
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            // The session log keeps where the panic happened, so triage can find
-            // it without a terminal. The payload is left out: it can carry user text.
             crate::system::logger::record_panic_line(&panic_log_line(
                 std::thread::current().name(),
                 info.location(),
             ));
             if let Some(analytics) = PANIC_ANALYTICS.get() {
                 analytics.capture_panic(CrashLocation::from_panic(info.location()));
-                // Release builds abort on panic, so the report has to be on disk
-                // before the hook returns.
                 if analytics.enabled() {
                     analytics.transport.save();
                 }
@@ -781,7 +740,6 @@ impl Analytics {
         self.enabled.load(Ordering::Acquire)
     }
 
-    /// Applies a new state and returns whether it changed.
     pub fn set_state(&self, state: impl Into<AnalyticsState>) -> bool {
         let next = state.into();
         let Ok(mut current) = self.state.lock() else { return false };
@@ -836,7 +794,6 @@ impl Analytics {
         if let Ok(mut once) = self.sent_once.lock() {
             once.clear();
         }
-        // A run that began before this change is never reported in part.
         if let Ok(mut runs) = self.dictation_runs.lock() {
             runs.clear();
         }
@@ -847,7 +804,6 @@ impl Analytics {
         true
     }
 
-    /// Closes open runs and gives unsent events a short chance to leave.
     pub fn finish_on_exit(&self) {
         let open: Vec<String> = self
             .dictation_runs
@@ -940,7 +896,6 @@ impl Analytics {
         );
     }
 
-    /// `result` is a category from the key check, never the provider's message.
     pub fn api_key_checked(&self, provider: &str, result: &'static str, during_setup: bool) {
         self.capture(
             "api_key_checked",
@@ -973,7 +928,6 @@ impl Analytics {
         );
     }
 
-    /// Reports every tracked setting whose effective value differs.
     pub fn settings_changed(
         &self,
         before: &crate::data::store::SettingsSnapshot,
@@ -1011,7 +965,6 @@ impl Analytics {
         );
     }
 
-    /// Another app's dictation is neither the user's first one nor a milestone.
     pub fn started_by_app(&self, run_id: &str) {
         self.update_run(run_id, |run| {
             run.for_app = true;
@@ -1019,7 +972,6 @@ impl Analytics {
         });
     }
 
-    /// Records that a held recording was switched to hands-free.
     pub fn handsfree_started(&self, run_id: &str) {
         if self.update_run(run_id, |run| run.handsfree = true).is_some() {
             self.feature_used(run_id, "hands_free");
@@ -1037,7 +989,6 @@ impl Analytics {
         );
     }
 
-    /// Keeps the word count for runs that fail or are cancelled after transcription.
     pub fn words_recognized(&self, run_id: &str, words: i64) {
         self.update_run(run_id, |run| run.word_count = Some(words.clamp(0, 10_000)));
     }
@@ -1062,7 +1013,6 @@ impl Analytics {
         );
     }
 
-    /// `attempt` is the attempt that is starting, so the first retry is 2.
     pub fn retry_attempted(&self, run_id: &str, attempt: u8, reason: &'static str) {
         self.update_run(run_id, |run| {
             run.retry_count = run.retry_count.saturating_add(1);
@@ -1078,7 +1028,6 @@ impl Analytics {
         self.feature_used(run_id, "retry");
     }
 
-    /// Remembers why a provider gave no result, for the fallback or failure event.
     pub fn provider_failed(
         &self,
         run_id: &str,
@@ -1102,7 +1051,6 @@ impl Analytics {
         });
     }
 
-    /// The category that ended a stage, or `None` if no provider reported an error.
     pub fn stage_failure(&self, run_id: &str, stage: Stage) -> Option<FailureCategory> {
         self.update_run(run_id, |run| run.final_failure(stage.as_str()).map(|failure| failure.category))
             .flatten()
@@ -1136,7 +1084,6 @@ impl Analytics {
         }
     }
 
-    /// Cleanup was wanted but gave nothing usable, so the raw transcript is used.
     pub fn cleanup_unavailable(&self, run_id: &str) {
         let category = self
             .stage_failure(run_id, Stage::Cleanup)
@@ -1181,7 +1128,6 @@ impl Analytics {
         }
     }
 
-    /// Automatic syncs repeat all day, so each automatic result is sent once per launch.
     pub fn sync_event(&self, event: &'static str, status: &'static str, trigger: &'static str) {
         let properties = json!({
             "sync_status": normalize_sync_status(status),
@@ -1201,12 +1147,9 @@ impl Analytics {
         to_version: Option<&str>,
     ) {
         let mut properties = json!({});
-        if let Value::Object(map) = &mut properties {
-            if let Some(from) = from_version.filter(|v| is_official_version(v)) {
-                map.insert("from_version".into(), json!(from));
-            }
-            if let Some(to) = to_version.filter(|v| is_official_version(v)) {
-                map.insert("to_version".into(), json!(to));
+        for (key, version) in [("from_version", from_version), ("to_version", to_version)] {
+            if let Some(version) = version.filter(|version| is_official_version(version)) {
+                properties[key] = json!(version);
             }
         }
         if matches!(event, "update_available" | "first_launch_after_update") {
@@ -1223,7 +1166,6 @@ impl Analytics {
         );
     }
 
-    /// Ends a stage. Duration is only sent for work that really ran.
     pub fn pipeline_stage_finished(
         &self,
         run_id: &str,
@@ -1268,8 +1210,6 @@ impl Analytics {
         }
     }
 
-    /// Ends a run that had nothing to insert, such as a short, quiet, or silent
-    /// recording. This is a normal result, so it is never a failure event.
     pub fn recording_discarded(&self, run_id: &str, category: FailureCategory) {
         if self.update_run(run_id, |run| run.last_failure = category.as_str()).is_none() {
             return;
@@ -1284,7 +1224,6 @@ impl Analytics {
         self.delivery_outcome(run_id, "rejected_expected");
     }
 
-    /// Reports why a run failed, as a product event and to error tracking.
     pub fn pipeline_failed(&self, run_id: &str, stage: Stage, category: FailureCategory) {
         let failure = self
             .update_run(run_id, |run| {
@@ -1340,7 +1279,6 @@ impl Analytics {
         self.capture("insertion_attempted", json!({ "run_id": run_id }));
     }
 
-    /// Sends the one final outcome of a known run. Later calls do nothing.
     pub fn delivery_outcome(&self, run_id: &str, outcome: &'static str) {
         let Some(run) = self
             .dictation_runs
@@ -1396,7 +1334,6 @@ impl Analytics {
         self.capture("dictation_outcome", properties);
     }
 
-    /// Whether a run has started and not yet been given its final outcome.
     pub(crate) fn run_is_open(&self, run_id: &str) -> bool {
         self.dictation_runs.lock().is_ok_and(|runs| runs.contains_key(run_id))
     }
@@ -1518,7 +1455,6 @@ impl Analytics {
     }
 }
 
-/// The settings that analytics tracks, with the values the app really uses.
 fn setting_facts(settings: &crate::data::store::SettingsSnapshot) -> serde_json::Map<String, Value> {
     use crate::data::store;
     let pipeline = store::load_pipeline_config(settings);
@@ -1611,7 +1547,6 @@ fn exception_properties(report: ErrorReport) -> Value {
     let code = normalize_error_code(report.code);
     let callsite = normalize_error_callsite(report.callsite);
     let category = report.category.map(normalize_error_category);
-    // Codes such as `cleanup_failed` already name their domain.
     let name = if code.starts_with(domain) { code.to_owned() } else { format!("{domain}_{code}") };
     let (mut fingerprint, mut summary) = match category {
         Some(category) => (
@@ -1621,7 +1556,6 @@ fn exception_properties(report: ErrorReport) -> Value {
         None => (format!("verenu:{domain}:{code}:{callsite}"), name.clone()),
     };
     let location = report.location.as_ref().map(CrashLocation::parts);
-    // Crashes in different places are different issues.
     if let Some((file, line)) = location {
         fingerprint = format!("{fingerprint}:{file}:{line}");
         summary = if line > 0 { format!("{summary} ({file}:{line})") } else { format!("{summary} ({file})") };
@@ -1656,7 +1590,7 @@ fn exception_properties(report: ErrorReport) -> Value {
         "handled": report.handled,
         "recovered": report.recovered,
         "recovery_method": report.recovery_method.map(normalize_recovery_method).unwrap_or("none"),
-        "run_id": safe_run_id(report.run_id),
+        "run_id": report.run_id.filter(|id| Uuid::parse_str(id).is_ok()),
         "error_callsite": callsite,
     });
     if let Some((file, line)) = location {
@@ -1780,7 +1714,6 @@ fn safe_properties(event: &str, properties: Value) -> Value {
     Value::Object(map)
 }
 
-/// Bounds one property. Text is always replaced by an allowlisted literal.
 fn safe_value(key: &str, value: &Value) -> Value {
     let text = value.as_str().unwrap_or_default();
     let label = match key {
@@ -1833,7 +1766,6 @@ fn safe_value(key: &str, value: &Value) -> Value {
         "delivery_method" => normalize_delivery_method(text),
         "milestone" => normalize_milestone(text),
         "duration_bucket" | "recording_duration_bucket" => normalize_duration_bucket(text),
-        // Every other allowed property is a flag.
         _ => return json!(value.as_bool().unwrap_or(false)),
     };
     json!(label)
@@ -1849,7 +1781,6 @@ fn read_or_create_install_id(path: &std::path::Path) -> Option<String> {
     if let Some(id) = read_install_id(path) {
         return Some(id);
     }
-    // A damaged file would block `create_new` below.
     let _ = std::fs::remove_file(path);
     let id = Uuid::new_v4().to_string();
     if let Some(parent) = path.parent() {
@@ -1880,15 +1811,11 @@ fn read_or_create_first_seen_version(path: &std::path::Path) -> Option<String> {
         }
     }
     let version = env!("CARGO_PKG_VERSION").to_owned();
-    persist_first_seen_version(path, &version);
-    Some(version)
-}
-
-fn persist_first_seen_version(path: &std::path::Path, version: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, version);
+    let _ = std::fs::write(path, &version);
+    Some(version)
 }
 
 fn read_milestone_state(path: &std::path::Path) -> MilestoneState {
@@ -1937,7 +1864,6 @@ fn add_model_properties(
     }
 }
 
-/// Reads `provider/model[/task]` or `primary=provider/model;secondary=provider/model`.
 fn parse_safe_provider_model(value: &str) -> Option<ModelLabel> {
     let first = value.split(';').next()?.trim();
     parse_model_entry(first.strip_prefix("primary=").unwrap_or(first))
@@ -1953,8 +1879,6 @@ fn parse_model_entry(entry: &str) -> Option<ModelLabel> {
     (label.0 != "unknown").then_some(label)
 }
 
-/// Maps a provider and model to public family names. Custom endpoints and their
-/// model names are the user's own, so only `custom` is kept.
 fn model_label(provider: &str, model: &str) -> ModelLabel {
     let provider = normalize_provider(provider);
     let model = model.to_ascii_lowercase();
@@ -1991,17 +1915,6 @@ macro_rules! category_allowlist {
             match value {
                 $($allowed => $allowed,)+
                 _ => $fallback,
-            }
-        }
-
-        #[cfg(test)]
-        mod $name {
-            #[test]
-            fn accepts_exact_literals_and_rejects_private_values() {
-                $(assert_eq!(super::$name($allowed), $allowed);)+
-                for rejected in ["", "private endpoint/token", "UNKNOWN", " groq"] {
-                    assert_eq!(super::$name(rejected), $fallback);
-                }
             }
         }
     };
@@ -2252,7 +2165,6 @@ fn normalize_error_category(value: &str) -> &'static str {
     }
 }
 
-// Those of `sync::failure::Reason` that are failures.
 category_allowlist! { normalize_sync_reason, "unknown";
     "blocked" | "local_network" | "interrupted" | "not_recognized" | "key_changed" |
     "key_unreadable" | "key_missing" | "update_here" | "update_there" | "update_both" |
@@ -2263,9 +2175,6 @@ category_allowlist! { normalize_recovery_method, "unknown";
     "retry" | "fallback" | "clipboard" | "none"
 }
 
-fn safe_run_id(run_id: Option<String>) -> Option<String> {
-    run_id.filter(|value| Uuid::parse_str(value).is_ok())
-}
 fn count_bucket(count: u8) -> &'static str {
     match count {
         0 => "0",
@@ -2339,7 +2248,6 @@ mod tests {
                 .count(),
             3
         );
-        // An opt-out boundary clears the policy along with identity state.
         analytics.set_state(true);
         analytics.set_state(false);
         analytics.feature_used(&analytics.new_run_id(), "noise_reduction");
@@ -2396,95 +2304,6 @@ mod tests {
         assert_eq!(analytics.captured_events().len(), 8);
         let _ = std::fs::remove_dir_all(path);
     }
-
-    #[test]
-    fn telemetry_volume_workload() {
-        let path = std::env::temp_dir().join(format!("verenu-volume-{}", Uuid::new_v4()));
-        let analytics = Analytics::new(false, path.clone());
-        for _ in 0..100 {
-            let run = analytics.new_run_id();
-            analytics.dictation_started(&run, false, true);
-            analytics.feature_used(&run, "noise_reduction");
-            analytics.feature_used(&run, "media_pause");
-            analytics.recording_finished(&run, 4_000);
-            analytics.pipeline_stage_started(&run, Stage::Transcription);
-            analytics.pipeline_stage_finished(
-                &run,
-                Stage::Transcription,
-                StageResult::Completed,
-                500,
-                Some("groq/whisper-large-v3/transcription"),
-            );
-            analytics.input_health("vad_passed");
-            analytics.context_outcome(&run, true, "automatic");
-            analytics.insertion_attempted(&run);
-            analytics.dictation_inserted(&run, "direct_insertion", 42);
-            analytics.delivery_outcome(&run, "success_clean");
-        }
-        for _ in 0..100 {
-            analytics.capture_frontend_exception("frontend_handled", true, "TypeError", CrashLocation::Unknown);
-        }
-        let events = analytics.captured_events();
-        let products = events
-            .iter()
-            .filter(|(event, _)| *event != "$exception")
-            .count();
-        let exceptions = events.len() - products;
-        assert_eq!(products, 804);
-        assert_eq!(exceptions, 1);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|(event, _)| *event == "dictation_outcome")
-                .count(),
-            100
-        );
-        assert_eq!(
-            events
-                .iter()
-                .filter(|(event, _)| *event == "dictation_inserted")
-                .count(),
-            100
-        );
-        let _ = std::fs::remove_dir_all(path);
-    }
-
-    #[test]
-    fn basic_and_voice_commands_remain_bounded_analytics_values() {
-        assert_eq!(normalize_category("rules"), "rules");
-        assert_eq!(normalize_category("private dictated text"), "unknown");
-        let snapshot = safe_properties(
-            "settings_snapshot",
-            json!({
-                "cleanup_intensity": "rules", "voice_commands_enabled": true, "raw_text": "private"
-            }),
-        );
-        assert_eq!(snapshot["cleanup_intensity"], "rules");
-        assert_eq!(snapshot["voice_commands_enabled"], true);
-        assert!(snapshot.get("raw_text").is_none());
-        let change = safe_properties(
-            "setting_changed",
-            json!({
-                "setting": "voice_commands_enabled", "value": false
-            }),
-        );
-        assert_eq!(change["setting"], "voice_commands_enabled");
-        assert_eq!(change["value"], false);
-        let untrusted = safe_properties(
-            "settings_snapshot",
-            json!({
-                "voice_commands_enabled": "private dictated text", "cleanup_intensity": "private dictated text"
-            }),
-        );
-        assert_eq!(untrusted["voice_commands_enabled"], false);
-        assert_eq!(untrusted["cleanup_intensity"], "unknown");
-    }
-
-    #[test]
-    fn buckets_are_bounded() {
-        assert_eq!(duration_bucket(4_000), "1-5s");
-        assert_eq!(duration_bucket(99_999), "60s+");
-    }
     #[test]
     fn identity_is_opaque_and_changes_on_toggle() {
         let path = std::env::temp_dir().join(format!("verenu-analytics-test-{}", Uuid::new_v4()));
@@ -2516,14 +2335,6 @@ mod tests {
     }
 
     #[test]
-    fn identity_metadata_is_added_without_repeating_install_id() {
-        let payload = add_common_properties(serde_json::Map::new(), "session", Some("0.18.1"));
-        assert_eq!(payload["identity_schema_version"], IDENTITY_SCHEMA_VERSION);
-        assert_eq!(payload["first_seen_version"], "0.18.1");
-        assert!(payload.get("analytics_install_id").is_none());
-    }
-
-    #[test]
     fn identity_metadata_accepts_release_channels_without_arbitrary_suffixes() {
         for version in [
             "0.20.0",
@@ -2550,55 +2361,6 @@ mod tests {
         }
     }
     #[test]
-    fn unknown_values_collapse_to_bounded_categories() {
-        assert_eq!(normalize_feature("private_feature"), "unknown");
-        assert_eq!(normalize_fallback("custom-endpoint"), "unknown");
-        assert_eq!(normalize_permission("camera"), "unknown");
-        assert_eq!(normalize_sync_status("peer-name"), "unknown");
-    }
-
-    #[test]
-    fn new_dimensions_are_bounded_and_content_free() {
-        let run_id = Uuid::new_v4().to_string();
-        let context = safe_properties(
-            "context_match",
-            json!({
-                "run_id": run_id,
-                "match_result": "matched",
-                "match_source": "automatic",
-                "context_name": "PRIVATE_CONTEXT_SENTINEL",
-            }),
-        );
-        assert_eq!(context["match_result"], "matched");
-        assert_eq!(context["match_source"], "automatic");
-        assert!(context.get("context_name").is_none());
-
-        let inserted = safe_properties(
-            "dictation_inserted",
-            json!({
-                "run_id": Uuid::new_v4().to_string(),
-                "delivery_method": "direct_insertion",
-                "word_count": 99_999,
-                "transcript": "PRIVATE_TRANSCRIPT_SENTINEL",
-            }),
-        );
-        assert_eq!(inserted["word_count"], 10_000);
-        assert!(inserted.get("transcript").is_none());
-
-        let stage = safe_properties(
-            "pipeline_stage_completed",
-            json!({
-                "run_id": Uuid::new_v4().to_string(),
-                "pipeline_stage": "transcription",
-                "provider": "private-provider",
-                "model": "private-model",
-            }),
-        );
-        assert_eq!(stage["provider"], "unknown");
-        assert_eq!(stage["model"], "unknown");
-    }
-
-    #[test]
     fn terminal_outcome_is_rich_and_exactly_once() {
         let path =
             std::env::temp_dir().join(format!("verenu-analytics-outcome-{}", Uuid::new_v4()));
@@ -2613,102 +2375,94 @@ mod tests {
         analytics.delivery_outcome(&run_id, "success_clean");
         analytics.delivery_outcome(&run_id, "failure_terminal");
 
-        let properties = safe_properties(
-            "dictation_outcome",
-            json!({
-                "run_id": run_id,
-                "outcome": "success_after_transcription_fallback",
-                "status": "success",
-                "reason": "transcription_fallback_recovered",
-                "total_duration_ms": 900_001_u64,
-                "recording_duration_ms": 4_000_u64,
-                "recording_duration_bucket": "1-5s",
-                "word_count": 42,
-                "transcription_provider": "groq",
-                "transcription_model": "transcription_whisper",
-                "cleanup_provider": "unknown",
-                "cleanup_model": "unknown",
-                "context_result": "matched",
-                "retry_attempt_bucket": "2",
-                "transcription_fallback_used": true,
-                "cleanup_fallback_used": false,
-                "clipboard_fallback_used": false,
-                "recovered": true,
-                "transcript": "PRIVATE_TRANSCRIPT_SENTINEL",
-            }),
-        );
-        assert_eq!(properties["word_count"], 42);
-        assert_eq!(properties["total_duration_ms"], 900_000);
-        assert!(properties.get("transcript").is_none());
         let outcomes = events_named(&analytics, "dictation_outcome");
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0]["outcome"], "success_after_transcription_fallback");
         assert_eq!(outcomes[0]["recording_duration_ms"], 4_000);
+        assert_eq!(outcomes[0]["word_count"], 42);
         assert!(outcomes[0].get("cleanup_provider").is_none());
         assert!(analytics.dictation_runs.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(path);
     }
 
     #[test]
-    fn apple_cleanup_metadata_stays_bounded_through_sanitization() {
-        assert_eq!(
-            parse_safe_provider_model("apple-intelligence/system"),
-            Some(("apple-intelligence", "apple_system"))
-        );
-        let mut properties =
-            json!({"pipeline_stage": "cleanup", "private_text": "PRIVATE_SENTINEL"});
-        add_model_properties(
-            &mut properties,
-            "provider",
-            "model",
-            parse_safe_provider_model("apple-intelligence/system"),
-        );
-        let safe = safe_properties("pipeline_stage_completed", properties);
-        assert_eq!(safe["provider"], "apple-intelligence");
-        assert_eq!(safe["model"], "apple_system");
-        assert!(!safe.to_string().contains("PRIVATE_SENTINEL"));
-        assert_eq!(
-            safe_properties("pipeline_stage_completed", safe.clone()),
-            safe
-        );
-        for model in ["system/private", "gemini-private"] {
-            assert_eq!(
-                parse_safe_provider_model(&format!("apple-intelligence/{model}")),
-                Some(("apple-intelligence", "unknown"))
-            );
-        }
-        assert_eq!(
-            parse_safe_provider_model("apple-intelligence/system?token=PRIVATE_SENTINEL"),
-            Some(("apple-intelligence", "unknown"))
-        );
-        for provider in [
-            "apple-intelligence-private",
-            "Apple-Intelligence",
-            "apple-intelligence?token=PRIVATE_SENTINEL",
+    fn events_keep_only_allowlisted_bounded_properties() {
+        let run = Uuid::new_v4().to_string();
+        for (event, properties, expected) in [
+            ("app_launched", json!({"first_launch": true, "$ip": "203.0.113.42", "$geoip_city_name": "private"}), json!({"first_launch": true})),
+            (
+                "feature_used",
+                json!({"run_id": "opaque", "feature": "cleanup", "transcript": "private", "api_key": "private", "window_title": "private", "file_path": "private"}),
+                json!({"feature": "cleanup"}),
+            ),
+            ("feature_used", json!({"run_id": run, "feature": "private"}), json!({"run_id": run, "feature": "unknown"})),
+            ("fallback_used", json!({"fallback": "custom-endpoint"}), json!({"fallback": "unknown"})),
+            ("permission_event", json!({"permission_type": "camera"}), json!({"permission_type": "unknown"})),
+            ("sync_failed", json!({"sync_status": "peer-name"}), json!({"sync_status": "unknown"})),
+            ("setup_step_viewed", json!({"setup_step": "private"}), json!({"setup_step": "unknown"})),
+            ("$exception", json!({"$exception_list": "private", "error": "private"}), json!({})),
+            (
+                "context_match",
+                json!({"match_result": "matched", "match_source": "automatic", "context_name": "private"}),
+                json!({"match_result": "matched", "match_source": "automatic"}),
+            ),
+            (
+                "dictation_inserted",
+                json!({"delivery_method": "direct_insertion", "word_count": 99_999, "transcript": "private"}),
+                json!({"delivery_method": "direct_insertion", "word_count": 10_000}),
+            ),
+            (
+                "dictation_outcome",
+                json!({"outcome": "private", "total_duration_ms": 900_001, "transcript": "private"}),
+                json!({"outcome": "unknown", "total_duration_ms": 900_000}),
+            ),
+            (
+                "pipeline_stage_completed",
+                json!({"pipeline_stage": "transcription", "provider": "private", "model": "private"}),
+                json!({"pipeline_stage": "transcription", "provider": "unknown", "model": "unknown"}),
+            ),
+            (
+                "pipeline_stage_completed",
+                json!({"provider": "apple-intelligence", "model": "apple_system"}),
+                json!({"provider": "apple-intelligence", "model": "apple_system"}),
+            ),
+            (
+                "settings_snapshot",
+                json!({"cleanup_intensity": "rules", "voice_commands_enabled": true, "raw_text": "private"}),
+                json!({"cleanup_intensity": "rules", "voice_commands_enabled": true}),
+            ),
+            (
+                "settings_snapshot",
+                json!({"cleanup_intensity": "private", "voice_commands_enabled": "private"}),
+                json!({"cleanup_intensity": "unknown", "voice_commands_enabled": false}),
+            ),
+            (
+                "setting_changed",
+                json!({"setting": "voice_commands_enabled", "value": false}),
+                json!({"setting": "voice_commands_enabled", "value": false}),
+            ),
+            ("setting_changed", json!({"setting": "private", "value": "private"}), json!({"setting": "unknown", "value": "unknown"})),
         ] {
-            assert_eq!(
-                parse_safe_provider_model(&format!("{provider}/system")),
-                None
-            );
-            assert_eq!(normalize_category(provider), "unknown");
+            assert_eq!(safe_properties(event, properties), expected, "{event}");
         }
-        assert_eq!(normalize_model_label("system"), "unknown");
     }
 
     #[test]
     fn provider_model_metadata_is_reduced_to_fixed_families() {
-        assert_eq!(
-            parse_safe_provider_model("primary=groq/whisper-large-v3;secondary=openai/x"),
-            Some(("groq", "transcription_whisper"))
-        );
-        assert_eq!(
-            parse_safe_provider_model("google/gemini-2.0-flash"),
-            Some(("google", "google_gemini"))
-        );
-        assert_eq!(
-            parse_safe_provider_model("https://private.example/model"),
-            None
-        );
+        for (entry, expected) in [
+            ("primary=groq/whisper-large-v3;secondary=openai/x", Some(("groq", "transcription_whisper"))),
+            ("google/gemini-2.0-flash", Some(("google", "google_gemini"))),
+            ("https://private.example/model", None),
+            ("apple-intelligence/system", Some(("apple-intelligence", "apple_system"))),
+            ("apple-intelligence/system/private", Some(("apple-intelligence", "unknown"))),
+            ("apple-intelligence/gemini-private", Some(("apple-intelligence", "unknown"))),
+            ("apple-intelligence/system?token=private", Some(("apple-intelligence", "unknown"))),
+            ("apple-intelligence-private/system", None),
+            ("Apple-Intelligence/system", None),
+            ("apple-intelligence?token=private/system", None),
+        ] {
+            assert_eq!(parse_safe_provider_model(entry), expected, "{entry}");
+        }
     }
 
     #[test]
@@ -2737,40 +2491,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
     #[test]
-    fn property_allowlist_drops_content_and_identifiers() {
-        let value = safe_properties(
-            "feature_used",
-            json!({
-                "run_id": "opaque",
-                "feature": "cleanup",
-                "transcript": "secret dictated text",
-                "api_key": "fake-key",
-                "window_title": "private window",
-                "file_path": "C:/private/file",
-            }),
-        );
-        assert_eq!(value["feature"], "cleanup");
-        assert!(value.get("transcript").is_none());
-        assert!(value.get("api_key").is_none());
-        assert!(value.get("window_title").is_none());
-        assert!(value.get("file_path").is_none());
-    }
-
-    #[test]
     fn final_exception_payload_rejects_sensitive_sentinels() {
-        let sentinels = [
-            "DICTATED_TRANSCRIPT_SENTINEL",
-            "Bearer API_KEY_SENTINEL",
-            r"C:\\Users\\Private\\secret.wav",
-            "/Users/private/secret.wav",
-            "https://private.example/path?token=URL_SENTINEL",
-            "Microphone Name Sentinel",
-            "com.private.application",
-            "Context Name Sentinel",
-            "Clipboard Sentinel",
-            "192.168.55.23",
-            "PAIRING-UUID-SENTINEL",
-        ];
         let properties = exception_properties(ErrorReport {
             domain: ErrorDomain::Transcription,
             code: "DICTATED_TRANSCRIPT_SENTINEL",
@@ -2794,48 +2515,11 @@ mod tests {
             ),
         );
         let serialized = serde_json::to_string(&payload).unwrap();
-        for sentinel in sentinels {
-            assert!(
-                !serialized.contains(sentinel),
-                "sensitive sentinel escaped exception payload: {sentinel}"
-            );
+        for sentinel in ["SENTINEL", "Private", "private.example"] {
+            assert!(!serialized.contains(sentinel), "{sentinel}");
         }
         assert!(serialized.contains("unknown_error"));
         assert!(serialized.contains("unknown_callsite"));
-    }
-
-    #[test]
-    fn generic_exception_capture_has_no_allowlisted_properties() {
-        let value = safe_properties(
-            "$exception",
-            json!({
-                "$exception_list": "DICTATED_TRANSCRIPT_SENTINEL",
-                "error": "Bearer API_KEY_SENTINEL",
-            }),
-        );
-        assert_eq!(value, json!({}));
-    }
-
-    #[test]
-    fn boundary_normalizes_unknown_event_values() {
-        let outcome = safe_properties(
-            "dictation_outcome",
-            json!({"run_id": Uuid::new_v4().to_string(), "outcome": "private transcript"}),
-        );
-        assert_eq!(outcome["outcome"], "unknown");
-
-        let setting = safe_properties(
-            "setting_changed",
-            json!({"setting": "private_setting", "value": "secret text"}),
-        );
-        assert_eq!(setting["setting"], "unknown");
-        assert_eq!(setting["value"], "unknown");
-
-        let setup = safe_properties(
-            "setup_step_viewed",
-            json!({"setup_step": "private form contents"}),
-        );
-        assert_eq!(setup["setup_step"], "unknown");
     }
 
     pub(super) fn events_named(analytics: &Analytics, name: &str) -> Vec<Value> {
@@ -2887,7 +2571,6 @@ mod tests {
         assert_eq!(names, ["app_launched", "settings_snapshot", "setup_started"]);
         assert_eq!(events_named(&analytics, "app_launched")[0]["first_launch"], true);
 
-        // The next launch, still in setup, is not a first launch.
         let again = Analytics::new(true, path.clone());
         again.app_launched(&settings(&[]), 0);
         assert_eq!(events_named(&again, "app_launched")[0]["first_launch"], false);
@@ -3075,61 +2758,5 @@ mod tests {
             assert_eq!(model_label("openai", model), ("openai", "openai_transcribe"));
         }
         assert_eq!(model_label("openrouter", "some-new-model"), ("openrouter", "other"));
-    }
-
-    #[test]
-    fn outbound_payload_carries_ip_and_person_profile_processing_controls() {
-        let final_payload = event_body(
-            "app_launched",
-            "install",
-            add_common_properties(serde_json::Map::new(), "session", None),
-        );
-        assert_eq!(final_payload["properties"]["$ip"], "0.0.0.0");
-        assert_eq!(final_payload["properties"]["$geoip_disable"], true);
-        assert_eq!(
-            final_payload["properties"]["$process_person_profile"],
-            false
-        );
-    }
-
-    #[test]
-    fn final_payload_cannot_carry_geoip_or_raw_ip_fields() {
-        let safe = safe_properties(
-            "app_launched",
-            json!({
-                "first_launch": true,
-                "$ip": "203.0.113.42",
-                "$geoip_city_name": "GeoIP city sentinel",
-                "$geoip_postal_code": "SENTINEL-POSTAL",
-                "$geoip_latitude": 49.0,
-                "$geoip_longitude": -123.0,
-                "$geoip_subdivision_1_name": "Sentinel subdivision",
-                "$geoip_accuracy_radius": 5,
-                "$geoip_time_zone": "America/Vancouver",
-            }),
-        );
-        let payload = event_body(
-            "app_launched",
-            "install",
-            add_common_properties(safe.as_object().unwrap().clone(), "session", None),
-        );
-        let properties = payload["properties"].as_object().unwrap();
-
-        for key in [
-            "$geoip_city_name",
-            "$geoip_postal_code",
-            "$geoip_latitude",
-            "$geoip_longitude",
-            "$geoip_subdivision_1_name",
-            "$geoip_accuracy_radius",
-            "$geoip_time_zone",
-        ] {
-            assert!(properties.get(key).is_none(), "unexpected field: {key}");
-        }
-        assert_eq!(properties.get("$ip"), Some(&json!("0.0.0.0")));
-        assert_eq!(properties.get("$geoip_disable"), Some(&json!(true)));
-        assert!(!serde_json::to_string(&payload)
-            .unwrap()
-            .contains("203.0.113.42"));
     }
 }

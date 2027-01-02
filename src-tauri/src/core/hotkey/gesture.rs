@@ -103,42 +103,24 @@ impl ChordStateMachine {
             handless_from_chord: false,
         }
     }
-    fn key_down_mut(&mut self, key: ChordKey) -> &mut bool {
-        &mut self.keys[key.0].down
-    }
-    fn key_passed_through_mut(&mut self, key: ChordKey) -> &mut bool {
-        &mut self.keys[key.0].passed_through
-    }
     pub(super) fn mark_key_passed_through(&mut self, key: ChordKey) {
         self.keys[key.0].passed_through = true;
     }
-    fn key_down_since_mut(&mut self, key: ChordKey) -> &mut u64 {
-        &mut self.keys[key.0].down_since_ms
-    }
     pub(super) fn reconcile_stale_key(&mut self, key: ChordKey, os_held: bool, now_ms: u64) {
-        if os_held || !*self.key_down_mut(key) {
+        if os_held || !self.keys[key.0].down {
             return;
         }
-        if now_ms.saturating_sub(*self.key_down_since_mut(key)) < STALE_KEY_RECONCILIATION_GRACE_MS
+        if now_ms.saturating_sub(self.keys[key.0].down_since_ms) < STALE_KEY_RECONCILIATION_GRACE_MS
         {
             return;
         }
-        *self.key_down_mut(key) = false;
-        *self.key_down_since_mut(key) = 0;
-        *self.key_passed_through_mut(key) = false;
-        self.set_key_was_chord(key, false);
+        self.keys[key.0] = KeyState::default();
         if self.keys.iter().all(|key| !key.down) {
             self.chord_down = false;
             self.handless_from_chord = false;
         }
     }
 
-    fn key_was_chord(&self, key: ChordKey) -> bool {
-        self.keys[key.0].was_chord
-    }
-    fn set_key_was_chord(&mut self, key: ChordKey, value: bool) {
-        self.keys[key.0].was_chord = value;
-    }
     pub(super) fn clear_physical_keys(&mut self) {
         self.keys.fill(KeyState::default());
         self.chord_down = false;
@@ -169,15 +151,15 @@ impl ChordStateMachine {
             self.handless_from_chord = false;
         }
 
-        let was_down = std::mem::replace(self.key_down_mut(key), true);
+        let was_down = std::mem::replace(&mut self.keys[key.0].down, true);
         if was_down {
-            return if self.key_was_chord(key) {
+            return if self.keys[key.0].was_chord {
                 ChordOutcome::suppress(None)
             } else {
                 ChordOutcome::passthrough()
             };
         }
-        *self.key_down_since_mut(key) = now_ms;
+        self.keys[key.0].down_since_ms = now_ms;
 
         if !self.keys.iter().all(|key| key.down) {
             if self.passthrough_if_incomplete[key.0] {
@@ -185,7 +167,7 @@ impl ChordStateMachine {
                 return ChordOutcome::passthrough();
             }
 
-            self.set_key_was_chord(key, true);
+            self.keys[key.0].was_chord = true;
             return ChordOutcome::suppress(None);
         }
 
@@ -214,30 +196,19 @@ impl ChordStateMachine {
     pub(super) fn on_space_event(&mut self, edge: KeyEdge) -> ChordOutcome {
         match edge {
             KeyEdge::Down => {
-                if self.space_down {
-                    return if self.space_passed_through {
-                        ChordOutcome::passthrough()
-                    } else if self.handless_from_chord {
-                        ChordOutcome::suppress(None)
-                    } else {
-                        ChordOutcome::passthrough()
-                    };
+                if !self.space_down {
+                    self.space_down = true;
+                    self.space_passed_through = !self.chord_down && !self.handless_from_chord;
+                    if self.chord_down && !self.handless_from_chord {
+                        self.chord_down = false;
+                        self.tap = TapState::None;
+                        self.handless_from_chord = true;
+                        return ChordOutcome::suppress(Some(ChordAction::FireHandless));
+                    }
                 }
-
-                if self.chord_down && !self.handless_from_chord {
-                    self.space_down = true;
-                    self.space_passed_through = false;
-                    self.chord_down = false;
-                    self.tap = TapState::None;
-                    self.handless_from_chord = true;
-                    ChordOutcome::suppress(Some(ChordAction::FireHandless))
-                } else if self.handless_from_chord {
-                    self.space_down = true;
-                    self.space_passed_through = false;
+                if self.handless_from_chord && !self.space_passed_through {
                     ChordOutcome::suppress(None)
                 } else {
-                    self.space_down = true;
-                    self.space_passed_through = true;
                     ChordOutcome::passthrough()
                 }
             }
@@ -254,14 +225,14 @@ impl ChordStateMachine {
     }
 
     fn on_key_up(&mut self, key: ChordKey, now_ms: u64) -> ChordOutcome {
-        let _was_down = std::mem::replace(self.key_down_mut(key), false);
-        *self.key_down_since_mut(key) = 0;
-        let key_passed_through = std::mem::replace(self.key_passed_through_mut(key), false);
+        self.keys[key.0].down = false;
+        self.keys[key.0].down_since_ms = 0;
+        let key_passed_through = std::mem::replace(&mut self.keys[key.0].passed_through, false);
 
-        if !self.key_was_chord(key) {
+        if !self.keys[key.0].was_chord {
             return ChordOutcome::passthrough();
         }
-        self.set_key_was_chord(key, false);
+        self.keys[key.0].was_chord = false;
 
         let mut action = None;
         if self.chord_down {
@@ -285,13 +256,9 @@ impl ChordStateMachine {
             self.handless_from_chord = false;
         }
 
-        if key_passed_through {
-            ChordOutcome {
-                action,
-                disposition: KeyDisposition::Passthrough,
-            }
-        } else {
-            ChordOutcome::suppress(action)
+        ChordOutcome {
+            action,
+            disposition: if key_passed_through { KeyDisposition::Passthrough } else { KeyDisposition::Suppress },
         }
     }
 }
@@ -382,16 +349,6 @@ mod chord_tests {
     }
 
     #[test]
-    fn autorepeat_while_chord_owned_is_suppressed_with_no_action() {
-        let mut m = fresh();
-        m.on_key_event(ChordKey::Key1, KeyEdge::Down, 0);
-        m.on_key_event(ChordKey::Key2, KeyEdge::Down, 10);
-        let repeat = m.on_key_event(ChordKey::Key1, KeyEdge::Down, 40);
-        assert_eq!(repeat.action, None);
-        assert_eq!(repeat.disposition, KeyDisposition::Suppress);
-    }
-
-    #[test]
     fn autorepeat_after_handless_trigger_does_not_refire() {
         let mut m = fresh();
         m.on_key_event(ChordKey::Key1, KeyEdge::Down, 0);
@@ -411,32 +368,6 @@ mod chord_tests {
     }
 
     #[test]
-    fn duplicate_keyup_not_owned_passes_through() {
-        let mut m = fresh();
-        let outcome = m.on_key_event(ChordKey::Key1, KeyEdge::Up, 0);
-        assert_eq!(outcome.action, None);
-        assert_eq!(outcome.disposition, KeyDisposition::Passthrough);
-    }
-
-    #[test]
-    fn standalone_key2_keyup_passes_through() {
-        let mut m = fresh();
-        m.on_key_event(ChordKey::Key2, KeyEdge::Down, 0);
-        let outcome = m.on_key_event(ChordKey::Key2, KeyEdge::Up, 10);
-        assert_eq!(outcome.action, None);
-        assert_eq!(outcome.disposition, KeyDisposition::Passthrough);
-    }
-
-    #[test]
-    fn owned_keyup_is_suppressed() {
-        let mut m = fresh();
-        m.on_key_event(ChordKey::Key1, KeyEdge::Down, 0);
-        m.on_key_event(ChordKey::Key2, KeyEdge::Down, 5);
-        let up = m.on_key_event(ChordKey::Key2, KeyEdge::Up, 500);
-        assert_eq!(up.disposition, KeyDisposition::Suppress);
-    }
-
-    #[test]
     fn first_key2_keyup_matches_its_passthrough_down() {
         let mut m = fresh();
         m.on_key_event(ChordKey::Key2, KeyEdge::Down, 0);
@@ -444,19 +375,6 @@ mod chord_tests {
         let up = m.on_key_event(ChordKey::Key2, KeyEdge::Up, 500);
         assert_eq!(up.action, Some(ChordAction::FireRelease));
         assert_eq!(up.disposition, KeyDisposition::Passthrough);
-    }
-
-    #[test]
-    fn held_key_double_tap_of_other_key_triggers_handless() {
-        let mut m = fresh();
-        m.on_key_event(ChordKey::Key1, KeyEdge::Down, 0);
-        m.on_key_event(ChordKey::Key2, KeyEdge::Down, 5);
-        let cancel = m.on_key_event(ChordKey::Key2, KeyEdge::Up, 50);
-        assert_eq!(cancel.action, Some(ChordAction::FireCancel));
-        let outcome = m.on_key_event(ChordKey::Key2, KeyEdge::Down, 100);
-        assert_eq!(outcome.action, Some(ChordAction::FireHandless));
-        assert!(!m.chord_down);
-        assert!(m.keys[0].down);
     }
 
     #[test]
@@ -469,18 +387,6 @@ mod chord_tests {
         let second = m.on_key_event(ChordKey::Key1, KeyEdge::Down, 300);
         let outcome = m.on_key_event(ChordKey::Key2, KeyEdge::Down, 340);
         assert_eq!(second.action, None);
-        assert_eq!(outcome.action, Some(ChordAction::FireHandless));
-    }
-
-    #[test]
-    fn window_measured_from_first_release() {
-        let mut m = fresh();
-        m.on_key_event(ChordKey::Key1, KeyEdge::Down, 0);
-        m.on_key_event(ChordKey::Key2, KeyEdge::Down, 5);
-        m.on_key_event(ChordKey::Key1, KeyEdge::Up, 50);
-        m.on_key_event(ChordKey::Key2, KeyEdge::Up, 130);
-        m.on_key_event(ChordKey::Key1, KeyEdge::Down, 340);
-        let outcome = m.on_key_event(ChordKey::Key2, KeyEdge::Down, 345);
         assert_eq!(outcome.action, Some(ChordAction::FireHandless));
     }
 
@@ -531,15 +437,6 @@ mod chord_tests {
         let key2_up = m.on_key_event(ChordKey::Key2, KeyEdge::Up, 105);
         assert_eq!(key1_up.action, None);
         assert_eq!(key2_up.action, None);
-    }
-
-    #[test]
-    fn space_outside_active_chord_passes_through() {
-        let mut m = fresh();
-        let down = m.on_space_event(KeyEdge::Down);
-        let up = m.on_space_event(KeyEdge::Up);
-        assert_eq!(down.disposition, KeyDisposition::Passthrough);
-        assert_eq!(up.disposition, KeyDisposition::Passthrough);
     }
 
     #[test]

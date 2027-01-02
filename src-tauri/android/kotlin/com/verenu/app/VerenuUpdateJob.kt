@@ -17,13 +17,8 @@ import androidx.core.app.NotificationManagerCompat
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/**
- * Checks for an update about once a day while the app is closed. The check itself is the one in
- * `api/updater.rs` that the app also uses, so the channel, version and asset rules are the same.
- */
 class VerenuUpdateJob : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    // Without a notification there is nothing to do here: the app checks again when it opens.
     if (!VerenuUpdateNotice.allowed(this)) return false
     Thread {
       val version = try {
@@ -105,7 +100,6 @@ internal object VerenuUpdateNotice {
   fun clear(context: Context) = NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
 }
 
-/** Runs in the new version after an update: the downloaded APK and the prompt have done their work. */
 class VerenuUpdatedReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return

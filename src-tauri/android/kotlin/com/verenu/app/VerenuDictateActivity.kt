@@ -25,17 +25,12 @@ import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
-/**
- * Dictation for another app: approval, visible recording, text back in the result.
- * The contract for callers is in docs/ANDROID.md.
- */
 class VerenuDictateActivity : ComponentActivity() {
     private companion object {
         const val TAG = "VerenuDictate"
         const val BACKEND_WAIT_MS = 15_000L
         const val POLL_WAIT_MS = 120
         const val MAX_FAILED_POLLS = 3
-        // A tap aimed at the calling app must not land on Allow as the sheet appears.
         const val APPROVAL_GUARD_MS = 600L
     }
 
@@ -53,7 +48,6 @@ class VerenuDictateActivity : ComponentActivity() {
     private var readyAt = 0L
     private var recordingSince = 0L
     private var ended = false
-    // Read by the recording thread.
     @Volatile private var stopRequested = false
     @Volatile private var cancelRequested = false
 
@@ -96,7 +90,6 @@ class VerenuDictateActivity : ComponentActivity() {
         prepare(caller)
     }
 
-    /** Reads the few extras that are honoured. A result must only ever go back to the caller. */
     private fun readRequest(): Boolean = try {
         prompt = VerenuDictateContract.prompt(intent.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
         VerenuDictateContract.handles(intent.action) && !intent.hasExtra(RecognizerIntent.EXTRA_RESULTS_PENDINGINTENT)
@@ -122,7 +115,6 @@ class VerenuDictateActivity : ComponentActivity() {
         }
     }
 
-    /** The Rust side lives in MainActivity's process start, so a cold start needs that activity once. */
     private fun startBackend(): Boolean {
         if (bridge.getState() != null) return true
         runOnUiThread {
@@ -140,7 +132,6 @@ class VerenuDictateActivity : ComponentActivity() {
         return false
     }
 
-    /** Without the accessibility service nothing else hands the saved keys to Rust. */
     private fun pushCredentials() {
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return
         try {
@@ -202,7 +193,6 @@ class VerenuDictateActivity : ComponentActivity() {
         val started = bridge.startAppDictation(caller.digest, caller.packageName)
         val session = started?.optString("session").orEmpty()
         if (session.isEmpty()) {
-            // Without an answer the microphone may still have opened.
             if (started == null) bridge.cancelAppDictation(caller.digest)
             val error = started?.optString("code").orEmpty().ifEmpty { "internal" }
             runOnUiThread { showFailure(error, started?.optString("reason").orEmpty()) }
@@ -218,7 +208,6 @@ class VerenuDictateActivity : ComponentActivity() {
                 return
             }
             if (stopRequested && !stopping) {
-                // Asked again after a failed request, or the microphone would stay open.
                 stopping = bridge.stopAppDictation(caller.digest, session) != null
             }
             val status = bridge.appDictationStatus(caller.digest, session, seq, POLL_WAIT_MS)
@@ -304,7 +293,6 @@ class VerenuDictateActivity : ComponentActivity() {
         if (ended) return
         show(Stage.NOTICE, getString(R.string.verenu_dictate_notice_title))
         text(R.id.verenu_dictate_status, getString(message))
-        // Set now, so the caller learns the reason however the sheet closes.
         setResult(VerenuDictateContract.resultCode(error), failure(error, reason))
         if (offerVerenu) {
             buttons(R.string.verenu_dictate_close, { end(error, reason) }, R.string.verenu_dictate_open_verenu, {

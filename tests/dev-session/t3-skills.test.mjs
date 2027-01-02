@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
 import { startOwnedSession } from '../../scripts/verification/session.mjs';
 import { run } from '../../scripts/verification/process.mjs';
+import { connect } from './helpers/connect.mjs';
 
 test('provided audio captures shared T3 skills without workspace selection only for enabled T3 destinations', { timeout: 900_000 }, async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'verenu-t3-audio-'));
@@ -48,14 +49,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
     const generated = await run(process.execPath, ['scripts/dev-audio-fixtures.mjs', '--out', fixtures], { directory, name: 'audio-fixtures', timeout: 120_000 });
     assert.equal(generated.status, 'passed', 'Synthetic audio generation failed');
     session = await startOwnedSession({ id: `t3-audio-${randomUUID()}`, directory, fixtures, synthetic: false });
-    const base = new URL(session.access.localAccessUrl).origin;
-    const request = (route, init = {}) => fetch(`${base}/__verenu_dev${route}`, { ...init, headers: { Authorization: `Bearer ${session.access.token}`, ...init.headers }, signal: AbortSignal.timeout(120_000) });
-    const invoke = async (command, args = {}) => {
-      const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-      assert.equal(response.status, 200, command); return response.json();
-    };
-    // Custom providers and non-local models are consent-gated. This session is
-    // not seeded by the runner, so accept the current versions locally first.
+    const { base, invoke, request } = connect(session.access);
     const consent = await invoke('get_consent_state');
     await invoke('accept_legal', { termsVersion: consent.termsVersion, privacyVersion: consent.privacyVersion });
     const id = 'custom:12345678-1234-1234-8234-123456789014';
@@ -106,7 +100,6 @@ test('provided audio captures shared T3 skills without workspace selection only 
         assert.ok(!dialogText.includes('Create and improve skills.'));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (viewport.width <= 560) {
-          // A narrow desktop window. Phones, where dialogs are bottom sheets, are a different layout.
           const box = await dialog.boundingBox();
           assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the dialog fits the window width');
           assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, 'the dialog fits the window height');
@@ -190,101 +183,40 @@ test('provided audio captures shared T3 skills without workspace selection only 
       assert.equal(requests.at(-1).evidence, expected);
       assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
     }
-    phrase = 'Can you use my inspect PR skill?';
-    skill = 'inspect-pr';
-    cleanupContent = 'Use $INSPECT-PR?';
-    await invoke('set_context_t3_skill_mentions', { contextId: context.id, enabled: true });
-    for (const failed of [false, true]) {
-      failCleanup = failed;
+    const dictate = async (process = 'com.t3tools.T3Code') => {
       const before = new Set((await invoke('get_recent')).map(row => row.id));
       const cursor = (await (await request('/events?after=0')).json()).cursor;
-      const response = await request(`/audio?context=${context.id}&process=com.t3tools.T3Code`, { method: 'POST', body: audio });
+      const response = await request(`/audio?context=${context.id}&process=${process}`, { method: 'POST', body: audio });
       assert.equal(response.status, 200);
       const output = await response.json();
       assert.equal(output.pipeline, 'production');
-      assert.equal(output.text.includes('$inspect-pr'), !failed);
-      assert.ok(!output.text.includes('$pr-inspect'));
-      if (!failed) assert.equal(output.text, 'Use $inspect-pr ? ');
       assert.equal(requests.at(-1).evidence, true);
       assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
       const rows = (await invoke('get_recent')).filter(row => !before.has(row.id));
       assert.equal(rows.length, 1);
       assert.equal(rows[0].clean_text, output.text);
-      const events = await (await request(`/events?after=${cursor}`)).json();
-      assert.ok(events.events.some(event => event.event === 'verenu:transcribed' && event.payload === output.text));
-      if (failed) assert.ok(events.events.some(event => event.event === 'verenu:model-notice' && /Cleanup was unavailable/.test(event.payload)));
+      const { events } = await (await request(`/events?after=${cursor}`)).json();
+      assert.ok(events.some(event => event.event === 'verenu:transcribed' && event.payload === output.text));
+      return { text: output.text, events };
+    };
+    skill = 'inspect-pr';
+    await invoke('set_context_t3_skill_mentions', { contextId: context.id, enabled: true });
+    for (const [said, cleaned, expected, process] of [
+      ['Can you use my inspect PR skill?', 'Use $INSPECT-PR?', 'Use $inspect-pr ? '],
+      ['Can you use my inspect PR skill?', '$inspect-pr', '$inspect-pr '],
+      ['Can you use my inspect PR skill?', 'Use ($INSPECT-PR)', 'Use ( $inspect-pr ) '],
+      ['Can you mention the HOME variable?', 'Mention $HOME', 'Mention $HOME'],
+      ['Can you set it to dollar HOME?', 'Set it to $HOME', 'Set it to $HOME'],
+      ['Please prepare the quarterly report.', 'Use $INSPECT-PR', 'Use $inspect-pr ', 't3-code'],
+    ]) {
+      phrase = said; cleanupContent = cleaned;
+      assert.equal((await dictate(process)).text, expected);
     }
-    failCleanup = false;
-    cleanupContent = '$inspect-pr';
-    const beforeBare = new Set((await invoke('get_recent')).map(row => row.id));
-    const bareCursor = (await (await request('/events?after=0')).json()).cursor;
-    const bareResponse = await request(`/audio?context=${context.id}&process=com.t3tools.T3Code`, { method: 'POST', body: audio });
-    assert.equal(bareResponse.status, 200);
-    const bareOutput = await bareResponse.json();
-    assert.equal(bareOutput.pipeline, 'production');
-    assert.equal(bareOutput.text, '$inspect-pr ');
-    const bareRows = (await invoke('get_recent')).filter(row => !beforeBare.has(row.id));
-    assert.equal(bareRows.length, 1);
-    assert.equal(bareRows[0].clean_text, bareOutput.text);
-    const bareEvents = await (await request(`/events?after=${bareCursor}`)).json();
-    assert.ok(bareEvents.events.some(event => event.event === 'verenu:transcribed' && event.payload === bareOutput.text));
-    assert.equal(requests.at(-1).evidence, true);
-    assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
-    cleanupContent = 'Use ($INSPECT-PR)';
-    const beforeWrapped = new Set((await invoke('get_recent')).map(row => row.id));
-    const wrappedCursor = (await (await request('/events?after=0')).json()).cursor;
-    const wrappedResponse = await request(`/audio?context=${context.id}&process=com.t3tools.T3Code`, { method: 'POST', body: audio });
-    assert.equal(wrappedResponse.status, 200);
-    const wrappedOutput = await wrappedResponse.json();
-    assert.equal(wrappedOutput.pipeline, 'production');
-    assert.equal(wrappedOutput.text, 'Use ( $inspect-pr ) ');
-    const wrappedRows = (await invoke('get_recent')).filter(row => !beforeWrapped.has(row.id));
-    assert.equal(wrappedRows.length, 1);
-    assert.equal(wrappedRows[0].clean_text, wrappedOutput.text);
-    const wrappedEvents = await (await request(`/events?after=${wrappedCursor}`)).json();
-    assert.ok(wrappedEvents.events.some(event => event.event === 'verenu:transcribed' && event.payload === wrappedOutput.text));
-    assert.equal(requests.at(-1).evidence, true);
-    assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
-    phrase = 'Can you mention the HOME variable?';
-    cleanupContent = 'Mention $HOME';
-    const beforeVariable = new Set((await invoke('get_recent')).map(row => row.id));
-    const variableCursor = (await (await request('/events?after=0')).json()).cursor;
-    const variableResponse = await request(`/audio?context=${context.id}&process=com.t3tools.T3Code`, { method: 'POST', body: audio });
-    assert.equal(variableResponse.status, 200);
-    const variableOutput = await variableResponse.json();
-    assert.equal(variableOutput.pipeline, 'production');
-    assert.equal(variableOutput.text, 'Mention $HOME');
-    const variableRows = (await invoke('get_recent')).filter(row => !beforeVariable.has(row.id));
-    assert.equal(variableRows.length, 1);
-    assert.equal(variableRows[0].clean_text, variableOutput.text);
-    const variableEvents = await (await request(`/events?after=${variableCursor}`)).json();
-    assert.ok(variableEvents.events.some(event => event.event === 'verenu:transcribed' && event.payload === variableOutput.text));
-    assert.equal(requests.at(-1).evidence, true);
-    assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
-    phrase = 'Can you set it to dollar HOME?';
-    cleanupContent = 'Set it to $HOME';
-    const beforeDollarVariable = new Set((await invoke('get_recent')).map(row => row.id));
-    const dollarVariableCursor = (await (await request('/events?after=0')).json()).cursor;
-    const dollarVariableResponse = await request(`/audio?context=${context.id}&process=com.t3tools.T3Code`, { method: 'POST', body: audio });
-    assert.equal(dollarVariableResponse.status, 200);
-    const dollarVariableOutput = await dollarVariableResponse.json();
-    assert.equal(dollarVariableOutput.pipeline, 'production');
-    assert.equal(dollarVariableOutput.text, 'Set it to $HOME');
-    const dollarVariableRows = (await invoke('get_recent')).filter(row => !beforeDollarVariable.has(row.id));
-    assert.equal(dollarVariableRows.length, 1);
-    assert.equal(dollarVariableRows[0].clean_text, dollarVariableOutput.text);
-    const dollarVariableEvents = await (await request(`/events?after=${dollarVariableCursor}`)).json();
-    assert.ok(dollarVariableEvents.events.some(event => event.event === 'verenu:transcribed' && event.payload === dollarVariableOutput.text));
-    assert.equal(requests.at(-1).evidence, true);
-    assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
-    phrase = 'Please prepare the quarterly report.';
-    cleanupContent = 'Use $INSPECT-PR';
-    failCleanup = false;
-    const listedSelection = await request(`/audio?context=${context.id}&process=t3-code`, { method: 'POST', body: audio });
-    assert.equal(listedSelection.status, 200);
-    assert.equal((await listedSelection.json()).text, 'Use $inspect-pr ');
-    assert.equal(requests.at(-1).evidence, true);
-    assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
+    phrase = 'Can you use my inspect PR skill?';
+    failCleanup = true;
+    const failed = await dictate();
+    assert.ok(!failed.text.includes('$inspect-pr') && !failed.text.includes('$pr-inspect'));
+    assert.ok(failed.events.some(event => event.event === 'verenu:model-notice' && /Cleanup was unavailable/.test(event.payload)));
   } finally {
     if (browser) await browser.close();
     if (session) await session.stop();

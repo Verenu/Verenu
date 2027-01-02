@@ -26,7 +26,6 @@ pub enum ContextProbeSource {
     AmbiguousSelection,
     PermissionMissing,
     UnsupportedControl,
-    /// A password field. The text is pasted exactly as it is.
     PasswordField,
     Unavailable,
 }
@@ -52,13 +51,11 @@ pub struct InjectionContextProbe {
     pub context_head: String,
     pub left_reliable: bool,
     pub right_reliable: bool,
-    /// The text a paste will replace, when the app shows it.
     pub selected: Option<String>,
     pub selection_state: SelectionState,
     pub control_identity_hash: String,
     pub control_type: String,
     pub target_id: usize,
-    /// Whether this is a search box. Says nothing about what is in it.
     pub search: crate::core::search_field::Evidence,
 }
 
@@ -249,7 +246,6 @@ mod windows_worker {
             .name("verenu-caret-probe".into())
             .spawn(move || {
                 for reply in requests {
-                    // The caller gave up while an earlier read was stuck.
                     if reply.is_closed() {
                         continue;
                     }
@@ -289,7 +285,6 @@ pub async fn read_linux_injection_context_probe_async(pid: u32) -> InjectionCont
 pub(crate) fn read_linux_injection_context_probe(pid: u32) -> InjectionContextProbe {
     use crate::core::atspi::caret::{read_caret, CaretProbe};
 
-    /// Enough for the current paragraph and the start of a code block or quote.
     const CARET_CHARS: usize = 1000;
 
     let caret = match read_caret(pid, CARET_CHARS) {

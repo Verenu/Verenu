@@ -4,7 +4,6 @@
   import Toggle from './Toggle.svelte';
   import { ACCESS_PERMISSIONS, NEVER_IN_ALLOW_ALL, askerText, durationText, type AccessClient } from '../appAccess';
 
-  /** One switch for each permission: for agents, and for apps that ask for more than dictation. */
   let { allowReady, busy, code, persistent = false, client = null, error = '', ondeny, onapprove }: {
     allowReady: boolean;
     busy: boolean;
@@ -22,7 +21,6 @@
     provider_calls: 'Your provider may charge for these.',
   };
   let selected = $state<string[]>([]);
-  // A named app starts with nothing switched on; an agent starts with reading.
   onMount(() => { if (!client) selected = ['metadata']; });
   const permissions = $derived(client ? ACCESS_PERMISSIONS.filter(({ id }) => client.scopes.includes(id)) : ACCESS_PERMISSIONS);
   const allowAll = $derived(permissions.map(({ id }) => id).filter((id) => !NEVER_IN_ALLOW_ALL.includes(id)));
@@ -66,6 +64,5 @@
   li div { display: flex; flex-direction: column; min-width: 0; }
   li span { color: var(--ink-strong); font-size: 13px; line-height: 1.4; }
   small { color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.4; }
-  /* In a short window every permission still fits without scrolling. */
   @media (max-height: 640px) { li { min-height: 34px; padding: 4px 0; } }
 </style>

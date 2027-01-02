@@ -9,12 +9,6 @@ const SECTION_LABELS = ['General', 'App Mappings', 'Models & providers', 'Privac
 const errors = [];
 const check = (ok, message) => { if (!ok) errors.push(message); };
 
-let notedErrors = 0;
-const note = (message) => {
-  if (errors.length === notedErrors) console.log(`  ok  ${message}`);
-  notedErrors = errors.length;
-};
-
 async function openSettings(page) {
   await page.locator('.nav-item:has-text("Settings")').click({ timeout: TIMEOUT });
   await page.locator('.settings-page').waitFor({ state: 'visible', timeout: TIMEOUT });
@@ -73,7 +67,6 @@ async function gotoSection(page, label) {
       (await page.locator('.sidebar .settings-back:has-text("Back to app")').count()) === 1,
       'Expected a "Back to app" control in the rail while settings is open',
     );
-    note(`rail morphs in place (${railSections} sections, app nav replaced)`);
 
     const layering = await page.evaluate(() => {
       const z = (sel) => {
@@ -87,7 +80,6 @@ async function gotoSection(page, label) {
       `Sidebar must stack above the settings wash to stay usable ` +
       `(sidebar z-index ${layering.sidebar}, wash ${layering.wash})`,
     );
-    note(`sidebar stacks above the wash (${layering.sidebar} > ${layering.wash})`);
 
     await page.evaluate(() => {
       window.dispatchEvent(new CustomEvent('tauri:verenu:sync-pair-request', {
@@ -115,19 +107,8 @@ async function gotoSection(page, label) {
       `Incoming pairing prompt must stack above Settings ` +
       `(prompt z-index ${pairingLayering.prompt}, wash ${pairingLayering.wash})`,
     );
-    note(`incoming pairing prompt stacks above Settings (${pairingLayering.prompt} > ${pairingLayering.wash})`);
     await pairingDialog.locator('button:has-text("Reject")').click();
     await pairingDialog.waitFor({ state: 'detached', timeout: 3_000 });
-
-    const surface = await page.evaluate(() => {
-      const s = getComputedStyle(document.querySelector('.settings-page'));
-      return { bg: s.backgroundColor, borderWidth: s.borderTopWidth };
-    });
-    const transparentBg = surface.bg === 'rgba(0, 0, 0, 0)' || surface.bg === 'transparent';
-    check(transparentBg, `Settings should not paint its own card background (got ${surface.bg})`);
-    check(parseFloat(surface.borderWidth) === 0,
-      `Settings should not draw a card border (got ${surface.borderWidth})`);
-    note('settings renders as a page surface, not a card');
 
     const measure = await page.evaluate(() => {
       const inner = document.querySelector('.panel-inner');
@@ -146,7 +127,6 @@ async function gotoSection(page, label) {
         `Settings content should stay within a readable measure, got ${measure.width}px`);
       check(measure.offCentre <= 14,
         `Settings content column should be centred in the panel (off by ${measure.offCentre}px)`);
-      note(`content column ${measure.width}px, centred`);
     }
 
     const outgoing = await page.evaluate(() => {
@@ -158,13 +138,11 @@ async function gotoSection(page, label) {
       `The app view should fade out behind settings (opacity ${outgoing.opacity})`);
     check(Math.abs(outgoing.y) > 0,
       'The app view should translate on the vertical axis when settings opens, not just disappear');
-    note(`app view exits (opacity 0, translateY ${outgoing.y}px)`);
 
     check((await page.locator('.rail-pill').count()) === 1,
       'Expected exactly one .rail-pill highlight in the rail');
 
     const pillTravel = await page.evaluate(async () => {
-      // The chosen section draws its own highlight, so look it up again on every frame.
       const top = () => document.querySelector('.rail-pill')?.getBoundingClientRect().top - document.querySelector('.nav-section').getBoundingClientRect().top;
       const target = [...document.querySelectorAll('.settings-nav-item')]
         .find((b) => b.textContent.includes('Privacy'));
@@ -207,12 +185,7 @@ async function gotoSection(page, label) {
         `The highlight should slide between sections rather than jump (saw ${pillTravel.distinct} positions)`);
       check(pillTravel.activeTop !== null && Math.abs(pillTravel.end - pillTravel.activeTop) <= 2,
         `The highlight should settle on the active section (pill ${pillTravel.end}, item ${pillTravel.activeTop})`);
-      note(`highlight slides ${pillTravel.before} -> ${pillTravel.end} across ${pillTravel.distinct} positions`);
     }
-
-    await gotoSection(page, 'General');
-    check((await page.locator('.settings-foot').count()) === 0,
-      'Version footer should not render outside the About section');
 
     await gotoSection(page, 'About');
     const footText = await page.locator('.settings-foot').textContent();
@@ -233,7 +206,6 @@ async function gotoSection(page, label) {
       `Version footer should be centred on the settings page (off by ${footOnAbout.offCentre}px)`);
     check(footOnAbout.gapFromBottom >= 0 && footOnAbout.gapFromBottom <= 60,
       `Version footer should sit at the bottom of the page (gap ${footOnAbout.gapFromBottom}px)`);
-    note(`version footer centred on About only (off-centre ${footOnAbout.offCentre}px)`);
 
     const peaks = await page.evaluate(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -261,7 +233,6 @@ async function gotoSection(page, label) {
     for (const [name, count] of Object.entries(peaks)) {
       check(count <= 1, `Fast close/reopen left ${count} "${name}" elements in the DOM; must stay at 1`);
     }
-    note('no duplicate contract elements across fast close/reopen');
 
     await page.locator('.settings-back').click();
     await page.locator('.settings-page').waitFor({ state: 'hidden', timeout: TIMEOUT });
@@ -277,7 +248,6 @@ async function gotoSection(page, label) {
     const restored = await page.evaluate(
       () => parseFloat(getComputedStyle(document.querySelector('.content')).opacity));
     check(restored === 1, `The app view should be restored after leaving settings (opacity ${restored})`);
-    note('"Back to app" restores the app rail and view');
 
     if (errors.length) {
       console.error('FAIL - full-screen settings:');

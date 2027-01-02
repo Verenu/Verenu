@@ -82,7 +82,6 @@
 
   const promptCustomized = $derived(!!cleanupPromptStore.override.trim());
 
-  // A new model rises into the same row. One element is animated in place, so the tile never holds two copies of a model.
   let activeEl = $state<HTMLElement | null>(null);
   let shownModel: string | null = null;
   $effect(() => {

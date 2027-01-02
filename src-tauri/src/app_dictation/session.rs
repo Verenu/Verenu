@@ -1,4 +1,3 @@
-//! The life of one app dictation, from the app's point of view.
 use crate::analytics::FailureCategory;
 use serde::Serialize;
 use std::{
@@ -11,7 +10,6 @@ use std::{
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const RESULT_LIFETIME: Duration = Duration::from_secs(60);
-/// A stopped user gets this long before the same app may record again.
 const USER_CANCEL_PAUSE: Duration = Duration::from_secs(3);
 const MAX_LABEL_SITE_CHARS: usize = 34;
 
@@ -91,7 +89,6 @@ enum Phase {
 
 struct Progress {
     phase: Phase,
-    /// Held by a status call that is still waiting.
     waiting: usize,
     last_seen: Instant,
     finished_at: Option<Instant>,
@@ -110,7 +107,6 @@ struct Shared {
     is_browser: bool,
     site: Option<String>,
     progress: Mutex<Progress>,
-    /// Counts state changes.
     seq: tokio::sync::watch::Sender<u64>,
 }
 
@@ -137,7 +133,6 @@ impl Status {
 #[derive(Clone)]
 pub(crate) struct AppSession(Arc<Shared>);
 
-/// Keeps the session alive while a status call waits. Dropped with the connection.
 struct Waiting(AppSession);
 
 impl Waiting {
@@ -202,7 +197,6 @@ impl AppSession {
         self.0.site.as_deref()
     }
 
-    /// What the pill shows. A long site loses its start, because its end names the domain.
     pub(crate) fn label(&self) -> String {
         match self.site().filter(|_| self.0.is_browser) {
             None if self.0.is_browser => format!("Browser: {}", self.name()),
@@ -220,12 +214,10 @@ impl AppSession {
         progress.last_seen = Instant::now();
     }
 
-    /// Marks the recording as stopping, whoever stopped it.
     pub(crate) fn begin_processing(&self) {
         let _ = self.stop_capture();
     }
 
-    /// Returns the capture to finish, once.
     pub(super) fn stop_capture(&self) -> Option<Arc<AtomicBool>> {
         let mut progress = self.lock();
         if !matches!(progress.phase, Phase::Recording) {
@@ -237,7 +229,6 @@ impl AppSession {
         Some(capture.ended_early)
     }
 
-    /// The first outcome wins.
     fn finish(&self, outcome: Phase) -> bool {
         let mut progress = self.lock();
         if progress.finished_at.is_some() {
@@ -261,7 +252,6 @@ impl AppSession {
         self.finish(Phase::Cancelled(reason))
     }
 
-    /// Forgets the text. The pipeline state can hold the session until the next dictation.
     pub(super) fn erase(&self) {
         if let Phase::Done(text) = &mut self.lock().phase {
             *text = String::new();
@@ -336,7 +326,6 @@ impl AppSession {
         }
     }
 
-    /// Answers a poll from the app, which also proves that the app is still there.
     pub(crate) async fn poll(&self, since: Option<u64>, wait: Duration) -> Status {
         let _waiting = Waiting::new(self);
         if !wait.is_zero() {

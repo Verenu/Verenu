@@ -58,6 +58,7 @@
   import { startBack } from './lib/phone/back';
   import { onShowSync, setNativeTheme } from './lib/phone/native';
   import { isObserverLoopNotice } from './lib/frontendLog';
+  import { createListenerScope } from './lib/listenerScope';
   import { startPill } from './lib/phone/pill';
   import { phone } from './lib/phone/phone.svelte';
   import WindowControls from './lib/components/layout/WindowControls.svelte';
@@ -172,7 +173,6 @@
   });
 
   let keyboardOpen = $state(false);
-  // Popups are moved out of `.app`, so the root element says which layout is on.
   $effect.pre(() => {
     phone.on = compactNav;
     phone.wide = compactNav && viewport.widthClass === 'medium';
@@ -222,7 +222,6 @@
     if (appStore.isOnline) offlineDismissed = false;
   });
 
-  /** The first Tab stop. The target is focusable only while it is needed, so clicks never move focus to it. */
   function skipToContent() {
     const target = appStore.settingsOpen ? document.querySelector<HTMLElement>('.settings-body') : contentEl;
     if (!target) return;
@@ -231,7 +230,6 @@
     target.focus({ preventScroll: true });
   }
 
-  /** A page further down the rail comes up from below, and one further up comes down from above. */
   let pageFrom = $state(1);
   let shownPage: string = pageNavigation.current;
   $effect.pre(() => {
@@ -241,7 +239,6 @@
     shownPage = next;
     arriving = true;
   });
-  /** Only while a page arrives. A menu or dialog that opens on it later has its own entrance. */
   let arriving = $state(true);
   $effect(() => {
     if (!arriving) return;
@@ -251,7 +248,6 @@
 
   const PAGE_TEARDOWN_MS = 260;
 
-  /** Holds the hidden page back so taking it apart never lands in the first frames of the next one. */
   function deferTeardown(_node: Element) {
     return { duration: PAGE_TEARDOWN_MS };
   }
@@ -260,7 +256,6 @@
     const active = pageNavigation.current;
     if (!contentEl) return;
     for (const wrapper of contentEl.querySelectorAll<HTMLElement>('.page-wrapper')) {
-      // Going back before teardown revives the same wrapper, so derive its state here.
       const leaving = wrapper.dataset.page !== active;
       wrapper.inert = leaving;
       wrapper.hidden = leaving;
@@ -295,12 +290,10 @@
   });
 
   $effect(() => {
-    // Setup may end on a small speech model. Fetch the better one it chose.
     if (appStore.setupComplete && appStore.isOnline && !localSttStore.state.is_downloading) void resumeSpeechUpgrade();
   });
   let wasOffline = false;
   $effect(() => {
-    // The same for the cleanup model.
     if (!appStore.isOnline) { wasOffline = true; return; }
     const reconnected = wasOffline;
     wasOffline = false;
@@ -364,27 +357,9 @@
   keepPage();
 
   onMount(() => {
-    const stopGithubRefresh = startGithubRefresh();
-    const stopT3Refresh = startT3Refresh();
-    const stopFailureTracking = startDictationFailureTracking();
+    const stops = [startGithubRefresh(), startT3Refresh(), startDictationFailureTracking()];
+    const listeners = createListenerScope();
     let mounted = true;
-    let cleanupFn: (() => void) | undefined;
-    let stopNotificationClickListener: (() => void) | undefined;
-    let stopConnectivityRecheckListener: (() => void) | undefined;
-    let stopRecoveryWriteListener: (() => void) | undefined;
-    let stopSettingsImportedListener: (() => void) | undefined;
-    let stopAutomaticUpdateChecks: (() => void) | undefined;
-    let stopLocalSttListeners: (() => void) | undefined;
-    let stopLocalLlmListeners: (() => void) | undefined;
-    let stopDownloadManagerListeners: (() => void) | undefined;
-    let stopProviderStatusChecks: (() => void) | undefined;
-    let stopSyncListeners: (() => void) | undefined;
-    let stopTitleBarMetricsListener: (() => void) | undefined;
-    let stopFullscreenListener: (() => void) | undefined;
-    let stopModelNoticeListener: (() => void) | undefined;
-    let stopConsentListener: (() => void) | undefined;
-    let stopAgentContextsListener: (() => void) | undefined;
-    let stopAgentSettingsListener: (() => void) | undefined;
     function refreshAgentAppearance() {
       const version = ++appStore.appearanceChangeVersion;
       if (themeEditor.open) {
@@ -419,9 +394,8 @@
         .then(value => { if (mounted && version === appStore.nightlyArtChangeVersion) appStore.nightlyArtEnabled = value ?? true; })
         .catch(error => console.error('read nightly art setting failed', error));
     }
-    void listen('verenu:agent-contexts-changed', () => { void loadContexts(true); })
-      .then(unlisten => { if (!mounted) unlisten(); else stopAgentContextsListener = unlisten; });
-    void listen<string[] | null>('verenu:agent-settings-changed', (event) => {
+    void listeners.track(listen('verenu:agent-contexts-changed', () => { void loadContexts(true); }));
+    void listeners.track(listen<string[] | null>('verenu:agent-settings-changed', (event) => {
       if (!event.payload || event.payload.includes('cleanup_enabled')) appStore.cleanupChangeVersion++;
       if (!event.payload || event.payload.some(key => ['appearance_mode', 'accent_color', 'custom_theme', 'custom_themes'].includes(key))) refreshAgentAppearance();
       if (!event.payload || event.payload.includes('interface_font')) refreshInterfaceFont();
@@ -443,12 +417,12 @@
           if (mounted && version === appStore.cleanupChangeVersion && typeof value === 'boolean') appStore.cleanupEnabled = value;
         }).catch(error => console.error('refresh cleanup setting failed', error));
       }
-    }).then(unlisten => { if (!mounted) unlisten(); else stopAgentSettingsListener = unlisten; });
-    void listen<string>('verenu:model-notice', (event) => {
+    }));
+    void listeners.track(listen<string>('verenu:model-notice', (event) => {
       modelNotice = [modelNotice, event.payload].filter(Boolean).join(' ');
       clearTimeout(modelNoticeTimer);
       modelNoticeTimer = setTimeout(() => { modelNotice = ''; }, 12000);
-    }).then(unlisten => { if (!mounted) unlisten(); else stopModelNoticeListener = unlisten; });
+    }));
     const onSettingsSaveError = (event: Event) => {
       const message = (event as CustomEvent<unknown>).detail;
       showErrorToast(typeof message === 'string' ? message : '');
@@ -470,9 +444,7 @@
     window.addEventListener('unhandledrejection', onUnhandledRejection);
 
     if ((isWindows || isLinuxDesktop) && isTauriRuntime()) {
-      // A reopened window may get its title bar while the page starts, so listen before asking.
-      listen<NativeTitleBarMetrics>('verenu:native-titlebar-metrics', (event) => applyNativeTitleBarMetrics(event.payload))
-        .then((unlisten) => { stopTitleBarMetricsListener = unlisten; })
+      listeners.track(listen<NativeTitleBarMetrics>('verenu:native-titlebar-metrics', (event) => applyNativeTitleBarMetrics(event.payload)))
         .catch((error) => console.error('Failed to listen for native title bar metrics:', error))
         .then(() => invoke<NativeTitleBarMetrics>('get_native_titlebar_metrics'))
         .then(applyNativeTitleBarMetrics)
@@ -486,8 +458,7 @@
         .catch((error) => console.error('Failed to read full screen state:', error));
       void readFullscreen();
       // Tauri also sends this when a full screen change has finished.
-      mainWindow.onResized(readFullscreen)
-        .then((unlisten) => { if (mounted) stopFullscreenListener = unlisten; else unlisten(); })
+      listeners.track(mainWindow.onResized(readFullscreen))
         .catch((error) => console.error('Failed to listen for full screen changes:', error));
     }
 
@@ -550,78 +521,47 @@
     (async () => {
       await Promise.all([reloadGlobalSettings(), loadConsent()]);
       if (!mounted) return;
-      try { stopSyncListeners = startSyncListeners(); }
+      try { stops.push(startSyncListeners()); }
       catch (error) { console.error('Failed to start sync listeners:', error); }
 
-      const unlisten = await listen<string>('verenu:error', (ev) => {
-        // Setup shows what went wrong with its test right where it happened.
+      await listeners.track(listen<string>('verenu:error', (ev) => {
         if (!setupTest.active) showErrorToast(ev.payload ?? '');
-      });
-      cleanupFn = unlisten;
+      }));
       await hearWhatWaited();
     })();
 
-    listen('verenu:settings-imported', () => {
+    listeners.track(listen('verenu:settings-imported', () => {
       void reloadGlobalSettings();
-    })
-      .then((unlisten) => {
-        if (!mounted) {
-          unlisten();
-          return;
-        }
-        stopSettingsImportedListener = unlisten;
-      })
+    }))
       .catch((error) => { console.warn('Failed to listen for settings-imported events:', error); });
 
-    listen<string>('verenu:notification-clicked', (event) => {
+    listeners.track(listen<string>('verenu:notification-clicked', (event) => {
       openNotificationDestination(event.payload);
-    })
-      .then((unlisten) => {
-        if (!mounted) {
-          unlisten();
-          return;
-        }
-        stopNotificationClickListener = unlisten;
-      })
+    }))
       .catch((error) => { console.warn('Failed to listen for notification clicks:', error); });
 
-    startConsentListener()
-      .then((unlisten) => { if (!mounted) unlisten(); else stopConsentListener = unlisten; })
+    listeners.track(startConsentListener())
       .catch((error) => { console.warn('Failed to listen for new terms:', error); });
 
-    listen('verenu:recheck-connectivity', () => void pingConnectivity())
-      .then((unlisten) => {
-        if (!mounted) {
-          unlisten();
-          return;
-        }
-        stopConnectivityRecheckListener = unlisten;
-      })
+    listeners.track(listen('verenu:recheck-connectivity', () => void pingConnectivity()))
       .catch((error) => { console.warn('Failed to listen for connectivity rechecks:', error); });
 
-    listen('verenu:storage-full', () => {
+    listeners.track(listen('verenu:storage-full', () => {
       appStore.recoveryStorageWarning = true;
-    })
-      .then((unlisten) => {
-        if (!mounted) {
-          unlisten();
-          return;
-        }
-        stopRecoveryWriteListener = unlisten;
-      })
+    }))
       .catch((error) => { console.warn('Failed to listen for storage-full events:', error); });
 
     try {
-      if (!isBrowserDevSession()) stopAutomaticUpdateChecks = startAutomaticUpdateChecks();
+      if (!isBrowserDevSession()) stops.push(startAutomaticUpdateChecks());
     } catch (error) {
       console.error('Failed to start automatic update checks:', error);
     }
 
     try {
-      stopLocalSttListeners = startLocalSttListeners();
-      stopLocalLlmListeners = startLocalLlmListeners();
-      stopDownloadManagerListeners = startDownloadManagerListeners();
-      stopProviderStatusChecks = startProviderStatusChecks();
+      stops.push(startLocalSttListeners());
+      stops.push(startLocalLlmListeners());
+      stops.push(startDownloadManagerListeners());
+      stops.push(startProviderStatusChecks());
     } catch (error) {
       console.error('Failed to start listeners and status checks:', error);
     }
@@ -639,27 +579,24 @@
       await loadContexts();
       contextsStore.subAppSheet = { mode: 'capture', capture };
     };
-    const stopSubAppListeners: Array<() => void> = [];
     if (isTauriRuntime()) {
-      void listen<SubAppCapture>(SUB_APP_CAPTURED_EVENT, () => {
+      void listeners.track(listen<SubAppCapture>(SUB_APP_CAPTURED_EVENT, () => {
         void invoke<SubAppCapture | null>('take_pending_sub_app_capture').then(openSubAppCapture);
-      }).then((unlisten) => stopSubAppListeners.push(unlisten));
-      void listen<string>(SUB_APP_CAPTURE_FAILED_EVENT, (event) => {
+      }));
+      void listeners.track(listen<string>(SUB_APP_CAPTURE_FAILED_EVENT, (event) => {
         showErrorToast(event.payload || 'Nothing to capture.');
-      }).then((unlisten) => stopSubAppListeners.push(unlisten));
+      }));
       void invoke<SubAppCapture | null>('take_pending_sub_app_capture')
         .then(openSubAppCapture)
         .catch(() => {});
     }
 
-    let stopOmarchyTheme: (() => void) | undefined;
     if (isLinuxDesktop && isTauriRuntime()) {
       const setOmarchyTheme = (value: unknown) => {
         appStore.omarchyTheme = isOmarchyTheme(value) ? value : null;
       };
       invoke<OmarchyTheme | null>('get_omarchy_theme').then(setOmarchyTheme).catch(() => {});
-      void listen<OmarchyTheme | null>(OMARCHY_THEME_EVENT, (event) => setOmarchyTheme(event.payload))
-        .then((unlisten) => { stopOmarchyTheme = unlisten; });
+      void listeners.track(listen<OmarchyTheme | null>(OMARCHY_THEME_EVENT, (event) => setOmarchyTheme(event.payload)));
     }
 
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -719,39 +656,19 @@
     }
 
     return () => {
-      stopGithubRefresh();
-      stopT3Refresh();
-      stopFailureTracking();
+      for (const stop of stops) stop();
       mounted = false;
       window.removeEventListener('verenu:refresh-agent-appearance', refreshAgentAppearance);
       stopInsets();
       stopBack();
       stopShowSync();
       stopPill();
-      if (cleanupFn) cleanupFn();
-      if (stopNotificationClickListener) stopNotificationClickListener();
-      if (stopConnectivityRecheckListener) stopConnectivityRecheckListener();
-      if (stopRecoveryWriteListener) stopRecoveryWriteListener();
-      if (stopSettingsImportedListener) stopSettingsImportedListener();
-      if (stopAutomaticUpdateChecks) stopAutomaticUpdateChecks();
-      if (stopLocalSttListeners) stopLocalSttListeners();
-      if (stopLocalLlmListeners) stopLocalLlmListeners();
-      if (stopDownloadManagerListeners) stopDownloadManagerListeners();
-      if (stopProviderStatusChecks) stopProviderStatusChecks();
-      if (stopSyncListeners) stopSyncListeners();
-      if (stopTitleBarMetricsListener) stopTitleBarMetricsListener();
-      stopFullscreenListener?.();
-      stopModelNoticeListener?.();
-      stopConsentListener?.();
-      stopAgentContextsListener?.();
-      stopAgentSettingsListener?.();
+      listeners.dispose();
       clearTimeout(modelNoticeTimer);
       window.removeEventListener(SETTINGS_SAVE_ERROR_EVENT, onSettingsSaveError);
       window.removeEventListener('error', onWindowError);
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
       media?.removeEventListener?.('change', onSystemThemeChange);
-      stopOmarchyTheme?.();
-      for (const stop of stopSubAppListeners) stop();
       connectivityPoll.stop();
       stopViewport();
     };
@@ -788,7 +705,6 @@
       <DeferredView view={setup} />
     </div>
   {/if}
-  <!-- Home stays hidden until the setup chunk arrives, so a new user never sees it flash past. -->
   {#if compactNav}
     <PhoneShell blocked={appStore.setupComplete === false || consentPrompt || deletionPending} />
   {:else}
@@ -925,7 +841,6 @@
   }
 
   .app.app-windows {
-    /* The height is 0 below the standard Windows title bar. */
     --page-pad-y: max(20px, calc(var(--native-titlebar-height, 32px) + 10px));
   }
 
@@ -935,14 +850,12 @@
     --native-chrome-below-clearance: max(0px, calc(var(--native-titlebar-height, 36px) - var(--page-pad-y) + 8px));
   }
 
-  /* The traffic lights lie over the top of the sidebar, and what starts there moves down by this much. */
   .app.app-macos {
     --native-titlebar-height: 28px;
     --native-caption-right-inset: 0px;
     --traffic-lights: 22px;
   }
   .app.app-macos .skip-link { left: 84px; }
-  /* Over Settings too. The sidebar comes later on the same layer, and its own top drags the window. */
   .app.app-macos .native-drag-region { z-index: 61; left: 0; }
 
   :global(.app.app-linux .native-chrome-corner--inline) {
@@ -959,11 +872,9 @@
     top: 0;
     left: var(--sidebar-w);
     right: var(--native-caption-right-inset, 44px);
-    /* No taller than the page's top margin, so it never covers a control in the page head. */
     height: min(var(--native-titlebar-height, 36px), var(--page-pad-y));
   }
 
-  /* Above Settings, setup and consent, so the window can always be closed. */
   .window-controls-layer {
     position: absolute;
     top: 0;
@@ -1033,7 +944,6 @@
     background: transparent;
     overflow-y: auto;
     overflow-x: hidden;
-    /* Keeps what the keyboard reaches out from under the fades. */
     scroll-padding-block: 34px;
     scrollbar-gutter: stable;
     position: relative;
@@ -1058,7 +968,6 @@
     font-size: 12px;
   }
 
-  /* Settings covers the page. Going either way, the page that is left is gone at once and the new one settles in, so two never show together. */
   .content { animation: page-back var(--ui-duration-base) var(--ui-ease-out); }
 
   .content.content-behind {
@@ -1077,7 +986,6 @@
     padding-right: 14px;
     animation: page-settle var(--ui-duration-base) var(--ui-ease-out);
   }
-  /* The parts of a page follow each other in, so the eye lands on the title and is led down. */
   .page-wrapper.arriving > :global(* > :nth-child(-n + 6)) { animation: part-settle 300ms var(--ui-ease-out) backwards; }
   .page-wrapper.arriving > :global(* > :nth-child(2)) { animation-delay: 30ms; }
   .page-wrapper.arriving > :global(* > :nth-child(3)) { animation-delay: 55ms; }
@@ -1100,11 +1008,8 @@
   .skip-link:not(:focus) { opacity: 0; pointer-events: none; }
   .content:focus { outline: 0; }
 
-  /* The leaving page is gone from the first frame. */
-  /* !important: the phone layout sets a display of its own, and two pages must never show at once. */
   .page-wrapper:global(:is([hidden], [inert])) { display: none !important; }
 
-  /* The first frame already shows the new page. Starting from nothing would flash an empty window. */
   @keyframes page-settle {
     from { opacity: 0.5; }
   }
@@ -1121,7 +1026,6 @@
     .page-wrapper > :global(* > *) { animation: none !important; }
   }
 
-  /* One place for everything the app says on its own: bottom center of the page. */
   .notices {
     position: absolute;
     z-index: 140;

@@ -88,7 +88,7 @@ test('a login never leaves Rust and the secret store, and private counts stay wh
 
     const look = async () => {
       // None of these may fail, or nobody would notice that an output is not looked at any more.
-      for (const [command, args] of [['get_all_settings'], ['get_setting', { key: 'github_username' }], ['get_recent_logs', { limit: 1000 }], ['get_diagnostics_snapshot'], ['get_stats'], ['get_insights', { days: 30 }], ['sync_get_diagnostics'], ['access_list'], ['github_sign_in_state']]) await invoke(command, args);
+      for (const [command, args] of [['get_all_settings'], ['get_setting', { key: 'github_username' }], ['get_recent_logs', { limit: 1000 }], ['get_diagnostics_snapshot'], ['get_stats'], ['get_insights', { days: 30 }], ['access_list'], ['github_sign_in_state']]) await invoke(command, args);
       for (const key of ['github_sign_in', 'github_commit_cache', 'github_login']) await assert.rejects(invoke('get_setting', { key }), undefined, key);
       said.push({ from: 'logs', text: (await request('/logs')).body }, { from: 'events', text: (await request('/events?after=0')).body });
       for (const [operation, args] of [['describe'], ['get_all_settings'], ['diagnostics.snapshot'], ['diagnostics.logs', { limit: 1000 }], ['diagnostics.dictations']]) {

@@ -56,9 +56,7 @@ type GatedCase = {
   feature: string;
   mount: () => void;
   control: () => HTMLElement;
-  /** The hint copy that explains why the control is off. */
   hint: RegExp;
-  /** True once the feature the user tapped is on. */
   enabled: () => boolean;
 };
 

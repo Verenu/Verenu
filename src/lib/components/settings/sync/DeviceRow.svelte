@@ -12,11 +12,8 @@
   let { device, now, mutes, syncing, blocked, removing, editing, onsync, onstep, onedit, onremove, onsaved }: {
     device: PairedDevice;
     now: number;
-    /** This device mutes the others while it records. */
     mutes: boolean;
-    /** This row asked for a sync. */
     syncing: boolean;
-    /** Another row's sync is starting. */
     blocked: boolean;
     removing: boolean;
     editing: boolean;

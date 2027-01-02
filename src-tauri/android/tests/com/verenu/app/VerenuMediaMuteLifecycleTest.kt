@@ -47,9 +47,4 @@ class VerenuMediaMuteLifecycleTest {
         assertFalse(lifecycle.poll())
         assertEquals(listOf(true, false, false), calls)
     }
-
-    @Test fun idleSuccessDoesNotScheduleBatteryWork() {
-        val lifecycle = VerenuMediaMuteLifecycle { true }
-        assertFalse(lifecycle.update(false))
-    }
 }

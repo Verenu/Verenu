@@ -59,8 +59,6 @@ impl RendererRecovery {
 /// window releases caches at every check and spends CPU rebuilding them.
 const RENDERER_RELEASE_MIB: u32 = 350;
 
-/// Seconds between checks. WebKit defaults to 30. At this interval, a machine
-/// whose renderer always exceeds the threshold showed no clear added idle CPU.
 const RENDERER_CHECK_SECONDS: f64 = 120.0;
 
 /// WebKit derives its thresholds from a limit. Verenu sets no kill threshold,
@@ -154,7 +152,6 @@ pub fn configure_window(window: &tauri::WebviewWindow) {
         let on_destroy = recovery.clone();
         webview.connect_destroy(move |_| on_destroy.borrow_mut().destroy());
         webview.connect_web_process_terminated(move |_, reason| {
-            // Verenu ended it itself.
             if reason == webkit2gtk::WebProcessTerminationReason::TerminatedByApi {
                 return;
             }
@@ -208,7 +205,6 @@ pub fn end_page(window: &tauri::WebviewWindow) {
     }
 }
 
-/// Drops every handler of a signal, and what those handlers hold.
 fn disconnect_all(object: &gtk::glib::Object, signal: &std::ffi::CStr) {
     use gtk::glib::{gobject_ffi, prelude::ObjectExt, translate::{IntoGlib, ToGlibPtr}};
 
@@ -272,11 +268,9 @@ mod tests {
         assert_eq!(delay, Duration::from_millis(250));
         assert!(pill.schedule(now).is_none());
         assert!(pill.take_scheduled(first, now));
-        // The load started by automatic recovery must not reset its backoff.
         pill.cancel();
         let (stale, delay) = pill.schedule(now).unwrap();
         assert_eq!(delay, Duration::from_secs(2));
-        // A manual navigation invalidates the queued automatic reload.
         pill.cancel();
         let (current, _) = pill.schedule(now).unwrap();
         assert!(!pill.take_scheduled(stale, now));

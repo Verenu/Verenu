@@ -1,22 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-
-const access = JSON.parse(await fs.readFile(process.env.VERENU_SESSION_ACCESS_FILE, 'utf8'));
-const base = new URL(access.localAccessUrl).origin;
-const headers = { Authorization: `Bearer ${access.token}` };
-const routePrefix = process.env.VERENU_SESSION_DIRECT_BRIDGE === '1' ? '' : '/__verenu_dev';
-async function request(route, init = {}) {
-  return fetch(`${base}${routePrefix}${route}`, { ...init, headers: { ...headers, ...init.headers }, signal: AbortSignal.timeout(120_000) });
-}
-async function invoke(command, args = {}) {
-  const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-  assert.equal(response.status, 200, command);
-  return response.json();
-}
+import { invoke, request } from './helpers/session.mjs';
 
 test('Apple cleanup uses native availability, preserves selection and completes the production audio pipeline without implicit cloud cleanup', { timeout: 180_000 }, async (t) => {
   const status = await invoke('get_apple_intelligence_availability');

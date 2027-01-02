@@ -1,6 +1,3 @@
-//! Proves that a crash report holds a repository file, a line, and fixed text.
-//! Each payload is compared whole, so any new or changed field fails here.
-
 use super::crash_location::CrashMap;
 use super::*;
 
@@ -13,7 +10,6 @@ const PERSONAL: [&str; 6] = [
     "sample@example.com",
 ];
 
-/// The complete request body a crash may produce, apart from random IDs.
 #[allow(clippy::too_many_arguments)]
 fn expected(name: &str, code: &str, domain: &str, lang: &str, callsite: &str, category: Option<&str>, file: &str, line: u32) -> Value {
     let kind = category.map(|category| format!(":{category}")).unwrap_or_default();
@@ -69,7 +65,6 @@ fn expected_panic(file: &str, line: u32) -> Value {
     expected("backend_panic", "backend_panic", "backend", "rust", "panic_hook", None, file, line)
 }
 
-/// Checks a queued request against `expected`, allowing only random IDs and a time besides.
 #[track_caller]
 fn assert_exact(mut body: Value, expected: Value) {
     let text = body.to_string();
@@ -102,7 +97,6 @@ fn queued(dir: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 
-/// Runs one report through the real boundary and returns the request bodies.
 fn sent(report: impl FnOnce(&Analytics)) -> Vec<Value> {
     let dir = std::env::temp_dir().join(format!("verenu-crash-{}", Uuid::new_v4()));
     let analytics = offline(&dir);
@@ -141,23 +135,19 @@ fn a_github_sign_in_is_in_no_request() {
 #[test]
 fn a_panic_sends_only_its_repository_file_and_line() {
     let cases = [
-        // What Cargo records for this crate on each platform.
         ("src/pipeline/mod.rs", "src-tauri/src/pipeline/mod.rs"),
         (r"src\pipeline\mod.rs", "src-tauri/src/pipeline/mod.rs"),
         (r"vendor\tauri-runtime-wry-2.11.4\src\lib.rs", "src-tauri/vendor/tauri-runtime-wry-2.11.4/src/lib.rs"),
-        // Outside the repository.
         ("/home/sample/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.1/src/value/index.rs", ""),
         (r"C:\Users\sample\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.0.0\src\lib.rs", ""),
         ("/rustc/0123456789abcdef/library/core/src/option.rs", ""),
         (r"/rustc/0123456789abcdef\library\core\src\option.rs", ""),
-        // An absolute path to our own source still names the person.
         ("/home/sample/Verenu/src-tauri/src/lib.rs", ""),
         (r"C:\Users\sample\Verenu\src-tauri\src\lib.rs", ""),
         ("C:/Users/sample/Verenu/src-tauri/src/lib.rs", ""),
         (r"\\server\sample\src\lib.rs", ""),
         (r"\\?\C:\Users\sample\src\lib.rs", ""),
         ("/Users/sample/Verenu/src/lib.rs", ""),
-        // Shapes that only look relative.
         ("../../home/sample/src/lib.rs", ""),
         (r"src\..\..\sample\lib.rs", ""),
         ("src/../../sample/lib.rs", ""),
@@ -183,7 +173,6 @@ fn a_panic_sends_only_its_repository_file_and_line() {
     assert_exact(sent(|analytics| analytics.capture_panic(CrashLocation::from_panic(None))).remove(0), expected_panic("unknown", 0));
 }
 
-/// A location built by hand still passes the check that runs on send.
 #[test]
 fn an_unchecked_location_is_replaced_when_sent() {
     for file in ["/home/sample/lib.rs", r"C:\Users\sample\lib.rs", "DICTATED_WORDS", "src/sk-live-API_KEY"] {
@@ -217,8 +206,6 @@ fn every_source_file_in_the_repository_can_be_named() {
 const CHILD_DIR: &str = "VERENU_CRASH_TEST_DIR";
 const CHILD_CASE: &str = "VERENU_CRASH_TEST_CASE";
 
-/// Not a test of its own: `real_panics_reach_the_queue_without_their_message`
-/// runs it in a separate process, because a panic hook is process-wide.
 #[test]
 #[ignore = "run by real_panics_reach_the_queue_without_their_message"]
 fn crash_child() {
@@ -229,7 +216,6 @@ fn crash_child() {
     }
     analytics.install_panic_hook();
     if case == "dependency" {
-        // Panics inside serde_json, whose recorded path is absolute.
         let mut value = json!("sample person said DICTATED_WORDS");
         value["sk-live-API_KEY"] = json!(1);
     }
@@ -249,7 +235,6 @@ fn real_panics_reach_the_queue_without_their_message() {
             .output()
             .unwrap();
         assert!(!output.status.success(), "{case} did not panic");
-        // The message was really there to leak.
         assert!(String::from_utf8_lossy(&output.stderr).contains("sk-live-API_KEY"), "{case}");
         let mut bodies = queued(&dir);
         match case {
@@ -272,8 +257,6 @@ fn position(chunk: &str, line: u32, column: u32) -> BundlePosition {
     serde_json::from_value(json!({ "chunk": chunk, "line": line, "column": column })).unwrap()
 }
 
-/// One minified line: columns 1-10 are a library, 11-20 are App.svelte line 5,
-/// and 21 onward are a path that must never be sent. Line 3 is errors.ts line 8.
 fn crash_map() -> CrashMap {
     let map = json!({
         "files": ["", "src/App.svelte", "/home/sample/src/lib.ts", "src/lib/errors.ts"],
@@ -288,12 +271,10 @@ fn an_interface_crash_sends_only_the_file_and_line_from_the_map() {
         (vec![position("App-a1.js", 1, 11)], "src/App.svelte", 5),
         (vec![position("App-a1.js", 1, 20)], "src/App.svelte", 5),
         (vec![position("App-a1.js", 3, 900)], "src/lib/errors.ts", 8),
-        // Library code is skipped in favour of the caller.
         (vec![position("App-a1.js", 1, 3), position("App-a1.js", 1, 15)], "src/App.svelte", 5),
         (vec![position("App-a1.js", 1, 3)], "outside_repo", 0),
         (vec![position("App-a1.js", 1, 25)], "outside_repo", 0),
         (vec![position("sample person DICTATED_WORDS", 1, 11)], "unknown", 0),
-        // Line 2, and line 3 before its first mapping, have no source of their own.
         (vec![position("App-a1.js", 2, 1)], "unknown", 0),
         (vec![position("App-a1.js", 3, 4)], "unknown", 0),
         (vec![position("App-a1.js", 0, 0)], "unknown", 0),
@@ -303,7 +284,6 @@ fn an_interface_crash_sends_only_the_file_and_line_from_the_map() {
         let location = crash_map().locate(&frames);
         let mut bodies = sent(|analytics| {
             analytics.capture_frontend_exception("frontend_unhandled", false, "TypeError", location);
-            // A class from outside the allowlist is dropped too.
             analytics.capture_frontend_exception("frontend_unhandled", false, "sample person", CrashLocation::Unknown);
         });
         assert_eq!(bodies.len(), 2);

@@ -19,10 +19,8 @@
 
   let { context, mappings = [], onerror, children }: {
     context: Context;
-    /** Older per-app settings, which still sit between a group and Everywhere. */
     mappings?: AppMapping[];
     onerror: (message: string) => void;
-    /** On a phone, where the group is used sits between how it writes and its instructions. */
     children?: Snippet;
   } = $props();
 
@@ -36,12 +34,10 @@
   const reads = $derived(readsInstructions(here.cleanup));
   const unusedNote = $derived(reads ? '' : here.cleanup === 'none' ? 'Not used while cleanup is off' : 'Not used by Basic cleanup');
 
-  /** "Default" follows Everywhere, so its line in the menu says what that is right now. */
   const withDefault = (now: string, options: { value: string; label: string; description?: string }[]) =>
     [{ value: '', label: 'Default', description: `${now}, from Everywhere` }, ...options];
   const cleanupOptions = $derived(withDefault(cleanupName(base.cleanup), [
     ...CLEANUP_LEVELS.map((level) => ({ value: level.id as string, label: level.name, description: level.desc })),
-    // The older level stays listed only while it is in use.
     ...(here.own.cleanup === 'rules' ? [{ value: 'rules', label: cleanupName('rules') }] : []),
   ]));
   const toneOptions = $derived(withDefault(toneName(base.tone), TONES.map((tone) => ({ value: tone.id as string, label: tone.name, description: tone.desc }))));
@@ -57,7 +53,6 @@
   function pickTone(id: string) {
     void save({ tone: id || null });
   }
-  /** On a phone, Everywhere is changed here too, because there is no separate Style page. */
   const chooseCleanup = (id: string) => (solo ? void run(saveEverywhereStyle({ cleanup: id })) : pickCleanup(id));
   const chooseTone = (id: string) => (solo ? void run(saveEverywhereStyle({ tone: id })) : pickTone(id));
 
@@ -73,9 +68,7 @@
     writing = false;
     flushInstructions();
   }
-  // `context` already names the next group while this one leaves, so what was typed stays with its own group.
   const typedFor = untrack(() => context.id);
-  /** Null until someone types, so a change made elsewhere shows here and is never written over. */
   let typed = $state<string | null>(null);
   const draft = $derived(typed ?? ownInstructions);
   function flushInstructions() {
@@ -85,7 +78,6 @@
     const next = sent.trim();
     const done = () => { if (typed === sent) typed = null; };
     if (next === (group.custom_instructions?.trim() ?? '')) return done();
-    // A save that failed keeps what was typed, and leaving the box tries again.
     void run(saveContextChanges(typedFor, { custom_instructions: next || null }).then(done));
   }
   onDestroy(flushInstructions);
@@ -221,7 +213,6 @@
   .name { flex: 0 1 auto; min-width: 0; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; line-height: 1.4; }
   .name small { display: block; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 400; }
 
-  /* The whole row opens, and its value sits where the other rows show their choice. */
   .opens { width: calc(100% + 2 * var(--s-3)); margin: 0 calc(-1 * var(--s-3)); padding: 0 var(--s-3); border: 0; border-radius: var(--r-sm); background: transparent; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   .opens::before { left: var(--s-3); right: var(--s-3); }
   .opens .name { flex: none; font-weight: 500; }

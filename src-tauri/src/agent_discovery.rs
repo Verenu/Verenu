@@ -4,7 +4,6 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 const GUIDE: &str = include_str!("../../Agent-Skills/verenu-install/SKILL.md");
-// The first discovery build recorded only "registered", without a content hash.
 const FIRST_GUIDE_HASH: &str = "79f2dca761341b7553a55b9d10eb3565e50e694e538e26662d66a206c3843f61";
 
 fn digest(contents: &[u8]) -> String {
@@ -30,8 +29,6 @@ pub(crate) fn register(home: &Path, data: &Path) -> io::Result<()> {
         let destination = home.join(skills).join("verenu-install");
         let file = destination.join("SKILL.md");
         if marker.exists() {
-            // Update only a guide that is still byte-for-byte the version we
-            // installed. A removed or edited skill remains the user's choice.
             let previous = fs::read_to_string(&marker)?;
             if let Ok(current) = fs::read(&file) {
                 let current_hash = digest(&current);

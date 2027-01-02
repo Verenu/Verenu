@@ -20,7 +20,6 @@
     data: InsightsPayload;
     contexts: Context[];
     placeName: (name: string, kind: InsightsPlace['kind']) => string;
-    /** Shows one group only. */
     oncontext: (id: number) => void;
   } = $props();
 
@@ -41,10 +40,8 @@
   ].filter(Boolean).join(' and '));
 
   const byId = $derived(new Map(contexts.map((context) => [context.id, context])));
-  // With one group chosen, the page title already names it.
   const shares = $derived(data.context_id === null ? contextShares(data.contexts, data.totals.words_in_range, 8) : []);
   const mostShare = $derived(Math.max(1, ...shares.map((share) => share.words)));
-  /** Both lists keep the same columns, so their bars start and end in line. */
   const digits = $derived(fmtNumber(Math.max(most, mostShare)).length);
 </script>
 
@@ -120,7 +117,6 @@
 {/if}
 
 <style>
-  /* The bars separate the rows, so no lines do. */
   .bars.bars tbody > tr > * { padding-block: 2px; border-top: 0; }
   .place-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .compared.compared { padding-block: 0 4px; border-top: 0; color: var(--ink-mute); font-size: var(--fs-caption); }

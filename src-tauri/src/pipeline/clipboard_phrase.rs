@@ -137,12 +137,9 @@ mod tests {
         .unwrap();
         assert_eq!(plan.markers.len(), 2);
         assert_eq!(plan.pre_cleanup.matches(&plan.markers[0]).count(), 1);
-        assert!(replace_phrase_with_marker(
-            "paste clipboard heresy",
-            "paste clipboard here",
-            "x".into()
-        )
-        .is_none());
+        for text in ["paste clipboard heresy", "paste"] {
+            assert!(replace_phrase_with_marker(text, "paste clipboard here", "x".into()).is_none(), "{text}");
+        }
     }
 
     #[test]
@@ -183,12 +180,5 @@ mod tests {
         let plan =
             replace_phrase_with_marker("Bitte PÄSTE hier", "pÄste hier", "text".into()).unwrap();
         assert_eq!(restore(&plan.pre_cleanup, &plan), Some("Bitte text".into()));
-    }
-
-    #[test]
-    fn ignores_text_shorter_than_phrase_without_panicking() {
-        assert!(
-            replace_phrase_with_marker("paste", "paste clipboard here", "text".into()).is_none()
-        );
     }
 }

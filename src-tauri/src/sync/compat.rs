@@ -1,13 +1,3 @@
-//! Lets devices on different Verenu versions sync.
-//!
-//! Two builds may sync when each can read the data the other writes. That depends on the
-//! data's shape and not on the app version, so each build states two numbers: the shape it
-//! writes, and the oldest shape it can still merge.
-//!
-//! Adding is always safe. A device that gets a table or field it does not know keeps it,
-//! passes it on, and sends it back when it changes the same row, so an older device in the
-//! middle never erases what a newer one added. After an update it applies what it kept.
-
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
@@ -17,22 +7,9 @@ use super::protocol::SyncOp;
 use super::store as sync_store;
 use crate::data::db::CachedStatements as _;
 
-/// Raise this when `SYNCED` changes, or when a device can be asked for something new.
-/// 2 answers questions about apps (see `badges`).
-/// 3 reads letters (see `introductions`) and says which changes it has (see `compare`).
-/// 4 says how recent a word counter is, and how many words a deleted dictation had (see `word_counts`).
-/// 5 hears which Verenu version is the newest (see `api::update_answers`).
-/// 6 takes the GitHub username and contributions.
-/// 7 says when everything it has is on its way, for **Sync now** (see `link`).
 pub const DATA_VERSION: u32 = 7;
-/// Raise this to `DATA_VERSION` only when older builds would damage or misread the new
-/// data: a field was removed or changed its meaning. They then stop syncing until updated.
 pub const OLDEST_DATA_VERSION: u32 = 1;
 
-/// Every synced table with the fields this build understands. The compact link writes the
-/// fields in this order and guesses each one from the ones before it. It writes a table as its
-/// place in this list, so a table added here is misread by every build with a shorter list.
-/// A new one belongs in `NAMED`, unless `transport::LINK` is raised too.
 pub const SYNCED: &[(&str, &[&str])] = &[
     ("transcriptions", &["raw_text", "clean_text", "words", "spoken_words", "duration_ms", "api_used", "app_name", "website_domain", "context_uuid", "created_at", "activity_day", "activity_hour", "context_sources"]),
     ("api_calls", &["transcription_uuid", "task", "model", "provider", "audio_ms", "input_chars", "output_chars", "created_at", "activity_day"]),
@@ -60,15 +37,12 @@ pub const SYNCED: &[(&str, &[&str])] = &[
     ("dictionary_natural_key", &[]),
 ];
 
-/// Tables that came later. The compact link writes their names, which older builds can read,
-/// so they keep such a change and pass it on.
 const NAMED: &[(&str, &[&str])] = &[("deleted_words", &["words", "turn"])];
 
 pub fn synced_fields(table: &str) -> Option<&'static [&'static str]> {
     SYNCED.iter().chain(NAMED).find(|(name, _)| *name == table).map(|(_, fields)| *fields)
 }
 
-/// What a device says about itself. Builds from before this check send no data versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Build<'a> { pub app_version: &'a str, pub data: Option<(u32, u32)> }
 
@@ -78,7 +52,6 @@ impl<'a> Build<'a> {
     }
 }
 
-/// Which device has to be updated before the two can sync. The text is what people read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outdated { Here, There }
 
@@ -94,7 +67,6 @@ impl std::fmt::Display for Outdated {
 }
 
 impl Outdated {
-    /// The same refusal in words that are right on the other device.
     pub fn seen_from_there(self) -> Self {
         match self { Self::Here => Self::There, Self::There => Self::Here }
     }
@@ -105,17 +77,14 @@ pub fn check(local: Build, remote: Build) -> std::result::Result<(), Outdated> {
         (Some((_, oldest)), Some((remote_writes, _))) if remote_writes < oldest => Err(Outdated::There),
         (Some((writes, _)), Some((_, remote_oldest))) if writes < remote_oldest => Err(Outdated::Here),
         (Some(_), Some(_)) => Ok(()),
-        // The older build refuses every other version itself, so agreeing here would not help.
         _ if !local.app_version.is_empty() && local.app_version == remote.app_version => Ok(()),
         (None, Some(_)) => Err(Outdated::Here),
         _ => Err(Outdated::There),
     }
 }
 
-/// Runs on every start, after the synced tables exist.
 pub(crate) fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(TABLES)?;
-    // Deleting a row here must also delete what a newer version said about it.
     for table in ["transcriptions", "api_calls", "contexts", "dictionary", "dictionary_corrections", "snippets", "context_sub_apps"] {
         conn.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS sync_forget_{table} AFTER DELETE ON {table} BEGIN
             DELETE FROM sync_unknown_fields WHERE table_name='{table}' AND row_uuid=OLD.uuid; END;"))?;
@@ -131,7 +100,6 @@ const TABLES: &str = "
       table_name TEXT NOT NULL, row_uuid TEXT NOT NULL, op TEXT NOT NULL,
       PRIMARY KEY(table_name, row_uuid)) WITHOUT ROWID;";
 
-/// Remembers the fields of an applied row that this build has no column for.
 pub(super) fn keep_unknown_fields(conn: &Connection, op: &SyncOp, row_uuid: &str) -> Result<()> {
     let Some(known) = synced_fields(&op.table) else { return Ok(()) };
     conn.execute_cached("DELETE FROM sync_unknown_ops WHERE table_name=?1 AND row_uuid=?2", params![op.table, op.row_uuid])?;
@@ -155,15 +123,12 @@ pub(super) fn add_unknown_fields(conn: &Connection, table: &str, row_uuid: &str,
     Ok(())
 }
 
-/// Keeps a whole change this build cannot apply. Changes to unknown tables are also logged,
-/// so they reach other devices. A change to a known table is not: the log would pair its
-/// time stamp with the row as it is here.
 pub(super) fn keep_unknown_op(conn: &Connection, op: &SyncOp) -> Result<bool> {
     let previous = unknown_op(conn, &op.table, &op.row_uuid)?;
     if previous.is_some_and(|previous| op.stamp() <= previous.stamp()) { return Ok(false); }
     conn.execute_cached("INSERT OR REPLACE INTO sync_unknown_ops(table_name,row_uuid,op) VALUES (?1,?2,?3)",
         params![op.table, op.row_uuid, serde_json::to_string(op)?])?;
-    if synced_fields(&op.table).is_none() { sync_store::append_op(conn, op, op.ts_ms, &op.origin, op.origin_seq)?; }
+    if synced_fields(&op.table).is_none() { sync_store::append_op(conn, op)?; }
     Ok(true)
 }
 
@@ -172,7 +137,6 @@ pub(super) fn unknown_op(conn: &Connection, table: &str, row_uuid: &str) -> Resu
     Ok(op.map(|op| serde_json::from_str(&op)).transpose()?)
 }
 
-/// Applies what earlier builds could only keep. Runs on every start.
 pub fn apply_kept(conn: &Connection) -> Result<usize> {
     let rows = conn.prepare("SELECT table_name,row_uuid,fields FROM sync_unknown_fields")?
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -183,7 +147,6 @@ pub fn apply_kept(conn: &Connection) -> Result<usize> {
         let Some((ts_ms, origin, origin_seq)) = sync_store::latest_op_stamp(conn, &table, &row_uuid)? else { continue };
         let Some(mut payload) = engine::stored_payload(conn, &table, &row_uuid)? else { continue };
         for (key, value) in serde_json::from_str::<Map<String, Value>>(&fields)? { payload[key] = value; }
-        // The row keeps its time stamp. Without this its own log entry would outrank it.
         conn.execute("DELETE FROM sync_log WHERE table_name=?1 AND row_uuid=?2", params![table, row_uuid])?;
         ops.push(SyncOp { table, row_uuid, op: "upsert".into(), ts_ms, origin, origin_seq, payload: Some(payload) });
     }
@@ -207,7 +170,6 @@ pub(super) mod tests {
     use super::*;
     use crate::data::db;
 
-    /// Rows as the app really makes them, so a new column or table shows up here.
     pub fn real_rows() -> Vec<SyncOp> {
         let source = db::open(":memory:").unwrap();
         sync_store::ensure_self_identity(&source.lock().unwrap(), "11111111-1111-4111-8111-111111111111", "source").unwrap();
@@ -253,7 +215,6 @@ pub(super) mod tests {
         check(local, build("2.0.0", Some((9, 5)))).unwrap();
         for (remote, outdated) in [(build("1.0.0", Some((2, 1))), Outdated::There), (build("3.0.0", Some((9, 6))), Outdated::Here)] {
             assert_eq!(check(local, remote), Err(outdated));
-            // Both devices name the same one.
             assert_eq!(check(remote, local), Err(outdated.seen_from_there()));
         }
     }

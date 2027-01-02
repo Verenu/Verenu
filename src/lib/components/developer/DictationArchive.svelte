@@ -42,7 +42,6 @@
     failure = '';
     try { await saveSetting('dictation_archive_enabled', value); }
     catch (error) { enabled = previous; failure = String(error).slice(0, 200); return; }
-    // History retention may remove these soon, so copy them as soon as the archive is on.
     if (value) await importHistory();
   }
 

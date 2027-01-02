@@ -3,7 +3,6 @@
   import { computerWord } from '../words';
   import type { SetupPermissions } from '../setupPermissions.svelte';
 
-  /** One permission at a time, asked for right when it is needed. */
   let { permissions, kind, onlater, onnext }: { permissions: SetupPermissions; kind: 'microphone' | 'typing'; onlater?: () => void; onnext?: () => void } = $props();
 
   const main = $derived(permissions.items.find((item) => (kind === 'microphone') === (item.id === 'microphone') && item.required));

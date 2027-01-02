@@ -36,7 +36,6 @@
     void setSkillsExcluded(visible, allVisibleOn);
   }
 
-  /** Escape clears a search first. The next one closes the dialog. */
   function onSearchKeydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !query) return;
     event.preventDefault();
@@ -53,7 +52,6 @@
       </label>
       <button type="button" class="btn-ghost" disabled={!visible.length} onclick={toggleVisible}>{allVisibleOn ? 'Uncheck' : 'Check'} {query.trim() ? visible.length : 'all'}</button>
     </div>
-    <!-- As tall as every name needs, so a search does not resize the dialog. -->
     <ul class="list scrollbar-standard" aria-label="Shared T3 skill names" style:--rows={names.length}>
       {#each visible as name (name)}
         <li>

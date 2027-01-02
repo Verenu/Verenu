@@ -14,14 +14,12 @@ const INSIGHTS = { id: 'insights', label: 'Insights', icon: 'chart' } as const;
 const SETTINGS = { id: 'settings', label: 'Settings', icon: 'settings' } as const;
 type TabItem = { id: PhoneTab; label: string; icon: keyof typeof icons };
 
-/** Style lives inside Groups. The older layout keeps its own Words, Snippets and Style pages. */
 export function phoneTabs(legacy = appStore.legacyFeaturesEnabled): readonly TabItem[] {
   return legacy
     ? [HOME, INSIGHTS, { id: 'dictionary', label: 'Words', icon: 'book' }, { id: 'snippets', label: 'Snippets', icon: 'scissors' }, { id: 'style', label: 'Style', icon: 'pencil' }, SETTINGS]
     : [HOME, INSIGHTS, { id: 'contexts', label: 'Groups', icon: 'layers' }, SETTINGS];
 }
 
-/** What a tab puts in the upper row of the dock, and how to close the page it has open. */
 export interface PhoneSlot {
   rootTools?: Snippet;
   pageTools?: Snippet;
@@ -29,19 +27,14 @@ export interface PhoneSlot {
   split: boolean;
   close: () => void;
   scrollTop: () => boolean;
-  /** Follows the back gesture from 0 (still open) to 1 (closed). Null lets go and settles. */
   preview?: (progress: number | null) => void;
 }
 
 export const phone = $state({
-  /** The phone layout is on screen. */
   on: false,
-  /** Wide enough for a list beside its page, such as an unfolded Fold. */
   wide: false,
-  /** The dock shows only its icons while someone reads down a page. */
   slim: false,
   keyboard: false,
-  /** The open group, or null for the list. */
   group: null as number | null,
   slots: {} as Partial<Record<PhoneTab, PhoneSlot>>,
 });
@@ -62,7 +55,6 @@ function show(tab: PhoneTab): void {
   appStore.currentPage = tab;
 }
 
-/** Tapping the tab you are on goes back to its first page, then to the top. */
 export function goTab(tab: PhoneTab): void {
   if (tab !== currentTab()) {
     haptic('light');
@@ -77,7 +69,6 @@ export function goTab(tab: PhoneTab): void {
   } else if (slot?.scrollTop()) haptic('light');
 }
 
-/** Saved links and older pages point at Style, which is the Everywhere group here. */
 export function foldStyleIntoGroups(): void {
   if (appStore.currentPage !== 'style' || appStore.legacyFeaturesEnabled) return;
   phone.group = EVERYWHERE_ID;
@@ -90,7 +81,6 @@ export function resetPhone(): void {
   insightsSession.tab = null;
 }
 
-/** "com.google.android.keep" as "Keep", for an app that is not installed here, such as one from another phone. */
 function packageLabel(name: string): string | null {
   if (!/^[a-z]\w*(\.[a-z]\w*)+$/i.test(name)) return null;
   const parts = name.split('.').slice(1).filter((part) => !/^(android|apps?|mobile|client|main)$/i.test(part));

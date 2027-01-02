@@ -9,45 +9,14 @@ export function widthClassForDp(widthDp: number): WidthClass {
 	return 'expanded';
 }
 
-/** Approximate dp from CSS pixels. Android WebViews report CSS px ≈ dp. */
-export function cssPxToDp(cssPx: number): number {
-	return cssPx;
-}
-
 export type ViewportSnapshot = {
 	widthDp: number;
 	heightDp: number;
 	widthClass: WidthClass;
-	orientation: 'portrait' | 'landscape';
-	foldPosture: 'flat' | 'half-opened' | 'unknown';
 };
 
-function readOrientation(width: number, height: number): ViewportSnapshot['orientation'] {
-	return height >= width ? 'portrait' : 'landscape';
-}
-
-export function snapshotForSize(
-	widthDp: number,
-	heightDp: number,
-	foldPosture: ViewportSnapshot['foldPosture'] = 'unknown',
-): ViewportSnapshot {
-	const widthClass = widthClassForDp(widthDp);
-	return {
-		widthDp,
-		heightDp,
-		widthClass,
-		orientation: readOrientation(widthDp, heightDp),
-		foldPosture: widthClass === 'expanded' ? foldPosture : 'flat',
-	};
-}
-
-export function shouldUseMultiPane(snapshot: ViewportSnapshot): boolean {
-	if (snapshot.foldPosture === 'half-opened') return false;
-	return snapshot.widthClass === 'expanded';
-}
-
-export function shouldUseBottomNav(snapshot: ViewportSnapshot): boolean {
-	return snapshot.widthClass !== 'expanded';
+export function snapshotForSize(widthDp: number, heightDp: number): ViewportSnapshot {
+	return { widthDp, heightDp, widthClass: widthClassForDp(widthDp) };
 }
 
 export type ViewportListener = (snapshot: ViewportSnapshot) => void;
@@ -88,7 +57,7 @@ export function trackViewport(
 		if (disposed) return;
 		raf = 0;
 		const { width, height } = getSize();
-		notify(snapshotForSize(cssPxToDp(width), cssPxToDp(height)));
+		notify(snapshotForSize(width, height));
 	};
 	const schedule = () => {
 		if (disposed) return;

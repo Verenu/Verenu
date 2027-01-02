@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { invoke, listen } from '../tauri';
+  import { createListenerScope } from '../listenerScope';
   import { startPolling } from '../polling';
   import { appStore, formatIpcError } from '../stores';
   import { normalizeExe } from '../appMappings';
@@ -30,7 +31,6 @@
   import type { InsightsTab } from './insights/story';
   import { EMPTY_INSIGHTS, RANGE_OPTIONS, type InsightsPayload, type InsightsPlace, type InsightsRange } from './insights/types';
 
-  // Whatever was here last time is on screen in the first frame, then refreshed behind it.
   let data = $state.raw<InsightsPayload | null>(untrack(() => cachedInsights(session.range, session.contextId)));
   let pricing = $state.raw<PricingSnapshot | null>(cachedPricing());
   let status = $state<'loading' | 'loaded' | 'error'>('loading');
@@ -52,12 +52,10 @@
     return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || (phone.on ? phoneAppLabel(name, contextsStore.installedApps) : readableAppName(name, contextsStore.installedApps));
   }
 
-  /** Zero stands for every group, since no group has that id. */
   const groupOptions = $derived([{ value: 0, label: 'All groups' }, ...contexts.map((context) => ({ value: context.id, label: context.name }))]);
 
   const rows = $derived(data ? overviewRows(data, pricing, placeName) : []);
 
-  // A context group can be deleted while it is selected here.
   $effect(() => {
     if (session.contextId === null || contexts.length === 0) return;
     if (!contexts.some((context) => context.id === session.contextId)) untrack(() => pickContext(null));
@@ -67,7 +65,6 @@
     const token = ++fetchToken;
     const { range, contextId } = session;
     const history = historyChanges.count;
-    // A read from before history changed may still hold deleted words. The change starts a new one.
     const outdated = () => !mounted || token !== fetchToken || history !== historyChanges.count;
     if (!opts?.silent) {
       status = 'loading';
@@ -108,22 +105,16 @@
     show();
   }
 
-  /** The button that cleared the group is gone, so the keyboard goes to the one next to it. */
   async function clearContext() {
     pickContext(null);
     await tick();
     page?.querySelector<HTMLElement>('.back, .head-tools button')?.focus({ preventScroll: true });
   }
 
-  /** The nearest scrolling parent, so each screen starts at its top. */
   function scrollTop() {
     for (let node = page?.parentElement; node; node = node.parentElement) if (node.scrollTop > 0) node.scrollTop = 0;
   }
 
-  /**
-   * A detail screen comes in from the right, and going back comes in from the left. The screen that
-   * leaves is gone at once: two of them on screen together is what made Linux drop frames here.
-   */
   const SCREEN_PX = 28;
   const enter = (node: HTMLElement) => pageSwap(node, { axis: 'x', distance: (session.tab ? 1 : -1) * motionPx(SCREEN_PX), duration: MOTION_MS.panel });
 
@@ -151,7 +142,6 @@
     void tick().then(() => page?.querySelector<HTMLElement>(session.tab ? '.back' : '.figure[aria-pressed="true"]')?.focus({ preventScroll: true }));
   });
 
-  // The phone layout keeps this page mounted, so it catches up when someone comes back to it.
   const onScreen = $derived(!phone.on || currentTab() === 'insights');
   let wasOnScreen = true;
   $effect(() => {
@@ -190,22 +180,16 @@
     mounted = true;
     void refreshGithub();
     void loadContexts();
-    // Names appear when this arrives. Until then, or if it fails, they come from the app IDs.
     void loadInstalledApps().catch((err) => console.warn('get_installed_apps failed:', err));
     void load({ silent: data !== null });
     void loadPricing();
     const poll = startPolling(async () => { if (onScreen) await load({ silent: true }); }, 60_000, { immediate: false });
-    let unlisten: (() => void) | undefined;
-    listen('verenu:transcribed', () => { if (!document.hidden) poll.request(); })
-      .then((cleanup) => {
-        if (!mounted) cleanup();
-        else unlisten = cleanup;
-      })
-      .catch(() => {});
+    const listeners = createListenerScope();
+    listeners.track(listen('verenu:transcribed', () => { if (!document.hidden) poll.request(); })).catch(() => {});
     return () => {
       mounted = false;
       session.tab = null;
-      unlisten?.();
+      listeners.dispose();
       poll.stop();
     };
   });
@@ -277,7 +261,6 @@
       {/key}
     </div>
     <div class="head-tools">
-      <!-- Apps and sites can pick a group even when there is only one, so the way back is here then too. -->
       {#if contexts.length > 1 || activeContext}<CompactSelect value={session.contextId ?? 0} options={groupOptions} label="Context group" onchange={(id) => (id || contexts.length > 1 ? pickContext(id || null) : void clearContext())} />{/if}
       <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange} />
     </div>
@@ -317,7 +300,6 @@
 <style>
   .insights { position: relative; width: min(100%, var(--page-column)); min-width: 0; margin-inline: auto; padding: var(--page-pad-y) var(--page-pad-x) 48px; container: insights / inline-size; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); margin: var(--native-chrome-below-clearance, 0px) 0 var(--s-8); }
-  /* The menu is taller than the title, and must not push it lower than on the other pages. */
   .head-tools { display: flex; gap: var(--s-2); min-width: 0; margin-block: -8px; }
   .head-tools :global(.compact-select-label) { max-width: 180px; }
   .head-title { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
@@ -336,10 +318,8 @@
   .failed { margin-bottom: var(--s-5); }
 
   .results { transition: opacity var(--ui-duration-base) var(--ui-ease-out); }
-  /* Another range is on its way. The old figures stay readable until it lands. */
   .results.refreshing { opacity: 0.55; transition-delay: 120ms; }
 
-  /* Detail screens are plain sections with space between them, not boxes. */
   .insights :global(.block + .block), .insights :global(.pair + .block), .insights :global(.block + .pair) { margin-top: 44px; }
   .insights :global(.block > h2) { margin: 0 0 var(--s-5); color: var(--ink-strong); font-size: var(--fs-lead); font-weight: 600; }
   .insights :global(.block > h2.sr) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
@@ -348,7 +328,6 @@
   .insights :global(.note) { margin: var(--s-3) 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; }
   .insights :global(.block > h2 + .note) { margin: calc(-1 * var(--s-4)) 0 0; }
 
-  /* Ranked bars, shared by every tab. The bar lies behind its own name, so there is nothing to match up across the row. */
   .insights :global(.rank-name) { position: relative; isolation: isolate; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 30px; padding: 0 var(--s-2); }
   .insights :global(.rank-track) { position: absolute; z-index: -1; inset: 0; }
   .insights :global(.rank-track > span) { display: block; height: 100%; min-width: 3px; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: color-mix(in srgb, var(--voice) 18%, transparent); }
@@ -356,7 +335,6 @@
   @keyframes -global-rank-grow { from { transform: scaleX(0); } }
   @media (prefers-reduced-motion: reduce) { :global(:root:not([data-phone='true'])) .insights :global(.rank-track > span) { animation: none; transition: none; } }
 
-  /* A row with an icon keeps it in a column of its own on the page's edge. The bar starts after it, with the name. */
   :global(:root:not([data-phone='true'])) .insights :global(.rank-name.led) { gap: 0; padding-left: 0; }
   :global(:root:not([data-phone='true'])) .insights :global(.rank-name.led > :first-child) { flex: 0 0 22px; margin-right: 20px; }
   :global(:root:not([data-phone='true'])) .insights :global(.rank-name.led .rank-track) { left: 32px; }
@@ -386,7 +364,6 @@
 
   @container insights (max-width: 620px) { .insights :global(.pair) { grid-template-columns: minmax(0, 1fr); } }
   @container insights (max-width: 520px) {
-    /* The filters get their own line, so the title keeps to one. */
     .head { display: block; margin-bottom: var(--s-6); }
     .head-tools { margin: var(--s-3) 0 0; }
     .insights :global(.wide-only) { display: none; }

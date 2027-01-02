@@ -40,7 +40,6 @@
     ...(priced && cost.total > 0 && perThousand !== null ? [{ label: 'Cost per 1,000 words', value: money(perThousand) }] : []),
     ...(priced && cost.total > 0 && data.totals.total_transcriptions > 0 ? [{ label: 'Cost per dictation', value: money(cost.total / data.totals.total_transcriptions) }] : []),
   ]);
-  // A dictation can hit more than one of the last three, so they are listed and never summed.
   const facts = $derived([
     ...(phone.on ? perCost : []),
     ...(speed.measured > 0 ? [

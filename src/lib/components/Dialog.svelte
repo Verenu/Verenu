@@ -26,25 +26,18 @@
     title: string;
     description?: string;
     width?: number;
-    /** Blocks closing while something is being saved. */
     busy?: boolean;
-    /** Show the close button in the corner. */
     closable?: boolean;
-    /** Stacking order, for a dialog opened from another dialog. */
     layer?: number;
     class?: string;
-    /** A fixed id, when something outside needs to find the dialog. The title gets `{id}-title`. */
     id?: string;
     initialFocus?: () => HTMLElement | null;
     restoreFocus?: () => HTMLElement | null;
     onclose: () => void;
-    /** Shows a back button before the title, for a dialog with more than one step. */
     onback?: () => void;
     backLabel?: string;
-    /** A logo beside the title. */
     mark?: Snippet;
     children?: Snippet;
-    /** Buttons. Put the main action last. */
     footer?: Snippet;
   } = $props();
 
@@ -58,7 +51,6 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented || !isTopModal(card)) return;
-    // An open menu inside takes Escape first and closes itself.
     if (card?.querySelector('[aria-haspopup][aria-expanded="true"]')) return;
     event.preventDefault();
     event.stopPropagation();
@@ -107,7 +99,6 @@
   .dialog-mark { flex: none; margin: -3px -4px -3px 0; }
   .dialog-desc { margin-top: 4px; }
   .dialog-body { flex: 1 1 auto; min-height: 0; padding-top: 16px; padding-bottom: 8px; }
-  /* A gap that stays while the body scrolls, so its content never touches the buttons. */
   .dialog-body + :global(.ui-modal-foot) { padding-top: 12px; }
   .dialog-body:last-child { padding-bottom: 20px; }
   .dialog-head + :global(.ui-modal-foot) { padding-top: 20px; }

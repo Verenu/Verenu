@@ -1,15 +1,8 @@
-//! Which other devices silence this one right now, and which of them the user has overruled.
-//! Pure, so the rules can be tested without a network or a speaker.
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// A mute this short is a shortcut that was only tapped. Nobody has to hear about it.
 const UNMENTIONED: Duration = Duration::from_millis(300);
-/// Older versions do not say which dictation a request is for. After a broken connection, one
-/// that comes this soon belongs to the same dictation: they wait up to 8 seconds between two
-/// attempts, and an attempt takes up to 6.
 const SAME_DICTATION: Duration = Duration::from_secs(15);
-/// Longer names are cut, so the pill always has room for all of its words.
 const LONGEST_NAME: usize = 30;
 const LONGEST_OF_TWO: usize = 16;
 
@@ -19,33 +12,23 @@ struct Holder {
     name: String,
     dictation: Option<String>,
     arrived: Instant,
-    /// Since when this device is silent because of it.
     silent_since: Option<Instant>,
-    /// The user has turned the sound back on.
     overruled: bool,
 }
 
-/// Outlives the connection, because the other device goes on asking. One that says which dictation
-/// it is for stays until that device asks for another one: it can turn its mute off and on again.
 struct Overruled {
     dictation: Option<String>,
-    /// When the connection broke off, if it has.
     dropped: Option<Instant>,
 }
 
 #[derive(Default)]
 pub(crate) struct MuteHolders {
     holders: Vec<Holder>,
-    /// Something can be heard here all the same: the user has turned the sound on in the system's
-    /// own settings, or listens on another output.
     heard: bool,
-    /// By device. Each has one dictation at a time.
     overruled: HashMap<String, Overruled>,
 }
 
 impl MuteHolders {
-    /// Another device asks for silence. Returns whether it gets it: not for a dictation that the
-    /// user has already overruled.
     pub(crate) fn arrive(&mut self, id: u64, device: &str, name: &str, dictation: Option<String>, now: Instant) -> bool {
         let overruled = self.overruled.get(device).is_some_and(|before| match (&before.dictation, &dictation) {
             (Some(before), Some(dictation)) => before == dictation,
@@ -63,17 +46,12 @@ impl MuteHolders {
         !overruled
     }
 
-    /// Whether it still wants silence. The user can overrule it before its mute has begun.
     pub(crate) fn wants_silence(&self, id: u64) -> bool {
         self.holders.iter().any(|holder| holder.id == id && !holder.overruled)
     }
 
-    /// Its mute has reached the speakers. They are not `silent` because of it if they were already
-    /// silent, or if the user listens on another output.
     pub(crate) fn silenced(&mut self, id: u64, silent: bool, now: Instant) {
         self.heard &= !silent;
-        // One mute is for everyone who asks: also for those who found the device silent already,
-        // and for this one if it only missed that mute.
         let shares = self.holds();
         for holder in &mut self.holders {
             if holder.silent_since.is_none() && (silent || shares && holder.id == id) {
@@ -82,7 +60,6 @@ impl MuteHolders {
         }
     }
 
-    /// Whether there is a mute that someone may want to know about, if it still works.
     pub(crate) fn holds(&self) -> bool {
         self.holders.iter().any(|holder| !holder.overruled && holder.silent_since.is_some())
     }
@@ -91,11 +68,9 @@ impl MuteHolders {
         self.heard = heard;
     }
 
-    /// `ended` is false if the connection only broke off. The dictation may go on then.
     pub(crate) fn leave(&mut self, id: u64, ended: bool, now: Instant) {
         let Some(at) = self.holders.iter().position(|holder| holder.id == id) else { return };
         let gone = self.holders.remove(at);
-        // The end of a dictation can arrive after the user has overruled the next one.
         let Some(overruled) = self.overruled.get_mut(&gone.device).filter(|overruled| overruled.dictation == gone.dictation) else { return };
         let goes_on = |holder: &Holder| holder.device == gone.device && holder.dictation == gone.dictation && holder.overruled;
         if ended {
@@ -107,9 +82,6 @@ impl MuteHolders {
         }
     }
 
-    /// The user wants to hear something, whoever asks for silence at the time of the click. It can
-    /// take a moment to get here, and a dictation that began meanwhile is another one. Returns the
-    /// mutes to end.
     pub(crate) fn overrule(&mut self, clicked: Instant) -> Vec<u64> {
         let mut ended = Vec::new();
         for holder in self.holders.iter_mut().filter(|holder| !holder.overruled && holder.arrived <= clicked) {
@@ -120,12 +92,10 @@ impl MuteHolders {
         ended
     }
 
-    /// The names of the devices that keep this one silent, the first to ask first.
     fn names(&self, now: Instant) -> Vec<&str> {
         let mut devices: Vec<&Holder> = Vec::new();
         for holder in &self.holders {
             let counts = !self.heard && !holder.overruled && holder.silent_since.is_some_and(|since| now.duration_since(since) >= UNMENTIONED);
-            // A device that connects again can be here twice for a moment.
             if counts && !devices.iter().any(|other| other.device == holder.device) {
                 devices.push(holder);
             }
@@ -133,7 +103,6 @@ impl MuteHolders {
         devices.into_iter().map(|holder| holder.name.as_str()).collect()
     }
 
-    /// Who keeps this device silent, or `None` if nobody does.
     pub(crate) fn who(&self, now: Instant) -> Option<String> {
         Some(match self.names(now)[..] {
             [] => return None,
@@ -143,7 +112,6 @@ impl MuteHolders {
         })
     }
 
-    /// What the pill on a computer says about it.
     pub(crate) fn describe(&self, now: Instant) -> Option<String> {
         self.who(now).map(|who| format!("{who} requested mute"))
     }
@@ -157,7 +125,6 @@ fn short(name: &str, most: usize) -> String {
     if name.chars().count() <= most {
         return name;
     }
-    // What tells two devices with the same name apart, as in "Laptop (AB12)", has to stay.
     let (name, mark) = match name.rfind(" (") {
         Some(at) if name.ends_with(')') && name[at..].chars().count() == 7 => name.split_at(at),
         _ => (name.as_str(), ""),
@@ -166,7 +133,6 @@ fn short(name: &str, most: usize) -> String {
     format!("{}…{mark}", cut.trim_end())
 }
 
-/// When a new mute may first be mentioned.
 pub(crate) const MENTIONED_AFTER: Duration = Duration::from_millis(UNMENTIONED.as_millis() as u64 + 20);
 
 #[cfg(test)]
@@ -217,7 +183,6 @@ mod tests {
         assert_eq!(holders.overrule(now), [1]);
         assert_eq!(holders.overrule(now), [] as [u64; 0], "a second click has nothing left to do");
         assert_eq!(holders.describe(now + LATER), None);
-        // The connection breaks off and comes back, however long that takes.
         holders.leave(1, false, now);
         let late = now + Duration::from_secs(600);
         assert!(!silence(&mut holders, 2, "Fold", Some("a"), late));
@@ -232,18 +197,15 @@ mod tests {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         silence(&mut holders, 1, "Fold", None, now);
         holders.overrule(now);
-        // Its new connection can come before the old one is given up.
         assert!(!silence(&mut holders, 2, "Fold", None, now));
         holders.leave(1, false, now);
         holders.leave(2, false, now);
         assert!(!silence(&mut holders, 3, "Fold", None, now + Duration::from_secs(14)));
         holders.leave(3, false, now);
         assert!(silence(&mut holders, 4, "Fold", None, now + Duration::from_secs(16)));
-        // Once it says that its dictation is over, the next one counts at once.
         holders.overrule(now + Duration::from_secs(16));
         holders.leave(4, true, now);
         assert!(silence(&mut holders, 5, "Fold", None, now));
-        // Also while a connection from before is still waiting to be given up.
         holders.overrule(now);
         assert!(!silence(&mut holders, 6, "Fold", None, now));
         holders.leave(6, true, now);
@@ -294,7 +256,6 @@ mod tests {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         let after = |ms| now + Duration::from_millis(ms);
         silence(&mut holders, 1, "Fold", Some("a"), now);
-        // A phone's pill asks for the names four times a second, so this one is not on it yet.
         silence(&mut holders, 2, "Laptop", Some("b"), after(200));
         silence(&mut holders, 3, "Tablet", Some("c"), after(300));
         assert_eq!(holders.overrule(after(250)), [1, 2]);

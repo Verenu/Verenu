@@ -2,7 +2,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, OnceLock,
+        Arc,
     },
     time::{Duration, Instant},
 };
@@ -25,13 +25,8 @@ struct Worker {
 impl Worker {
     fn start(dir: &std::path::Path) -> anyhow::Result<Self> {
         use std::process::Stdio;
-        let mut child = tokio::process::Command::new(dir.join(".venv/bin/python"))
-            .arg(dir.join("realtime_worker.py"))
+        let mut child = super::nvidia_reuse::python(dir, "realtime_worker.py")
             .env("VERENU_REALTIME_MODEL_DIR", dir.join("realtime-model"))
-            .env("HF_HUB_OFFLINE", "1")
-            .env("HF_HOME", dir.join("hf-cache"))
-            .env("TORCH_HOME", dir.join("torch-cache"))
-            .env("TRITON_CACHE_DIR", dir.join("triton-cache"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -60,10 +55,7 @@ impl Worker {
     ) -> anyhow::Result<Vec<f32>> {
         let operation = async {
             self.stdin.write_all(&code.to_le_bytes()).await?;
-            let mut bytes = Vec::with_capacity(samples.len() * 4);
-            for sample in samples {
-                bytes.extend_from_slice(&sample.to_le_bytes());
-            }
+            let bytes: Vec<u8> = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
             self.stdin.write_all(&bytes).await?;
             self.stdin.flush().await?;
             let count = self.stdout.read_u32_le().await? as usize;
@@ -93,19 +85,15 @@ impl Drop for Worker {
     }
 }
 
-#[derive(Default)]
 struct Pool {
     worker: Option<Worker>,
     last_used: Option<Instant>,
 }
 
-fn pool() -> &'static Mutex<Pool> {
-    static POOL: OnceLock<Mutex<Pool>> = OnceLock::new();
-    POOL.get_or_init(|| Mutex::new(Pool::default()))
-}
+static POOL: Mutex<Pool> = Mutex::const_new(Pool { worker: None, last_used: None });
 
 pub fn evict_if_idle(policy: &str, pressure: bool) {
-    let Ok(mut pool) = pool().try_lock() else {
+    let Ok(mut pool) = POOL.try_lock() else {
         return;
     };
     let limit = match policy {
@@ -125,14 +113,11 @@ fn should_evict(limit: Option<Duration>, idle: Option<Duration>, pressure: bool)
 }
 
 pub fn is_loaded() -> bool {
-    pool()
-        .try_lock()
-        .map(|pool| pool.worker.is_some())
-        .unwrap_or(true)
+    POOL.try_lock().map_or(true, |pool| pool.worker.is_some())
 }
 
 pub async fn unload() {
-    let mut pool = pool().lock().await;
+    let mut pool = POOL.lock().await;
     pool.worker = None;
     pool.last_used = None;
 }
@@ -215,7 +200,7 @@ pub fn start(
         let _runtime_use = runtime_use;
         let result = async {
             let mut pool = tokio::select! {
-                guard = pool().lock() => guard,
+                guard = POOL.lock() => guard,
                 _ = result_tx.closed() => anyhow::bail!("recording cancelled"),
             };
             if pool.worker.is_none() {
@@ -289,13 +274,13 @@ mod tests {
 
     #[tokio::test]
     async fn pressure_does_not_evict_a_leased_worker() {
-        let mut lease = pool().lock().await;
+        let mut lease = POOL.lock().await;
         lease.last_used = Some(Instant::now());
         evict_if_idle("unload_immediately", true);
         assert!(lease.last_used.is_some());
         drop(lease);
         evict_if_idle("unload_immediately", true);
-        assert!(pool().lock().await.last_used.is_none());
+        assert!(POOL.lock().await.last_used.is_none());
     }
 
     #[test]

@@ -7,7 +7,6 @@ export type GuideProviderId = 'groq' | 'openai' | 'google';
 export type ProviderGuideStep = { caption: string; alt: string };
 export type ProviderGuide = { steps: ProviderGuideStep[] };
 
-/** The services with pictures of their key page. The others have the steps in `PROVIDER_FACTS`. */
 export const providerGuides: Record<GuideProviderId, ProviderGuide> = {
   groq: {
     steps: [
@@ -77,7 +76,6 @@ export function writingStylePreview(intensity: CleanupCard['id'], tone: ToneCard
 
 export const SETUP_APPEARANCE_MODE: AppearanceMode = 'system';
 
-/** What someone gets with their own key. A service that only hears leaves the writing to a model on this device. */
 const DEFAULT_MODELS: Record<BuiltinProviderId | 'local', { transcriptionDefaultModel: string; cleanupDefaultModel: string }> = {
   local: { transcriptionDefaultModel: 'local/parakeet-v3', cleanupDefaultModel: 'local/qwen2.5-3b-instruct' },
   groq: { transcriptionDefaultModel: 'groq/whisper-large-v3-turbo', cleanupDefaultModel: 'groq/qwen/qwen3.8-27b' },
@@ -88,12 +86,10 @@ const DEFAULT_MODELS: Record<BuiltinProviderId | 'local', { transcriptionDefault
   assemblyai: { transcriptionDefaultModel: 'assemblyai/universal-3-6-pro', cleanupDefaultModel: 'local/qwen2.5-3b-instruct' },
 };
 
-/** The speech and cleanup models someone gets with their own key, or for cleanup, on this device. */
 export function setupDefaultModels(provider: BuiltinProviderId | 'local') {
   return DEFAULT_MODELS[provider];
 }
 
-/** Shown at once. The rest waits behind one row, so the easy pick stays easy. */
 export const FIRST_PROVIDERS: BuiltinProviderId[] = ['groq', 'google', 'openai'];
 export const MORE_PROVIDERS = PROVIDER_ORDER.filter((id) => !FIRST_PROVIDERS.includes(id));
 

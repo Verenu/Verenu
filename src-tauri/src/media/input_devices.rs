@@ -7,17 +7,14 @@ use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MicrophoneChoice {
-    /// What `microphone_device` stores. Never changed, so a device saved by an older version keeps working.
     pub id: String,
     pub name: String,
-    /// Plumbing rather than a microphone. Hidden unless it is in use or someone asks to see everything.
     pub system: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct MicrophoneChoices {
     pub devices: Vec<MicrophoneChoice>,
-    /// The microphone the system default points at right now, when the platform says.
     pub default_name: Option<String>,
 }
 
@@ -116,7 +113,6 @@ fn describe_alsa(names: &[String], cards: &str) -> Vec<MicrophoneChoice> {
         };
         choices.push(MicrophoneChoice { id: id.clone(), name, system });
     }
-    // Microphones first, each group in the order ALSA listed it.
     choices.sort_by_key(|choice| choice.system);
     choices
 }
@@ -172,7 +168,6 @@ mod tests {
         let choices = describe_alsa(&names(&["pulse", "hw:CARD=Desk,DEV=0", "front:CARD=Desk,DEV=0"]), CARDS);
         let shown: Vec<_> = choices.iter().filter(|choice| !choice.system).map(|choice| choice.id.as_str()).collect();
         assert_eq!(shown, ["front:CARD=Desk,DEV=0"]);
-        // A card the kernel no longer lists falls back to its id.
         assert_eq!(describe_alsa(&names(&["sysdefault:CARD=Gone"]), CARDS)[0].name, "Gone");
     }
 

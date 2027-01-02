@@ -1,5 +1,3 @@
-//! Names and icons of apps, asked for and answered over a real link.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,7 +7,6 @@ use super::badges::{Apps, Badges, Found};
 use super::link_tests::{join, Device, A, B, C, CLEAN, RAW};
 use crate::data::db;
 
-/// The apps of a made-up device: ID, name and color.
 #[derive(Clone, Default)]
 struct Shelf { apps: Arc<Mutex<Vec<(&'static str, &'static str, Option<u8>)>>>, lookups: Arc<Mutex<Vec<String>>> }
 
@@ -74,7 +71,6 @@ async fn a_new_dictation_brings_the_name_and_icon_in_both_directions() {
     desk.learns("com.example.clips", "Clips").await;
     phone.learns("cad.exe", "Cad").await;
     assert_eq!((desk.color("com.example.clips"), phone.color("cad.exe")), (Some(200), Some(40)));
-    // Once is enough, and what both have is never looked up.
     for _ in 0..3 { phone.dictate("com.example.clips"); phone.dictate("both"); desk.dictate("cad.exe"); }
     pause().await;
     link.flush().await;
@@ -104,8 +100,6 @@ async fn a_dictation_costs_the_same_as_without_names_and_icons() {
         costs.push(cost);
     }
     eprintln!("without {:?}, with {:?}", costs[0], costs[1]);
-    // The times and identifiers differ between runs, which moves a message by a byte or so.
-    // `link::format` compares the exact bytes.
     assert!((1..400).contains(&(costs[1][2] - costs[0][2])), "a plain icon is small");
     for index in [0, 1, 3, 4] { assert!(costs[0][index].abs_diff(costs[1][index]) <= 1, "{costs:?}"); }
 }

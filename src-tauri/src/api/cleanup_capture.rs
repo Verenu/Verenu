@@ -1,7 +1,3 @@
-//! Records the exact cleanup requests a dictation sends, for the opt-in dictation archive.
-//!
-//! Only request bodies are captured. API keys travel in headers and URLs built by
-//! the client, which never reach this module.
 use serde_json::{json, Value};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -19,8 +15,6 @@ pub(crate) async fn scope<F: Future>(calls: Option<Calls>, future: F) -> F::Outp
     }
 }
 
-/// Runs one cleanup attempt. A dropped attempt (timeout or cancel) stays in the
-/// record without a result, so it cannot look like a success.
 pub(crate) async fn attempt<F>(provider: &str, model: &str, purpose: &str, future: F) -> anyhow::Result<String>
 where
     F: Future<Output = anyhow::Result<String>>,
@@ -39,7 +33,6 @@ where
     }));
     let _timer = Timer;
     let result = future.await;
-    // The last call is this attempt, or its own retry: a dictation runs one at a time.
     update_last(|call| match &result {
         Ok(output) => {
             call["output"] = json!(output);
@@ -68,8 +61,6 @@ impl Drop for Timer {
     }
 }
 
-/// Closes the current call because its reply was rejected, and opens one for sending the
-/// same request again inside the same attempt.
 pub(crate) fn resend(rejected_output: Option<&str>, reason: &str) {
     let _ = CURRENT.try_with(|calls| {
         if let Ok(mut calls) = calls.lock() {
@@ -95,7 +86,6 @@ fn update_last(update: impl FnOnce(&mut Value)) {
     });
 }
 
-/// Attaches the body that is about to be sent. The closure only runs while recording.
 pub(crate) fn request(body: impl FnOnce() -> Value) {
     update_last(|call| call["request"] = body());
 }

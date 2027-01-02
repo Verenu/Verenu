@@ -53,7 +53,6 @@ class MainActivity : TauriActivity() {
       @JavascriptInterface
       fun imeVisible(): Boolean = this@MainActivity.imeVisible
 
-      /** For a page that was not there yet when the user tapped the notification. */
       @JavascriptInterface
       fun takeShowSync(): Boolean = showSync.getAndSet(false)
     }, "VerenuInsets")
@@ -96,7 +95,6 @@ class MainActivity : TauriActivity() {
     super.onNewIntent(intent)
     if (!shown && intent.getBooleanExtra(EXTRA_BACKGROUND_START, false)) moveTaskToBack(true)
     if (intent.getBooleanExtra(EXTRA_SHOW_SYNC, false)) openSync()
-    // A page that is still loading checks for updates by itself.
     if (intent.getBooleanExtra(EXTRA_SHOW_UPDATE, false)) {
       webView?.evaluateJavascript("window.dispatchEvent(new Event('verenu-show-update'))", null)
     }

@@ -1,9 +1,3 @@
-//! Changes the database for a new version before the app itself starts, and
-//! shows a small page when that takes a moment or fails.
-//!
-//! The page is an app of its own: no main window, tray, shortcuts or
-//! dictation, because all of those need the database. When the change is done
-//! the process starts again as the normal app.
 use crate::data::{db, db_upgrade, store};
 use crate::relaunch;
 use serde::Serialize;
@@ -14,13 +8,9 @@ use tauri::{Manager, State};
 
 const LABEL: &str = "update";
 const TITLE: &str = "Updating Verenu";
-/// A change that finishes within this time never opens a window.
 const QUIET: Duration = Duration::from_millis(900);
-/// Once the page is up it stays long enough to read.
 const SHOWN_FOR: Duration = Duration::from_millis(1600);
-/// How long the finished state stays before the app opens.
 const DONE_FOR: Duration = Duration::from_millis(900);
-/// The page asks to be shown when it is ready. Show it anyway after this.
 const PAGE_DEADLINE: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -37,11 +27,9 @@ enum Stage {
 struct Snapshot {
     stage: Stage,
     progress: Option<db_upgrade::Progress>,
-    /// The last start was cut off, so this one carries on.
     interrupted: bool,
     failure: Option<db_upgrade::Failure>,
     version: String,
-    /// The AppImage this update replaced is still there to go back to.
     can_open_previous: bool,
 }
 
@@ -77,11 +65,8 @@ impl Shared {
 
 type Work = Arc<Shared>;
 
-/// Returns the opened database when the change was quick, or `None` when there
-/// was nothing to do. Does not return when the page was needed.
 pub(crate) fn prepare_database(instance: impl Sized) -> Option<db::Db> {
     let folder = crate::app_data_dir();
-    // While data is being deleted there is no database to open.
     if !matches!(crate::legal_deletion::marker_path(&folder).try_exists(), Ok(false)) {
         return None;
     }
@@ -120,8 +105,6 @@ pub(crate) fn prepare_database(instance: impl Sized) -> Option<db::Db> {
     std::process::exit(0);
 }
 
-/// Runs the change on its own thread. `quick` gets the open database if it is
-/// still waiting; otherwise the database is closed for the next start.
 fn start(work: &Work, quick: Option<mpsc::SyncSender<Option<db::Db>>>) {
     let shared = work.clone();
     let reporter = work.clone();
@@ -129,8 +112,6 @@ fn start(work: &Work, quick: Option<mpsc::SyncSender<Option<db::Db>>>) {
         let result = db_upgrade::run(&shared.path, move |progress| reporter.update(|snapshot| snapshot.progress = Some(progress)));
         match result {
             Ok(opened) => {
-                // Nobody waits any more once the page is up. Close it first, so
-                // the next start finds the journal already put away.
                 if let Some(Err(mpsc::SendError(unused))) = quick.map(|quick| quick.send(Some(opened))) {
                     drop(unused);
                 }
@@ -196,7 +177,6 @@ async fn update_status_restore(work: State<'_, Work>) -> Result<(), String> {
     Ok(())
 }
 
-/// Keeps the damaged database on disk and starts with an empty one.
 #[tauri::command]
 async fn update_status_start_empty(app: tauri::AppHandle, work: State<'_, Work>) -> Result<(), String> {
     let damaged = {
@@ -212,7 +192,6 @@ async fn update_status_start_empty(app: tauri::AppHandle, work: State<'_, Work>)
     Ok(())
 }
 
-/// Puts the previous AppImage back in place and starts it.
 #[tauri::command]
 fn update_status_open_previous(app: tauri::AppHandle, work: State<'_, Work>) -> Result<(), String> {
     if work.stage() != Stage::Restored {
@@ -220,7 +199,6 @@ fn update_status_open_previous(app: tauri::AppHandle, work: State<'_, Work>) -> 
     }
     let (image, previous) = previous_appimage().ok_or("The previous version is no longer there.")?;
     std::fs::rename(previous, image).map_err(|error| format!("Could not put the previous version back: {error}"))?;
-    // Going back was a choice, so the older version must not call it a failure.
     crate::update_restart::forget();
     relaunch::request(&app, false);
     Ok(())
@@ -259,7 +237,6 @@ fn reveal(window: &tauri::WebviewWindow, work: &Work) {
     crate::update_restart::show_without_focus(window);
 }
 
-/// When to leave the page, given when it was shown and when the work ended.
 fn may_leave(shown_at: Option<Instant>, done_at: Option<Instant>, now: Instant) -> bool {
     done_at.is_some_and(|done| shown_at.is_none_or(|shown| now >= (shown + SHOWN_FOR).max(done + DONE_FOR)))
 }
@@ -272,7 +249,6 @@ fn show_page(work: Work) {
         .plugin(tauri_plugin_shell::init())
         .manage(work.clone())
         .setup(move |app| {
-            // For the theme. A page with default colors is better than none.
             if let Ok(settings) = store::SettingsHandle::open(app.handle()) {
                 app.manage(settings);
             }

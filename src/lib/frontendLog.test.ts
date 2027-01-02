@@ -1,25 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   createForwardLimiter,
-  formatForwardedArgs,
   formatForwardedValue,
   installFrontendLogForwarding,
 } from './frontendLog';
 
 describe('formatForwardedValue', () => {
-  it('names an Error by its type and message, without the stack', () => {
-    expect(formatForwardedValue(new TypeError('bad input'))).toBe('TypeError: bad input');
-  });
-
-  it('keeps strings and serializes objects', () => {
-    expect(formatForwardedValue('plain')).toBe('plain');
-    expect(formatForwardedValue({ code: 7 })).toBe('{"code":7}');
-  });
-
-  it('survives values JSON cannot encode', () => {
+  it('names errors without the stack, serializes objects, and survives cycles', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
-    expect(formatForwardedValue(cyclic)).toBe('[object Object]');
+    expect([new TypeError('bad input'), 'plain', { code: 7 }, cyclic].map(formatForwardedValue))
+      .toEqual(['TypeError: bad input', 'plain', '{"code":7}', '[object Object]']);
   });
 });
 

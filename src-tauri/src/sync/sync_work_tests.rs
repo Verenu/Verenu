@@ -1,5 +1,3 @@
-//! Sync must do work in proportion to what changed. These tests compare the
-//! change-log queries with a full scan and count SQLite work, not time.
 use super::super::protocol::SyncOp;
 use super::{engine, sync_store as store};
 use crate::data::db;
@@ -18,8 +16,6 @@ impl Rng {
     }
 }
 
-/// Few keys, so one row is updated, deleted, and restored many times. Tables
-/// share row ids, and timestamps repeat, so neither can stand in for the key.
 fn append(conn: &Connection, rng: &mut Rng, keys: u64) {
     let table = ["dictionary", "snippets", "transcriptions", "cleanup_cache"][rng.below(4) as usize];
     let op = if rng.below(4) == 0 { "delete" } else { "upsert" };
@@ -39,12 +35,10 @@ fn log_dump(conn: &Connection) -> Vec<String> {
         .unwrap().query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
 }
 
-/// Full-scan reference for `changes_since`.
 fn reference_page(conn: &Connection, after: i64, limit: i64) -> Vec<i64> {
     seqs(conn, "SELECT seq FROM (SELECT seq, MAX(seq) OVER (PARTITION BY table_name, row_uuid) AS latest FROM sync_log WHERE seq > ?1) WHERE seq = latest ORDER BY seq LIMIT ?2", params![after, limit])
 }
 
-/// Full-scan reference for `compact_log`: the rows it must remove.
 fn reference_removals(conn: &Connection) -> BTreeSet<i64> {
     let bound: Option<i64> = conn.query_row("SELECT MIN(send_cursor) FROM sync_peers WHERE needs_snapshot = 0", [], |row| row.get(0)).unwrap();
     seqs(conn, "SELECT seq FROM sync_log WHERE seq <= ?1 AND seq NOT IN (SELECT MAX(seq) FROM sync_log GROUP BY table_name, row_uuid)", [bound.unwrap_or(i64::MAX)]).into_iter().collect()
@@ -90,7 +84,6 @@ fn compaction_matches_a_full_scan_over_random_histories() {
             match rng.below(8) {
                 0 => store::upsert_peer(&conn, &peer, "Peer", "fingerprint").unwrap(),
                 1 => { store::remove_peer(&conn, &peer).unwrap(); }
-                // A cursor may stay behind, and a returning peer may lower the bound.
                 2..=4 => store::set_peer_send_position(&conn, &peer, rng.below(max as u64 + 1) as i64, false).unwrap(),
                 5 => store::set_peer_send_position(&conn, &peer, max, false).unwrap(),
                 6 => { conn.execute("DELETE FROM sync_log WHERE seq = (SELECT MAX(seq) FROM sync_log)", []).unwrap(); }
@@ -105,7 +98,6 @@ fn compaction_matches_a_full_scan_over_random_histories() {
     }
 }
 
-/// Runs `work` and returns the number of SQLite virtual machine steps, in tens.
 fn sqlite_steps(conn: &Connection, work: impl FnOnce()) -> u64 {
     unsafe extern "C" fn count(counter: *mut c_void) -> c_int {
         *counter.cast::<u64>() += 1;
@@ -171,8 +163,6 @@ fn received_receipts_do_not_rescan_retained_history() {
         sqlite_steps(&conn, || assert_eq!(engine::apply_ops(&conn, &receipts(50)).unwrap().applied, 100))
     };
     let (small, large) = (steps_with(10), steps_with(2_000));
-    // One check of the totals reads each retained row once, in under 100 steps.
-    // Checking after each of the 100 receipts would take 100 times that.
     assert!(large - small < 2_000 * 100 / 10, "{small} steps with little history, {large} with more");
 }
 

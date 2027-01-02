@@ -1,7 +1,6 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-/** PID files whose recorded process no longer exists. Read-only. */
 export async function stalePidFiles(dataDir) {
   if (!['linux', 'darwin'].includes(process.platform)) return [];
   const stale = [];

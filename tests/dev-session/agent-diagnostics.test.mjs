@@ -8,6 +8,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { invoke as agent } from '../../Agent-Skills/verenu-control/scripts/verenu-agent.mjs';
 import { startOwnedSession } from '../../scripts/verification/session.mjs';
 import { run } from '../../scripts/verification/process.mjs';
+import { connect } from './helpers/connect.mjs';
 
 const freePort = () => new Promise((resolve, reject) => {
   const server = http.createServer().once('error', reject).listen(0, '127.0.0.1', () => {
@@ -38,13 +39,7 @@ test('agents can see why dictation failed but never what was dictated', { timeou
     const generated = await run(process.execPath, ['scripts/dev-audio-fixtures.mjs', '--out', fixtures], { directory, name: 'audio-fixtures', timeout: 120_000 });
     assert.equal(generated.status, 'passed', 'Synthetic audio generation failed');
     session = await startOwnedSession({ id: `diagnostics-${randomUUID()}`, directory, fixtures });
-    const base = new URL(session.access.localAccessUrl).origin;
-    const request = (route, init = {}) => fetch(`${base}/__verenu_dev${route}`, { ...init, headers: { Authorization: `Bearer ${session.access.token}`, ...init.headers }, signal: AbortSignal.timeout(120_000) });
-    const invoke = async (command, args = {}) => {
-      const response = await request('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
-      assert.equal(response.status, 200, command);
-      return response.json();
-    };
+    const { invoke, request } = connect(session.access);
     const consent = await invoke('get_consent_state');
     await invoke('accept_legal', { termsVersion: consent.termsVersion, privacyVersion: consent.privacyVersion });
     await invoke('set_dev_logging_enabled', { enabled: true });
@@ -94,7 +89,6 @@ test('agents can see why dictation failed but never what was dictated', { timeou
       const log = (await fs.readFile(path.join(session.directory, 'data', 'logs', file), 'utf8')).toLowerCase();
       for (const secret of secrets.slice(0, 3)) assert.ok(!log.includes(secret), `"${secret}" reached a log file`);
     }
-    // The text exists, and only the command for it returns it.
     const page = await agent('history.page', { start: '2000-01-01', end: '2100-01-01', include_text: true });
     assert.ok(page.rows.some(({ raw_text }) => raw_text.includes('otter')));
   } finally {

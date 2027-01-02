@@ -3,19 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
-
-const accessFile = process.env.VERENU_SESSION_ACCESS_FILE;
-if (!accessFile) throw new Error('Set VERENU_SESSION_ACCESS_FILE to a running dev session access.json.');
-const access = JSON.parse(await fs.readFile(accessFile, 'utf8'));
-const base = new URL(access.localAccessUrl).origin;
-async function invoke(command, args = {}) {
-  const response = await fetch(`${base}/__verenu_dev/invoke`, {
-    method: 'POST', headers: { Authorization: `Bearer ${access.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command, args }),
-  });
-  assert.equal(response.status, 200, command);
-  return response.json();
-}
+import { access, accessFile, invoke } from './helpers/session.mjs';
 
 test('cleanup style prompts edit independently, audit, persist, and reset', { timeout: 120_000 }, async () => {
   const previous = await invoke('get_setting', { key: 'style_prompt_instructions' });

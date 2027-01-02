@@ -57,7 +57,6 @@ it('refreshes history consumers only after a sync commits, including counter-onl
   expect(refresh).not.toHaveBeenCalled();
   handler({ payload: { state: 'synced' } });
   expect(refresh).toHaveBeenCalledTimes(1);
-  // A link that stays open reports what arrives without another state.
   handlers.get('verenu:sync-data-changed')!({ payload: { tables: ['history'] } });
   expect(refresh).toHaveBeenCalledTimes(2);
   cleanup();
@@ -106,7 +105,6 @@ it('announces a new pair once, and not a device that was paired again or failed'
   result({ uuid: 'a', ok: true, name: 'Laptop', new: false, muting: false });
   expect(syncStore.paired).toBeNull();
   result({ uuid: 'a', ok: true, name: 'Laptop', new: true, muting: true });
-  // The device that typed the code reports the same pair a second time, without details.
   result({ uuid: 'a', ok: true, message: 'Paired with Laptop' });
   expect(syncStore.paired).toEqual({ uuid: 'a', name: 'Laptop', muting: true });
   syncStore.paired = null;

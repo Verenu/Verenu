@@ -11,7 +11,6 @@
   }: {
     label: string;
     open?: boolean;
-    /** Id of the revealed region, so a test or `aria-controls` consumer can find it. */
     id: string;
     class?: string;
     children: Snippet;

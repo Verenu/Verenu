@@ -20,42 +20,21 @@ const expected = 'The model picker opens from the keyboard, retains focus, and c
     await trigger.waitFor({ state: 'visible', timeout: TIMEOUT });
     await trigger.focus();
     await page.keyboard.press('Enter');
-    const opened = await page.waitForFunction(() => document.querySelector('.picker-card') != null, null, { timeout: TIMEOUT }).then(() => true).catch(() => false);
-    if (!opened) failures.push('Enter did not open the model picker');
-    let initialInside = false;
-    if (opened) {
-      initialInside = await page.evaluate(() => document.querySelector('.picker-card')?.contains(document.activeElement) ?? false);
-      if (!initialInside) failures.push('focus did not enter the model picker');
-    }
-
-    let tabCycles = 0;
-    if (initialInside) {
-      await page.keyboard.press('Tab');
-      tabCycles = 1;
-      if (!await page.evaluate(() => document.activeElement && document.activeElement !== document.body && document.activeElement !== document.documentElement)) failures.push('Tab navigation left focus on the document body');
-    }
-
-    let closedWithEscape = false;
-    if (opened) {
-      await page.keyboard.press('Escape');
-      closedWithEscape = await page.waitForFunction(() => !document.querySelector('.picker-card'), null, { timeout: TIMEOUT }).then(() => true).catch(() => false);
-      if (!closedWithEscape) failures.push('Escape did not close the model picker');
-    }
-    let restored = false;
-    if (closedWithEscape) {
-      await page.waitForFunction(() => document.activeElement?.matches('.tile-btn-primary'), null, { timeout: TIMEOUT }).catch(() => {});
-      restored = await trigger.evaluate((element) => document.activeElement === element).catch(() => false);
-      if (!restored) failures.push('focus did not return to the model picker trigger after Escape');
-    }
+    await page.locator('.picker-card').waitFor({ timeout: TIMEOUT });
+    if (!await page.evaluate(() => document.querySelector('.picker-card').contains(document.activeElement))) failures.push('focus did not enter the model picker');
+    await page.keyboard.press('Tab');
+    if (await page.evaluate(() => [null, document.body, document.documentElement].includes(document.activeElement))) failures.push('Tab navigation left focus on the document body');
+    await page.keyboard.press('Escape');
+    await page.locator('.picker-card').waitFor({ state: 'detached', timeout: TIMEOUT });
+    await page.waitForFunction(() => document.activeElement?.matches('.tile-btn-primary'), null, { timeout: TIMEOUT }).catch(() => {});
+    if (!await trigger.evaluate((element) => document.activeElement === element)) failures.push('focus did not return to the model picker trigger after Escape');
 
     finish({
       status: failures.length ? 'failed' : 'passed',
       expected,
       observed: failures.length ? failures.join('; ') : 'The model picker opened, retained keyboard focus, and closed via Escape',
       regressionArea: 'settings keyboard interaction and focus management',
-      measurements: { tabCycles, closedWithEscape, focusRestored: restored },
       failureKind: failures.length ? 'product' : null,
-      regressionStatus: 'unknown',
     });
   } catch (error) {
     finish({ status: 'failed', expected, observed: message(error), regressionArea: 'focus-flow test execution', failureKind: 'infrastructure' });

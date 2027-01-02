@@ -8,13 +8,11 @@
     choices: Choice[];
     value: string;
     onpick: (id: string) => void;
-    /** Opens the prompt behind a choice. Leave it out where the prompt cannot be edited. */
     onedit?: (id: string, event: MouseEvent) => void;
     editLabel?: (choice: Choice) => string;
   } = $props();
 </script>
 
-<!-- The same sentence at every setting, one under the other, so the difference is the only thing that moves. -->
 <div class="style-grid" role="group" aria-label={label}>
   {#each choices as choice (choice.id)}
     <div class="style-card-wrap" class:editable={onedit} class:chosen={value === choice.id}>
@@ -56,10 +54,8 @@
   .style-card.active .style-card-title { font-weight: 600; }
   .style-card.active .style-sample { color: var(--ink-strong); }
 
-  /* The chosen row keeps its pencil. The others show theirs when pointed at or focused. */
   .style-edit { position: absolute; top: 50%; right: 8px; translate: 0 -50%; opacity: 0; transition: opacity var(--ui-duration-fast) var(--ui-ease-out), background-color var(--ui-duration-fast) var(--ui-ease-out); }
   .chosen .style-edit, .style-card-wrap:hover .style-edit, .style-card-wrap:focus-within .style-edit { opacity: 1; }
-  /* A finger has no pointer to find a hidden button with, so a hidden one must not take the tap. */
   @media (hover: none) { .style-card-wrap:not(.chosen, :focus-within) .style-edit { pointer-events: none; } }
 
   @container style-choices (max-width: 560px) {

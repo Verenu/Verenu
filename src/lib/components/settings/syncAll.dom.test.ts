@@ -21,7 +21,6 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); invoke.mockReset(); });
 
-// Both links are back by the time the page looks, so no row says that anything went wrong.
 it('says which devices failed when all of them sync', async () => {
   invoke.mockImplementation(async (command: string) => {
     if (command === 'sync_get_status') return status;

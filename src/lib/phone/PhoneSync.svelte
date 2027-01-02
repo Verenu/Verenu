@@ -14,35 +14,25 @@
   import { unfold } from '../motion';
   import { haptic } from './native';
 
-  /** Sync on a phone: does it work, which devices, and one way to add another. The rest waits in sheets. */
   let { status, summary, peers, nearby, suggested, linkable, now, mutes, name, startingUuid, syncingUuid, restarting, onrestart, pairing, confirming, notices, muting,
     onlook, onname, onpair, onpaired, onsync, onstep, onsaved }: {
     status: SyncStatus | null;
     summary: SyncSummary | null;
     peers: PairedDevice[];
     nearby: DiscoveredDevice[];
-    /** Known through a paired device. */
     suggested: Introduction[];
-    /** The same, but not suggested any more. */
     linkable: Introduction[];
     now: number;
-    /** This phone mutes the others while it records. */
     mutes: boolean;
-    /** What other devices call this one. */
     name: string;
     startingUuid: string;
     syncingUuid: string;
     restarting: boolean;
-    /** Starts sync on this phone again. */
     onrestart: () => void;
-    /** A pairing code is on screen. */
     pairing: boolean;
-    /** The question about removing a device is open above this. */
     confirming: boolean;
-    /** What just happened, shown on whatever is in front. */
     notices: Snippet;
     muting: Snippet;
-    /** Someone opened a sheet, so good news on the page has been seen. */
     onlook: () => void;
     onname: (name: string) => Promise<boolean>;
     onpair: (device: DiscoveredDevice) => void;
@@ -64,13 +54,10 @@
   const device = $derived(peers.find((peer) => peer.uuid === openUuid) ?? null);
   const view = $derived(device ? describeDevice(device, now) : null);
   const working = $derived(!!device && (syncingUuid === device.uuid || device.state === 'syncing'));
-  /** The rows already say when each device last synced. */
   const detail = $derived(summary && (summary.tone === 'quiet' || !ready || (summary.tone === 'warn' && !peers.some((peer) => needsAction(describeDevice(peer, now).tone)))) ? summary.detail : '');
   const adding = $derived(sheet === 'add' || sheet === 'tips' || sheet === 'tailscale');
 
-  // The code takes over from the sheet that asked for it.
   $effect(() => { if (pairing && adding) sheet = null; });
-  // So does a device that was paired from the other side.
   let known = 0;
   $effect(() => { if (peers.length > known && adding) sheet = null; known = peers.length; });
 

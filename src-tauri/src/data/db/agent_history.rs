@@ -1,8 +1,7 @@
-//! Supported, bounded historical reads. No arbitrary SQL or duplicated text storage.
-use super::{lock_conn, Db};
+use super::{lock_conn, query_all, Db};
 use anyhow::{bail, Result};
 use chrono::NaiveDate;
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -65,49 +64,52 @@ pub fn agent_history_page(db: &Db, query: HistoryPage) -> Result<Value> {
         bail!("limit must be 1..500; after_id must be nonnegative");
     }
     let conn = lock_conn(db)?;
-    // Text columns are not selected at all without explicit permission.
     let columns = if query.include_text {
         "raw_text, clean_text"
     } else {
         "NULL, NULL"
     };
-    let mut stmt = conn.prepare(&format!("SELECT id, created_at, context_id, app_name, api_used, {columns}
-        FROM transcriptions WHERE created_at >= ?1 AND created_at < ?2 AND id > ?3 ORDER BY id LIMIT ?4"))?;
-    let rows = stmt
-        .query_map(
-            params![
-                query.range.start,
-                query.range.end,
-                query.after_id,
-                query.limit + 1
-            ],
-            |r| {
-                Ok(HistoryRow {
-                    id: r.get(0)?,
-                    created_at: r.get(1)?,
-                    context_id: r.get(2)?,
-                    app_name: r.get(3)?,
-                    api_used: r.get(4)?,
-                    raw_text: r.get(5)?,
-                    clean_text: r.get(6)?,
-                })
-            },
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rows = query_all(
+        &conn,
+        &format!("SELECT id, created_at, context_id, app_name, api_used, {columns}
+        FROM transcriptions WHERE created_at >= ?1 AND created_at < ?2 AND id > ?3 ORDER BY id LIMIT ?4"),
+        params![query.range.start, query.range.end, query.after_id, query.limit + 1],
+        |r| {
+            Ok(HistoryRow {
+                id: r.get(0)?,
+                created_at: r.get(1)?,
+                context_id: r.get(2)?,
+                app_name: r.get(3)?,
+                api_used: r.get(4)?,
+                raw_text: r.get(5)?,
+                clean_text: r.get(6)?,
+            })
+        },
+    )?;
     let has_more = rows.len() > query.limit as usize;
-    let rows = rows
-        .into_iter()
-        .take(query.limit as usize)
-        .collect::<Vec<_>>();
+    rows.truncate(query.limit as usize);
     Ok(json!({"next_after_id": rows.last().map(|r| r.id), "has_more": has_more, "rows": rows}))
+}
+
+fn retained_history(conn: &Connection, range: &HistoryRange) -> Result<(i64, Option<String>, Option<String>)> {
+    Ok(conn.query_row(
+        "SELECT count(*), min(created_at), max(created_at) FROM transcriptions WHERE created_at >= ?1 AND created_at < ?2",
+        params![range.start, range.end], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?)
+}
+
+fn app_context_counts(conn: &Connection, range: &HistoryRange, limit: i64) -> Result<Vec<Value>> {
+    query_all(
+        conn,
+        "SELECT app_name, context_id, count(*) FROM transcriptions WHERE created_at >= ?1 AND created_at < ?2 GROUP BY app_name, context_id ORDER BY count(*) DESC, app_name, context_id LIMIT ?3",
+        params![range.start, range.end, limit],
+        |r| Ok(json!({"app_name": r.get::<_, Option<String>>(0)?, "context_id": r.get::<_, Option<i64>>(1)?, "count": r.get::<_, i64>(2)?})),
+    )
 }
 
 pub fn agent_history_report(db: &Db, range: HistoryRange) -> Result<Value> {
     range.validate()?;
     let conn = lock_conn(db)?;
-    let (count, oldest, newest): (i64, Option<String>, Option<String>) = conn.query_row(
-        "SELECT count(*), min(created_at), max(created_at) FROM transcriptions WHERE created_at >= ?1 AND created_at < ?2",
-        params![range.start, range.end], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let (count, oldest, newest) = retained_history(&conn, &range)?;
     let mut stmt = conn.prepare("SELECT raw_text, clean_text FROM transcriptions WHERE created_at >= ?1 AND created_at < ?2 ORDER BY created_at LIMIT 100000")?;
     let mut rows = stmt.query(params![range.start, range.end])?;
     let mut signals = BTreeMap::<&str, u64>::new();
@@ -125,8 +127,7 @@ pub fn agent_history_report(db: &Db, range: HistoryRange) -> Result<Value> {
         };
         *signals.entry(signal).or_default() += 1;
     }
-    let mut apps = conn.prepare("SELECT app_name, context_id, count(*) FROM transcriptions WHERE created_at >= ?1 AND created_at < ?2 GROUP BY app_name, context_id ORDER BY count(*) DESC, app_name, context_id LIMIT 10")?;
-    let apps = apps.query_map(params![range.start, range.end], |r| Ok(json!({"app_name": r.get::<_, Option<String>>(0)?, "context_id": r.get::<_, Option<i64>>(1)?, "count": r.get::<_, i64>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let apps = app_context_counts(&conn, &range, 10)?;
     Ok(
         json!({"retained_count": count, "oldest": oldest, "newest": newest, "signals": signals,
         "scanned": count.min(100000), "truncated": count > 100000, "top_app_contexts": apps,
@@ -134,31 +135,23 @@ pub fn agent_history_report(db: &Db, range: HistoryRange) -> Result<Value> {
     )
 }
 
-/// Aggregate retained metadata without reading dictated text.
 pub fn agent_history_usage(db: &Db, range: HistoryRange) -> Result<Value> {
     range.validate()?;
     let conn = lock_conn(db)?;
-    let (count, oldest, newest): (i64, Option<String>, Option<String>) = conn.query_row(
-        "SELECT count(*), min(created_at), max(created_at) FROM transcriptions WHERE created_at >= ?1 AND created_at < ?2",
-        params![range.start, range.end], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    let mut stmt = conn.prepare("SELECT app_name, context_id, count(*) FROM transcriptions WHERE created_at >= ?1 AND created_at < ?2 GROUP BY app_name, context_id ORDER BY count(*) DESC, app_name, context_id LIMIT 501")?;
-    let rows = stmt.query_map(params![range.start, range.end], |r| Ok(json!({
-        "app_name": r.get::<_, Option<String>>(0)?, "context_id": r.get::<_, Option<i64>>(1)?, "count": r.get::<_, i64>(2)?
-    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let (count, oldest, newest) = retained_history(&conn, &range)?;
+    let mut rows = app_context_counts(&conn, &range, 501)?;
     let truncated = rows.len() > 500;
+    rows.truncate(500);
     Ok(json!({"retained_count": count, "oldest": oldest, "newest": newest,
-        "truncated": truncated, "app_contexts": rows.into_iter().take(500).collect::<Vec<_>>(),
+        "truncated": truncated, "app_contexts": rows,
         "limits": "Retained history only. Application identifiers do not identify browser websites."}))
 }
 
-/// Stages a stored dictation log can name.
 const LOG_STAGES: &[&str] = &[
     "capture", "vad", "preprocessing", "transcription", "dual_transcription", "cleanup",
     "formatting", "insertion", "clipboard",
 ];
 
-/// The parts of a stored dictation log that agents may read. The log is JSON that other
-/// versions of Verenu wrote, so anything not named here is dropped.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct StoredLog {
@@ -177,11 +170,9 @@ struct StoredStage {
     model: Option<String>,
 }
 
-/// Delivered dictations from history without their text, newest first.
 pub fn stored_dictations(db: &Db, since_ms: u64, limit: usize, problems_only: bool, skip: &[i64]) -> Result<Vec<Value>> {
     use crate::system::dictation_records::{app, id};
     let conn = lock_conn(db)?;
-    // The text columns are not selected.
     let mut stmt = conn.prepare("SELECT t.id, CAST(strftime('%s', t.created_at) AS INTEGER), t.words, t.duration_ms, t.api_used, t.app_name, t.context_id, l.payload
         FROM transcriptions t LEFT JOIN dictation_logs l ON l.transcription_id = t.id
         WHERE CAST(strftime('%s', t.created_at) AS INTEGER) * 1000 >= ?1 ORDER BY t.created_at DESC, t.id DESC LIMIT 1000")?;
@@ -245,8 +236,6 @@ pub fn diagnostic_retention(db: &Db, days: Option<u32>) -> Result<u32> {
     if days == 0 {
         tx.execute("DELETE FROM diagnostic_daily_failures", [])?;
     } else {
-        // The journal stores UTC date buckets. Count today as one of the
-        // requested retention days so the table never keeps an extra bucket.
         let cutoff_days = days - 1;
         tx.execute(
             "DELETE FROM diagnostic_daily_failures WHERE day < date('now', ?1)",
@@ -273,15 +262,15 @@ pub fn diagnostic_top(db: &Db, range: HistoryRange) -> Result<Value> {
     range.validate()?;
     let days = diagnostic_retention(db, None)?;
     let conn = lock_conn(db)?;
-    let mut stmt = conn.prepare(
+    let groups = query_all(
+        &conn,
         "SELECT subsystem, fingerprint, sum(count), min(day), max(day)
         FROM diagnostic_daily_failures WHERE day >= ?1 AND day < ?2 GROUP BY subsystem, fingerprint
         ORDER BY sum(count) DESC, subsystem, fingerprint LIMIT 10",
-    )?;
-    let groups = stmt.query_map(params![range.start, range.end], |r| Ok(json!({
+        params![range.start, range.end], |r| Ok(json!({
         "subsystem": r.get::<_, String>(0)?, "fingerprint": r.get::<_, String>(1)?, "count": r.get::<_, i64>(2)?,
         "first_day": r.get::<_, String>(3)?, "last_day": r.get::<_, String>(4)?
-    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    })))?;
     let oldest: Option<String> =
         conn.query_row("SELECT min(day) FROM diagnostic_daily_failures", [], |r| {
             r.get(0)
@@ -295,12 +284,20 @@ pub fn diagnostic_top(db: &Db, range: HistoryRange) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn range() -> HistoryRange {
-        HistoryRange {
-            start: "2000-01-01".into(),
-            end: "2100-01-01".into(),
-        }
+    use crate::data::db::{insert_transcription_returning, open, tests::{remove_db, temp_db_path}};
+
+    fn between(start: &str, end: &str) -> HistoryRange {
+        HistoryRange { start: start.into(), end: end.into() }
     }
+
+    fn range() -> HistoryRange {
+        between("2000-01-01", "2100-01-01")
+    }
+
+    fn say(db: &Db, raw: &str, clean: &str, app: Option<&str>) {
+        insert_transcription_returning(db, raw, clean, 1, 1000, "synthetic", app, None).unwrap();
+    }
+
     #[test]
     fn agent_history_json_boundary_rejects_unknowns_and_defaults_to_no_text() {
         let query: HistoryPage =
@@ -315,75 +312,31 @@ mod tests {
     }
     #[test]
     fn agent_history_is_explicit_paginated_and_does_not_call_changes_errors() {
-        let db = super::super::open(":memory:").unwrap();
+        let db = open(":memory:").unwrap();
         for (raw, clean) in [("hello", "Hello"), ("a  b", "a b"), ("hi", "good morning")] {
-            super::super::insert_transcription_returning(
-                &db,
-                raw,
-                clean,
-                1,
-                1000,
-                "synthetic",
-                None,
-                None,
-            )
-            .unwrap();
+            say(&db, raw, clean, None);
         }
         let report = agent_history_report(&db, range()).unwrap();
         assert_eq!(report["signals"]["capitalization_only_change"], 1);
         assert_eq!(report["signals"]["spacing_only_change"], 1);
-        let page = agent_history_page(
-            &db,
-            HistoryPage {
-                range: range(),
-                after_id: 0,
-                limit: 1,
-                include_text: false,
-            },
-        )
-        .unwrap();
-        assert_eq!(page["has_more"], true);
-        assert!(page["rows"][0].get("raw_text").is_none());
-        let next = agent_history_page(
-            &db,
-            HistoryPage {
-                range: range(),
-                after_id: page["next_after_id"].as_i64().unwrap(),
-                limit: 10,
-                include_text: true,
-            },
-        )
-        .unwrap();
+        let page = |after_id, limit, include_text| {
+            agent_history_page(&db, HistoryPage { range: range(), after_id, limit, include_text }).unwrap()
+        };
+        let first = page(0, 1, false);
+        assert_eq!(first["has_more"], true);
+        assert!(first["rows"][0].get("raw_text").is_none());
+        let next = page(first["next_after_id"].as_i64().unwrap(), 10, true);
         assert_eq!(next["rows"].as_array().unwrap().len(), 2);
         assert_eq!(next["rows"][0]["raw_text"], "a  b");
-        assert_eq!(
-            agent_history_report(
-                &db,
-                HistoryRange {
-                    start: "2100-01-01".into(),
-                    end: "2100-02-01".into()
-                }
-            )
-            .unwrap()["retained_count"],
-            0
-        );
-        assert!(agent_history_report(
-            &db,
-            HistoryRange {
-                start: "bad".into(),
-                end: "bad".into()
-            }
-        )
-        .is_err());
+        let later = agent_history_report(&db, between("2100-01-01", "2100-02-01")).unwrap();
+        assert_eq!(later["retained_count"], 0);
+        assert!(agent_history_report(&db, between("bad", "bad")).is_err());
     }
     #[test]
     fn usage_aggregates_retained_application_metadata_without_text() {
-        let db = super::super::open(":memory:").unwrap();
+        let db = open(":memory:").unwrap();
         for app in ["example-app", "example-app", "browser"] {
-            super::super::insert_transcription_returning(
-                &db, "synthetic private raw", "synthetic private clean", 1, 1000,
-                "synthetic", Some(app), None,
-            ).unwrap();
+            say(&db, "synthetic private raw", "synthetic private clean", Some(app));
         }
         let usage = agent_history_usage(&db, range()).unwrap();
         assert_eq!(usage["retained_count"], 3);
@@ -394,18 +347,8 @@ mod tests {
     }
     #[test]
     fn diagnostic_journal_is_opt_in_and_disable_clears_without_touching_history() {
-        let db = super::super::open(":memory:").unwrap();
-        super::super::insert_transcription_returning(
-            &db,
-            "public synthetic",
-            "Public synthetic",
-            1,
-            1000,
-            "synthetic",
-            None,
-            None,
-        )
-        .unwrap();
+        let db = open(":memory:").unwrap();
+        say(&db, "public synthetic", "Public synthetic", None);
         record_diagnostic_failure(&db, "cleanup", "hash").unwrap();
         assert_eq!(diagnostic_top(&db, range()).unwrap()["top_ten"], json!([]));
         diagnostic_retention(&db, Some(90)).unwrap();
@@ -426,7 +369,7 @@ mod tests {
 
     #[test]
     fn diagnostic_retention_keeps_only_the_requested_number_of_utc_days() {
-        let db = super::super::open(":memory:").unwrap();
+        let db = open(":memory:").unwrap();
         lock_conn(&db)
             .unwrap()
             .execute(
@@ -445,26 +388,15 @@ mod tests {
 
     #[test]
     fn agent_history_reopen_preserves_history_policy_and_prunes_old_events() {
-        let path =
-            std::env::temp_dir().join(format!("verenu-agent-test-{}.db", uuid::Uuid::new_v4()));
+        let path = temp_db_path("agent-test");
         {
-            let db = super::super::open(path.to_str().unwrap()).unwrap();
-            super::super::insert_transcription_returning(
-                &db,
-                "public synthetic",
-                "Public synthetic",
-                1,
-                1000,
-                "synthetic",
-                None,
-                None,
-            )
-            .unwrap();
+            let db = open(&path).unwrap();
+            say(&db, "public synthetic", "Public synthetic", None);
             diagnostic_retention(&db, Some(90)).unwrap();
             record_diagnostic_failure(&db, "cleanup", "current").unwrap();
             lock_conn(&db).unwrap().execute("INSERT INTO diagnostic_daily_failures(day,subsystem,fingerprint) VALUES('2000-01-01','cleanup','expired')", []).unwrap();
         }
-        let db = super::super::open(path.to_str().unwrap()).unwrap();
+        let db = open(&path).unwrap();
         assert_eq!(
             agent_history_report(&db, range()).unwrap()["retained_count"],
             1
@@ -474,6 +406,6 @@ mod tests {
         assert_eq!(report["top_ten"].as_array().unwrap().len(), 1);
         assert_eq!(report["top_ten"][0]["fingerprint"], "current");
         drop(db);
-        std::fs::remove_file(path).unwrap();
+        remove_db(&path);
     }
 }

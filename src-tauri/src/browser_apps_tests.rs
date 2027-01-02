@@ -151,7 +151,6 @@ fn ardia_on_linux_is_found_in_the_data_folder() {
 
 #[test]
 fn ardia_on_linux_keeps_using_an_earlier_profile() {
-    // The folder alone does not count. Ardia looks for the file that a used profile has.
     let fixture = fixture(Platform::Linux, &["ardia"]);
     let host = Path::new("/opt/Verenu");
     fixture.places.register(host, &apps()).unwrap();
@@ -229,7 +228,6 @@ fn the_host_path_fits_each_kind_of_package() {
         assert_eq!(host("/tmp/.mount_x/usr/bin/Verenu", image, Some("/tmp/.mount_x"), true), Ok("/home/user/Verenu.AppImage".into()));
     }
     assert!(host("/tmp/.mount_x/usr/bin/Verenu", None, Some("/tmp/.mount_x"), true).is_err());
-    // Installed copies ignore the variables another AppImage left behind.
     for (exe, appdir) in [("/opt/verenu/usr/bin/Verenu", "/opt/verenu"), ("/usr/bin/Verenu", "/tmp/.mount_other")] {
         assert_eq!(host(exe, Some("/apps/Other.AppImage"), Some(appdir), false), Ok(exe.into()));
         assert_eq!(host(exe, None, None, false), Ok(exe.into()));

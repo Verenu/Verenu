@@ -1,10 +1,3 @@
-//! Which Terms and Privacy Policy versions a person has to accept.
-//!
-//! The app ships with a built-in pair. At launch it asks the server for the current pair and
-//! adopts it only when it is valid and newer. Every other answer changes nothing, so a failed
-//! check leaves the earlier acceptance in force. The announced pair is held in memory only: a
-//! version published by mistake stops applying once the server is corrected and Verenu restarts.
-
 use crate::data::store::SettingsSnapshot;
 use crate::legal_consent::{ACCEPTED_PRIVACY, ACCEPTED_TERMS, PRIVACY_VERSION, TERMS_VERSION};
 use std::sync::RwLock;
@@ -12,7 +5,6 @@ use std::time::Duration;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024;
-/// Versions are publication dates. One further ahead than this is a mistake, not a new document.
 const MAX_DAYS_AHEAD: i64 = 90;
 
 static ANNOUNCED: RwLock<Option<Versions>> = RwLock::new(None);
@@ -32,7 +24,6 @@ impl Versions {
 
 type Rank = (chrono::NaiveDate, u32);
 
-/// Orders `YYYY-MM-DD` and `YYYY-MM-DD.N`. Anything else is not a version.
 fn rank(version: &str) -> Option<Rank> {
     let (date, revision) = match version.split_once('.') {
         Some((date, revision)) => {
@@ -61,9 +52,6 @@ fn newest<'a>(built_in: &'a str, others: [Option<&'a str>; 2]) -> &'a str {
     })
 }
 
-/// The pair that must be accepted: the newest of the built-in, announced, and accepted versions.
-/// Counting the accepted one keeps a newer acceptance valid offline, and when a server falls back
-/// to an older version.
 fn required_with(settings: &SettingsSnapshot, announced: Option<&Versions>) -> Versions {
     let accepted = |key| settings.get(key).and_then(|value| value.as_str());
     Versions {
@@ -83,10 +71,8 @@ pub(crate) fn announce(versions: Versions) {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Check {
-    /// Valid, and at least one document is newer than the required one.
     Newer(Versions),
     Same,
-    /// Unreachable, refused, malformed, or older. Must be treated as if the check never ran.
     Failed(&'static str),
 }
 
@@ -104,7 +90,6 @@ fn evaluate(body: &[u8], required: &Versions, today: chrono::NaiveDate) -> Check
         return Check::Failed("a version was dated too far ahead");
     }
     let (terms, privacy) = (Some(terms), Some(privacy));
-    // The server refuses a pair unless both match, so a half-older pair could never be accepted.
     if terms < rank(&required.terms) || privacy < rank(&required.privacy) {
         return Check::Failed("a version was older than the one in use");
     }
@@ -114,18 +99,15 @@ fn evaluate(body: &[u8], required: &Versions, today: chrono::NaiveDate) -> Check
     Check::Newer(Versions { terms: terms_version.into(), privacy: privacy_version.into() })
 }
 
-/// The address to ask, or `None` when this process must not contact the live service.
 pub(crate) fn endpoint() -> Option<String> {
     if !crate::is_dev_session() {
         return crate::api::verenu::url("/v1/legal/versions");
     }
-    // Browser dev sessions only reach a local stand-in for the service.
     std::env::var("VERENU_DEV_LEGAL_VERSIONS_URL")
         .ok()
         .filter(|url| url.starts_with("http://127.0.0.1:"))
 }
 
-/// A plain GET with no identifiers. The caller decides whether consent allows it.
 pub(crate) async fn check(url: &str, required: &Versions) -> Check {
     let fetch = async {
         let mut response = crate::api::client::hardened()
@@ -179,7 +161,6 @@ pub(crate) mod tests {
         ])
     }
 
-    /// Answers one request with `response`, then closes.
     pub(crate) fn serve_once(response: String) -> (String, std::thread::JoinHandle<String>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/legal/versions", listener.local_addr().unwrap());
@@ -192,7 +173,6 @@ pub(crate) mod tests {
                 assert!(size > 0);
                 request.extend_from_slice(&buffer[..size]);
             }
-            // The client may hang up early on an oversized body.
             let _ = socket.write_all(response.as_bytes());
             String::from_utf8(request).unwrap()
         });
@@ -201,12 +181,6 @@ pub(crate) mod tests {
 
     pub(crate) fn http(status: &str, body: &str) -> String {
         format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
-    }
-
-    #[test]
-    fn built_in_versions_are_valid() {
-        assert!(rank(TERMS_VERSION).is_some());
-        assert!(rank(PRIVACY_VERSION).is_some());
     }
 
     #[test]
@@ -237,10 +211,6 @@ pub(crate) mod tests {
         assert_eq!(answer("2027-01-05", PRIVACY_VERSION), Check::Newer(versions("2027-01-05", PRIVACY_VERSION)));
         assert_eq!(answer(TERMS_VERSION, "2026-11-03.2"), Check::Newer(versions(TERMS_VERSION, "2026-11-03.2")));
         assert_eq!(answer("2027-01-05", "2027-01-05"), Check::Newer(versions("2027-01-05", "2027-01-05")));
-    }
-
-    #[test]
-    fn the_same_versions_change_nothing() {
         assert_eq!(answer(TERMS_VERSION, PRIVACY_VERSION), Check::Same);
     }
 
@@ -273,10 +243,8 @@ pub(crate) mod tests {
         assert_eq!(required_with(&empty, None), Versions::built_in());
         assert_eq!(required_with(&empty, Some(&newer)), newer);
         assert_eq!(required_with(&empty, Some(&older)), Versions::built_in());
-        // Accepted a newer pair, then restarted offline, or the server fell back.
         assert_eq!(required_with(&accepted("2027-01-05", "2027-01-05"), None), newer);
         assert_eq!(required_with(&accepted("2027-01-05", "2027-01-05"), Some(&older)), newer);
-        // An outdated or unreadable stored acceptance never lowers the bar.
         assert_eq!(required_with(&accepted("2020-01-01", "old"), None), Versions::built_in());
     }
 

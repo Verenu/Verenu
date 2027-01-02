@@ -3,15 +3,7 @@ use crate::pipeline::stages_cleanup::run_cleanup_and_snippets_for_db;
 use crate::pipeline::TranscriptCandidate;
 use std::io::{Read, Write};
 
-#[derive(Clone, Copy)]
-struct Call {
-    max_tokens: usize,
-    generated: usize,
-}
-
-/// An OpenAI-style provider that merges by returning `merged`, and cuts the
-/// reply at the request's `max_tokens` as real providers do.
-fn token_limited_provider(merged: String, tokens: usize) -> (String, Arc<Mutex<Vec<Call>>>) {
+fn token_limited_provider(merged: String, tokens: usize) -> (String, Arc<Mutex<Vec<usize>>>) {
     crate::legal_consent::enable_test_consent();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -35,10 +27,7 @@ fn token_limited_provider(merged: String, tokens: usize) -> (String, Arc<Mutex<V
             };
             let max_tokens = body["max_tokens"].as_u64().unwrap() as usize;
             let generated = tokens.min(max_tokens);
-            seen.lock().unwrap().push(Call {
-                max_tokens,
-                generated,
-            });
+            seen.lock().unwrap().push(generated);
             let kept = merged.chars().count() * generated / tokens;
             let reply = serde_json::json!({
                 "choices": [{
@@ -58,8 +47,7 @@ fn token_limited_provider(merged: String, tokens: usize) -> (String, Arc<Mutex<V
     (url, calls)
 }
 
-/// Merges two transcripts that differ in one word through three cleanup models.
-async fn merge(spoken: &str, heard: (&str, &str), tokens: usize) -> (String, String, Vec<Call>) {
+async fn merge(spoken: &str, heard: (&str, &str), tokens: usize) -> (String, String, Vec<usize>) {
     let primary = spoken.replacen(heard.0, heard.1, 1);
     assert_ne!(primary, spoken);
     let alternate = TranscriptCandidate {
@@ -70,14 +58,13 @@ async fn merge(spoken: &str, heard: (&str, &str), tokens: usize) -> (String, Str
     run("none", &primary, Some(&alternate), spoken, tokens).await
 }
 
-/// Sends `primary` through three cleanup models that would each reply `spoken`.
 async fn run(
     intensity: &str,
     primary: &str,
     alternate: Option<&TranscriptCandidate>,
     spoken: &str,
     tokens: usize,
-) -> (String, String, Vec<Call>) {
+) -> (String, String, Vec<usize>) {
     let (base_url, calls) = token_limited_provider(spoken.to_owned(), tokens);
     let id = crate::api::custom::new_custom_id();
     let mut config = base_config();
@@ -121,13 +108,11 @@ fn english(words: usize) -> String {
 
 #[tokio::test(flavor = "current_thread")]
 async fn long_dual_transcripts_merge_in_one_cleanup_call() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     reset();
     let chinese = "我们应该把计划会议改到星期四因为设计团队还需要时间完成文件".repeat(20);
     let japanese =
         "計画会議は木曜日に変更しましょう設計チームはまだ資料を仕上げています".repeat(20);
-    // English averages about 1.3 tokens per word. One token per character is
-    // the high end for Chinese and Japanese in current tokenizers.
     let cases = [
         ("English 100", english(100), ("review", "preview"), 130),
         ("English 400", english(400), ("review", "preview"), 520),
@@ -148,12 +133,6 @@ async fn long_dual_transcripts_merge_in_one_cleanup_call() {
     let mut failures = Vec::new();
     for (name, spoken, heard, tokens) in cases {
         let (text, model, calls) = merge(&spoken, heard, tokens).await;
-        println!(
-            "{name}: calls={} limit={} billed_output={}",
-            calls.len(),
-            calls[0].max_tokens,
-            calls.iter().map(|call| call.generated).sum::<usize>()
-        );
         if calls.len() != 1 || !model.ends_with("/first") || text != spoken {
             failures.push(name);
         }
@@ -163,7 +142,7 @@ async fn long_dual_transcripts_merge_in_one_cleanup_call() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn long_light_and_medium_cleanup_finishes_in_one_call() {
-    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _harness = start();
     reset();
     let chinese: String = "我们应该把计划会议改到星期四，因为设计团队还需要时间完成文件。"
         .chars()
@@ -178,8 +157,7 @@ async fn long_light_and_medium_cleanup_finishes_in_one_call() {
     for intensity in ["light", "medium"] {
         for (name, spoken, tokens) in &cases {
             let (text, model, calls) = run(intensity, spoken, None, spoken, *tokens).await;
-            assert_eq!(calls.len(), 1, "{intensity} {name} was cut off");
-            assert_eq!(calls[0].generated, *tokens, "{intensity} {name}");
+            assert_eq!(calls, [*tokens], "{intensity} {name} was cut off");
             assert!(model.ends_with("/first"), "{intensity} {name}");
             assert_eq!(&text, spoken, "{intensity} {name}");
         }

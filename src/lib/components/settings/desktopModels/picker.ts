@@ -5,23 +5,14 @@ import { isLoopback } from '../dictationRoute';
 import { isCloudModel } from '../modelChoice';
 import { CATALOG, migrateSpeechModelId, modelId, splitModelId, type TaskType } from '../models';
 
-/** The automatic picker of the desktop Models & providers page: which models do speech and cleanup, and who steps in. */
-
 export const STEPS = ['transcription', 'cleanup'] as const satisfies TaskType[];
 export type Priority = 'price' | 'balanced' | 'accuracy';
-export const PRIORITIES: Priority[] = ['price', 'balanced', 'accuracy'];
 type PerStep = Record<TaskType, string[]>;
 
 export type PickerSettings = {
   priority: Priority;
-  /** Steps whose model was picked by hand. */
   picked: TaskType[];
-  /**
-   * The order the picker last saved. A different one in the settings was chosen somewhere else. Empty for a step it has
-   * not put in order yet, which stays as it is until someone changes that step.
-   */
   saved: PerStep;
-  /** Backups switched on or off by hand. The rest follow what is known about the model. */
   on: PerStep;
   off: PerStep;
 };
@@ -30,28 +21,19 @@ export type Candidate = {
   id: string;
   provider: ProviderId;
   label: string;
-  /** Only good for putting models in order. */
   price: number;
-  /** 1 is the most accurate. */
   rank: number;
-  /** Accurate enough for Balanced. */
   good: boolean;
-  /** May be the first choice without anyone asking for it. */
   leads: boolean;
-  /** A backup until someone turns it off. */
   backup: boolean;
-  /** A model that starts instead of this one, unless it was turned off. */
   behind?: string;
-  /** Typed or searched by the person, so it can be removed again. */
   added: boolean;
 };
 
 type Facts = { price: number; rank?: number; good?: boolean; leads?: false; backup?: false; behind?: string };
 const SYNC = 'assemblyai/universal-3-6-pro';
 const RECORDED = 'assemblyai/assemblyai-stt-3-7';
-/** Too slow or too costly to be used without being asked. */
 const HELD = { leads: false, backup: false } as const;
-/** One figure from two prices per million tokens. A cleanup sends about twice as much as it gets back. */
 const cleanupPrice = (perMillionIn: number, perMillionOut: number) => perMillionIn * 0.04 + perMillionOut * 0.02;
 
 /**
@@ -87,13 +69,11 @@ const FACTS: Record<TaskType, Record<string, Facts>> = {
 export type CandidateSource = {
   providers: ProviderId[];
   custom: CustomProvider[];
-  /** Models the settings already know for each provider. Those outside the catalog were added by hand. */
   known: ProviderModelMap;
   labels?: (provider: ProviderId, model: string) => string | undefined;
   prices?: PricingSnapshot | null;
 };
 
-/** Every online model that could do a step, grouped by provider in the order they are listed. */
 export function candidates(step: TaskType, { providers, custom, known, labels, prices }: CandidateSource): Candidate[] {
   return providers.flatMap((provider): Candidate[] => {
     const own = custom.find(entry => entry.id === provider);
@@ -136,21 +116,18 @@ export function withBackup(step: TaskType, id: string, use: boolean, settings: P
   return { ...settings, on: { ...settings.on, [step]: use ? [...on, id] : on }, off: { ...settings.off, [step]: use ? off : [...off, id] } };
 }
 
-/** The models that may be first without being asked for. When nothing qualifies, anything that works is better than nothing. */
 function field(step: TaskType, list: Candidate[], settings: PickerSettings): Candidate[] {
   const sorted = byPrice(list);
   const backups = sorted.filter(model => isBackup(step, model, settings));
   return [backups.filter(model => model.leads), backups, sorted].find(models => models.length) ?? [];
 }
 
-/** Whether the priority can change anything. */
 export function hasChoice(list: Candidate[]): boolean {
   return list.filter(model => model.leads).length > 1;
 }
 
 function best(step: TaskType, list: Candidate[], settings: PickerSettings): Candidate | undefined {
   const models = field(step, list, settings);
-  // Cleanup is a small job that every listed model does well, so there it is always the cheapest one.
   if (step === 'cleanup' || settings.priority === 'price') return models[0];
   return settings.priority === 'accuracy'
     ? models.reduce<Candidate | undefined>((top, model) => (top && top.rank <= model.rank ? top : model), undefined)
@@ -158,20 +135,15 @@ function best(step: TaskType, list: Candidate[], settings: PickerSettings): Cand
 }
 
 export type PlanOptions = {
-  /** The model picked by hand. */
   main?: string | null;
-  /** The model on this computer that steps in last. */
   local?: string | null;
-  /** The first two speech models both listen, so the second should be a strong one instead of the cheapest. */
   compare?: boolean;
 };
 
-/** The models of a step in the order they are tried. Empty when nothing can do it. */
 export function plan(step: TaskType, list: Candidate[], settings: PickerSettings, { main, local, compare = false }: PlanOptions = {}): string[] {
   list = list.map(model => (list.some(other => other.id === model.behind && isBackup(step, other, settings)) ? { ...model, leads: false } : model));
   const first = main ?? best(step, list, settings)?.id ?? local;
   if (!first) return [];
-  // Someone who picked a model on this computer did not ask for their words to go online when it fails.
   const backups = byPrice(list).filter(model => model.id !== first && (isCloudModel(first) ? isBackup(step, model, settings) : settings.on[step].includes(model.id)));
   if (compare && backups.length > 1) {
     const second = backups.reduce((top, model) => (Number(model.leads) - Number(top.leads) || top.rank - model.rank) > 0 ? model : top);
@@ -182,16 +154,13 @@ export function plan(step: TaskType, list: Candidate[], settings: PickerSettings
 }
 
 const without = (chain: string[]) => chain.filter((id, index) => index === 0 || isCloudModel(id));
-/** Whether two orders are the same online. The model on this computer comes and goes with its files. */
 const sameOnline = (a: string[], b: string[]) => {
   const online = (chain: string[]) => [isCloudModel(chain[0] ?? ''), ...chain.filter(isCloudModel)].join('\n');
   return online(a) === online(b);
 };
 
-/** Takes over an order from elsewhere as picked by hand, so nothing about it changes. */
 function adopt(step: TaskType, chain: string[], list: Candidate[], settings: PickerSettings): PickerSettings {
   const backups = chain.slice(1).filter(isCloudModel);
-  // Behind a model on this computer only the backups that were asked for count, so each one is written down.
   const asked = (id: string) => !isCloudModel(chain[0] ?? '') || !list.find(model => model.id === id)?.backup;
   return {
     ...settings,
@@ -204,25 +173,20 @@ function adopt(step: TaskType, chain: string[], list: Candidate[], settings: Pic
 type Chains = Record<TaskType, string[]>;
 type Lists = Record<TaskType, Candidate[]>;
 
-/** Renamed speech models keep their place, so the order does not look like one chosen somewhere else. */
 function withCurrentNames(settings: PickerSettings): PickerSettings {
   const rename = (ids: PerStep): PerStep => ({ ...ids, transcription: [...new Set(ids.transcription.map(migrateSpeechModelId))] });
   return { ...settings, saved: rename(settings.saved), on: rename(settings.on), off: rename(settings.off) };
 }
 
-/** Someone who already dictates with the recorded AssemblyAI model stays there, because Sync costs more. */
 function withoutNewSync(chain: string[], settings: PickerSettings): PickerSettings {
   const { transcription } = settings.off;
   if (!chain.includes(RECORDED) || chain.includes(SYNC) || transcription.includes(SYNC)) return settings;
   return { ...settings, off: { ...settings.off, transcription: [...transcription, SYNC] } };
 }
 
-/** What the picker knows when the page opens. */
 export function readPicker(saved: PickerSettings | null | undefined, chains: Chains, lists: Lists, compare = false): PickerSettings {
   const known = saved ? withCurrentNames(saved) : automatic('balanced');
   const isNew = (step: TaskType) => !known.saved[step].length;
-  // Someone who used Verenu before the picker keeps every model they had. A step only counts as automatic where the picker
-  // would have chosen the same first model, without a provider that was not already part of the order.
   const matches = (step: TaskType, priority: Priority) => {
     const next = plan(step, lists[step], withoutNewSync(chains.transcription, automatic(priority)), { compare: compare && step === 'transcription' });
     const providers = new Set(chains[step].map(id => splitModelId(id)?.provider));
@@ -238,17 +202,14 @@ export function readPicker(saved: PickerSettings | null | undefined, chains: Cha
   return withoutNewSync(chains.transcription, read);
 }
 
-/** Hands a step back to the picker. What was switched on or off by hand goes with it, because an order that was taken over is written down the same way. */
 export function released(step: TaskType, settings: PickerSettings): PickerSettings {
   return { ...settings, picked: settings.picked.filter(other => other !== step), on: { ...settings.on, [step]: [] }, off: { ...settings.off, [step]: [] } };
 }
 
-/** Whether anything differs from what the picker does on its own. */
 export function isTouched(settings: PickerSettings): boolean {
   return settings.picked.length > 0 || STEPS.some(step => settings.on[step].length > 0 || settings.off[step].length > 0);
 }
 
-/** Forgets everything about a provider that was removed. */
 export function withoutProvider(provider: string, settings: PickerSettings): PickerSettings {
   const keep = (ids: PerStep): PerStep => ({ transcription: ids.transcription.filter(id => !id.startsWith(`${provider}/`)), cleanup: ids.cleanup.filter(id => !id.startsWith(`${provider}/`)) });
   return { ...settings, on: keep(settings.on), off: keep(settings.off) };

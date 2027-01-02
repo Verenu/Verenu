@@ -34,7 +34,6 @@
     | { kind: 'label'; key: string; label: string }
     | { kind: 'section'; key: string; id: SettingsSectionId; label: string; icon: keyof typeof icons };
 
-  /** Few people make sub-apps, so the page joins the list with the first one. Search and links always reach it. */
   const listed = (id: SettingsSectionId) => id !== 'subapps' || page === id || contextsStore.subApps.length > 0;
 
   const settingsEntries = $derived<RailEntry[]>(
@@ -50,11 +49,9 @@
     ])
   );
 
-  /** The list and the results trade places the way pages do: the old one is gone, the new one settles. */
   const swap = (node: Element) => fly(node, { y: motionPx(MOTION_PX.nudge), opacity: 0.3, duration: motionMs(MOTION_MS.base), easing: quartOut });
 
   let settingsQuery = $state('');
-  /** The narrow rail has no room for a search, so it goes back to the list and keeps what was typed. */
   const narrow = new MediaQuery('(max-width: 720px)');
   const settingsSearchResults = $derived(
     searchSettings(
@@ -70,7 +67,6 @@
       resultsBySection.set(result.section, results);
     }
 
-    // Sections follow their best match, so the likeliest setting is always at the top.
     const items = settingsGroups.flatMap((group) => group.items);
     return [...resultsBySection].flatMap(([id, results]) => {
       const item = items.find((candidate) => candidate.id === id);
@@ -79,11 +75,8 @@
   });
 
   const starts = $derived(searchStarts(settingsQuery));
-  /** In the order they are listed, which is what the arrow keys follow. */
   const listedResults = $derived(settingsSearchGroups.flatMap((group) => group.results));
-  /** Two results can share a name, and then only the second line tells them apart. */
   const sharedNames = $derived(new Set(listedResults.map((entry) => entry.label).filter((label, i, all) => all.indexOf(label) !== i)));
-  /** The one Enter opens: the best match until the arrow keys or the pointer pick another. */
   let picked = $state<string | null>(null);
   const chosen = $derived(listedResults.find((entry) => entry.id === picked) ?? listedResults[0] ?? null);
 
@@ -95,7 +88,6 @@
     return new Map([...(resultsEl?.querySelectorAll<HTMLElement>('[data-found]') ?? [])].map((node) => [node.dataset.found!, node]));
   }
 
-  /** Results that keep their order slide to their new place. The rest fades in where it belongs, so nothing crosses. */
   $effect.pre(() => {
     void settingsSearchGroups;
     const before = new Map([...untrack(resultsDrawn)].map(([key, node]) => [key, { top: node.getBoundingClientRect().top, opacity: Number(getComputedStyle(node).opacity) }]));
@@ -109,7 +101,6 @@
       sliding = moved.flatMap(({ node, by, opacity }) => {
         if (by === null) return node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(MOTION_MS.base), delay: still ? 0 : motionMs(MOTION_MS.fast), easing: 'ease-out', fill: 'backwards' });
         if (Math.abs(by) < 1 && opacity === 1) return [];
-        // One that was still fading in goes on from there. One from far away shows only the last bit of its way.
         const near = Math.max(-SLIDE_PX, Math.min(SLIDE_PX, by));
         return node.animate([{ transform: `translateY(${motionPx(near)}px)`, opacity: near === by ? opacity : Math.min(opacity, 0.3) }, { transform: 'none', opacity: 1 }], { duration: motionMs(MOTION_MS.base), easing: 'cubic-bezier(0.25, 1, 0.5, 1)' });
       });
@@ -132,7 +123,6 @@
     settingsQuery = '';
   }
 
-  /** The field keeps the focus. The arrow keys move the highlight, and Enter opens what it is on. */
   function onSettingsSearchKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape' && settingsQuery) {
       event.preventDefault();
@@ -154,7 +144,6 @@
   let searchEl = $state<HTMLInputElement | null>(null);
 </script>
 
-<!-- Sidebar.svelte mounts this while settings is open and animates it in and out as one piece. -->
 <div class="settings-rail" class:settings-rail-windows={isWindows} bind:this={railEl}>
   <div class="settings-rail-content">
     <div class="settings-search">
@@ -189,7 +178,6 @@
             <div class="settings-search-section" data-found="section-{group.section.id}" aria-hidden="true"><Icon name={group.section.icon} size={13} />{group.section.label}</div>
             {#each group.results as result (result.id)}
               {@const reason = searchReason(result, starts) || (sharedNames.has(result.label) ? result.description : '')}
-              <!-- The pointer picks only when it moves, so a list that shifts under it changes nothing. -->
               <button
                 type="button"
                 role="option"
@@ -329,7 +317,6 @@
 
   .settings-search-empty b { color: var(--ink); font-weight: 550; overflow-wrap: anywhere; }
 
-  /* One layer for the whole list, so the highlight travels under every name it passes. */
   .settings-search-results {
     position: relative;
     isolation: isolate;
@@ -389,7 +376,6 @@
 
   .sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 
-  /* The same highlight as the app's own rail. */
   .rail-pill {
     position: absolute;
     z-index: -1;

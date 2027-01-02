@@ -5,9 +5,6 @@ const colors = { background: '#123456', foreground: '#abcdef' };
 const roundTrip = (text: string) => parseContextIcon(encodeContextIcon({ text, ...colors }));
 
 describe('context icons', () => {
-  it('round trips letter artwork through the existing storage field', () => {
-    expect(roundTrip('WE')).toEqual({ kind: 'letters', text: 'WE', ...colors });
-  });
   it('limits input to two visible characters without splitting clusters', () => {
     expect(iconText('👩🏽‍💻🌈🎉')).toBe('👩🏽‍💻🌈');
     expect(iconText('🇨🇦')).toBe('🇨🇦');

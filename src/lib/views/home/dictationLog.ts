@@ -1,11 +1,6 @@
 import { fmtDuration } from '../insights/helpers';
 import type { Entry } from './helpers';
 
-/**
- * Per-dictation log returned by the `get_dictation_log` command.
- * Every field except `entry_id` is optional so older rows, partial pipelines,
- * and future fields never break the dialog.
- */
 export interface DictationLogStage {
   stage: string;
   provider?: string | null;
@@ -61,19 +56,16 @@ const STAGE_LABELS: Record<string, string> = {
 
 const ON_DEVICE_PROVIDERS = new Set(['local', 'apple-intelligence']);
 
-/** True only when the log says so, or the provider is known to run on this device. */
 export function isOnDevice(stage: DictationLogStage): boolean {
   if (stage.local != null) return stage.local;
   return stage.provider ? ON_DEVICE_PROVIDERS.has(stage.provider) : false;
 }
 
-/** A request was sent only when a remote provider is recorded for the step. */
 export function requestTarget(stage: DictationLogStage): string | null {
   if (!stage.provider || isOnDevice(stage)) return null;
   return stage.provider;
 }
 
-/** The backend reports a used fallback through `failures`; it is not a failure of the dictation. */
 const FALLBACK_MESSAGE = /fallback was used/i;
 
 export function stageLabel(stage: string): string {
@@ -88,7 +80,6 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-/** Validates untrusted IPC data. Returns null when nothing usable arrived. */
 export function parseDictationLog(raw: unknown): DictationLog | null {
   if (!raw || typeof raw !== 'object') return null;
   const value = raw as Record<string, unknown>;
@@ -173,7 +164,6 @@ export function stageModel(stage: DictationLogStage): string | null {
   return stage.local ? `${name} (on this device)` : name;
 }
 
-/** Builds the dialog content. `log` may be null for entries recorded before logs existed. */
 export function summarizeLog(entry: Pick<Entry, 'duration_ms'>, log: DictationLog | null): LogSummary {
   const audioMs = finiteNumber(log?.audio_ms) ?? finiteNumber(entry.duration_ms);
   const stages = log?.stages ?? [];
@@ -212,7 +202,6 @@ export function summarizeLog(entry: Pick<Entry, 'duration_ms'>, log: DictationLo
   return { headline, rows, failures, fallbacks, stages, hasLog: log !== null };
 }
 
-/** Plain-text copy of the technical detail. Never includes dictated or cleaned text. */
 export function formatLogForCopy(summary: LogSummary): string {
   const lines = summary.rows.map((r) => `${r.label}: ${r.value}`);
   for (const s of summary.stages) {

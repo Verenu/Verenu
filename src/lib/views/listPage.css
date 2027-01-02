@@ -1,4 +1,3 @@
-/* Shared by the older Dictionary and Snippets pages: a list with an inspector beside it. */
 .list-page .list-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: var(--s-5); }
 .list-page .fetch-status { margin: 0 0 var(--s-3); color: var(--ink-mute); font-size: var(--fs-small); }
 .list-page .page-notice { margin-bottom: var(--s-4); }

@@ -11,7 +11,6 @@ describe('levelEdges', () => {
 });
 
 describe('buildCalendar', () => {
-  // 2026-11-04 is a Wednesday.
   const daily = [entry('2026-11-01', 0), entry('2026-11-02', 40), entry('2026-11-03', 0), entry('2026-11-04', 90)];
   const grid = buildCalendar(daily, 4, '2026-11-02');
   const levels = Object.fromEntries(grid.days.map((day) => [day.day, day.level]));

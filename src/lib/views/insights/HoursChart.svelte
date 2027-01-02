@@ -15,7 +15,6 @@
   const total = $derived(hours.reduce((sum, n) => sum + n, 0));
   const max = $derived(Math.max(1, ...hours));
   const peak = $derived(peakHour(hours));
-  /** The busiest hour and its neighbors that come close, so the color marks a stretch of day. */
   const loud = (hour: number) => peak !== null && Math.abs(hour - peak.hour) <= 1 && hours[hour] >= max * 0.6;
   const tall = (hour: number) => (hours[hour] > 0 ? Math.max(3, (hours[hour] / max) * (HEIGHT - 4)) : 0);
   const bars = growing(() => hours.map((_, hour) => tall(hour)));

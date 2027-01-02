@@ -54,7 +54,6 @@ rcgen            = { version = "0.14", default-features = false, features = ["cr
 spake2           = { version = "0.5.0-pre.0", features = ["getrandom"] }
 hkdf             = "0.12"
 chacha20poly1305 = "0.10"
-# Sync packets: the Noise handshake, then AES-CCM with an 8-byte tag as in TLS_AES_128_CCM_8.
 snow             = { version = "0.10", default-features = false, features = ["ring-accelerated", "use-curve25519", "risky-raw-split"] }
 ccm              = { version = "0.6", default-features = false, features = ["alloc"] }
 aes              = "0.9"
@@ -142,13 +141,10 @@ windows = { version = "0.61", features = [
   ] }
 # Required so #[implement] expansions can resolve `::windows_core`.
 windows-core = "0.61"
-# The point type of Direct2D.
 windows-numerics = "0.2"
-# Shapes the words of the native pill.
 rustybuzz = "0.20"
 
 [target.'cfg(windows)'.dev-dependencies]
-# Registers a player with Windows to test the media controls.
 windows = { version = "0.61", features = ["Foundation", "Media", "Media_Playback"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -163,7 +159,6 @@ libproc            = "0.14"
 notify-rust        = "4.19.1"
 security-framework = "2"
 coreaudio          = { package = "coreaudio-rs", version = "0.11" }
-# Shapes the words of the native pill.
 rustybuzz          = "0.20"
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -185,37 +180,29 @@ zbus = "6.9"
 # gtk::Settings used to theme it are the same type, not a version mismatch.
 gtk = "0.18"
 webkit2gtk = "2.0.2"
-# Shapes the words of the native pill.
 rustybuzz = "0.20"
 verenu-echo-canceller = { path = "echo-canceller" }
 
 [dev-dependencies]
 claxon = "0.4.3"
 url = "2"
-# Tests of packets that get lost skip the waiting.
 tokio = { version = "1", features = ["test-util"] }
 
-# Full debug info made each compile of this crate need more memory and disk.
-# Line tables keep file and line numbers in panics and backtraces. To inspect
-# variables in a debugger, build with CARGO_PROFILE_DEV_DEBUG=full.
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
 
-# Unoptimized, echo cancellation is slower than real time.
 [profile.dev.package.verenu-echo-canceller]
 opt-level = 3
 
-# Unoptimized, packing a long recording keeps the user waiting.
 [profile.dev.package.flacenc]
 opt-level = 3
 
 [profile.dev.package.rustfft]
 opt-level = 3
 
-# Unoptimized, a big first sync is limited by the processor.
 [profile.dev.package.verenu-sync-codec]
 opt-level = 3
 
@@ -239,6 +226,5 @@ tauri-utils = { git = "https://github.com/tauri-apps/tauri.git", rev = "5a882ecc
 # Lets Moonshine streaming skip end-of-text as its first token. See vendor/README.md.
 transcribe-rs = { path = "vendor/transcribe-rs-0.3.11" }
 
-# Lets the tests of the accessibility reader talk to a made-up app without a bus.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 zbus = { version = "6.9", features = ["p2p"] }

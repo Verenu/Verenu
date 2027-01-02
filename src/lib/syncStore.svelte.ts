@@ -8,7 +8,6 @@ export interface SyncDeviceInfo {
   name: string;
   port?: number;
   tailscale_ips?: string[];
-  /** How the other devices show this one, if another has the same name. */
   shown_as?: string | null;
 }
 
@@ -21,7 +20,6 @@ export interface DiscoveredDevice {
   last_seen_ms: number;
 }
 
-/** Why a sync did not happen. Decided in Rust, see `src-tauri/src/sync/failure.rs`. */
 export type SyncReason = 'offline' | 'not_open' | 'no_answer' | 'blocked' | 'local_network' | 'interrupted' | 'not_recognized' | 'key_changed'
   | 'key_unreadable' | 'key_missing' | 'update_here' | 'update_there' | 'update_both' | 'storage_full' | 'other';
 
@@ -35,35 +33,23 @@ export interface PairedDevice {
   reason?: SyncReason | null;
   online: boolean;
   connection_address?: string | null;
-  /** The kind of network in use right now. */
   route?: 'lan' | 'tailscale' | null;
-  /** The device that introduced the two, until they have met directly. */
   introduced_by?: string | null;
-  /** It did not let this device silence it the last time. */
   refuses_mute?: boolean;
-  /** Only while a sync is much bigger than normal, and for a moment after it. */
   catch_up?: CatchUp | null;
 }
 
 export interface CatchUp {
-  /** From 0 to 99 while something is left. `null` if the other device does not say how much there is. */
   percent: number | null;
-  /** Changes left, or changes that have arrived so far without a percent. */
   records: number;
   done: boolean;
 }
 
-/**
- * A device that a paired device knows. `asks` waits for an answer here, `asked` for the other
- * person, `answered` for the device in the middle. The last five ended, and say why.
- */
 export interface Introduction {
   uuid: string;
   name: string;
-  /** The paired device that knows both. */
   via: string;
   state: 'known' | 'asks' | 'asked' | 'answered' | 'declined' | 'expired' | 'gone' | 'full' | 'unmet';
-  /** Only offered where one looks for a device to add. */
   quiet: boolean;
 }
 
@@ -83,25 +69,20 @@ export interface SyncStatus {
   discovered: DiscoveredDevice[];
   peers: PairedDevice[];
   introductions?: Introduction[];
-  /** Why sync is not running on this device. */
   problem?: SyncReason | null;
   last_error_hint: string | null;
 }
 
-/** A device that was just paired for the first time. */
 export interface NewPair {
   uuid: string;
   name: string;
-  /** Both muting settings were turned on along with it. */
   muting: boolean;
 }
 
 export const syncStore = $state({
-  /** Until someone has seen the message about it. */
   paired: null as NewPair | null,
   loaded: false,
   status: null as SyncStatus | null,
-  /** The steps for adding a device are on screen. They show the code and the result themselves. */
   adding: false,
 });
 
@@ -116,22 +97,16 @@ export async function refreshSyncStatus(): Promise<void> {
   }
 }
 
-/** Well within the 30 seconds that Rust waits before it takes the page for closed. */
 const PAGE_RENEWAL_MS = 10_000;
 
 let saying: Promise<unknown> | null = null;
 
-/**
- * Keeps this device visible for pairing while the Sync page is on screen. Rust forgets it soon
- * after the page falls silent, so a crash or a reload cannot leave it on.
- */
 export function announceSyncPage(): () => void {
   let open = false;
   const say = (next: boolean) => {
     if (!next && !open) return;
     open = next;
-    // One after the other: a late "open" must not undo a "closed".
-    const tell = () => invoke('sync_page_open', { open: next }).catch(() => { /* Then the device is not visible. */ });
+    const tell = () => invoke('sync_page_open', { open: next }).catch(() => { });
     const said: Promise<unknown> = saying ? saying.then(tell) : tell();
     saying = said;
     void said.then(() => { if (saying === said) saying = null; });
@@ -154,7 +129,6 @@ export function thisDeviceName(): string {
   return syncStore.status?.this_device.name ?? '';
 }
 
-/** Calls `refresh` when a sync ends, and for changes that arrive over a link that stays open. */
 export async function listenForSyncCompletion(refresh: () => void): Promise<() => void> {
   const stops = await Promise.all([
     listen<{ state: string }>('verenu:sync-status', (event) => {

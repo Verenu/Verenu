@@ -298,8 +298,6 @@ async fn open_socket(base: &Url, token: &str, failure: &str) -> Result<Socket, S
     Ok(socket)
 }
 
-/// Sends one RPC request and returns its success value. `failure` is the
-/// message shown when T3 answers with anything other than success.
 async fn call(
     socket: &mut Socket,
     id: &str,
@@ -390,7 +388,6 @@ fn recovered_dictionary_ownership(
     previous_entries: &[t3_dictionary::Entry],
     pending: &[t3_dictionary::Entry],
 ) -> Vec<String> {
-    // A legacy name alone cannot prove that T3 has not changed the entry.
     let mut owned: Vec<String> = Vec::new();
     for entry in previous_entries.iter().chain(pending) {
         if existing.contains(entry) && !owned.iter().any(|term| term.eq_ignore_ascii_case(&entry.term)) {
@@ -416,9 +413,6 @@ fn dictionary_recovery_entries(
     recovery
 }
 
-/// Writes Verenu's vocabulary into T3's shared dictionary, keeping every entry
-/// that Verenu did not write earlier. T3 is only updated when the merged list
-/// differs from what it already has.
 pub async fn sync_dictionary(
     base: &Url,
     token: &str,
@@ -436,9 +430,6 @@ pub async fn sync_dictionary(
         let owned = recovered_dictionary_ownership(&existing, previously_synced, previous_entries, pending);
         let merged = t3_dictionary::merge(&existing, &owned, wanted);
         if merged.entries != existing {
-            // Persist the exact intended entries before the remote write. If
-            // the process stops after T3 accepts it, the next run can recover
-            // ownership without treating a different T3 entry as ours.
             let recovery = dictionary_recovery_entries(&existing, &owned, &merged);
             prepare(&recovery)?;
             call(

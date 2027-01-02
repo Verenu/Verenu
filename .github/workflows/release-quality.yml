@@ -34,7 +34,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.source-ref }}
-          # The audit compares with the last nightly's lockfiles.
           fetch-depth: 0
       - uses: actions/setup-node@v6
         with:

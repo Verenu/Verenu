@@ -1,7 +1,3 @@
-//! One device for `scripts/sync-bench.mjs`. It runs the real `SyncManager` against a
-//! temporary data directory and takes commands as JSON lines on stdin. The script puts two
-//! of these in separate network namespaces and counts what crosses the link between them.
-
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -40,7 +36,6 @@ impl Random {
     }
 }
 
-/// Sentences from a public-domain book, so compression meets ordinary English.
 struct Corpus {
     sentences: Vec<String>,
     words: Vec<String>,
@@ -68,7 +63,6 @@ impl Corpus {
         Self { sentences, words, position: start }
     }
 
-    /// What speech recognition heard, and the same text after cleanup.
     fn dictation(&mut self, random: &mut Random) -> (String, String) {
         let mut clean = String::new();
         let target = 12 + random.below(60);
@@ -102,12 +96,10 @@ struct Bench {
     corpus: Corpus,
     random: Random,
     terms: usize,
-    /// Percent of dictations with a second cleanup request.
-    retries: usize,
+    retry_percent: usize,
 }
 
 impl Bench {
-    /// The writes one dictation makes in the pipeline, in the pipeline's order.
     fn dictate(&mut self, age_seconds: i64, app: Option<&str>) -> String {
         let (raw, clean) = self.corpus.dictation(&mut self.random);
         let words = raw.split_whitespace().count() as i64;
@@ -123,7 +115,6 @@ impl Bench {
         }
         let api_used = format!("groq/{TRANSCRIPTION_MODEL};cleanup=groq/{CLEANUP_MODEL}");
         let created = (age_seconds > 0).then(|| (chrono::Utc::now().naive_utc() - chrono::Duration::seconds(age_seconds)).format("%Y-%m-%d %H:%M:%S").to_string());
-        // Set along with the row, as in the app. Sync may read the row right after.
         self.db.lock().unwrap().execute_batch("CREATE TEMP TABLE IF NOT EXISTS backdated(raw_text TEXT, created_at TEXT);
             CREATE TEMP TRIGGER IF NOT EXISTS backdate AFTER INSERT ON main.transcriptions WHEN EXISTS(SELECT 1 FROM backdated WHERE raw_text=NEW.raw_text)
             BEGIN UPDATE transcriptions SET created_at=(SELECT created_at FROM backdated) WHERE id=NEW.id; END; DELETE FROM backdated;").unwrap();
@@ -133,8 +124,7 @@ impl Bench {
             Some(app.unwrap_or(usual)), Some(context), None, Some((0, 0))).unwrap();
         if let Some(created) = created { entry.created_at = created; }
         let mut calls = db::build_api_calls(entry.id, &entry.created_at, &api_used, duration, &raw, &clean);
-        // Some cleanups needed a second try with another model.
-        if self.random.below(100) < self.retries { calls.extend(calls.last().cloned().map(|call| db::ApiCall { model: "openai/gpt-oss-20b".into(), ..call })); }
+        if self.random.below(100) < self.retry_percent { calls.extend(calls.last().cloned().map(|call| db::ApiCall { model: "openai/gpt-oss-20b".into(), ..call })); }
         db::insert_api_calls(&self.db, &calls).unwrap();
         db::transcription_uuid(&self.db, entry.id).unwrap().unwrap()
     }
@@ -156,7 +146,6 @@ impl Bench {
         let ids = self.context_ids();
         for _ in 0..terms {
             let term = self.corpus.term(self.terms);
-            // Half the words belong to the first Context, the one the script renames.
             let context = if self.terms % 2 == 0 { ids[0] } else { ids[self.terms % ids.len()] };
             self.terms += 1;
             let _ = db::insert_dictionary_entry_returning(&self.db, &term, None, Some(context));
@@ -167,7 +156,6 @@ impl Bench {
         }
     }
 
-    /// What stays of dictations that were deleted long ago: their numbers, without any text.
     fn old_receipts(&mut self, count: usize) {
         let conn = self.db.lock().unwrap();
         let tx = conn.unchecked_transaction().unwrap();
@@ -179,7 +167,6 @@ impl Bench {
         tx.commit().unwrap();
     }
 
-    /// Bytes this process has caused to be written to the disk, processor time, and memory.
     fn usage(&self) -> Value {
         let field = |file: &str, name: &str| std::fs::read_to_string(file).unwrap_or_default().lines()
             .find_map(|line| line.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0);
@@ -203,19 +190,17 @@ impl Bench {
                 json!({ "uuid": info.uuid, "port": info.port, "name": info.name, "has_page": true })
             }
             "seed" => {
-                self.retries = number("retries");
+                self.retry_percent = number("retries");
                 self.seed(number("contexts"), number("terms"), number("dictations"));
                 self.old_receipts(number("receipts"));
                 json!({})
             }
-            // From here on, commits reach the disk as they do in the app. Test databases skip that.
             "measure" => {
                 self.db.lock().unwrap().execute_batch("PRAGMA synchronous = FULL; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
                 let _ = std::fs::write("/proc/self/clear_refs", "5");
                 self.usage()
             }
             "usage" => self.usage(),
-            // One word from the Sync page. The app repeats it every ten seconds.
             "page" => { tauri::async_runtime::block_on(self.sync.note_page(command["open"].as_bool().unwrap())); json!({}) }
             "pair" => {
                 let code = match command["nearby"].as_str() {
@@ -243,7 +228,7 @@ impl Bench {
             }
             "link" => match self.sync.link_through(&text("uuid")) { Ok(()) => json!({ "at": now_us() }), Err(error) => json!({ "error": format!("{error:#}") }) },
             "decline" => match self.sync.decline_link(&text("uuid")) { Ok(()) => json!({}), Err(error) => json!({ "error": format!("{error:#}") }) },
-            "remove" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) { Ok(()) => json!({}), Err(error) => json!({ "error": format!("{error:#}") }) },
+            "remove" | "unpair" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) { Ok(()) => json!({}), Err(error) => json!({ "error": format!("{error:#}") }) },
             "address" => match self.sync.set_peer_address(&text("uuid"), &text("address")) {
                 Ok(()) => json!({}),
                 Err(error) => json!({ "error": format!("{error:#}") }),
@@ -269,7 +254,6 @@ impl Bench {
                 for index in 0..count { last = self.dictate(if count > 1 { (count - index) as i64 } else { 0 }, command["app"].as_str()); }
                 json!({ "at": at, "uuid": last })
             }
-            // Opens a page that shows this app, and waits until its name and icon are there.
             "app" => {
                 let started = Instant::now();
                 loop {
@@ -287,7 +271,6 @@ impl Bench {
                 db::delete_history_entry(&self.db, id).unwrap();
                 json!({ "at": at })
             }
-            // Cleans up by itself what is older than the setting allows, as the app does.
             "retain" => { db::prune_transcriptions_older_than(&self.db, number("days") as i64).unwrap(); json!({}) }
             "export" => {
                 let app = self.sync.inner.app.clone();
@@ -327,30 +310,22 @@ impl Bench {
                 settings.save_value(text("key"), command["value"].clone()).unwrap();
                 json!({})
             }
-            // Speaking, as far as the other devices can tell. No microphone is opened.
             "speak" => {
                 let state = self.sync.inner.app.state::<SharedState>();
                 state.lock().unwrap().lifecycle = if command["on"] == true { recording_fixture() } else { DictationLifecycle::Idle };
                 self.sync.monitor_muting();
                 json!({ "at": now_us() })
             }
-            // Read as text, because an older build has fewer fields and settings.
             "muting" => {
                 let settings = crate::data::store::settings_snapshot(&self.sync.inner.app).unwrap();
                 let peer = self.sync.snapshot().peers.into_iter().next().map(|peer| serde_json::to_value(peer).unwrap()).unwrap_or_default();
                 json!({ "muted": crate::media::sound::is_muted_by_others(), "pauses": crate::media::sound::pauses_for_others(), "asks": settings.get("sync_muting_enabled"), "allows": settings.get("sync_mute_allowed"), "refused": peer["refuses_mute"], "by": self.sync.muted_by() })
             }
-            // A click on the pill that says who muted this device.
             "unmute" => { self.sync.overrule_mutes(Instant::now()); json!({}) }
-            "unpair" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) {
-                Ok(()) => json!({}),
-                Err(error) => json!({ "error": format!("{error:#}") }),
-            },
             other => panic!("unknown bench command {other}"),
         }
     }
 
-    /// Polls a separate read-only connection, so watching never holds the app's lock.
     fn wait(&self, sql: &str, value: &str, limit: Duration) -> Value {
         let conn = self.reader();
         let mut stmt = conn.prepare(sql).unwrap();
@@ -364,7 +339,6 @@ impl Bench {
     }
 }
 
-/// Everything a person would notice, without local row numbers.
 fn digest(conn: &Connection) -> Value {
     let queries = [
         ("dictionary", "SELECT uuid||'|'||term||'|'||created_at FROM dictionary ORDER BY uuid"),
@@ -395,7 +369,6 @@ fn digest(conn: &Connection) -> Value {
 fn device() {
     let root = PathBuf::from(std::env::var_os("VERENU_APP_DATA_DIR_OVERRIDE").expect("bench data directory"));
     std::fs::create_dir_all(&root).unwrap();
-    // The log would count as written to disk, so it is only there when asked for.
     if std::env::var("RUST_LOG").is_ok_and(|level| level != "warn") { crate::system::logger::init_early(); }
     let settings = crate::data::store::SettingsHandle::empty_for_test(root.join("settings.json"));
     settings.set(crate::legal_consent::ACCEPTED_TERMS, json!(crate::legal_consent::TERMS_VERSION)).unwrap();
@@ -421,7 +394,7 @@ fn device() {
     app.manage(db.clone());
     let deadline = Instant::now() + Duration::from_secs(20);
     while sync.device_info().port == 0 && sync.snapshot().start_trouble.is_none() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
-    let mut bench = Bench { db, db_path, sync, corpus, random: Random(seed), terms: seed as usize * 400, retries: 0 };
+    let mut bench = Bench { db, db_path, sync, corpus, random: Random(seed), terms: seed as usize * 400, retry_percent: 0 };
 
     let mut output = std::fs::File::create(std::env::var("VERENU_SYNC_BENCH_OUT").unwrap()).unwrap();
     writeln!(output, "{}", json!({ "ready": true })).unwrap();
@@ -432,6 +405,5 @@ fn device() {
         reply["id"] = command["id"].clone();
         writeln!(output, "{reply}").unwrap();
     }
-    // Skip the toolkit's teardown. The script removes the directory.
     std::process::exit(0);
 }

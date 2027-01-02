@@ -1,5 +1,3 @@
-//! Port of `src/lib/pill/layout.ts`: where everything in the pill rests, for each
-//! state on each screen edge. Pure.
 use super::controller::State;
 use super::glyphs::Glyph;
 use super::notices::{Action, Notice};
@@ -8,7 +6,6 @@ use crate::pipeline::pill_position::PillEdge;
 
 pub(super) const CANVAS_W: f64 = 400.0;
 pub(super) const CANVAS_H: f64 = 200.0;
-/// Space between the capsule and the screen edge.
 pub(super) const EDGE_GAP: f64 = 14.0;
 const SHORT: f64 = 32.0;
 pub(super) const RADIUS: f64 = 16.0;
@@ -16,26 +13,18 @@ pub(super) const LINE: f64 = 16.0;
 const VOICE: f64 = 86.0;
 const HANDS: f64 = 126.0;
 const MAX_LINES: usize = 6;
-/// An app's name is never cut, so it can take several lines of this width.
 const APP_W: f64 = 300.0;
 const BUTTON: f64 = 24.0;
-/// Space at the capsule's end beside a button, and beside words.
 const END: f64 = 4.0;
-/// The open card. One width for every state, so it holds still while its words change.
 const CARD_W: f64 = 256.0;
 pub(super) const ROW: f64 = 18.0;
-/// The space kept for a row's time.
 pub(super) const TIME_W: f64 = 42.0;
 const PAD: f64 = 14.0;
-/// The explanation takes the first of these widths it fits in with `MAX_DETAIL` lines.
 const DETAIL_W: [f64; 2] = [256.0, 344.0];
 const DETAIL_SIDE_W: [f64; 2] = [220.0, 272.0];
-/// Who silenced this device. Names are short enough already, unless their letters are very wide.
 const MUTED_W: f64 = 320.0;
 const MAX_DETAIL: usize = 7;
 
-/// `Sign` only looks like a button: it shows what is wrong with the microphone. `Unmute` lies
-/// under the speaker and takes clicks on the whole capsule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Button {
     Dismiss, Cancel, Confirm, Retry, Resume, Copy, More, Sign, Unmute,
@@ -49,7 +38,6 @@ pub(super) enum Tone {
     Ink, Voice, Danger, Warning, Muted,
 }
 
-/// What the finish button shows while the pill is closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Face {
     Check, Micoff, Warning,
@@ -63,18 +51,12 @@ pub(super) enum Trouble {
 pub(super) struct Input<'a> {
     pub(super) edge: PillEdge,
     pub(super) state: State,
-    /// Shown beside the voice, one part per line: the context, or what is wrong with the microphone.
     pub(super) note: &'a str,
-    /// The note names an app that is recording, so it is shown in full.
     pub(super) app: bool,
-    /// Shown beside the working glyph, or above the speaker of a silenced device.
     pub(super) label: &'a str,
-    /// What went wrong, or what there is to choose. Its detail is only for an open pill.
     pub(super) notice: Option<&'a Notice>,
     pub(super) trouble: Option<Trouble>,
-    /// How many rows the open card has. 0 keeps the pill closed.
     pub(super) rows: usize,
-    /// Whether the card can show more, or less.
     pub(super) more: bool,
     pub(super) tone: Tone,
 }
@@ -92,7 +74,6 @@ pub(super) struct Layout {
     pub(super) w: f64,
     pub(super) h: f64,
     pub(super) glyph: Glyph,
-    /// Glyph centre, and text and button corners, from the capsule's top left.
     pub(super) gx: f64,
     pub(super) gy: f64,
     pub(super) text: String,
@@ -102,9 +83,7 @@ pub(super) struct Layout {
     pub(super) tw: f64,
     pub(super) tone: Tone,
     pub(super) face: Face,
-    /// The explanation, line by line. It fills the rows.
     pub(super) detail: Vec<String>,
-    /// The card's rows: the left end of the first line, and how wide they are.
     pub(super) rows: Option<Rows>,
     pub(super) buttons: [Option<(f64, f64)>; BUTTONS.len()],
 }
@@ -114,7 +93,6 @@ impl Layout {
         self.buttons[name as usize] = Some((x, y));
     }
 
-    /// Whether a button here does something.
     pub(super) fn is_live(&self) -> bool {
         self.buttons.iter().enumerate().any(|(i, at)| at.is_some() && i != Button::Sign as usize)
     }
@@ -126,7 +104,6 @@ fn head(text: &str, chars: usize) -> &str {
     text.char_indices().nth(chars).map_or(text, |(at, _)| &text[..at])
 }
 
-/// Breaks text at spaces, and inside a word only when it cannot fit alone.
 fn wrap(text: &str, max: f64, width: Measure) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
@@ -154,7 +131,6 @@ fn wrap(text: &str, max: f64, width: Measure) -> Vec<String> {
     out
 }
 
-/// Lines of about the same length, in the first width that takes `MAX_DETAIL` lines or fewer.
 fn paragraph(text: &str, widths: [f64; 2], width: Measure) -> Vec<String> {
     let Some(max) = widths.into_iter().find(|one| wrap(text, *one, width).len() <= MAX_DETAIL) else {
         let mut lines = wrap(text, widths[1], width);
@@ -188,7 +164,6 @@ pub(super) fn ellipsis(text: &str, max: f64, width: Measure) -> String {
     cut(n)
 }
 
-/// The next even whole number of a rounded length.
 fn even(n: f64) -> f64 {
     n + f64::from(n as i32 & 1)
 }
@@ -212,8 +187,6 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
         let hands = state == State::Handsfree;
         let muted = input.trouble == Some(Trouble::Muted);
         let sign = input.trouble.map(|_| if muted { Face::Micoff } else { Face::Warning });
-        // Without a finish button there is no place to swap, so a silent microphone
-        // takes the voice's place and other trouble gets a place beside the voice.
         let beside = !hands && !open && sign == Some(Face::Warning);
         let long = if hands { HANDS } else { VOICE + if beside { BUTTON } else { 0.0 } };
         if let Some(sign) = sign.filter(|_| !open) {
@@ -249,8 +222,6 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
         }
         let worded = !out.text.is_empty();
         if side {
-            // The voice stays against the edge and words open beside it. Hands-free
-            // keeps its full column, so its buttons never move.
             out.w = SHORT + if worded { even(out.tw + 14.0) } else { 0.0 };
             out.h = if hands || beside || !worded { long } else if muted { SHORT } else { 40.0 };
             out.glyph = if muted { Glyph::Micoff } else if worded && !hands && !beside { Glyph::Stack } else { Glyph::Column };
@@ -267,7 +238,6 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
                 out.button(Button::Sign, x, h - 32.0);
             }
         } else {
-            // Words get their own row on the inner side; the voice row stays put.
             let row = if worded { out.lines as f64 * LINE + 2.0 } else { 0.0 };
             out.w = long.max(even(out.tw + 32.0));
             out.h = SHORT + row;
@@ -315,7 +285,6 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
     if input.label.is_empty() || state == State::Done {
         return out;
     }
-    // The mark stays against the edge and its name opens beside it.
     out.text = input.label.to_string();
     out.tw = width(&out.text);
     out.w = even(SHORT + out.tw + PAD);
@@ -324,8 +293,6 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
     out
 }
 
-/// Another device keeps this one silent. The speaker holds still under the pointer, and who it
-/// was opens on its inner side.
 fn speaker(out: &mut Layout, edge: PillEdge, silent: bool, label: &str, width: Measure) {
     out.glyph = if silent { Glyph::Silent } else { Glyph::Sound };
     if !label.is_empty() {
@@ -352,10 +319,6 @@ fn speaker(out: &mut Layout, edge: PillEdge, silent: bool, label: &str, width: M
     }
 }
 
-/// A sign, a few words, and buttons where the normal ones are: dismiss first and
-/// the action last, or both against the edge when the pill hangs on a side.
-/// Pointing at it adds the explanation and leaves this line, and so the buttons,
-/// where they were.
 fn notice(out: &mut Layout, edge: PillEdge, said: &Notice, width: Measure) {
     let side = is_side(edge);
     let mid = (SHORT - BUTTON) / 2.0;
@@ -408,7 +371,6 @@ fn notice(out: &mut Layout, edge: PillEdge, said: &Notice, width: Measure) {
     let words_at = out.tx;
     let place = |out: &mut Layout, dx: f64, dy: f64| {
         for (name, at) in &buttons {
-            // Rounding goes between the words and the buttons after them.
             out.button(*name, at + dx + if *at > words_at { last } else { 0.0 }, mid + dy);
         }
     };
@@ -422,7 +384,6 @@ fn notice(out: &mut Layout, edge: PillEdge, said: &Notice, width: Measure) {
     let block = out.detail.iter().map(|line| width(line)).fold(f64::MIN, f64::max);
     let closed = out.w;
     if side {
-        // The first line moves up to make room. The buttons are level with the middle.
         out.w = even(closed + (block - out.tw).max(0.0));
         out.h = even((n + 1) as f64 * ROW + 20.0);
         let top = (out.h - (n + 1) as f64 * ROW) / 2.0;
@@ -445,8 +406,6 @@ fn notice(out: &mut Layout, edge: PillEdge, said: &Notice, width: Measure) {
     }
 }
 
-/// The open card. The glyph stays on its side of the pill, where the pointer
-/// found it, and the rows open inward from there.
 fn card(out: &mut Layout, edge: PillEdge, n: usize, least: f64) {
     let rows = n as f64 * ROW;
     let right = edge == PillEdge::Right;
@@ -465,8 +424,6 @@ fn card(out: &mut Layout, edge: PillEdge, n: usize, least: f64) {
     }
 }
 
-/// Gives the capsule a size that fits the screen's pixels. What is in it keeps its
-/// distance from the edge that holds the pill, so nothing on screen shifts.
 pub(super) fn resized(mut l: Layout, edge: PillEdge, w: f64, h: f64) -> Layout {
     let [ax, ay] = anchors(edge);
     let (dx, dy) = ((w - l.w) * ax, (h - l.h) * ay);
@@ -487,7 +444,6 @@ pub(super) fn resized(mut l: Layout, edge: PillEdge, w: f64, h: f64) -> Layout {
     l
 }
 
-/// Where each edge holds the pill: 0 is the left or top of the window, 1 the right or bottom.
 pub(super) fn anchors(edge: PillEdge) -> [f64; 2] {
     match edge {
         PillEdge::Bottom => [0.5, 1.0],
@@ -497,12 +453,10 @@ pub(super) fn anchors(edge: PillEdge) -> [f64; 2] {
     }
 }
 
-/// The start of something `size` long in a window `room` long, held at `anchor`.
 pub(super) fn held(anchor: f64, room: f64, size: f64, gap: f64) -> f64 {
     gap + anchor * (room - gap * 2.0 - size)
 }
 
-/// `pillBarSizing` in `src/lib/pillSizing.ts`: a bar's width and the space between two bars.
 pub(super) fn bar_sizing(scale: f64, raster: f64) -> (f64, f64) {
     let snap = |px: f64| round(px * scale) / scale;
     if (raster - scale).abs() > 0.001 {

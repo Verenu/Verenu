@@ -73,16 +73,9 @@ fn damaged_bytes_end_in_an_error_and_not_a_panic() {
 #[test]
 fn every_real_row_is_exact_and_small() {
     let (mut writer, mut reader) = (Wire::new(A, B), Wire::new(A, B));
-    let mut history = 0;
-    for op in &super::compat::tests::real_rows() {
-        let size = round_trip(&mut writer, &mut reader, op, None);
-        if matches!(op.table.as_str(), "transcriptions" | "api_calls") { history += size; }
-        eprintln!("{:32} {size:4} bytes, {:5} as JSON", op.table, serde_json::to_vec(op).unwrap().len());
-    }
-    eprintln!("history {history}");
+    for op in &super::compat::tests::real_rows() { round_trip(&mut writer, &mut reader, op, None); }
 }
 
-/// Only one side may be at rest, so it must not change a single byte.
 #[test]
 fn a_compressor_that_rested_goes_on_as_if_it_had_not() {
     let (mut steady, mut writer, mut reader) = (Wire::new(A, B), Wire::new(A, B), Wire::new(A, B));

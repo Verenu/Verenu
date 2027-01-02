@@ -1,5 +1,3 @@
-//! Port of `src/lib/pill/audioStatus.ts`: decides what the pill says about the
-//! microphone, without flickering.
 const START_GRACE_MS: f64 = 800.0;
 const ZERO_DEBOUNCE_MS: f64 = 600.0;
 const STABLE_MS: f64 = 900.0;
@@ -19,7 +17,6 @@ pub(super) enum Status {
 }
 
 impl Status {
-    /// For a screen reader.
     pub(super) fn describe(self) -> &'static str {
         match self {
             Self::Healthy => "Speech detected",
@@ -31,7 +28,6 @@ impl Status {
     }
 }
 
-/// Every call that can change the status returns the new one if it did.
 #[derive(Default)]
 pub(super) struct AudioStatus {
     running: bool,
@@ -140,14 +136,12 @@ impl AudioStatus {
         [self.grace, self.zero, self.stable].into_iter().flatten().filter(|at| at.is_finite()).reduce(f64::min)
     }
 
-    /// Runs the one timer that is due first.
     pub(super) fn fire(&mut self, now: f64) -> Option<Status> {
         let first = self.next_timer()?;
         if self.grace == Some(first) {
             self.grace = None;
             self.refresh(now, false)
         } else if self.zero == Some(first) {
-            // It stays set, so silence is only counted once until there is a sound again.
             self.zero = Some(f64::INFINITY);
             self.silent = true;
             self.refresh(now, true)

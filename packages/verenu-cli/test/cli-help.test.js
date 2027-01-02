@@ -42,8 +42,10 @@ test('no command prints usage to stderr and exits 2', () => {
 });
 
 test('an unknown option exits 2 and points to --help', () => {
-  const invoked = run(['triage', '--bogus']);
-  assert.equal(invoked.status, 2);
-  assert.match(invoked.stderr, /Unknown or incomplete option: --bogus/);
-  assert.match(invoked.stderr, /verenu triage --help/);
+  for (const option of ['--bogus', '--data-dir']) {
+    const invoked = run(['triage', option]);
+    assert.equal(invoked.status, 2);
+    assert.ok(invoked.stderr.includes(`Unknown or incomplete option: ${option}`));
+    assert.match(invoked.stderr, /verenu triage --help/);
+  }
 });

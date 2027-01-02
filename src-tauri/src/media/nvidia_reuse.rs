@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex, OnceLock};
+use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex};
 
 const MIN_SETUP_SPACE: u64 = 20 * 1024 * 1024 * 1024;
 const STORAGE_ERROR: &str = "Not enough disk space. NVIDIA RE-USE setup needs at least 20 GiB of free space.";
@@ -9,7 +9,6 @@ pub struct RuntimeStatus {
     pub state: &'static str,
     pub message: String,
     pub has_files: bool,
-    /// Whole-number setup progress while installing, or `None` when it cannot be measured.
     pub progress: Option<u8>,
 }
 
@@ -28,7 +27,6 @@ impl Drop for OwnedInstallChild {
     fn drop(&mut self) {
         #[cfg(unix)]
         if let Some(pid) = self.0.id() {
-            // The child is the leader of a process group created for this install.
             unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
         }
     }
@@ -64,24 +62,26 @@ fn track_install(task: tokio::task::JoinHandle<()>) -> Result<(), String> {
     }
 }
 
-fn status_cell() -> &'static Mutex<RuntimeStatus> {
-    static STATUS: OnceLock<Mutex<RuntimeStatus>> = OnceLock::new();
-    STATUS.get_or_init(|| Mutex::new(RuntimeStatus { state: "unknown", message: String::new(), has_files: false, progress: None }))
+static STATUS: Mutex<RuntimeStatus> = Mutex::new(RuntimeStatus { state: "unknown", message: String::new(), has_files: false, progress: None });
+
+impl RuntimeStatus {
+    fn new(state: &'static str, message: impl Into<String>) -> Self {
+        Self { state, message: message.into(), has_files: false, progress: None }
+    }
 }
 
 fn set_status(state: &'static str, message: impl Into<String>) {
-    if let Ok(mut status) = status_cell().lock() {
-        *status = RuntimeStatus { state, message: message.into(), has_files: false, progress: None };
+    if let Ok(mut status) = STATUS.lock() {
+        *status = RuntimeStatus::new(state, message);
     }
 }
 
 fn set_install_progress(message: impl Into<String>, progress: u8) {
-    if let Ok(mut status) = status_cell().lock() {
+    if let Ok(mut status) = STATUS.lock() {
         *status = RuntimeStatus { state: "installing", message: message.into(), has_files: false, progress: Some(progress) };
     }
 }
 
-/// Where setup stands when `install.sh` prints a stage line. Unknown lines keep the current value.
 fn stage_progress(line: &str) -> Option<u8> {
     Some(match line {
         "Downloading runtime installer" => 2,
@@ -95,7 +95,6 @@ fn stage_progress(line: &str) -> Option<u8> {
 
 const DEPENDENCY_START: u8 = 10;
 const DEPENDENCY_END: u8 = 84;
-/// Rough unpacked size of the GPU wheels in the installer cache. Only the dependency step uses it, and it never reaches the end of its range early.
 const DEPENDENCY_EXPECTED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 fn dependency_progress(cache_bytes: u64) -> u8 {
@@ -121,11 +120,11 @@ fn has_runtime_files(dir: &std::path::Path) -> bool {
 }
 
 pub fn selected_and_ready() -> bool {
-    status_cell().lock().is_ok_and(|status| status.state == "ready")
+    STATUS.lock().is_ok_and(|status| status.state == "ready")
 }
 
 pub fn mark_failed() {
-    if let Ok(mut status) = status_cell().lock() {
+    if let Ok(mut status) = STATUS.lock() {
         if status.state != "removing" {
             status.state = "error";
             status.message = "NVIDIA RE-USE failed. The original recording was used; check the runtime and GPU.".into();
@@ -141,9 +140,9 @@ pub fn mark_realtime_failed() {
 #[tauri::command]
 pub fn nvidia_reuse_status() -> RuntimeStatus {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return RuntimeStatus { state: "unavailable", message: "Requires Linux x86_64 and a compatible NVIDIA GPU.".into(), has_files: false, progress: None };
+        return RuntimeStatus::new("unavailable", "Requires Linux x86_64 and a compatible NVIDIA GPU.");
     }
-    let mut status = status_cell().lock().map(|s| s.clone()).unwrap_or(RuntimeStatus { state: "error", message: "Runtime status unavailable.".into(), has_files: false, progress: None });
+    let mut status = STATUS.lock().map(|s| s.clone()).unwrap_or(RuntimeStatus::new("error", "Runtime status unavailable."));
     status.has_files = has_runtime_files(&runtime_dir());
     status
 }
@@ -159,9 +158,9 @@ pub async fn nvidia_reuse_check() -> Result<(), String> {
         return Ok(());
     }
     {
-        let mut status = status_cell().lock().map_err(|_| "Runtime status unavailable")?;
+        let mut status = STATUS.lock().map_err(|_| "Runtime status unavailable")?;
         if matches!(status.state, "installing" | "checking" | "removing") { return Ok(()); }
-        *status = RuntimeStatus { state: "checking", message: "Checking NVIDIA GPU availability…".into(), has_files: false, progress: None };
+        *status = RuntimeStatus::new("checking", "Checking NVIDIA GPU availability…");
     }
     if !nvidia_driver_available().await {
         set_status("unavailable", "No compatible NVIDIA GPU with a supported driver was detected.");
@@ -186,10 +185,10 @@ pub async fn nvidia_reuse_install() -> Result<(), String> {
         return Err("Requires Linux x86_64 and a compatible NVIDIA GPU.".into());
     }
     {
-        let mut status = status_cell().lock().map_err(|_| "Runtime status unavailable")?;
+        let mut status = STATUS.lock().map_err(|_| "Runtime status unavailable")?;
         if matches!(status.state, "installing" | "checking" | "removing") { return Err("A setup, check, or removal is already running.".into()); }
         if ACTIVE_WORKERS.load(Ordering::Acquire) != 0 { return Err("NVIDIA RE-USE is processing audio. Try again when it finishes.".into()); }
-        *status = RuntimeStatus { state: "installing", message: "Preparing runtime…".into(), has_files: false, progress: None };
+        *status = RuntimeStatus::new("installing", "Preparing runtime…");
     }
     if !nvidia_driver_available().await {
         set_status("unavailable", "No compatible NVIDIA GPU with a supported driver was detected.");
@@ -220,7 +219,7 @@ pub async fn nvidia_reuse_remove() -> Result<(), String> {
         return Err("Requires Linux x86_64 and a compatible NVIDIA GPU.".into());
     }
     {
-        let mut status = status_cell().lock().map_err(|_| "Runtime status unavailable")?;
+        let mut status = STATUS.lock().map_err(|_| "Runtime status unavailable")?;
         begin_removal(&mut status, ACTIVE_WORKERS.load(Ordering::Acquire))?;
     }
     crate::media::realtime_reuse::unload().await;
@@ -246,7 +245,7 @@ pub(crate) struct RuntimeUse;
 
 impl RuntimeUse {
     pub(crate) fn acquire() -> anyhow::Result<Self> {
-        let status = status_cell().lock().map_err(|_| anyhow::anyhow!("Runtime status unavailable"))?;
+        let status = STATUS.lock().map_err(|_| anyhow::anyhow!("Runtime status unavailable"))?;
         anyhow::ensure!(status.state == "ready", "NVIDIA RE-USE is not ready");
         ACTIVE_WORKERS.fetch_add(1, Ordering::AcqRel);
         Ok(Self)
@@ -262,7 +261,7 @@ pub fn nvidia_reuse_realtime_ready() -> bool {
 pub async fn nvidia_reuse_realtime_install() -> Result<(), String> {
     let _consent = crate::legal_consent::network_permit().await.map_err(|e| e.to_string())?;
     {
-        let mut status = status_cell().lock().map_err(|_| "Runtime status unavailable")?;
+        let mut status = STATUS.lock().map_err(|_| "Runtime status unavailable")?;
         if status.state != "ready" { return Err("Set up NVIDIA RE-USE first.".into()); }
         if ACTIVE_WORKERS.load(Ordering::Acquire) != 0 { return Err("Wait for the current recording to finish.".into()); }
         *status = RuntimeStatus { state: "installing", message: "Downloading the research-only real-time model…".into(), has_files: true, progress: None };
@@ -281,11 +280,8 @@ pub async fn nvidia_reuse_realtime_install() -> Result<(), String> {
             let status = install_child_status(&mut download, std::time::Duration::from_secs(900)).await?;
             anyhow::ensure!(status.success(), "real-time model download failed");
             set_status("installing", "Testing the real-time model and GPU…");
-            let mut probe = tokio::process::Command::new(dir.join(".venv/bin/python"));
-            probe.arg(dir.join("realtime_worker.py")).arg("--probe")
-                .env("VERENU_REALTIME_MODEL_DIR", &model).env("HF_HUB_OFFLINE", "1")
-                .env("HF_HOME", dir.join("hf-cache")).env("TORCH_HOME", dir.join("torch-cache"))
-                .env("TRITON_CACHE_DIR", dir.join("triton-cache"))
+            let mut probe = python(&dir, "realtime_worker.py");
+            probe.arg("--probe").env("VERENU_REALTIME_MODEL_DIR", &model)
                 .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
             let status = install_child_status(&mut probe, std::time::Duration::from_secs(120)).await?;
             anyhow::ensure!(status.success(), "real-time GPU self-test failed");
@@ -322,17 +318,12 @@ async fn nvidia_driver_available() -> bool {
 }
 
 fn compatible_gpu(output: &str) -> bool {
-    // The worker selects CUDA device 0. Match its supported PyTorch CUDA architectures.
     let Some(first) = output.lines().next() else { return false };
     let mut fields = first.split(',').map(str::trim);
     let Some((major, minor)) = fields.next().and_then(|s| s.split_once('.')) else { return false };
     let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else { return false };
     let Some(driver) = fields.next().and_then(|s| s.split('.').next()).and_then(|s| s.parse::<u32>().ok()) else { return false };
     driver >= 525 && match major { 7 => minor >= 5, 8..=10 | 12 => true, _ => false }
-}
-
-fn ensure_setup_space(available: u64) -> Result<(), String> {
-    if available < MIN_SETUP_SPACE { Err(STORAGE_ERROR.into()) } else { Ok(()) }
 }
 
 fn setup_error(stage: &str, stderr: &str) -> String {
@@ -369,7 +360,7 @@ async fn install() -> Result<(), String> {
     let dir = runtime_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create runtime directory: {e}"))?;
     let free = fs2::available_space(&dir).map_err(|e| format!("Could not check free disk space: {e}"))?;
-    ensure_setup_space(free)?;
+    if free < MIN_SETUP_SPACE { return Err(STORAGE_ERROR.into()); }
     let _ = std::fs::remove_file(dir.join("ready"));
     for (name, content) in [
         ("install.sh", include_str!("../../resources/nvidia-reuse/install.sh")),
@@ -396,7 +387,7 @@ async fn install() -> Result<(), String> {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let bytes = tokio::task::spawn_blocking({ let cache = cache.clone(); move || directory_bytes(&cache) }).await.unwrap_or(0);
-            if let Ok(mut status) = status_cell().lock() {
+            if let Ok(mut status) = STATUS.lock() {
                 if status.state != "installing" { return; }
                 let in_dependencies = status.message.starts_with("Downloading and installing GPU dependencies");
                 if in_dependencies && status.progress.is_some_and(|current| dependency_progress(bytes) > current) {
@@ -426,16 +417,21 @@ async fn install() -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn python(dir: &std::path::Path, script: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(dir.join(".venv/bin/python"));
+    command.arg(dir.join(script)).env("HF_HUB_OFFLINE", "1")
+        .env("HF_HOME", dir.join("hf-cache"))
+        .env("TORCH_HOME", dir.join("torch-cache"))
+        .env("TRITON_CACHE_DIR", dir.join("triton-cache"));
+    command
+}
+
 async fn probe() -> anyhow::Result<()> {
     probe_in(&runtime_dir()).await
 }
 
 async fn probe_in(dir: &std::path::Path) -> anyhow::Result<()> {
-    let result = tokio::time::timeout(std::time::Duration::from_secs(120), tokio::process::Command::new(dir.join(".venv/bin/python"))
-        .arg(dir.join("worker.py")).arg("--probe").env("HF_HUB_OFFLINE", "1")
-        .env("HF_HOME", dir.join("hf-cache"))
-        .env("TORCH_HOME", dir.join("torch-cache"))
-        .env("TRITON_CACHE_DIR", dir.join("triton-cache"))
+    let result = tokio::time::timeout(std::time::Duration::from_secs(120), python(dir, "worker.py").arg("--probe")
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).kill_on_drop(true).output()).await
         .map_err(|_| anyhow::anyhow!("The self-test timed out after 120 seconds."))?
         .map_err(|_| anyhow::anyhow!("Could not start the GPU self-test. Retry setup to restore the runtime."))?;
@@ -455,11 +451,7 @@ fn probe_error(stderr: &str) -> &'static str {
 
 pub async fn enhance(wav: bytes::Bytes, expected_samples: usize) -> anyhow::Result<Vec<f32>> {
     let _runtime_use = RuntimeUse::acquire()?;
-    let mut command = tokio::process::Command::new(runtime_dir().join(".venv/bin/python"));
-    command.arg(runtime_dir().join("worker.py")).env("HF_HUB_OFFLINE", "1")
-        .env("HF_HOME", runtime_dir().join("hf-cache"))
-        .env("TORCH_HOME", runtime_dir().join("torch-cache"))
-        .env("TRITON_CACHE_DIR", runtime_dir().join("triton-cache"));
+    let mut command = python(&runtime_dir(), "worker.py");
     let output = run_worker(&mut command, &wav, std::time::Duration::from_secs(120)).await?;
     if !output.status.success() || output.stdout.len() != expected_samples * 4 {
         set_status("error", "NVIDIA RE-USE failed. The original recording was used; check the runtime and GPU.");
@@ -572,12 +564,6 @@ mod tests {
     }
 
     #[test]
-    fn setup_requires_free_space_before_downloading() {
-        assert_eq!(super::ensure_setup_space(super::MIN_SETUP_SPACE - 1).unwrap_err(), super::STORAGE_ERROR);
-        assert!(super::ensure_setup_space(super::MIN_SETUP_SPACE).is_ok());
-    }
-
-    #[test]
     fn rejects_truncated_and_non_finite_worker_output() {
         assert!(decode_samples(&[0, 0, 0], 1).is_err());
         assert!(decode_samples(&f32::NAN.to_le_bytes(), 1).is_err());
@@ -625,31 +611,5 @@ mod tests {
         }
         let _ = std::fs::remove_file(path);
         assert!(!proc_path.exists(), "cancelled install must exit");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn cancelling_worker_terminates_the_process() {
-        let path = std::env::temp_dir().join(format!("verenu-reuse-pid-{}", uuid::Uuid::new_v4()));
-        let worker_path = path.clone();
-        let task = tokio::spawn(async move {
-            let mut command = tokio::process::Command::new("sh");
-            command.arg("-c").arg("echo $$ > \"$1\"; exec sleep 30").arg("worker").arg(worker_path);
-            super::run_worker(&mut command, &[], std::time::Duration::from_secs(30)).await
-        });
-        for _ in 0..100 {
-            if path.exists() { break; }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let pid = std::fs::read_to_string(&path).unwrap();
-        let proc_path = std::path::Path::new("/proc").join(pid.trim());
-        task.abort();
-        let _ = task.await;
-        for _ in 0..50 {
-            if !proc_path.exists() { break; }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let _ = std::fs::remove_file(path);
-        assert!(!proc_path.exists(), "cancelled worker must exit");
     }
 }

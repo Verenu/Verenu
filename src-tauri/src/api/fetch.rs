@@ -1,6 +1,3 @@
-//! Downloads that suit a weak signal: big files go on where they stopped, and public lists
-//! are only sent again when they changed.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -12,7 +9,6 @@ use reqwest::{Response, StatusCode};
 
 use super::client::{self, GzipJsonError};
 
-/// Seconds between tries after a connection broke. Any new byte starts the row again.
 const WAITS: [u64; 10] = [1, 2, 4, 8, 15, 15, 15, 15, 15, 15];
 
 async fn wait(seconds: u64) {
@@ -20,8 +16,6 @@ async fn wait(seconds: u64) {
     tokio::time::sleep(unit * seconds as u32).await;
 }
 
-/// A file from the internet, read piece by piece. When the connection breaks it asks for the
-/// rest. The caller has to check the finished file against a known checksum.
 pub(crate) struct Download {
     url: String,
     at: u64,
@@ -31,8 +25,6 @@ pub(crate) struct Download {
 }
 
 impl Download {
-    /// Asks for the file from byte `at` on. [`Download::at`] is 0 if the server only sends
-    /// whole files.
     pub async fn start(url: &str, at: u64) -> reqwest::Result<Self> {
         let mut tries = 0;
         let response = loop {
@@ -53,12 +45,10 @@ impl Download {
         Ok(download)
     }
 
-    /// How much of the file is already here.
     pub fn at(&self) -> u64 { self.at }
 
     pub fn total(&self) -> Option<u64> { self.total }
 
-    /// The next piece, or `None` at the end of the file.
     pub async fn chunk(&mut self) -> reqwest::Result<Option<Bytes>> {
         loop {
             let Some(response) = &mut self.response else { return Ok(None) };
@@ -105,20 +95,17 @@ async fn request(url: &str, at: u64) -> reqwest::Result<Response> {
     request.send().await
 }
 
-/// Where a part starts and how big the whole file is.
 fn content_range(response: &Response) -> Option<(u64, u64)> {
     let range = response.headers().get(CONTENT_RANGE)?.to_str().ok()?.strip_prefix("bytes ")?;
     let (part, total) = range.split_once('/')?;
     Some((part.split_once('-')?.0.parse().ok()?, total.parse().ok()?))
 }
 
-/// The size of a file, for the price of its first byte.
 pub(crate) async fn size(url: &str) -> reqwest::Result<Option<u64>> {
     let response = client::download().get(url).header(RANGE, "bytes=0-0").send().await?.error_for_status()?;
     Ok(content_range(&response).map(|(_, total)| total).or_else(|| response.content_length()))
 }
 
-/// An answer as the server sent it, with the mark that tells whether it is still the same.
 #[derive(Clone)]
 pub(crate) struct Copy { etag: Option<String>, gzip: bool, body: Bytes }
 
@@ -134,12 +121,9 @@ impl Copy {
         serde_json::from_slice(json).map_err(|error| GzipJsonError::Decode(error.into()))
     }
 
-    /// The body of an answer that was not packed.
     pub fn text(&self) -> Option<&str> { if self.gzip { None } else { std::str::from_utf8(&self.body).ok() } }
 }
 
-/// A page of GitHub, or `None` if there is no such page. With `folder` a copy stays on disk, and
-/// GitHub only sends the page again when it changed.
 pub(crate) async fn github_page(url: &str, folder: Option<&Path>) -> anyhow::Result<Option<Copy>> {
     let path = folder.map(|folder| folder.join(file_name(url)));
     let known = path.as_deref().and_then(saved).map(|(copy, _)| copy).filter(|copy| copy.text().is_some());
@@ -165,7 +149,6 @@ pub(crate) async fn github_page(url: &str, folder: Option<&Path>) -> anyhow::Res
 }
 const MOST_OF_A_PAGE: usize = 4 * 1024 * 1024;
 
-/// Asks for a list. A server that still has the known copy answers with a few bytes.
 pub(crate) async fn newest(url: &str, known: Option<Copy>) -> Result<Copy, GzipJsonError> {
     let mut request = client::download().get(url).header(ACCEPT_ENCODING, "gzip");
     if let Some(etag) = known.as_ref().and_then(|copy| copy.etag.as_ref()) { request = request.header(IF_NONE_MATCH, etag); }
@@ -186,17 +169,12 @@ pub(crate) async fn newest(url: &str, known: Option<Copy>) -> Result<Copy, GzipJ
     Ok(Copy { etag, gzip, body: body.into() })
 }
 
-/// A public list that changes slowly, kept in the app's data folder.
-///
-/// A copy younger than `fresh_for` is used as it is. Otherwise the server is asked, for at most
-/// `patience`. After that an older copy has to do, and the answer is ready the next time.
 pub(crate) async fn list(url: &'static str, fresh_for: Duration, patience: Duration) -> Result<serde_json::Value, String> {
     crate::legal_consent::require_network().map_err(|error| error.to_string())?;
     list_in(crate::app_data_dir().join("lists"), url, fresh_for, patience).await
 }
 
 async fn list_in(folder: PathBuf, url: &str, fresh_for: Duration, patience: Duration) -> Result<serde_json::Value, String> {
-    /// One download of a list at a time, and none right after a failed one.
     static LISTS: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<Option<Instant>>>>> = Mutex::new(BTreeMap::new());
     let path = folder.join(file_name(url));
     if let Some(value) = saved(&path).filter(|(_, age)| *age < fresh_for).and_then(|(copy, _)| copy.json().ok()) { return Ok(value); }
@@ -207,7 +185,6 @@ async fn list_in(folder: PathBuf, url: &str, fresh_for: Duration, patience: Dura
         let mut failed = turn.lock().await;
         let known = saved(&target);
         if known.as_ref().is_some_and(|(_, age)| *age < fresh_for) || failed.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) { return; }
-        // Held until the list is saved, so that deleting all data waits for it or comes first.
         let Ok(_consent) = crate::legal_consent::network_permit().await else { return };
         let known = known.map(|(copy, _)| copy).filter(|copy| copy.json::<serde::de::IgnoredAny>().is_ok());
         *failed = match newest(&asked, known).await {
@@ -228,7 +205,6 @@ fn file_name(url: &str) -> String {
     format!("{name}.list")
 }
 
-/// The file is one line with the mark and the encoding, then the body as it was sent.
 fn save(path: &Path, copy: &Copy) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
     let mut file = serde_json::to_vec(&(&copy.etag, copy.gzip))?;
@@ -243,7 +219,6 @@ fn saved(path: &Path) -> Option<(Copy, Duration)> {
     let file = std::fs::read(path).ok()?;
     let line = file.iter().position(|byte| *byte == b'\n')?;
     let (etag, gzip) = serde_json::from_slice(&file[..line]).ok()?;
-    // A clock that was set back must not keep a copy fresh for ever.
     let age = SystemTime::now().duration_since(std::fs::metadata(path).ok()?.modified().ok()?).unwrap_or(Duration::MAX);
     Some((Copy { etag, gzip, body: Bytes::from(file).slice(line + 1..) }, age))
 }
@@ -254,8 +229,6 @@ pub(crate) mod tests {
     use crate::api::client::test_server::gzip;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// Answers each request with what `answer` makes of its lowercased head, then hangs up.
-    /// Returns the address and the heads.
     pub(crate) async fn server(answer: impl Fn(&str) -> Vec<u8> + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/file", listener.local_addr().unwrap());
@@ -302,7 +275,6 @@ pub(crate) mod tests {
     async fn a_broken_download_goes_on_where_it_stopped() {
         let file: Vec<u8> = (0..300_000u32).map(|index| (index.wrapping_mul(index) >> 7) as u8).collect();
         let whole = file.clone();
-        // Every connection breaks after 70 KB, and every third one before it says anything.
         let count = std::sync::atomic::AtomicUsize::new(0);
         let (url, heads) = server(move |head| {
             if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 3 == 1 { return Vec::new(); }
@@ -314,7 +286,6 @@ pub(crate) mod tests {
         let (read, total) = read(&url, 0).await;
         assert!(read.unwrap() == file);
         assert_eq!(total, Some(300_000));
-        // Nothing arrives twice: each request starts where the last one ended.
         let starts: Vec<usize> = heads.lock().unwrap().iter().map(|head| asked_from(head)).collect();
         assert!(starts.is_sorted() && starts.contains(&70_000), "{starts:?}");
     }
@@ -376,7 +347,6 @@ pub(crate) mod tests {
 
         *current.lock().unwrap() = ("two", gzip(b"{\"models\":[2]}"));
         assert_eq!(ask(0).await.unwrap()["models"][0], 2);
-        // A page that is no list, such as a hotel login, does not replace the copy.
         *current.lock().unwrap() = ("three", gzip(b"<html>"));
         assert_eq!(ask(0).await.unwrap()["models"][0], 2);
         let before = asked();
@@ -385,7 +355,6 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    /// The permission is process-wide, so this runs in its own process, which has none.
     #[tokio::test]
     async fn a_list_is_neither_asked_for_nor_saved_while_all_data_is_being_deleted() {
         const CHILD: &str = "VERENU_REFUSED_LIST_CHILD";

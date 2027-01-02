@@ -1,17 +1,6 @@
-/** The kinds of place a ready-made group is for. Also the ids of the context templates. */
 export type PlaceKind = 'email' | 'code' | 'chat' | 'notes';
 export type KnownPlace = { kind: PlaceKind; label: string };
 
-/**
- * Apps and websites that are clearly for one kind of writing, by what people call them. Each has to
- * match whole: a near match, such as "Notion Calendar" or "Clock Signal", is a different app. One
- * that is missing here only means no offer, while a wrong one changes how someone's text is written.
- * So what serves many purposes, such as Word, a plain text editor, or ChatGPT, stays out.
- *
- * An app is known by what the device reports: a program name on Windows (`olk.exe`), the name of
- * the app on a Mac (`mail.app`), a window class on Linux (`org.gnome.geary`), a package on Android.
- * The ending is only written out where a name is too common to mean the same everywhere.
- */
 const APPS: Record<PlaceKind, Record<string, string>> = {
   email: {
     Gmail: 'com.google.android.gm|gmail|gmail desktop',
@@ -161,7 +150,6 @@ const APPS: Record<PlaceKind, Record<string, string>> = {
   },
 };
 
-/** Websites, without `www.`. A star takes every name before it, such as a team's own address. */
 const SITES: Record<PlaceKind, Record<string, string>> = {
   email: {
     Gmail: 'mail.google.com',
@@ -213,7 +201,6 @@ const SITES: Record<PlaceKind, Record<string, string>> = {
   },
 };
 
-/** Their websites share the address, but nobody writes messages there. */
 const NOT_SITES = new Set(['api.slack.com', 'status.slack.com', 'docs.slack.com']);
 
 function index(source: typeof APPS): Map<string, KnownPlace> {
@@ -223,13 +210,13 @@ function index(source: typeof APPS): Map<string, KnownPlace> {
 const apps = index(APPS);
 const sites = index(SITES);
 
-/** An edition of an app is still that app: "IntelliJ IDEA CE", "Discord Canary", "T3 Code (Nightly)". */
 const EDITION = / (?:\d[\d.]*|beta|alpha|nightly|insiders?|preview|canary|ptb|dev|stable|eap|ce|oss|community|ultimate|professional)$/;
+
+const WINDOWS_BITNESS_SUFFIX = /([a-z])64$/;
 
 function plainName(exe: string): string {
   let name = exe.replace(/\.(exe|app)$/, '').replace(/\(.*?\)/g, ' ').replace(/^jetbrains-/, '').replace(/[\s_-]+/g, ' ').trim()
-    // Windows programs often say which build they are: `idea64.exe`.
-    .replace(/([a-z])64$/, '$1');
+    .replace(WINDOWS_BITNESS_SUFFIX, '$1');
   for (let shorter = name.replace(EDITION, ''); shorter !== name; shorter = name.replace(EDITION, '')) name = shorter;
   return name;
 }

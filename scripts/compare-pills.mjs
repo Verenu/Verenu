@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-/**
- * Puts the web pill and the native pill side by side.
- *
- *   node scripts/compare-pills.mjs --out DIR [--set states|motion|all] [--browser webkit|chromium] [--only TEXT]
- *
- * Both play the same made-up dictations on the same made-up clock, the real page in a
- * browser and the native pill in its own tests, so each pair shows the same moment.
- * DIR gets the same file names in `web/` and `native/`.
- */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -24,7 +15,6 @@ const { values: args } = parseArgs({ options: {
 if (!args.out) throw new Error('--out is needed');
 const out = path.resolve(args.out);
 
-/* ---------- what to play ---------- */
 const THEMES = {
   light: { mode: 'light', accent: null },
   dark: { mode: 'dark', accent: null },
@@ -68,7 +58,6 @@ const WORKED = [RECORDED, step(2, 'transcribe', 'done', { service: 'Groq', took:
 const DONE = [...WORKED.slice(0, 2), step(3, 'clean', 'done', { service: 'OpenAI', took: 610 }), step(4, 'paste', 'done', { service: 'Firefox', took: 90 })];
 const FAILED = [RECORDED, step(2, 'transcribe', 'failed', { service: 'xAI', reason: 'timeout', took: 5000 }), step(3, 'transcribe', 'failed', { service: 'Groq', reason: 'empty_response' })];
 
-/** Each is what someone sees once nothing moves but the voice. */
 const STATES = {
   recording: (s) => s.state(1, 'recording').talk(21, 2500),
   'recording-context': (s) => s.state(1, 'recording', { context: 'Work email' }).talk(21, 1500),
@@ -118,7 +107,6 @@ function states() {
   return list;
 }
 
-/** The sessions of `nativeParity.test.ts`, every other frame. */
 function motion() {
   const recorded = JSON.parse(readFileSync(path.join(root, 'src-tauri/src/pipeline/native_pill/golden.json'), 'utf8'));
   return recorded.filter((one) => one.name).map(({ name, runs, fails, events, end }, i) => ({
@@ -128,8 +116,6 @@ function motion() {
   }));
 }
 
-/* ---------- the page ---------- */
-/** Runs in the page before it: a made-up Verenu, and later a made-up clock. */
 function pretend({ theme, runs, fails }) {
   localStorage.setItem('verenu:pill-runs', String(runs));
   window.__failing = fails;

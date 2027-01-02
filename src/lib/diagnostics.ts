@@ -155,7 +155,6 @@ export function formatBytes(bytes: number | null | undefined): string {
 
 export interface ProcessRow { label: string; key: string; bytes: number | null; cpu: number | null; }
 
-/** Verenu, its helpers, and whatever the list left out, so the rows add up to the total. */
 export function processRows(resource: ResourceSnapshot | null): ProcessRow[] {
   if (!resource) return [];
   const row = (one: ChildProcessSnapshot, key: string, label = one.label): ProcessRow =>
@@ -164,7 +163,6 @@ export function processRows(resource: ResourceSnapshot | null): ProcessRow[] {
   if (resource.main_process) rows.push(row(resource.main_process, 'main', 'Verenu (main process)'));
   rows.sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
   const rest = (resource.resident_bytes ?? 0) - rows.reduce((sum, one) => sum + (one.bytes ?? 0), 0);
-  // An older snapshot has no main process, so what is missing cannot be named.
   if (resource.main_process && rest >= 1_048_576) rows.push({ label: 'Other processes', key: 'rest', bytes: rest, cpu: null });
   return rows;
 }
@@ -182,7 +180,6 @@ export function runtimeModelLabel(runtime: Record<string, unknown> | null | unde
   if (typeof id === 'string' && id) return id;
   return 'Off';
 }
-export function spanWidth(duration: number | null | undefined, total: number | null | undefined): number { if (!duration || !total || total <= 0) return 0; return Math.min(100, Math.max(1, duration / total * 100)); }
 
 export interface FrontendIpcMetric { command: string; calls: number; failures: number; total_duration_ms: number; average_duration_ms: number | null; p95_duration_ms: number | null; max_duration_ms: number | null; currently_running: number; hidden_calls: number; first_seen: number; last_seen: number; samples: number[]; last_error: string | null; }
 

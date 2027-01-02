@@ -57,21 +57,13 @@ impl Chord {
     /// Hyprland `hl.bind` form, e.g. `CTRL + ALT + SHIFT + S`.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn hyprland(&self) -> String {
-        let mut parts = Vec::new();
-        if self.ctrl {
-            parts.push("CTRL".to_string());
-        }
-        if self.alt {
-            parts.push("ALT".to_string());
-        }
-        if self.shift {
-            parts.push("SHIFT".to_string());
-        }
-        if self.super_key {
-            parts.push("SUPER".to_string());
-        }
-        parts.push(self.key_name());
-        parts.join(" + ")
+        self.to_string().to_uppercase().replace('+', " + ")
+    }
+
+    pub fn modifiers(&self) -> impl Iterator<Item = &'static str> {
+        [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift"), (self.super_key, "Super")]
+            .into_iter()
+            .filter_map(|(held, name)| held.then_some(name))
     }
 
     pub fn key_name(&self) -> String {
@@ -119,21 +111,10 @@ fn parse_key(value: &str) -> Option<ChordKey> {
 
 impl fmt::Display for Chord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut parts: Vec<String> = Vec::new();
-        if self.ctrl {
-            parts.push("Ctrl".into());
+        for name in self.modifiers() {
+            write!(f, "{name}+")?;
         }
-        if self.alt {
-            parts.push("Alt".into());
-        }
-        if self.shift {
-            parts.push("Shift".into());
-        }
-        if self.super_key {
-            parts.push("Super".into());
-        }
-        parts.push(self.key_name());
-        f.write_str(&parts.join("+"))
+        f.write_str(&self.key_name())
     }
 }
 

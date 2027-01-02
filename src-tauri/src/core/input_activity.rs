@@ -1,20 +1,7 @@
-//! Answers one question: has the user touched the keyboard or mouse since
-//! Verenu's last paste?
-//!
-//! Some apps, terminals above all, never show the text around the caret. If
-//! nothing was touched since the last paste, the caret is still right after it
-//! and Verenu can rely on what it inserted. This module knows only *when* input
-//! happened. It never learns which key or where the pointer was, and it watches
-//! only between a paste and the next one, for at most ten minutes. After a window
-//! closed or a dictation ended, `lean_tray` also asks once for the next pause.
-
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Input closer together than this counts as one burst.
 const BURST_GAP: Duration = Duration::from_millis(100);
-/// The dictation shortcut is input too. Bursts this close to it are the
-/// shortcut itself: its modifiers go down first and its keys come up after.
 const SHORTCUT_BEFORE: Duration = Duration::from_millis(600);
 const SHORTCUT_AFTER: Duration = Duration::from_millis(400);
 const WATCH_LIMIT: Duration = Duration::from_secs(600);
@@ -22,20 +9,15 @@ const MAX_BURSTS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SinceLastPaste {
-    /// No input except the dictation shortcut.
     Quiet,
     Touched,
-    /// This system cannot tell.
     Unknown,
 }
 
 #[derive(Debug, Default)]
 struct Watch {
     armed_at: Option<Instant>,
-    /// The system has reported "no input" at least once since the paste, so its
-    /// silence can be believed.
     heard: bool,
-    /// Start and end of each burst. The last one is open while input goes on.
     bursts: Vec<(Instant, Option<Instant>)>,
     shortcuts: Vec<Instant>,
 }
@@ -115,7 +97,6 @@ fn with_watch<T>(f: impl FnOnce(&mut Watch) -> T) -> T {
     f(&mut watch().lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Call right after a paste. Starts watching for input.
 pub fn paste_finished() {
     if system::start() {
         with_watch(|w| w.arm(Instant::now()));
@@ -123,8 +104,6 @@ pub fn paste_finished() {
     }
 }
 
-/// Call for every event of the dictation shortcut, so it is not mistaken for
-/// the user typing.
 pub fn own_shortcut() {
     with_watch(|w| w.shortcut(Instant::now()));
 }
@@ -133,8 +112,6 @@ pub fn since_last_paste() -> SinceLastPaste {
     with_watch(|w| w.answer(Instant::now()))
 }
 
-/// Returns once nobody has used the keyboard or mouse for `pause`. False when this system
-/// cannot tell, or soon after `goes_on` says no. Blocks, and learns nothing but that moment.
 #[cfg(lean_tray)]
 pub fn wait_for_pause(pause: Duration, goes_on: impl Fn() -> bool) -> bool {
     system::wait_for_pause(pause, goes_on).unwrap_or(false)
@@ -179,14 +156,11 @@ mod system {
         ) {
             let now = Instant::now();
             with_watch(|w| {
-                // An event of an older notification says nothing about this paste.
                 if w.armed_at.is_none_or(|at| at > *created) {
                     return;
                 }
                 match event {
                     ext_idle_notification_v1::Event::Idled => {
-                        // The seat went quiet one gap ago. If that is later than
-                        // the paste, something was still being used after it.
                         let quiet_from = now.checked_sub(BURST_GAP).unwrap_or(now);
                         if w.bursts.is_empty()
                             && quiet_from.saturating_duration_since(*created) > BURST_GAP / 2
@@ -216,7 +190,6 @@ mod system {
     wayland_client::delegate_noop!(State: ignore WlSeat);
     wayland_client::delegate_noop!(State: ignore ExtIdleNotifierV1);
 
-    /// How soon a wait that nobody needs any more ends.
     const ASK_EVERY: Duration = Duration::from_secs(1);
 
     struct Pause(bool);
@@ -247,7 +220,6 @@ mod system {
     wayland_client::delegate_noop!(Pause: ignore WlSeat);
     wayland_client::delegate_noop!(Pause: ignore ExtIdleNotifierV1);
 
-    /// A connection of its own, which ends with the answer.
     pub(super) fn wait_for_pause(pause: Duration, goes_on: impl Fn() -> bool) -> Option<bool> {
         let conn = Connection::connect_to_env().ok()?;
         let (globals, mut queue) = registry_queue_init::<Pause>(&conn).ok()?;
@@ -285,7 +257,6 @@ mod system {
             .name("verenu-input-activity".into())
             .spawn(move || {
                 while queue.blocking_dispatch(&mut State).is_ok() {}
-                // The compositor went away. The next paste connects again.
                 with_watch(|w| *w = Watch::default());
                 *CLIENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
             })
@@ -335,8 +306,6 @@ mod system {
     }
 }
 
-/// Windows and macOS both answer "how long ago was the last input" in well
-/// under a microsecond, so a thread asks ten times a second while watching.
 #[cfg(any(windows, target_os = "macos"))]
 mod system {
     use super::*;
@@ -382,7 +351,6 @@ mod system {
         }
     }
 
-    /// Asks again as soon as the pause could be over, and looks at `goes_on` in between.
     #[cfg(lean_tray)]
     pub(super) fn wait_for_pause(pause: Duration, goes_on: impl Fn() -> bool) -> Option<bool> {
         loop {
@@ -410,7 +378,6 @@ mod system {
         }
     }
 
-    /// Key presses and mouse clicks only. Moving the pointer changes nothing.
     #[cfg(target_os = "macos")]
     fn last_input_age() -> Option<Duration> {
         #[link(name = "ApplicationServices", kind = "framework")]
@@ -418,7 +385,6 @@ mod system {
             fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
         }
         const HID_SYSTEM_STATE: i32 = 1;
-        // Left, right and other mouse button down, key down.
         const EVENTS: [u32; 4] = [1, 3, 25, 10];
         EVENTS
             .iter()
@@ -466,7 +432,6 @@ mod tests {
         w.input_started(t + ms(5_000));
         w.shortcut(t + ms(5_150));
         w.input_ended(t + ms(5_200));
-        // Released after speaking.
         w.input_started(t + ms(9_000));
         w.shortcut(t + ms(9_010));
         w.input_ended(t + ms(9_020));
@@ -528,8 +493,6 @@ mod tests {
         assert_eq!(w.answer(t + ms(5_000)), SinceLastPaste::Touched);
     }
 
-    /// Watches the seat of the session it runs in and prints only whether input
-    /// happened. It sends nothing.
     #[test]
     #[ignore = "needs a Wayland session"]
     fn input_activity_live() {

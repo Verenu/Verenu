@@ -2,10 +2,6 @@ import type { PillRest } from './engine';
 
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
 
-/**
- * Tells the native side where the capsule is and whether it takes clicks. Replies carry the state they
- * belong to, so a late one cannot open the next dictation's pill.
- */
 export function createClickAreaReporter(invoke: Invoke, currentState: () => string) {
   type Rest = Pick<PillRest, 'rect' | 'interactive'>;
   let queue: Promise<void> = Promise.resolve();
@@ -15,7 +11,6 @@ export function createClickAreaReporter(invoke: Invoke, currentState: () => stri
   function send(rest: Rest) {
     const expectedState = currentState();
     const key = JSON.stringify([rest.rect, rest.interactive, expectedState]);
-    // Checked before taking a ticket: a repeat must not cancel the report it repeats.
     if (key === sent) return;
     sent = key;
     const ticket = ++newest;
@@ -33,10 +28,6 @@ export function createClickAreaReporter(invoke: Invoke, currentState: () => stri
     latest = rest;
     send(pressed && rest.rect.width ? { rect: around(pressed, rest.rect), interactive: true } : rest);
   }
-  /**
-   * A button was pressed. The pill may shrink away from the pointer, so for the
-   * length of a double click its old place still catches the second one.
-   */
   report.press = () => {
     if (!latest?.rect.width) return;
     pressed = latest.rect;

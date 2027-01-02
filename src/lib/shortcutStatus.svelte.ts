@@ -12,7 +12,6 @@ export type ShortcutStatus = {
   can_restart_portal?: boolean;
 };
 
-/** The restart itself. Verenu reconnects a few seconds after it, and the status event says so. */
 export const portalRestart = $state({ running: false, error: '' });
 
 export async function restartShortcutPortal(): Promise<void> {
@@ -21,7 +20,6 @@ export async function restartShortcutPortal(): Promise<void> {
   portalRestart.error = '';
   try {
     await invoke('restart_shortcut_portal');
-    // The retry runs every 5 seconds. Past that, let the user press the button again.
     await new Promise((resolve) => setTimeout(resolve, 8000));
     if (desktopShortcut('dictation')?.can_restart_portal) portalRestart.error = 'Shortcuts are still off. Restart your computer to fix them.';
   } catch (error) {

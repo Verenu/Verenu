@@ -189,7 +189,6 @@ pub(crate) fn mark_remote_delete_confirmed(data_dir: &Path) -> Result<(), String
 }
 
 pub(crate) fn clear_markers(data_dir: &Path) -> Result<(), String> {
-    // Remove the confirmation last so a crash cannot lose proof of remote deletion.
     for name in [MARKER, WIPE_COMPLETE, ANDROID_WIPE_COMPLETE, ANDROID_ORIGIN, REMOTE_CONFIRMED] {
         match std::fs::remove_file(data_dir.join(name)) {
             Ok(()) => {},
@@ -272,16 +271,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deletion_marker_survives_reopen_and_rejects_invalid_ids() {
-        let dir = std::env::temp_dir().join(format!("verenu-deletion-test-{}", uuid::Uuid::new_v4()));
-        let id = uuid::Uuid::new_v4().to_string();
-        write_marker(&dir, &id, true).unwrap();
-        assert_eq!(read_marker(&dir).unwrap(), Some(id));
-        assert!(write_marker(&dir, "invalid", true).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn directory_wipe_requires_marker_and_preserves_only_pending_identity() {
         let dir = std::env::temp_dir().join(format!("verenu-deletion-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("cache")).unwrap();
@@ -291,6 +280,7 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         write_marker(&dir, &id, true).unwrap();
         wipe_directory(&dir, true).unwrap();
+        assert!(write_marker(&dir, "invalid", true).is_err());
         assert_eq!(read_marker(&dir).unwrap(), Some(id));
         assert!(dir.join("dev-legal-secret").exists());
         assert!(!dir.join("cache").exists());
@@ -335,31 +325,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_delete_distinguishes_success_offline_and_wrong_secret() {
-        use std::io::{Read, Write};
-        async fn response(status: &str) -> RemoteDelete {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}/delete", listener.local_addr().unwrap());
-            let status = status.to_owned();
-            let server = std::thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut request = [0; 4096];
-                let _ = stream.read(&mut request);
-                write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-            });
-            let result = delete_remote(&url, "synthetic-id", "synthetic-secret").await;
-            server.join().unwrap();
-            result
-        }
-        assert_eq!(response("200 OK").await, RemoteDelete::Confirmed);
-        assert_eq!(response("403 Forbidden").await, RemoteDelete::Rejected);
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/delete", listener.local_addr().unwrap());
-        drop(listener);
-        assert_eq!(delete_remote(&url, "synthetic-id", "synthetic-secret").await, RemoteDelete::Retry);
-    }
-
-    #[tokio::test]
     async fn offline_deletion_keeps_marker_until_successful_retry() {
         const CHILD: &str = "VERENU_DELETION_TRANSPORT_CHILD";
         if std::env::var_os(CHILD).is_none() {
@@ -370,7 +335,7 @@ mod tests {
             assert!(status.success());
             return;
         }
-        use std::io::{Read, Write};
+        use crate::legal_versions::tests::{http, serve_once};
         let dir = std::env::temp_dir().join(format!("verenu-deletion-retry-{}", uuid::Uuid::new_v4()));
         let settings = crate::data::store::SettingsHandle::empty_for_test(dir.join("settings.json"));
         settings.set(crate::legal_consent::SKIPPED, serde_json::json!(true)).unwrap();
@@ -385,25 +350,11 @@ mod tests {
         assert_eq!(confirm_remote_delete(&dir, &offline_url, &id, "synthetic-secret").await.unwrap(), RemoteDelete::Retry);
         assert_eq!(read_marker(&dir).unwrap(), Some(id.clone()));
         assert!(!remote_delete_confirmed(&dir).unwrap());
-        let rejected = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let rejected_url = format!("http://{}/delete", rejected.local_addr().unwrap());
-        let rejected_server = std::thread::spawn(move || {
-            let (mut stream, _) = rejected.accept().unwrap();
-            let mut request = [0; 4096];
-            let _ = stream.read(&mut request);
-            stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-        });
+        let (rejected_url, rejected_server) = serve_once(http("403 Forbidden", ""));
         assert_eq!(confirm_remote_delete(&dir, &rejected_url, &id, "wrong-secret").await.unwrap(), RemoteDelete::Rejected);
         rejected_server.join().unwrap();
         assert!(!remote_delete_confirmed(&dir).unwrap());
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("http://{}/delete", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0; 4096];
-            let _ = stream.read(&mut request);
-            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-        });
+        let (endpoint, server) = serve_once(http("200 OK", ""));
         assert_eq!(confirm_remote_delete(&dir, &endpoint, &id, "synthetic-secret").await.unwrap(), RemoteDelete::Confirmed);
         server.join().unwrap();
         assert!(remote_delete_confirmed(&dir).unwrap());

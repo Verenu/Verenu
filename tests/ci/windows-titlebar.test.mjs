@@ -7,8 +7,6 @@ const read = file => fs.readFileSync(`${root}/src-tauri/${file}`, 'utf8');
 const project = read('native/windows/Verenu.WindowsChrome.vcxproj');
 const build = read('build.rs');
 
-// Verenu once shipped the Windows App SDK and still asked for the one installed on the PC,
-// so it quit at launch where there was none.
 test('the Windows title bar needs nothing installed on the PC', () => {
   const bridge = read('native/windows/extended_titlebar.cpp');
   assert.doesNotMatch(bridge, /MddBootstrap/, 'the bootstrapper only finds an installed runtime');

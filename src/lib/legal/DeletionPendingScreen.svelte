@@ -5,7 +5,6 @@
   import { getInstallId } from './consent';
   import { consentStore, loadConsent } from './consentStore.svelte';
 
-  /** How often to ask the backend whether the server has confirmed the deletion. */
   const POLL_MS = 10_000;
 
   let installId = $state('');

@@ -1,13 +1,10 @@
-/** Where everything in the pill rests, for each state on each screen edge. Pure. */
 import type { GlyphName } from './glyphs';
 import type { PillEdge } from './edge';
 import type { PillState } from './controller';
 import type { Notice } from './notices';
 
-/** The native window: `PILL_CANVAS_WIDTH` and `PILL_CANVAS_HEIGHT` in `pill_position.rs`. */
 export const CANVAS_W = 400;
 export const CANVAS_H = 200;
-/** Space between the capsule and the screen edge. */
 export const EDGE_GAP = 14;
 export const SHORT = 32;
 export const RADIUS = 16;
@@ -15,28 +12,18 @@ export const LINE = 16;
 const VOICE = 86;
 const HANDS = 126;
 const MAX_LINES = 6;
-/** An app's name is never cut, so it can take several lines of this width. */
 const APP_W = 300;
 const BUTTON = 24;
-/** Space at the capsule's end beside a button, and beside words. */
 const END = 4;
-/** The open card. One width for every state, so it holds still while its words change. */
 export const CARD_W = 256;
 export const ROW = 18;
-/** The space kept for a row's time. */
 export const TIME_W = 42;
 const PAD = 14;
-/** The explanation takes the first of these widths it fits in with `MAX_DETAIL` lines. */
 const DETAIL_W = [256, 344];
 const DETAIL_SIDE_W = [220, 272];
-/** Who silenced this device. Names are short enough already, unless their letters are very wide. */
 const MUTED_W = 320;
 export const MAX_DETAIL = 7;
 
-/**
- * `sign` only looks like a button: it shows what is wrong with the microphone. `unmute` lies
- * under the speaker and takes clicks on the whole capsule.
- */
 export const BUTTONS = ['dismiss', 'cancel', 'confirm', 'retry', 'resume', 'copy', 'more', 'sign', 'unmute'] as const;
 export type ButtonName = (typeof BUTTONS)[number];
 export type Tone = 'ink' | 'voice' | 'danger' | 'warning';
@@ -46,19 +33,12 @@ export type Sign = 'micoff' | 'warning';
 export type LayoutInput = {
   edge: PillEdge;
   state: PillState;
-  /** Shown beside the voice, one part per line: the context, or what is wrong with the microphone. */
   note: string;
-  /** The note names an app that is recording, so it is shown in full. */
   app?: boolean;
-  /** Shown beside the working glyph, or above the speaker of a silenced device. */
   label: string;
-  /** What went wrong, or what there is to choose. Its detail is only for an open pill. */
   notice?: Pick<Notice, 'text' | 'detail' | 'sign' | 'action'> | null;
-  /** What is wrong with the microphone, shown as a sign. */
   trouble?: 'muted' | 'unheard' | 'weak' | null;
-  /** How many rows the open card has. 0 keeps the pill closed. */
   rows?: number;
-  /** Whether the card can show more, or less. */
   more?: boolean;
   tone: Tone;
 };
@@ -71,7 +51,6 @@ export type Layout = {
   w: number;
   h: number;
   glyph: GlyphName;
-  /** Glyph centre, and text and button corners, from the capsule's top left. */
   gx: number;
   gy: number;
   text: string;
@@ -80,16 +59,12 @@ export type Layout = {
   ty: number;
   tw: number;
   tone: Tone;
-  /** What the finish button shows while the pill is closed. */
   face: 'check' | Sign;
-  /** The explanation, line by line. It fills the rows. */
   detail: string[];
-  /** The card's rows: the left end of the first line, and how wide they are. */
   rows: { x: number; y: number; w: number; n: number } | null;
   buttons: Partial<Record<ButtonName, [x: number, y: number]>>;
 };
 
-/** Breaks text at spaces, and inside a word only when it cannot fit alone. */
 export function wrap(text: string, max: number, width: Metrics['text']): string[] {
   const out: string[] = [];
   let line = '';
@@ -109,7 +84,6 @@ export function wrap(text: string, max: number, width: Metrics['text']): string[
   return out;
 }
 
-/** Lines of about the same length, in the first width that takes `MAX_DETAIL` lines or fewer. */
 function paragraph(text: string, widths: number[], width: Metrics['text']) {
   const max = widths.find((one) => wrap(text, one, width).length <= MAX_DETAIL);
   if (!max) {
@@ -151,8 +125,6 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
     const hands = state === 'handsfree';
     const { trouble } = input;
     const sign: Sign | null = trouble === 'muted' ? 'micoff' : trouble ? 'warning' : null;
-    // Without a finish button there is no place to swap, so a silent microphone
-    // takes the voice's place and other trouble gets a place beside the voice.
     const beside = !hands && !open && sign === 'warning';
     const long = hands ? HANDS : VOICE + (beside ? BUTTON : 0);
     if (sign && !open) out.face = sign;
@@ -176,8 +148,6 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
     }
     const muted = trouble === 'muted' && !hands;
     if (side) {
-      // The voice stays against the edge and words open beside it. Hands-free
-      // keeps its full column, so its buttons never move.
       out.w = SHORT + (out.text ? even(out.tw + 14) : 0);
       out.h = hands || beside ? long : out.text ? (muted ? SHORT : 40) : long;
       out.glyph = muted ? 'micoff' : out.text && !hands && !beside ? 'stack' : 'column';
@@ -189,7 +159,6 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
       if (hands) out.buttons = { cancel: [x, 4], confirm: [x, out.h - 28] };
       if (beside) out.buttons = { sign: [x, out.h - 32] };
     } else {
-      // Words get their own row on the inner side; the voice row stays put.
       const row = out.text ? out.lines * LINE + 2 : 0;
       out.w = Math.max(long, even(out.tw + 32));
       out.h = SHORT + row;
@@ -221,7 +190,6 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
     });
   }
   if (!input.label || state === 'done') return out;
-  // The mark stays against the edge and its name opens beside it.
   out.text = input.label;
   out.tw = metrics.text(out.text);
   out.w = even(SHORT + out.tw + PAD);
@@ -230,10 +198,6 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
   return out;
 }
 
-/**
- * Another device keeps this one silent. The speaker holds still under the pointer, and who it
- * was opens on its inner side.
- */
 function speaker(out: Layout, edge: PillEdge, silent: boolean, label: string, metrics: Metrics): Layout {
   out.glyph = silent ? 'silent' : 'sound';
   if (label) {
@@ -256,12 +220,6 @@ function speaker(out: Layout, edge: PillEdge, silent: boolean, label: string, me
   return out;
 }
 
-/**
- * A sign, a few words, and buttons where the normal ones are: dismiss first and
- * the action last, or both against the edge when the pill hangs on a side.
- * Pointing at it adds the explanation and leaves this line, and so the buttons,
- * where they were.
- */
 function notice(out: Layout, edge: PillEdge, { text, detail, sign, action }: NonNullable<LayoutInput['notice']>, metrics: Metrics): Layout {
   const side = edge === 'left' || edge === 'right';
   const mid = (SHORT - BUTTON) / 2;
@@ -303,7 +261,6 @@ function notice(out: Layout, edge: PillEdge, { text, detail, sign, action }: Non
   const wordsAt = out.tx;
   const place = (dx: number, dy: number) => {
     for (const [name, at] of buttons) {
-      // Rounding goes between the words and the buttons after them.
       out.buttons[name] = [at + dx + (at > wordsAt ? last : 0), mid + dy];
     }
   };
@@ -318,7 +275,6 @@ function notice(out: Layout, edge: PillEdge, { text, detail, sign, action }: Non
   const block = Math.max(...kept.map(metrics.text));
   const closed = out.w;
   if (side) {
-    // The first line moves up to make room. The buttons are level with the middle.
     out.w = even(closed + Math.max(0, block - out.tw));
     out.h = even((n + 1) * ROW + 20);
     const top = (out.h - (n + 1) * ROW) / 2;
@@ -341,10 +297,6 @@ function notice(out: Layout, edge: PillEdge, { text, detail, sign, action }: Non
   return out;
 }
 
-/**
- * The open card. The glyph stays on its side of the pill, where the pointer
- * found it, and the rows open inward from there.
- */
 function card(out: Layout, edge: PillEdge, n: number, least: number, controls: (out: Layout) => void): Layout {
   const side = edge === 'left' || edge === 'right';
   const rows = n * ROW;
@@ -364,10 +316,6 @@ function card(out: Layout, edge: PillEdge, n: number, least: number, controls: (
   return out;
 }
 
-/**
- * Gives the capsule a size that fits the screen's pixels. What is in it keeps its
- * distance from the edge that holds the pill, so nothing on screen shifts.
- */
 export function resized(l: Layout, edge: PillEdge, w: number, h: number): Layout {
   const dx = (w - l.w) * ANCHORS[edge][0];
   const dy = (h - l.h) * ANCHORS[edge][1];
@@ -377,13 +325,10 @@ export function resized(l: Layout, edge: PillEdge, w: number, h: number): Layout
   return out;
 }
 
-/** Where each edge holds the pill: 0 is the left or top of the window, 1 the right or bottom. */
 export const ANCHORS: Record<PillEdge, readonly [x: number, y: number]> = {
   bottom: [0.5, 1], top: [0.5, 0], left: [0, 0.5], right: [1, 0.5],
 };
-/** The start of something `size` long in a window `room` long, held at `anchor`. */
 export const held = (anchor: number, room: number, size: number, gap: number) => gap + anchor * (room - gap * 2 - size);
 
-/** The capsule's top left corner in the window, held to its screen edge. */
 export const originX = (edge: PillEdge, w: number, gap = EDGE_GAP) => held(ANCHORS[edge][0], CANVAS_W, w, gap);
 export const originY = (edge: PillEdge, h: number, gap = EDGE_GAP) => held(ANCHORS[edge][1], CANVAS_H, h, gap);

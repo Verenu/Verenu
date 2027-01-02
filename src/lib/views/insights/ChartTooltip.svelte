@@ -11,11 +11,7 @@
     children,
   }: { x: number; y: number; visible: boolean; following: boolean; boundsWidth?: number; oneline?: boolean; below?: boolean; width?: number; children?: import('svelte').Snippet } = $props();
 
-  // `oneline` puts the parts side by side where they fit. `below` hangs the box under `y` instead of over it.
-
-  /** Text of about the same length gets the same box, so between most bars only the place changes. */
   const boxed = (natural: number) => Math.min(Math.ceil(natural / 16) * 16, boundsWidth > 0 ? Math.floor(boundsWidth) : Infinity);
-  /** A box that has to grow does so at once, because its new text is already there. One that shrinks takes its time. */
   let grew = $state(false);
   function measure(natural: number) {
     const next = boxed(natural);
@@ -26,7 +22,6 @@
   const left = $derived((boundsWidth > 0 ? Math.max(width / 2, Math.min(x, boundsWidth - width / 2)) : x) - width / 2);
 </script>
 
-<!-- One element that moves, so hovering across a chart never adds or removes nodes. -->
 <div
   class="chart-tooltip"
   class:visible
@@ -55,7 +50,6 @@
   }
 
   .chart-tooltip.visible { opacity: 1; }
-  /* The box and its width move together, so it stays centered on its bar while the text in it changes. */
   @media (prefers-reduced-motion: no-preference) {
     .chart-tooltip.following { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out), width 240ms var(--ui-ease-out); }
     .chart-tooltip.following.grew { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out); }

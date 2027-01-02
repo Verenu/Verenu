@@ -1,14 +1,3 @@
-//! Turns sync changes into as few bytes as possible.
-//!
-//! One function describes each piece of the format for both directions (see
-//! `verenu_sync_codec::Coder`): writing returns what a reader will see, so every change is
-//! checked against the original as it is written. A payload the format cannot reproduce
-//! exactly is sent as its JSON text instead.
-//!
-//! What a reader can work out costs nothing: word counts, days, a provider call's sizes.
-//! What it has seen before on this connection costs a reference: identifiers, app and model
-//! names. Only the rest, mostly dictated words, is really sent.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,10 +13,8 @@ const PRIME: &str = include_str!("../../sync-codec/src/prime.txt");
 const MAX_TEXT: usize = 8 * 1024 * 1024;
 const MAX_ITEMS: usize = 200_000;
 const MAX_DEPTH: u32 = 8;
-/// Identifiers and names remembered per connection. Both sides forget at the same moment.
 const MAX_REMEMBERED: usize = 1 << 16;
 
-/// Fields of the objects inside a payload.
 const NESTED: &[(&str, &[&str])] = &[
     ("targets", &["executable", "platform", "app_name", "developer"]),
     ("dictionary_entries", &["uuid", "term"]),
@@ -39,11 +26,9 @@ fn place(parent: u32, name: &str) -> u32 {
     name.bytes().fold(parent.wrapping_mul(0x0100_0193) ^ 0x811c_9dc5, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193))
 }
 
-/// What the current change is about, for predicting its times and identifiers.
 #[derive(Clone, Copy)]
 struct Now { ts_ms: i64, origin: usize, seq: i64 }
 
-/// The last dictation, which its provider calls repeat.
 #[derive(Clone, Default)]
 struct Dictation { uuid: String, raw_chars: i64, clean_chars: i64, duration_ms: i64, created_at: String, day: String }
 
@@ -83,16 +68,13 @@ impl Memory {
     }
 }
 
-/// One direction of one lane. Changes must be read in the order they were written.
 #[derive(Clone)]
 pub struct Wire {
     coder: Coder,
     memory: Memory,
-    /// What the compressor knew before the first message, packed. Both directions share it.
     start: Arc<Coder>,
 }
 
-/// Damaged or foreign bytes. The connection cannot continue after it.
 #[derive(Debug)]
 pub struct Damaged;
 
@@ -124,7 +106,6 @@ fn format_day(day: i64) -> Option<String> {
     Some(NaiveDate::from_num_days_from_ce_opt(i32::try_from(day).ok()?)?.format("%Y-%m-%d").to_string())
 }
 
-/// 128 bits written as a UUID (`true`) or as plain hexadecimal.
 fn parse_hex(text: &str) -> Option<(u128, bool)> {
     let bytes = text.as_bytes();
     let dashed = bytes.len() == 36 && [8, 13, 18, 23].iter().all(|at| bytes[*at] == b'-');
@@ -142,8 +123,6 @@ fn format_hex(value: u128, dashed: bool) -> String {
     if dashed { format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]) } else { hex }
 }
 
-/// Where and when a row was made, written into its identifier by `db::MADE_ID`: the time,
-/// the number of its first entry in the change log, and the start of the device's name.
 #[derive(Clone, Copy, PartialEq)]
 struct Made { ts_ms: i64, seq: i64, device: u64 }
 
@@ -167,8 +146,6 @@ impl Made {
 }
 
 impl Wire {
-    /// The two directions of a connection: what this device writes and what it reads. Each
-    /// takes some megabytes, so nothing is kept around for the next connection.
     pub fn pair(own: &str, peer: &str) -> (Self, Self) {
         let primed = primed();
         (primed.clone().between(own, peer), primed.between(peer, own))
@@ -185,8 +162,6 @@ impl Wire {
         self
     }
 
-    /// Gives back most of the memory while nothing is sent. The next message takes a few
-    /// milliseconds longer. The other device sees no difference.
     pub fn rest(&mut self) {
         if !self.coder.resting() { self.coder.rest(&unpacked(&self.start)); }
     }
@@ -195,7 +170,6 @@ impl Wire {
         if self.coder.resting() { self.coder.wake(unpacked(&self.start)); }
     }
 
-    /// Trains on changes that both devices already have, as if they had just been sent.
     pub fn practice(&mut self, ops: &[SyncOp]) {
         self.wake();
         let paused = self.coder.practice();
@@ -217,7 +191,6 @@ impl Wire {
     }
     #[cfg(test)] pub fn written(&self) -> f64 { self.coder.written() }
     pub fn name(&mut self, name: &str, value: &str) -> Coded<String> { self.string(place(8, name), value, None, None) }
-    /// A number without a pattern, below 2^24.
     pub fn hash(&mut self, value: u32) -> Coded<u32> {
         let value = self.coder.plain(value.into(), 24) as u32;
         if self.coder.overrun() { Err(Damaged) } else { Ok(value) }
@@ -225,7 +198,6 @@ impl Wire {
 
     pub fn byte(&mut self, value: u8) -> u8 { self.coder.plain(value.into(), 8) as u8 }
 
-    /// Bytes that are compressed already. Nothing is learned from them.
     pub fn packed(&mut self, value: &[u8], limit: usize) -> Coded<Vec<u8>> {
         let length = self.count("packed", value.len() as u64) as usize;
         if length > limit || self.coder.overrun() { return Err(Damaged); }
@@ -233,10 +205,8 @@ impl Wire {
         if self.coder.overrun() { Err(Damaged) } else { Ok(read) }
     }
 
-    /// Leaves both ends as if this message had never been. For counts, flags, and `packed`.
     pub fn forget(&mut self) -> Coded<()> { if self.coder.forget() { Ok(()) } else { Err(Damaged) } }
 
-    /// A shared value. Pass `None` to read one.
     pub fn shared(&mut self, item: Option<&Item>) -> Coded<Item> {
         let key = self.string(place(8, "key"), item.map_or("", |item| item.key.as_str()), None, None)?;
         let at = place(8, &key);
@@ -256,15 +226,12 @@ impl Wire {
         self.limited(count)
     }
 
-    /// A count that was read already, if it is one that can be true.
     pub fn limited(&self, count: u64) -> Coded<usize> {
         let count = usize::try_from(count).map_err(|_| Damaged)?;
         if count > MAX_ITEMS || self.coder.overrun() { return Err(Damaged); }
         Ok(count)
     }
 
-    /// One change. Pass `None` to read one. `base` is an earlier payload of the same row
-    /// that the other side also has; only the difference is then sent.
     pub fn op(&mut self, op: Option<&SyncOp>, base: Option<&Value>) -> Coded<(SyncOp, Option<Patch>)> {
         let table_known = op.map(|op| SYNCED.iter().position(|(name, _)| *name == op.table).unwrap_or(SYNCED.len()));
         let table_place = place(3, "table").wrapping_add(self.memory.last_table as u32);
@@ -343,7 +310,6 @@ impl Wire {
         }
     }
 
-    /// Reads or writes an object field by field. Known fields need no names.
     fn object(&mut self, at: u32, fields: &[&str], value: Option<&Map<String, Value>>, now: Now, depth: u32, row: &str) -> Coded<Value> {
         if depth > MAX_DEPTH || self.coder.overrun() { return Err(Damaged); }
         let mut result = Map::new();
@@ -369,7 +335,6 @@ impl Wire {
         Ok(Value::Object(result))
     }
 
-    /// What a field will hold if it follows from the fields before it.
     fn guess(&self, field: &str, so_far: &Map<String, Value>, row: &str, depth: u32) -> Option<Value> {
         let text = |key: &str| so_far.get(key).and_then(Value::as_str);
         let last = &self.memory.dictation;
@@ -417,7 +382,6 @@ impl Wire {
             2 => Value::Bool(true),
             3 => {
                 let value = value.and_then(Value::as_i64).unwrap_or(0);
-                // Milliseconds since 1970 sit close to the change itself.
                 let near = self.coder.flag(place(at, "near"), value.abs_diff(now.ts_ms) < 1 << 40);
                 let base = if near { now.ts_ms } else { 0 };
                 Value::from(base.wrapping_add(self.coder.signed(at.wrapping_add(u32::from(near)), value.wrapping_sub(base))))
@@ -445,7 +409,6 @@ impl Wire {
         self.value(place(at, "item"), field, value, None, now, depth + 1)
     }
 
-    /// A short string: a repeat, an identifier, a time, a day or plain text.
     fn string(&mut self, at: u32, value: &str, field: Option<&str>, now: Option<Now>) -> Coded<String> {
         let prose = matches!(field, Some("raw_text" | "clean_text" | "custom_instructions" | "expansion" | "instructions"));
         if prose { return self.long_text(if field == Some("clean_text") { 1 } else { 0 }, value); }
@@ -513,8 +476,6 @@ impl Wire {
     fn id(&mut self, at: u32, value: &str, now: Option<Now>) -> Coded<String> {
         let known = self.memory.id_index.get(value).copied();
         let result = if self.coder.flag(place(at, "known"), known.is_some()) {
-            // Lists of rows repeat the order in which the rows themselves arrived, and
-            // other references are to something recent.
             let index = i64::from(known.unwrap_or(0));
             let count = self.memory.ids.len() as i64;
             let next = self.memory.last_id + 1;
@@ -551,7 +512,6 @@ impl Wire {
     fn text(&mut self, at: u32, value: &str) -> Coded<String> { self.string(at, value, None, None) }
 
     fn long_text(&mut self, kind: u8, value: &str) -> Coded<String> {
-        // Zero ends a text, so one that contains it is sent byte by byte.
         let bytes = if self.coder.flag(place(6, "zero"), value.as_bytes().contains(&0)) {
             let length = self.coder.number(place(6, "length"), value.len() as u64) as usize;
             if length > MAX_TEXT { return Err(Damaged); }
@@ -567,8 +527,6 @@ impl Wire {
         String::from_utf8(bytes).map_err(|_| Damaged)
     }
 
-    /// The difference between two versions of a row. It can be read without the old version,
-    /// so a device that turns out not to have it can still ask for the whole row.
     fn patch(&mut self, at: u32, fields: &[&str], new: Option<&Map<String, Value>>, old: &Map<String, Value>, now: Now) -> Coded<Patch> {
         let mut changes: Vec<(String, Change)> = Vec::new();
         let changed: Vec<(&str, Option<&Value>)> = new.map(|new| {
@@ -623,7 +581,6 @@ impl Wire {
     }
 }
 
-/// How much two sequences share at the start and at the end.
 fn shared<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
     let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let most = old.len().min(new.len()) - start;
@@ -643,7 +600,6 @@ enum Change {
 pub struct Patch(Vec<(String, Change)>);
 
 impl Patch {
-    /// About as many as its values have as text.
     pub fn bytes(&self) -> usize {
         self.0.iter().map(|(key, change)| key.len() + match change {
             Change::Set(value) => value.to_string().len(),
@@ -653,7 +609,6 @@ impl Patch {
         }).sum()
     }
 
-    /// `None` means the patch does not fit this version of the row.
     pub fn apply(&self, old: &Map<String, Value>) -> Option<Value> {
         let mut result = old.clone();
         for (key, change) in &self.0 {
@@ -677,8 +632,6 @@ impl Patch {
     }
 }
 
-/// A fresh model has seen everyday English and a few typical changes, so that even the
-/// first message on a connection is small.
 fn primed() -> Wire {
     let (writer, reader) = ("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "f0e1d2c3-b4a5-4968-8776-655443322110");
     let mut wire = Wire { coder: Coder::new(), memory: Memory::default(), start: Arc::new(Coder::new()) };

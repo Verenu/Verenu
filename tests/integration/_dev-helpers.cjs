@@ -11,8 +11,6 @@ async function seedDevState(page, {
   localLlmModels = {},
   localSttState = null,
   localLlmState = null,
-  // Terms and Privacy consent. Seeded as accepted so fixtures test the app
-  // behind the gate; a consent test passes another status ('unanswered', ...).
   consent = 'accepted',
 } = {}) {
   await page.addInitScript(({ settings, snippets, dictionary, localSttModels, localLlmModels, localSttState, localLlmState, consent }) => {

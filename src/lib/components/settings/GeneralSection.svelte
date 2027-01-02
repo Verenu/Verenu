@@ -1,10 +1,11 @@
 <script lang="ts">
   import { formatIpcError } from '../../errors';
   import { onDestroy, onMount } from 'svelte';
+  import { createListenerScope } from '../../listenerScope';
   import { listenForSyncCompletion } from '../../syncStore.svelte';
   import { emit, invoke, listen } from '../../tauri';
   import { fade } from 'svelte/transition';
-  import { isAndroid, isLinux, isMac, isWindows, formatKeyLabel, defaultHotkey } from '../../platform';
+  import { isAndroid, isLinux, isMac, formatKeyLabel, defaultHotkey } from '../../platform';
   import Toggle from '../Toggle.svelte';
   import CompactSelect from '../CompactSelect.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -17,7 +18,7 @@
   import { appStore } from '../../stores';
   import {
     loadSettingsSnapshot,
-    saveSettingIfUnchanged,
+    saveSettingOverBaseline,
     type SettingsSnapshot,
     type SettingsValueMap,
     type WritableSettingKey,
@@ -30,7 +31,6 @@
     type AndroidPillPlace,
     type AndroidPillPosition,
     type AndroidPillScreenPosition,
-    type AppearanceMode,
   } from '../../settings';
   import { MOTION_MS, motionMs, animateWidth, menuPop } from '../../motion';
   import {
@@ -52,22 +52,8 @@
   let selectedLanguage = $state<TranscriptionLanguageCode>('en');
   let settingsBaseline: SettingsSnapshot | null = null;
 
-  async function saveGeneralSetting<K extends WritableSettingKey>(key: K, value: SettingsValueMap[K]) {
-    const baseline = settingsBaseline;
-    if (!baseline) throw new Error('Settings are still loading.');
-    const keys: WritableSettingKey[] = key === 'contextual_formatting_enabled'
-      ? ['contextual_formatting_enabled', 'contextual_caps_enabled', 'auto_spacing_enabled'] : [key];
-    const expected = Object.fromEntries(keys.map(name => [name, baseline[name as keyof SettingsSnapshot] ?? null]));
-    try {
-      await saveSettingIfUnchanged(key, value, expected);
-      for (const name of keys) Object.assign(baseline, { [name]: value });
-    } catch (error) {
-      if (String(error).includes('Settings changed while you were editing')) {
-        window.dispatchEvent(new CustomEvent('verenu:agent-settings-changed', { detail: keys }));
-      }
-      throw error;
-    }
-  }
+  const saveGeneralSetting = <K extends WritableSettingKey>(key: K, value: SettingsValueMap[K]) =>
+    saveSettingOverBaseline(settingsBaseline, key, value);
 
   async function saveGeneralNative(key: 'hotkey' | 'autostart_enabled', command: string, args: Record<string, unknown>, value: unknown) {
     const baseline = settingsBaseline;
@@ -254,7 +240,6 @@
     if (snapshotResult.status === 'rejected') console.error('GeneralSection: settings snapshot failed:', snapshotResult.reason);
   }
 
-  /** On the mic button, the saved position stays as the place for keyboards without one. */
   async function savePillPlace(place: AndroidPillPlace) {
     const cover = place === 'mic';
     try {
@@ -499,17 +484,14 @@
   });
 
   onMount(() => {
-    let unlisten: (() => void) | undefined;
-    let unlistenPill: (() => void) | undefined;
+    const listeners = createListenerScope();
     let active = true;
     const onVisible = () => { if (document.visibilityState === 'visible') void refreshPillPlacement(); };
     if (isAndroid) {
       document.addEventListener('visibilitychange', onVisible);
-      listen('verenu:android-pill-position-changed', () => void refreshPillPlacement())
-        .then(cleanup => { if (active) unlistenPill = cleanup; else cleanup(); })
-        .catch(() => {});
+      listeners.track(listen('verenu:android-pill-position-changed', () => void refreshPillPlacement())).catch(() => {});
     }
-    listenForSyncCompletion(() => {
+    listeners.track(listenForSyncCompletion(() => {
       const cleanupVersion = appStore.cleanupChangeVersion;
       void loadSettingsSnapshot().then(({ cleanup_enabled: cleanup, transcription_language: language }) => {
         if (!active) return;
@@ -518,11 +500,10 @@
           selectedLanguage = language;
         }
       }).catch(() => {});
-    }).then(cleanup => { if (active) unlisten = cleanup; else cleanup(); }).catch(() => {});
+    })).catch(() => {});
     return () => {
       active = false;
-      unlisten?.();
-      unlistenPill?.();
+      listeners.dispose();
       document.removeEventListener('visibilitychange', onVisible);
     };
   });
@@ -700,7 +681,6 @@
 {/if}
 
 <style>
-  /* The key caps are the button. There is no box around them. */
   :is(.keybind-btn, .secondary-keybind-btn).key-badge {
     max-width: 100%;
     margin-right: -6px;
@@ -724,7 +704,6 @@
   .keybind-btn :global(kbd), .secondary-keybind-btn :global(kbd) {
     transition: transform var(--ui-duration-fast) var(--ui-ease-out), box-shadow var(--ui-duration-fast) var(--ui-ease-out), border-color var(--ui-duration-fast) var(--ui-ease-out), background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out);
   }
-  /* A key comes up under the pointer and goes down when pressed. */
   :is(.keybind-btn, .secondary-keybind-btn):hover:not(:disabled) :global(kbd) { transform: translateY(-1px); box-shadow: 0 3px 0 var(--line-strong); }
   :is(.keybind-btn, .secondary-keybind-btn):active:not(:disabled) :global(kbd) { transform: translateY(2px); box-shadow: 0 0 0 var(--line-strong); }
   :is(.keybind-btn, .secondary-keybind-btn).recording { color: var(--accent-ink); font-weight: 500; }

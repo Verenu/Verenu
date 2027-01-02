@@ -1,7 +1,3 @@
-//! What the running dictation is doing, one step at a time, for the pill's hover
-//! card. Every entry comes from the pipeline itself. A step holds names, times,
-//! and a reason from a fixed list. It never holds text, keys, or a provider's
-//! error message.
 use crate::analytics::{FailureCategory, Stage};
 use crate::api::custom::CustomProvider;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,9 +22,7 @@ pub(super) enum StepState {
     Running,
     Done,
     Failed,
-    /// Passed over without being tried.
     Skipped,
-    /// Its answer was no longer needed.
     Dropped,
 }
 
@@ -36,7 +30,6 @@ pub(super) enum StepState {
 pub(super) struct Step {
     id: u32,
     kind: StepKind,
-    /// Matches a step to later events. Never leaves the backend.
     provider: String,
     service: Option<String>,
     state: StepState,
@@ -56,15 +49,12 @@ impl serde::Serialize for Step {
         out.serialize_field("local", &(self.provider == crate::data::store::LOCAL))?;
         out.serialize_field("state", &self.state)?;
         out.serialize_field("reason", &self.reason)?;
-        // The page has its own clock, so it gets the age instead of a time.
         out.serialize_field("age", &ms(self.started.elapsed()))?;
         out.serialize_field("took", &self.took.map(ms))?;
         out.end()
     }
 }
 
-/// Lives inside the pill snapshot. `run` tells late events of an earlier
-/// dictation from those of the current one. 0 means nobody may write.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Steps {
     run: u64,
@@ -98,7 +88,6 @@ impl Steps {
     }
 }
 
-/// Enough for every provider in a long chain to fail twice.
 const MOST: usize = 40;
 
 impl Steps {
@@ -138,7 +127,6 @@ impl Steps {
         self.list.iter_mut().rfind(|step| step.kind == kind && step.provider == provider)
     }
 
-    /// Ends every running step of a kind. Only `winner` was used, when there is one.
     fn finish(&mut self, kind: StepKind, winner: Option<&str>, took: Option<Duration>) {
         for step in self.list.iter_mut().filter(|step| step.kind == kind && step.state == StepState::Running) {
             let used = winner.is_none_or(|winner| step.provider == winner);
@@ -146,7 +134,6 @@ impl Steps {
         }
     }
 
-    /// A local model has to load before the step that needs it can begin.
     pub(super) fn loading(&mut self) {
         if self.run == 0 || self.list.iter().any(|step| step.kind == StepKind::Load && step.state == StepState::Running) {
             return;
@@ -156,7 +143,6 @@ impl Steps {
 
     pub(super) fn loaded(&mut self) {
         self.finish(StepKind::Load, None, None);
-        // The wait has its own row, so the work that waited starts counting now.
         if let Some(step) = self.list.iter_mut().rfind(|step| {
             step.state == StepState::Running && step.provider == crate::data::store::LOCAL
         }) {
@@ -169,7 +155,6 @@ impl Step {
     fn end(&mut self, state: StepState, reason: Option<&'static str>, took: Option<Duration>) {
         self.state = state;
         self.reason = reason;
-        // A step that is judged again later keeps the time it really took.
         if self.took.is_none() {
             self.took = Some(took.unwrap_or_else(|| self.started.elapsed()));
         }
@@ -188,7 +173,6 @@ fn kind_of(stage: Stage) -> Option<StepKind> {
 
 static RUNS: AtomicU64 = AtomicU64::new(0);
 
-/// Reports one dictation's steps to the pill.
 pub(super) struct StepFeed {
     app: AppHandle,
     run: u64,
@@ -228,7 +212,6 @@ impl StepFeed {
         }
     }
 
-    /// Looks up what the app calls itself while there is time, not during the paste.
     pub(super) fn aim_at(&self, process: &str) {
         let target = std::sync::Arc::clone(&self.target);
         let process = process.to_owned();
@@ -240,7 +223,6 @@ impl StepFeed {
         });
     }
 
-    /// Another app asked for this text, under this name.
     pub(super) fn hand_to(&self, label: String) {
         if let Ok(mut target) = self.target.lock() {
             *target = Some(label);
@@ -279,7 +261,6 @@ impl StepFeed {
         match stage {
             Stage::Vad => self.attempt(stage, crate::data::store::LOCAL),
             Stage::Insertion => {
-                // Also for an older dictation, which must not paste into the pill either.
                 super::pill_pointer::close_for_paste(super::pill_window::PillWindow::find(&self.app));
                 let target = self.target.lock().ok().and_then(|target| target.clone());
                 self.change(|steps| {
@@ -299,7 +280,6 @@ impl StepFeed {
         });
     }
 
-    /// `provider_model` starts with the provider whose answer was used.
     pub(super) fn completed(&self, stage: Stage, provider_model: Option<&str>, took: Option<Duration>) {
         let Some(kind) = kind_of(stage) else { return };
         let winner = provider_model.and_then(|used| used.split('/').next()).filter(|id| !id.is_empty());
@@ -315,7 +295,6 @@ impl StepFeed {
         });
     }
 
-    /// Services without a key are skipped in every dictation, so only news is listed.
     pub(super) fn skipped(&self, stage: Stage, provider: &str, category: FailureCategory) {
         let Some(kind) = kind_of(stage).filter(|_| matches!(category, FailureCategory::Network)) else { return };
         let service = self.service(provider);
@@ -326,7 +305,6 @@ impl StepFeed {
         });
     }
 
-    /// The last answer of this kind was turned down and is being asked for again.
     pub(super) fn turned_down(&self, stage: Stage, reason: &'static str) {
         let Some(kind) = kind_of(stage) else { return };
         self.change(|steps| {

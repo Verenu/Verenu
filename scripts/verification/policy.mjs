@@ -1,5 +1,5 @@
 export const categories = ['static', 'unit', 'rust', 'renderer', 'session', 'pipeline', 'native', 'native-integration', 'migration', 'inspection', 'ci', 'android'];
-export const nativeScopes = ['shortcuts', 'insertion', 'clipboard', 'focus', 'permissions', 'microphone', 'focused-text', 'window-identity', 'media-control'];
+const nativeScopes = ['shortcuts', 'insertion', 'clipboard', 'focus', 'permissions', 'microphone', 'focused-text', 'window-identity', 'media-control'];
 export function incompleteUnlessFailed(status) { return status === 'failed' ? 'failed' : 'incomplete'; }
 export function requirements(files, extra = []) {
   const required = new Set();
@@ -69,7 +69,6 @@ export function observedRecords(args, acceptance, identity, describe) {
 export function nextSteps(issues, platform) {
   const steps = [];
   const scoped = issues.filter((issue) => issue.platform);
-  // With per-platform gaps listed, no native record or an unsupported fixture adds nothing. Stale, flaky, or incomplete records do.
   const gaps = issues.filter((issue) => !(scoped.length && !issue.platform && (issue.missing || issue.unsupported) && issue.category === 'native-integration'));
   const unchecked = new Set(gaps.filter((issue) => issue.missing).map((issue) => issue.category));
   unchecked.delete('inspection');

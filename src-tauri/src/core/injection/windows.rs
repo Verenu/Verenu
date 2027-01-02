@@ -199,10 +199,6 @@ unsafe fn restore_clipboard_all(saved: &SavedClipboard) {
     }
 }
 
-unsafe fn write_clipboard_unicode(data: &[u16]) -> anyhow::Result<()> {
-    write_clipboard_unicode_tracking(data, None)
-}
-
 unsafe fn write_clipboard_unicode_tracking(
     data: &[u16],
     owned_sequence: Option<&mut Option<u32>>,
@@ -301,7 +297,7 @@ pub(crate) async fn read_clipboard_text() -> Option<String> {
 pub(super) async fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     for attempt in 0..3u32 {
-        if unsafe { write_clipboard_unicode(&wide) }.is_ok() {
+        if unsafe { write_clipboard_unicode_tracking(&wide, None) }.is_ok() {
             return Ok(());
         }
         if attempt < 2 {
@@ -379,7 +375,7 @@ pub(super) async fn inject_text(
         anyhow::bail!("Nothing was focused to paste into");
     }
 
-    let _injection_guard = super::injection_lock().lock().await;
+    let _injection_guard = super::INJECTION_LOCK.lock().await;
 
     let clipboard_before_snapshot = clipboard_sequence();
     let saved = unsafe { save_clipboard_all() };
@@ -387,10 +383,8 @@ pub(super) async fn inject_text(
     if paste_in_chunks { restore_guard.expected_sequence = Some(clipboard_before_snapshot); }
 
     let was_focused = crate::core::window_context::get_foreground_hwnd() == target_hwnd;
-    if target_hwnd != 0 {
-        let _ = unsafe { SetForegroundWindow(HWND(target_hwnd as *mut core::ffi::c_void)) };
-        tokio::time::sleep(tokio::time::Duration::from_millis(REFOCUS_SETTLE_MS)).await;
-    }
+    let _ = unsafe { SetForegroundWindow(HWND(target_hwnd as *mut core::ffi::c_void)) };
+    tokio::time::sleep(tokio::time::Duration::from_millis(REFOCUS_SETTLE_MS)).await;
 
     let ki = |vk, flags: u32| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -450,11 +444,10 @@ pub(super) async fn inject_text(
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    // Leaving early puts the clipboard back.
     quiet.check()?;
     let mut clipboard_written = false;
     for attempt in 0..3u32 {
-        if unsafe { write_clipboard_unicode(&wide) }.is_ok() {
+        if unsafe { write_clipboard_unicode_tracking(&wide, None) }.is_ok() {
             clipboard_written = true;
             break;
         }
@@ -474,7 +467,6 @@ pub(super) async fn inject_text(
     ))
     .await;
 
-    // The next events release Ctrl and the Windows key, also for a shortcut held down now.
     quiet.check()?;
     let clear = [
         ki(VK_CONTROL, 0),
@@ -548,14 +540,12 @@ pub(super) async fn inject_text(
         Enter::NotAsked
     };
     if enter == Enter::Pressed {
-        // The text was seen in the field, so there is nothing left to verify.
         insertion::pasted(&adjusted, options, &place, &injection_probe);
         forget_sent(enter, &place);
         restore_guard.restore_now();
         return Ok(InjectionOutcome { enter, ..InjectionOutcome::new(plan, &injection_probe) });
     }
     tokio::time::sleep_until(settled).await;
-    // Before the check below, which can take long enough for the user to type.
     insertion::pasted(&adjusted, options, &place, &injection_probe);
 
     restore_guard.restore_now();
@@ -686,14 +676,11 @@ impl start_menu::Start for StartKeyboard {
         if probe.source != ContextProbeSource::CaretLocal || !probe.left_reliable {
             return None;
         }
-        // The box may complete the query behind the caret.
         let shown = format!("{}{}", probe.context_tail, probe.context_head);
         Some(start_menu::shows(&shown, text))
     }
 }
 
-/// Start closes when another window is activated and its box is no classic control, so nothing of the normal paste
-/// applies here. See `start_menu.rs`.
 async fn write_into_start(
     search_text: super::SearchText<'_>,
     target: &crate::core::window_geometry::WindowTarget,
@@ -702,14 +689,13 @@ async fn write_into_start(
     quiet: &super::Quiet<'_>,
 ) -> anyhow::Result<InjectionOutcome> {
     use start_menu::Start;
-    let _injection_guard = super::injection_lock().lock().await;
+    let _injection_guard = super::INJECTION_LOCK.lock().await;
     anyhow::ensure!(StartKeyboard.front().is_some(), "Start closed before the text was written");
     let mut probe = crate::core::context_probe::read_injection_context_probe().await;
     probe.search = crate::core::search_field::Evidence::Kind;
     let place = Place::new(target.id, "start", target.id);
     let plan = insertion::plan_search(&search_text(), options, &place, &probe);
     let written = start_menu::write(&mut StartKeyboard, &plan.text, quiet).await;
-    // Start opens empty the next time, so the text before the caret is not worth remembering.
     insertion::paste_uncertain(&place);
     let seen = written.inspect_err(|error| log::warn!("inject: Start did not take the text: {error}"))?;
     log::info!("inject: typed into Start seen={seen}");
@@ -720,7 +706,6 @@ async fn write_into_start(
         } else if quiet.check().is_err() {
             Enter::Withheld(enter::Withheld::KeysInUse)
         } else {
-            // The results need a moment to follow the text. Enter opens the first one.
             tokio::time::sleep(std::time::Duration::from_millis(START_RESULTS_MS)).await;
             match StartKeyboard.front() {
                 None => Enter::Withheld(enter::Withheld::FocusMoved),
@@ -731,7 +716,6 @@ async fn write_into_start(
     Ok(outcome)
 }
 
-/// Shift+Enter, or a letter with Ctrl, would do something else.
 fn any_modifier_held() -> bool {
     use ::windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,

@@ -12,9 +12,7 @@
   }: {
     title?: string;
     description?: string;
-    /** `data-setting-target` for Settings search. */
     target?: string;
-    /** Skip the card, for content that draws its own surface. */
     flush?: boolean;
     class?: string;
     actions?: Snippet;

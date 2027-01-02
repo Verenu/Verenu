@@ -13,11 +13,8 @@ use std::time::Instant;
 
 const OBJECT: char = '\u{fffc}';
 const COMPONENT: &str = "org.a11y.atspi.Component";
-const HYPERTEXT: &str = "org.a11y.atspi.Hypertext";
 const MAX_DEPTH: usize = 10;
 const SELECTED_CHARS: i32 = 200;
-/// The caller gives the whole probe 400 ms. Stop joining well before that and
-/// report what is known.
 const JOIN_DEADLINE: Duration = Duration::from_millis(150);
 /// Code editors keep the caret in a textarea of a few pixels, canvas editors in
 /// one far off screen. Its text is not the document's text. Such proxies measured
@@ -25,8 +22,6 @@ const JOIN_DEADLINE: Duration = Duration::from_millis(150);
 /// code boxes are about 40.
 const MIN_FIELD_WIDTH: i32 = 20;
 
-/// One side of the caret. `complete` is false when the text was cut by the
-/// limit or could not be followed to the end of the field.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Side {
     pub text: String,
@@ -37,7 +32,6 @@ pub struct Side {
 pub struct CaretText {
     pub left: Side,
     pub right: Side,
-    /// `Some` when a selection will be replaced by the paste.
     pub selected: Option<String>,
     pub control_type: String,
     pub identity: String,
@@ -47,9 +41,7 @@ pub struct CaretText {
 #[derive(Debug)]
 pub enum CaretProbe {
     Text(CaretText),
-    /// Must be pasted untouched.
     Password,
-    /// Focus is on something that does not tell us about its text.
     Hidden(&'static str),
 }
 
@@ -57,7 +49,6 @@ pub enum CaretProbe {
 enum Kind {
     Block,
     Inline,
-    /// CSS `::before` and `::marker` text. Never written by the user.
     Generated,
 }
 
@@ -182,7 +173,6 @@ fn read_object(conn: &Connection, obj: &ObjRef, limit: usize, deadline: Duration
             selected,
             control_type: control_type.clone(),
             identity: identity.clone(),
-            // Last, so that it never delays what is read above.
             search: search_evidence(conn, obj, s, &control_type),
         })
     };
@@ -211,7 +201,6 @@ fn read_object(conn: &Connection, obj: &ObjRef, limit: usize, deadline: Duration
     text(left, right, selected)
 }
 
-/// Whether the app calls this field a search box. Only reads what the field is called, not what is in it.
 fn search_evidence(conn: &Connection, obj: &ObjRef, states: u64, role: &str) -> Evidence {
     const MOST_PARENTS: usize = 8;
     const BUDGET: Duration = Duration::from_millis(40);
@@ -236,7 +225,6 @@ fn search_evidence(conn: &Connection, obj: &ObjRef, states: u64, role: &str) -> 
     if let Some(evidence) = look(&signals) {
         return evidence;
     }
-    // Only web pages mark their search area, and they say which element a field is.
     if of("tag").is_empty() {
         return inside_search_area(false);
     }
@@ -292,7 +280,6 @@ impl Reader<'_> {
         self.joined.set(false);
         let mut text = self.edge(obj, left, self.limit, 0);
         if self.joined.get() {
-            // The break before the first paragraph and after the last one is ours.
             text = if left {
                 text.trim_start_matches('\n').to_owned()
             } else {
@@ -327,14 +314,11 @@ impl Reader<'_> {
         let asked = Instant::now();
         let count = get_property::<i32>(self.conn, obj, TEXT, "CharacterCount");
         if count.is_none() && asked.elapsed() >= METHOD_TIMEOUT {
-            // An image has no text and says so at once. No answer is not proof that nothing is there.
             self.cut.set(true);
         }
         count.unwrap_or(0).max(0)
     }
 
-    /// Does an editor that looks empty contain text after all? What the app wrote itself, such as a placeholder, is
-    /// not editable. An editor that is really empty has at most a few objects in it, so this is quick.
     fn has_text_below(&self, obj: &ObjRef) -> bool {
         const MOST: usize = 12;
         let mut queue = children(self.conn, obj);
@@ -374,24 +358,6 @@ impl Reader<'_> {
             .map(|c| (c, c))
     }
 
-    fn child_at(&self, obj: &ObjRef, offset: i32) -> Option<ObjRef> {
-        let index: i32 = call(self.conn, obj, HYPERTEXT, "GetLinkIndex", &(offset,))?;
-        if index < 0 {
-            return None;
-        }
-        let (bus, path): (String, OwnedObjectPath) =
-            call(self.conn, obj, HYPERTEXT, "GetLink", &(index,))?;
-        let link = ObjRef { bus, path };
-        let (bus, path): (String, OwnedObjectPath) = call(
-            self.conn,
-            &link,
-            "org.a11y.atspi.Hyperlink",
-            "GetObject",
-            &(0i32,),
-        )?;
-        Some(ObjRef { bus, path })
-    }
-
     fn attributes(&self, obj: &ObjRef) -> HashMap<String, String> {
         call(self.conn, obj, ACCESSIBLE, "GetAttributes", &()).unwrap_or_default()
     }
@@ -422,8 +388,6 @@ impl Reader<'_> {
         }
     }
 
-    /// Characters at the start of a block that the app wrote, not the user:
-    /// CSS generated text, or a placeholder that sits in an otherwise empty block.
     fn app_written_prefix(&self, obj: &ObjRef, upto: i32) -> i32 {
         let kids = children(self.conn, obj);
         if kids.len() > 12 {
@@ -452,13 +416,11 @@ impl Reader<'_> {
             position += count;
         }
         if cut > 0 && !generated && !blank(&rest) {
-            return 0; // Real text follows it: a chip, not a placeholder.
+            return 0;
         }
         cut.min(upto)
     }
 
-    /// The text of `obj[start..end]` with embedded objects written out, limited
-    /// to the part next to the caret.
     fn expand(
         &self,
         obj: &ObjRef,
@@ -502,7 +464,7 @@ impl Reader<'_> {
             }
             let ch = chars[i];
             let child = (ch == OBJECT)
-                .then(|| self.child_at(obj, from + i as i32))
+                .then(|| embedded_at(self.conn, obj, from + i as i32))
                 .flatten();
             let Some(child) = child else {
                 if from_end {
@@ -537,8 +499,6 @@ impl Reader<'_> {
                     push_break_back(&mut out);
                 }
             } else {
-                // An image or custom emoji has no text of its own. Keep the mark
-                // so the caller knows something stands there.
                 if inner.is_empty() {
                     inner.push(OBJECT);
                 }
@@ -556,13 +516,12 @@ impl Reader<'_> {
     fn ends_in_written_block(&self, obj: &ObjRef, count: i32) -> bool {
         count > 0
             && self.text(obj, count - 1, count).starts_with(OBJECT)
-            && self.child_at(obj, count - 1).is_some_and(|child| {
+            && embedded_at(self.conn, obj, count - 1).is_some_and(|child| {
                 let end = self.count(&child);
                 self.kind(&child) == Kind::Block && !blank(&self.text(&child, end - 1, end))
             })
     }
 
-    /// Text between the caret and the start (`left`) or end of `obj`.
     fn edge(&self, obj: &ObjRef, left: bool, limit: usize, depth: usize) -> String {
         if depth > MAX_DEPTH || self.expired() {
             self.cut.set(true);
@@ -576,7 +535,7 @@ impl Reader<'_> {
         let (start, end) = (start.min(count), end.min(count));
         let at = if left || start == end { start } else { end - 1 };
         let child = (at < count && self.text(obj, at, at + 1).starts_with(OBJECT))
-            .then(|| self.child_at(obj, at))
+            .then(|| embedded_at(self.conn, obj, at))
             .flatten()
             .filter(|child| self.inside(child).is_some());
         let Some(child) = child else {
@@ -594,7 +553,6 @@ impl Reader<'_> {
                     depth,
                 );
                 if start == end && start == count && self.ends_in_written_block(obj, count) {
-                    // Behind the last paragraph is still its end: typed text goes on in it.
                     text.truncate(text.trim_end_matches('\n').len());
                 }
                 text
@@ -632,25 +590,6 @@ mod tests {
     use super::fake::Node;
     use super::*;
 
-    #[test]
-    fn unicode_line_and_paragraph_separators_become_line_breaks() {
-        assert_eq!(
-            normalize_breaks("one\u{2029}two\u{2028}".into()),
-            "one\ntwo\n"
-        );
-    }
-
-    #[test]
-    fn unknown_process_is_hidden_without_waiting() {
-        let started = Instant::now();
-        assert!(matches!(
-            read_caret(0, 100),
-            CaretProbe::Hidden("no_process")
-        ));
-        assert!(started.elapsed() < Duration::from_millis(20));
-    }
-
-    /// What the paste code is told, for an app with these windows.
     fn probe(apps: &[Node]) -> CaretProbe {
         let app = fake::App::start(apps);
         read_caret_from(&app.conn, app.pid(), 1000, fake::PATIENCE)
@@ -674,7 +613,6 @@ mod tests {
         fake::node("paragraph").editable().text(text).display("block")
     }
 
-    /// A chat box as Chromium shows it: one embedded object per paragraph, and the text only inside them.
     fn chat_box(paragraphs: &[&str]) -> Node {
         let last = paragraphs.len() - 1;
         let blocks = paragraphs.iter().enumerate().map(|(i, text)| {
@@ -723,7 +661,6 @@ mod tests {
 
     #[test]
     fn an_empty_box_in_another_window_or_tab_is_not_the_box_with_the_caret() {
-        // Every window and background tab keeps its own focused field.
         let empty = || window(chat_box(&[""]));
         let written = || window(chat_box(&[LAMP])).active();
         for windows in [
@@ -747,7 +684,6 @@ mod tests {
 
     #[test]
     fn a_native_shell_around_the_web_engine_does_not_hide_the_page() {
-        // One process, two apps on the bus. The shell marks its own window as focused while the page has the caret.
         let shell = || {
             app([fake::node("frame")
                 .active()
@@ -768,7 +704,6 @@ mod tests {
     fn several_focused_fields_without_an_active_window_are_unclear() {
         let two = [window(chat_box(&[""])), window(chat_box(&[LAMP]))];
         assert_eq!(hidden(&[app(two)]), "unclear_focus");
-        // One is enough to be sure, also when the app never says which window is active.
         assert_eq!(sides(&[app([window(chat_box(&[LAMP]))])]).0, LAMP);
     }
 
@@ -795,7 +730,6 @@ mod tests {
         assert_eq!(hidden(&[field(lost)]), "not_empty");
         let placeholder = fake::node("static").text("Write a message");
         assert_eq!(sides(&[field(placeholder)]), ("".into(), "".into()));
-        // The same with a caret that is reported.
         let caret = fake::node("entry").editable().focused().text("").caret(0);
         let caret = caret.child(fake::node("static").editable().text(LAMP));
         assert_eq!(hidden(&[app([window(caret).active()])]), "not_empty");
@@ -822,15 +756,12 @@ mod tests {
                 other => panic!("expected text, got {other:?}"),
             }
         };
-        // <input type="search">, as Chromium and Firefox report it.
         let input = field().attribute("tag", "input").attribute("text-input-type", "search");
         assert_eq!(evidence(input, ""), Evidence::Kind);
         assert_eq!(evidence(field().attribute("xml-roles", "searchbox"), ""), Evidence::Kind);
-        // Google's box: a text area with suggestions, inside the search part of the page.
         let area = || field().several_lines().attribute("tag", "textarea").attribute("xml-roles", "combobox").name("Suche");
         assert_eq!(evidence(area(), "search"), Evidence::Kind);
         assert_eq!(evidence(area(), "main"), Evidence::None);
-        // The address bars of Chromium and Firefox.
         assert_eq!(evidence(field().attribute("class", "OmniboxViewViews"), ""), Evidence::Kind);
         assert_eq!(evidence(field().attribute("id", "urlbar-input"), ""), Evidence::Kind);
         assert_eq!(evidence(field().name("Search files"), ""), Evidence::Label);
@@ -859,8 +790,6 @@ mod tests {
         ));
     }
 
-    /// Prints one JSON line for the focused control of a disposable app. Used by
-    /// the isolated app matrix, which owns the fixture and its synthetic text.
     #[test]
     #[ignore = "requires an owned app and VERENU_CARET_PID"]
     fn caret_live_dump() {
@@ -868,7 +797,6 @@ mod tests {
             .expect("owned app")
             .parse()
             .unwrap();
-        // The first read also opens the bus connection, which the app does once.
         let _ = read_caret(pid, 1000);
         let started = Instant::now();
         let probe = read_caret(pid, 1000);

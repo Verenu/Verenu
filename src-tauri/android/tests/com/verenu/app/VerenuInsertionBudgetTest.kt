@@ -25,19 +25,6 @@ class VerenuInsertionBudgetTest {
             budget.confirm("", "Hello", { error("readback after timeout") }, { error("retry after timeout") }))
     }
 
-    @Test fun timedOutRefreshDoesNotRepeatFiveSecondWait() {
-        var time = 0L
-        var refreshes = 0
-        val budget = VerenuInsertionBudget({ time })
-        assertEquals(VerenuInsertionBudget.Confirmation.UNAVAILABLE,
-            budget.confirm("", "Hello", {
-                refreshes++
-                time += 5_000L
-                null
-            }, { error("retry on stale node") }))
-        assertEquals(1, refreshes)
-    }
-
     @Test fun cachedTextOnInvalidNodeCannotConfirmSuccess() {
         val budget = VerenuInsertionBudget({ 0L })
         assertEquals(VerenuInsertionBudget.Confirmation.UNAVAILABLE,

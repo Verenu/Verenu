@@ -1,7 +1,6 @@
 use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 use super::*;
 
@@ -13,10 +12,8 @@ pub struct Snippet {
     pub instructions: String,
     pub use_count: i64,
     pub created_at: String,
-    /// True when this row is also available through Everywhere inheritance.
     #[serde(default)]
     pub inherited_from_everywhere: bool,
-    /// True when the active group has its own assignment for this row.
     #[serde(default)]
     pub assigned_to_context: bool,
 }
@@ -75,6 +72,14 @@ pub fn insert_snippet_returning(
     Ok(created)
 }
 
+fn assign_snippet_conn(conn: &rusqlite::Connection, context_id: i64, snippet_id: i64) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO snippet_contexts (context_id, snippet_id) VALUES (?1, ?2)",
+        params![context_id, snippet_id],
+    )?;
+    Ok(())
+}
+
 pub fn insert_snippet_returning_conn(
     conn: &rusqlite::Connection,
     trigger: &str,
@@ -97,21 +102,17 @@ pub fn insert_snippet_returning_conn(
             )
             .optional()?;
         if let Some((id, expansion, instructions, created_at)) = existing {
-            let already_in_context: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM snippet_contexts WHERE context_id = ?1 AND snippet_id = ?2)",
+            if row_exists(
+                conn,
+                "SELECT 1 FROM snippet_contexts WHERE context_id = ?1 AND snippet_id = ?2",
                 params![target_context, id],
-                |row| row.get(0),
-            )?;
-            if already_in_context {
+            )? {
                 anyhow::bail!("\"{normalized_trigger}\" is already in this context");
             }
             if expansion != normalized_expansion || instructions != normalized_instructions {
                 anyhow::bail!("\"{normalized_trigger}\" already exists with different content");
             }
-            conn.execute(
-                "INSERT OR IGNORE INTO snippet_contexts (context_id, snippet_id) VALUES (?1, ?2)",
-                params![target_context, id],
-            )?;
+            assign_snippet_conn(conn, target_context, id)?;
             return Ok(CreatedRecordMeta { id, created_at });
         }
     }
@@ -125,10 +126,7 @@ pub fn insert_snippet_returning_conn(
         ],
     )?;
     let id = conn.last_insert_rowid();
-    conn.execute(
-        "INSERT OR IGNORE INTO snippet_contexts (context_id, snippet_id) VALUES (?1, ?2)",
-        params![target_context.unwrap_or(everywhere_id), id],
-    )?;
+    assign_snippet_conn(conn, target_context.unwrap_or(everywhere_id), id)?;
     let created_at = conn.query_row(
         "SELECT created_at FROM snippets WHERE id=?1",
         params![id],
@@ -164,6 +162,25 @@ pub struct SnippetMoveEdit {
     pub instructions: String,
 }
 
+const SNIPPET_CHANGED: &str =
+    "This snippet changed while you were editing. Close and reopen it before saving.";
+
+fn require_snippet_unchanged(
+    conn: &rusqlite::Connection,
+    id: i64,
+    expected: &ExpectedSnippet,
+) -> Result<()> {
+    if !row_exists(
+        conn,
+        "SELECT 1 FROM snippets WHERE id = ?1 AND trigger = ?2 COLLATE BINARY
+            AND expansion = ?3 COLLATE BINARY AND instructions = ?4 COLLATE BINARY",
+        params![id, expected.trigger, expected.expansion, expected.instructions],
+    )? {
+        anyhow::bail!(SNIPPET_CHANGED);
+    }
+    Ok(())
+}
+
 pub fn update_snippet_if_unchanged(
     db: &Db, id: i64, trigger: &str, expansion: &str, instructions: &str,
     expected: Option<&ExpectedSnippet>,
@@ -171,13 +188,7 @@ pub fn update_snippet_if_unchanged(
     let mut conn = lock_conn(db)?;
     let conn = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(expected) = expected {
-        let current: Option<(String, String, String)> = conn.query_row(
-            "SELECT trigger, expansion, instructions FROM snippets WHERE id=?1", params![id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).optional()?;
-        if current != Some((expected.trigger.clone(), expected.expansion.clone(), expected.instructions.clone())) {
-            anyhow::bail!("This snippet changed while you were editing. Close and reopen it before saving.");
-        }
+        require_snippet_unchanged(&conn, id, expected)?;
     }
     update_snippet_conn(&conn, id, trigger, expansion, instructions)?;
     conn.commit()?;
@@ -220,15 +231,13 @@ pub(crate) fn delete_snippet_conn(tx: &rusqlite::Connection, id: i64) -> Result<
 }
 
 pub fn query_snippets(db: &Db) -> Result<Vec<Snippet>> {
-    let conn = lock_conn(db)?;
-    let mut stmt = conn.prepare_cached(
+    query_all(
+        &*lock_conn(db)?,
         "SELECT id, trigger, expansion, instructions, use_count, created_at \
          FROM snippets ORDER BY created_at DESC",
-    )?;
-    let rows = stmt
-        .query_map([], snippet_from_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+        [],
+        snippet_from_row,
+    )
 }
 
 #[cfg(test)]
@@ -241,66 +250,37 @@ fn query_snippets_for_context_conn(
     conn: &rusqlite::Connection,
     context_id: i64,
 ) -> Result<Vec<Snippet>> {
-    let mut stmt = conn.prepare(
+    query_all(
+        conn,
         "SELECT s.id, s.trigger, s.expansion, s.instructions, s.use_count, s.created_at
          FROM snippets s
          INNER JOIN snippet_contexts sc ON sc.snippet_id = s.id
          WHERE sc.context_id = ?1
          ORDER BY s.created_at DESC",
-    )?;
-    let mut rows = stmt
-        .query_map(params![context_id], snippet_from_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for row in &mut rows {
-        row.assigned_to_context = true;
-    }
-    Ok(rows)
+        params![context_id],
+        |row| Ok(Snippet { assigned_to_context: true, ..snippet_from_row(row)? }),
+    )
 }
 
-/// The effective snippet library is additive: Everywhere snippets are
-/// available in every targeted group, followed by that group's own rows.
-/// Triggers are globally unique, so a context cannot redefine an inherited
-/// trigger with a different expansion.
 pub fn query_effective_snippets_for_context(db: &Db, context_id: i64) -> Result<Vec<Snippet>> {
     let conn = lock_conn(db)?;
     let context = query_context_conn(&conn, context_id)?;
     let everywhere_id = ensure_everywhere_context_conn(&conn)?;
-    let local = query_snippets_for_context_conn(&conn, context_id)?;
+    let mut local = query_snippets_for_context_conn(&conn, context_id)?;
     if context.is_everywhere || context_id == everywhere_id {
         return Ok(local);
     }
 
-    let everywhere = query_snippets_for_context_conn(&conn, everywhere_id)?;
-    let everywhere_ids = everywhere
-        .iter()
-        .map(|snippet| snippet.id)
-        .collect::<HashSet<_>>();
-    let mut local = local;
-    let local_ids = local
-        .iter()
-        .map(|snippet| snippet.id)
-        .collect::<HashSet<_>>();
-    for snippet in &mut local {
-        snippet.inherited_from_everywhere = everywhere_ids.contains(&snippet.id);
-        snippet.assigned_to_context = true;
-    }
-    let mut everywhere = everywhere;
-    for snippet in &mut everywhere {
+    let mut effective = query_snippets_for_context_conn(&conn, everywhere_id)?;
+    for snippet in &mut effective {
         snippet.inherited_from_everywhere = true;
-        snippet.assigned_to_context = local_ids.contains(&snippet.id);
+        snippet.assigned_to_context = local.iter().any(|own| own.id == snippet.id);
     }
-    let mut effective = everywhere;
-    let mut seen = effective
-        .iter()
-        .map(|snippet| snippet.id)
-        .collect::<HashSet<_>>();
-    effective.extend(local.into_iter().filter(|snippet| seen.insert(snippet.id)));
+    local.retain(|own| !effective.iter().any(|snippet| snippet.id == own.id));
+    effective.append(&mut local);
     Ok(effective)
 }
 
-/// Removes a snippet from Everywhere and assigns the existing row to a
-/// specific context. The expansion, instructions, and use count remain on
-/// the same global row.
 pub fn move_snippet_entry_to_context(
     db: &Db,
     trigger: &str,
@@ -316,18 +296,7 @@ pub fn move_snippet_entry_to_context(
     if target_context_id == everywhere_id {
         anyhow::bail!("The Everywhere context cannot be the move destination");
     }
-    let target_is_everywhere: Option<bool> = tx
-        .query_row(
-            "SELECT is_everywhere FROM contexts WHERE id = ?1",
-            params![target_context_id],
-            |row| Ok(row.get::<_, i64>(0)? != 0),
-        )
-        .optional()?;
-    match target_is_everywhere {
-        Some(false) => {}
-        Some(true) => anyhow::bail!("The Everywhere context cannot be the move destination"),
-        None => anyhow::bail!("Context {target_context_id} was not found"),
-    }
+    require_context_conn(&tx, target_context_id)?;
 
     let snippet_id: i64 = tx
         .query_row(
@@ -338,13 +307,10 @@ pub fn move_snippet_entry_to_context(
         .optional()?
         .ok_or_else(|| anyhow::anyhow!("\"{normalized_trigger}\" was not found"))?;
     if let Some(edit) = edit {
-        let current: (String, String, String) = tx.query_row(
-            "SELECT trigger, expansion, instructions FROM snippets WHERE id=?1", params![snippet_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?;
-        if snippet_id != edit.id || current != (edit.expected.trigger.clone(), edit.expected.expansion.clone(), edit.expected.instructions.clone()) {
-            anyhow::bail!("This snippet changed while you were editing. Close and reopen it before saving.");
+        if snippet_id != edit.id {
+            anyhow::bail!(SNIPPET_CHANGED);
         }
+        require_snippet_unchanged(&tx, snippet_id, &edit.expected)?;
         let (_, expansion, instructions) = normalize_snippet(&normalized_trigger, &edit.expansion, &edit.instructions)?;
         tx.execute("UPDATE snippets SET expansion=?2, instructions=?3 WHERE id=?1", params![snippet_id, expansion, instructions])?;
     }
@@ -355,11 +321,7 @@ pub fn move_snippet_entry_to_context(
     if removed == 0 {
         anyhow::bail!("\"{normalized_trigger}\" is not assigned to Everywhere");
     }
-    tx.execute(
-        "INSERT OR IGNORE INTO snippet_contexts (context_id, snippet_id)
-         VALUES (?1, ?2)",
-        params![target_context_id, snippet_id],
-    )?;
+    assign_snippet_conn(&tx, target_context_id, snippet_id)?;
     let snippet = tx.query_row(
         "SELECT id, trigger, expansion, instructions, use_count, created_at
          FROM snippets WHERE id = ?1",
@@ -369,10 +331,6 @@ pub fn move_snippet_entry_to_context(
     tx.commit()?;
     invalidate_snippet_cache();
     Ok(snippet)
-}
-
-pub fn increment_snippet_use(db: &Db, id: i64) -> Result<()> {
-    increment_snippet_use_counts(db, &[(id, 1)])
 }
 
 pub fn increment_snippet_use_counts(db: &Db, counts: &[(i64, i64)]) -> Result<()> {

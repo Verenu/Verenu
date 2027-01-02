@@ -16,7 +16,6 @@ pub(super) struct Binding {
     pub ignore_mods: bool,
 }
 
-/// The compositor's own answer, over its socket when there is one.
 pub(super) fn read_desktop() -> Result<Vec<u8>, String> {
     if let Some(response) = crate::core::hyprland::socket_request("j/binds") {
         return response.map_err(|_| "Cannot check desktop shortcuts".to_string());
@@ -110,38 +109,7 @@ fn keycode(key: &str) -> Option<u32> {
         "ALT_R" => Some(108),
         "SHIFT_L" => Some(50),
         "SHIFT_R" => Some(62),
-        "ESCAPE" => Some(9),
         "SPACE" => Some(65),
-        "C" => Some(54),
-        "S" => Some(39),
-        "A" => Some(38),
-        "B" => Some(56),
-        "D" => Some(40),
-        "E" => Some(26),
-        "F" => Some(41),
-        "G" => Some(42),
-        "H" => Some(43),
-        "I" => Some(31),
-        "J" => Some(44),
-        "K" => Some(45),
-        "L" => Some(46),
-        "M" => Some(58),
-        "N" => Some(57),
-        "O" => Some(32),
-        "P" => Some(33),
-        "Q" => Some(24),
-        "R" => Some(27),
-        "T" => Some(28),
-        "U" => Some(30),
-        "V" => Some(55),
-        "W" => Some(25),
-        "X" => Some(53),
-        "Y" => Some(29),
-        "Z" => Some(52),
-        "0" => Some(19),
-        _ if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => {
-            key.parse::<u32>().ok().map(|n| 9 + n)
-        }
         _ => super::REGULAR_KEYS
             .iter()
             .find(|(_, name, _)| name.eq_ignore_ascii_case(key))
@@ -158,16 +126,14 @@ fn keycode(key: &str) -> Option<u32> {
     }
 }
 
-pub(super) fn free(bindings: &[Binding], triggers: &[String], ignore_mods: bool) -> bool {
-    triggers.iter().all(|trigger| {
-        matching_binding(bindings, trigger, ignore_mods).is_none()
-    })
+pub(super) fn free(bindings: &[Binding], triggers: &[String]) -> bool {
+    triggers.iter().all(|trigger| matching_binding(bindings, trigger).is_none())
 }
 
-fn matching_binding<'a>(bindings: &'a [Binding], trigger: &str, ignore_mods: bool) -> Option<&'a Binding> {
+fn matching_binding<'a>(bindings: &'a [Binding], trigger: &str) -> Option<&'a Binding> {
     let (mask, key) = parse(trigger);
     bindings.iter().filter(|b| !owned(&b.description)).find(|b| {
-        (ignore_mods || b.ignore_mods || b.modmask == mask)
+        (b.ignore_mods || b.modmask == mask)
             && (b.catch_all || b.key.eq_ignore_ascii_case(&key)
                 || (b.keycode > 0 && keycode(&key) == Some(b.keycode as u32)))
     })
@@ -178,7 +144,7 @@ pub(super) fn control_conflict(id: &str, requested: &str, bindings: &[Binding], 
     parts.push(requested);
     let held = parts.join(" + ");
     let candidates = if id == "handsfree" { vec![held.as_str()] } else { vec![requested, held.as_str()] };
-    let (trigger, binding) = candidates.into_iter().find_map(|trigger| matching_binding(bindings, trigger, false).map(|binding| (trigger, binding)))?;
+    let (trigger, binding) = candidates.into_iter().find_map(|trigger| matching_binding(bindings, trigger).map(|binding| (trigger, binding)))?;
     Some(super::super::shortcut_status::ShortcutConflict {
         trigger: trigger.into(),
         description: (!binding.description.is_empty()).then(|| binding.description.clone()),
@@ -191,11 +157,10 @@ pub(super) fn choose(
     bindings: &[Binding],
     requested: &str,
     alternatives: &[&str],
-    ignore_mods: bool,
 ) -> Option<String> {
     std::iter::once(requested)
         .chain(alternatives.iter().copied())
-        .find(|trigger| free(bindings, &[trigger.to_string()], ignore_mods))
+        .find(|trigger| matching_binding(bindings, trigger).is_none())
         .map(str::to_string)
 }
 
@@ -212,7 +177,7 @@ pub(super) fn control_triggers(bindings: &[Binding], key: &str) -> Vec<(u32, Str
         let mut parts: Vec<&str> = modifiers.iter().filter(|(bit, _)| mask & bit != 0).map(|(_, name)| *name).collect();
         parts.push(key);
         let trigger = parts.join(" + ");
-        free(bindings, std::slice::from_ref(&trigger), false).then_some((mask, trigger))
+        matching_binding(bindings, &trigger).is_none().then_some((mask, trigger))
     }).collect()
 }
 
@@ -266,16 +231,6 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_controls_do_not_fall_back_to_free_function_keys() {
-        let bindings = [Binding { key: "Escape".into(), ..Binding::default() },
-            Binding { key: "Space".into(), modmask: 64, ..Binding::default() }];
-        assert_eq!(control_key(&bindings, "Escape"), Some("Escape".into()));
-        assert_eq!(control_key(&bindings, "Space"), Some("Space".into()));
-        assert_eq!(control_key(&[], "Escape"), Some("Escape".into()));
-        assert_eq!(control_key(&[], "Space"), Some("Space".into()));
-    }
-
-    #[test]
     fn secondary_controls_can_choose_another_key_and_recover_the_requested_key() {
         let bindings = [Binding { key: "Space".into(), modmask: 64, ..Binding::default() }];
         assert_eq!(control_key(&bindings, "Space"), Some("Space".into()));
@@ -312,14 +267,14 @@ mod tests {
     #[test]
     fn newly_supported_regular_keys_check_numeric_desktop_bindings() {
         let bindings = [Binding { modmask: 12, keycode: 111, ..Binding::default() }];
-        assert!(!free(&bindings, &["CTRL+ALT+Up".into()], false));
-        assert!(free(&bindings, &["CTRL+ALT+Down".into()], false));
+        assert!(!free(&bindings, &["CTRL+ALT+Up".into()]));
+        assert!(free(&bindings, &["CTRL+ALT+Down".into()]));
     }
     #[test]
     fn keysym_bindings_accept_negative_keycodes_and_plus_keys() {
         let bindings: Vec<Binding> = serde_json::from_str(r#"[{"modmask":4,"key":"C","keycode":-1}]"#).unwrap();
-        assert!(!free(&bindings, &["Ctrl+C".into()], false));
-        assert!(free(&bindings, &["Ctrl+S".into()], false));
+        assert!(!free(&bindings, &["Ctrl+C".into()]));
+        assert!(free(&bindings, &["Ctrl+S".into()]));
         assert_eq!(parse("Ctrl++"), (4, "+".into()));
     }
     #[test]
@@ -330,19 +285,18 @@ mod tests {
             ..Binding::default()
         }];
         assert_eq!(
-            choose(&occupied, "Ctrl+Alt+C", &["Ctrl+Alt+F6"], false).as_deref(),
+            choose(&occupied, "Ctrl+Alt+C", &["Ctrl+Alt+F6"]).as_deref(),
             Some("Ctrl+Alt+F6")
         );
-        assert!(free(&occupied, &["Ctrl+C".into()], false));
-        assert!(!free(&occupied, &["C".into()], true));
+        assert!(free(&occupied, &["Ctrl+C".into()]));
         let own = vec![Binding {
             modmask: 12,
             key: "C".into(),
             description: "Verenu copy last dictation".into(),
             ..Binding::default()
         }];
-        assert!(free(&own, &["Ctrl+Alt+C".into()], false));
-        assert_eq!(choose(&occupied, "Ctrl+Alt+C", &[], false), None);
+        assert!(free(&own, &["Ctrl+Alt+C".into()]));
+        assert_eq!(choose(&occupied, "Ctrl+Alt+C", &[]), None);
     }
     #[test]
     fn either_modifier_order_or_side_can_block_the_whole_chord() {
@@ -354,28 +308,6 @@ mod tests {
         assert!(!free(
             &occupied,
             &["CTRL + Super_L".into(), "SUPER + Control_R".into()],
-            false
         ));
-    }
-
-    #[test]
-    fn conditional_controls_do_not_steal_modified_keys_and_exhaustion_disables_them() {
-        let occupied = vec![Binding {
-            modmask: 64,
-            key: "SPACE".into(),
-            ..Binding::default()
-        }];
-        assert_eq!(
-            choose(&occupied, "Space", &["F9"], true).as_deref(),
-            Some("F9")
-        );
-        let occupied = vec![Binding {
-            catch_all: true,
-            ..Binding::default()
-        }];
-        assert_eq!(
-            choose(&occupied, "Escape", &["F8", "F9", "F10"], true),
-            None
-        );
     }
 }

@@ -12,8 +12,6 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// The model takes one recording at a time. The dictation before this one can still be using it,
-/// except on Android, where there is never one before.
 async fn next_permit(manager: &LocalTranscriptionManager) -> Option<super::manager::TranscriptionPermit> {
     let deadline = tokio::time::Instant::now() + LOCAL_TRANSCRIPTION_TIMEOUT;
     loop {
@@ -34,9 +32,7 @@ pub async fn transcribe(
     sample_rate: u32,
     language: String,
     vocabulary: super::vocabulary::Vocabulary,
-    // Set only for confirmed speech that already came back empty.
     force_text: bool,
-    // Runs once the model is in memory, before it starts on the audio.
     on_ready: impl FnOnce() + Send + 'static,
 ) -> anyhow::Result<String> {
     let Some(permit) = next_permit(&manager).await else {

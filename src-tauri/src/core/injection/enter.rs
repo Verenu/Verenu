@@ -1,9 +1,3 @@
-//! Presses Enter after a paste, for a dictation that ended with the send phrase.
-//!
-//! A sent message cannot be taken back, so Enter needs proof: the field the user started to talk
-//! in still has the focus, and it now holds what it held before plus the pasted text. An app that
-//! does not show its text, such as a terminal, gives no proof and gets no Enter.
-
 #![cfg_attr(not(any(desktop, test)), allow(dead_code))]
 
 use super::Quiet;
@@ -12,13 +6,9 @@ use crate::core::window_geometry::WindowTarget;
 use std::future::Future;
 use std::time::Duration;
 
-/// Slow apps show a paste after a few hundred milliseconds.
 const LANDING_DEADLINE: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 1500 });
 const POLL: Duration = Duration::from_millis(if cfg!(test) { 2 } else { 25 });
-/// The probes read a limited stretch of text. This many matching characters are proof when the
-/// rest is out of sight.
 const PROOF_CHARS: usize = 80;
-/// Apps that build their accessibility tree on demand need a moment to name the field.
 const START_ATTEMPTS: usize = 12;
 const START_RETRY: Duration = Duration::from_millis(if cfg!(test) { 2 } else { 150 });
 
@@ -26,17 +16,14 @@ const START_RETRY: Duration = Duration::from_millis(if cfg!(test) { 2 } else { 1
 pub enum Enter {
     NotAsked,
     Pressed,
-    /// The text was pasted, but Enter was not pressed.
     Withheld(Withheld),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Withheld {
-    /// The app does not show which field has the focus or what is in it.
     Unreadable,
     FocusMoved,
     NotLanded,
-    /// The next dictation started, or a modifier key was held down.
     KeysInUse,
     KeyFailed,
 }
@@ -65,7 +52,6 @@ fn is_readable(probe: &InjectionContextProbe) -> bool {
     matches!(probe.source, ContextProbeSource::CaretLocal | ContextProbeSource::EmptyField) && probe.left_reliable
 }
 
-/// Remembers which field has the focus now, for a dictation that starts here.
 #[cfg(desktop)]
 pub fn remember_field(target: &WindowTarget) {
     let target = target.clone();
@@ -88,8 +74,6 @@ async fn remember_field_of(screen: &impl Screen, target: &WindowTarget) {
     }
 }
 
-/// Call right after the paste keys were sent. `before` is the field just before the paste, and
-/// `was_focused` says whether the window still had the focus when Verenu came back to paste.
 pub(super) async fn press_when_landed(
     screen: &impl Screen,
     target: &WindowTarget,
@@ -128,7 +112,6 @@ async fn try_press(
         if !screen.is_focused() {
             return Err(Withheld::FocusMoved);
         }
-        // An app that is busy with the paste may not answer for a moment.
         if is_readable(&now) {
             if now.control_identity_hash != *field {
                 return Err(Withheld::FocusMoved);
@@ -149,7 +132,6 @@ async fn try_press(
     screen.press_enter().await
 }
 
-/// Editors turn line breaks into paragraphs and add their own, so only visible characters count.
 fn visible(text: &str) -> Vec<char> {
     text.chars()
         .filter(|ch| !ch.is_whitespace() && !matches!(ch, '\u{200b}' | '\u{feff}'))
@@ -252,11 +234,9 @@ mod tests {
         InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "not_on_bus")
     }
 
-    /// Answers with each reading in turn and stays at the last one.
     struct Fake {
         readings: Vec<InjectionContextProbe>,
         reads: AtomicUsize,
-        /// The window loses the focus once this many readings were taken.
         focused_until: usize,
         pressed: AtomicUsize,
         key_works: AtomicBool,
@@ -330,7 +310,6 @@ mod tests {
         ] {
             assert_eq!(Fake::new(vec![reading]).send(true, &before, false).await, withheld(Withheld::NotLanded));
         }
-        // The same words were already there, and nothing was added.
         let twice = field("chat", "See you at five.", "");
         assert_eq!(Fake::new(vec![twice.clone()]).send(true, &twice, false).await, withheld(Withheld::NotLanded));
     }
@@ -340,16 +319,12 @@ mod tests {
         let before = field("chat", "", "");
         let after = field("chat", "See you at five.", "");
         let moved = withheld(Withheld::FocusMoved);
-        // Verenu had to bring the window back.
         assert_eq!(Fake::new(vec![after.clone()]).send(false, &before, false).await, moved);
-        // Another field had the focus when the dictation started.
         let screen = Fake::new(vec![after.clone()]);
         *screen.target.lock().unwrap() = Some("search".into());
         assert_eq!(screen.send(true, &before, false).await, moved);
-        // Another field took the focus after the paste, even with the same text in it.
         let other = field("search", "See you at five.", "");
         assert_eq!(Fake::new(vec![other]).send(true, &before, false).await, moved);
-        // Another window took the focus while the text was arriving, or right before the key.
         for focused_until in [0, 1, 2] {
             let mut screen = Fake::new(vec![before.clone(), after.clone()]);
             screen.focused_until = focused_until;

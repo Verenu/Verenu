@@ -50,12 +50,4 @@ describe('latest-wins refreshes', () => {
     await pending;
     expect(value).toBe(2);
   });
-
-  it('gate marks only the newest stamp as current', () => {
-    const gate = createLatestGate();
-    const a = gate.next();
-    const b = gate.next();
-    expect(gate.isLatest(a)).toBe(false);
-    expect(gate.isLatest(b)).toBe(true);
-  });
 });

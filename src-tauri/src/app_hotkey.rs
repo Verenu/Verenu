@@ -99,6 +99,17 @@ impl HandsfreeConversionGuard {
     }
 }
 
+fn cancel_recording(app: &tauri::AppHandle, state: &SharedState) -> bool {
+    let Some((session, mic_id, prepend_audio, context)) = pipeline::take_recording_for_cancel(state) else {
+        return false;
+    };
+    let (app, state) = (app.clone(), state.clone());
+    tauri::async_runtime::spawn(async move {
+        pipeline::cancel_recording_with_resume(&app, &state, session, mic_id, prepend_audio, context).await;
+    });
+    true
+}
+
 pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
     #[cfg(target_os = "linux")]
     crate::core::hotkey::shortcut_status::initialize(app.handle().clone());
@@ -178,7 +189,6 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
         let mut handsfree_stop_guard = HandsfreeStopGuard::default();
         let mut handsfree_conversion_guard = HandsfreeConversionGuard::default();
         while let Some(event) = hotkey_rx.recv().await {
-            // Anything but the release of a lone tap means the shortcut did more.
             if !matches!(event, HotkeyEvent::Cancel) {
                 pipeline::forget_tap();
             }
@@ -202,9 +212,7 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                 HotkeyEvent::Press => {
                     pipeline::clear_handless_hold_marker(&state_hk);
 
-                    // An earlier dictation that is still being worked on continues meanwhile.
                     if let Ok(behind) = pipeline::reserve_next(&state_hk) {
-                        // Only a tap out of nowhere needs the hint.
                         if !behind {
                             pipeline::expect_tap();
                         }
@@ -281,7 +289,6 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                             }
                             start_recording_session(&app_hk, &state_hk, "handsfree", true);
                             crate::core::hotkey::set_handless_active(true);
-                            // The start can fail, or setup can cancel it when the test is left.
                             pipeline::clear_handless_if_idle(&state_hk);
                             if carried.is_some()
                                 && lock_app_state(&state_hk)
@@ -330,28 +337,7 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                         {
                             pipeline::note_quick_tap(&app_hk, &state_hk);
                         }
-                        let taken = pipeline::take_recording_for_cancel(&state_hk);
-                        if let Some((
-                            session,
-                            exclusive_mic_session_id,
-                            prepend_audio,
-                            recording_context,
-                        )) = taken
-                        {
-                            let app_for_cancel = app_hk.clone();
-                            let state_for_cancel = state_hk.clone();
-                            tauri::async_runtime::spawn(async move {
-                                pipeline::cancel_recording_with_resume(
-                                    &app_for_cancel,
-                                    &state_for_cancel,
-                                    session,
-                                    exclusive_mic_session_id,
-                                    prepend_audio,
-                                    recording_context,
-                                )
-                                .await;
-                            });
-                        } else {
+                        if !cancel_recording(&app_hk, &state_hk) {
                             hide_pill(&app_hk);
                         }
                     }
@@ -361,7 +347,6 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                     crate::core::hotkey::set_handless_active(false);
                     crate::media::sound::cancel_pending_start();
 
-                    // This Escape is for the app, not for a dictation the user cancelled before.
                     let app_session = lock_app_state(&state_hk).and_then(|st| st.current_app().cloned());
                     if let Some(session) = app_session {
                         crate::app_dictation::cancel(&app_hk, &session, crate::app_dictation::CancelReason::ByUser);
@@ -384,28 +369,7 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                         continue;
                     }
 
-                    let taken = pipeline::take_recording_for_cancel(&state_hk);
-                    if let Some((
-                        session,
-                        exclusive_mic_session_id,
-                        prepend_audio,
-                        recording_context,
-                    )) = taken
-                    {
-                        let app_for_cancel = app_hk.clone();
-                        let state_for_cancel = state_hk.clone();
-                        tauri::async_runtime::spawn(async move {
-                            pipeline::cancel_recording_with_resume(
-                                &app_for_cancel,
-                                &state_for_cancel,
-                                session,
-                                exclusive_mic_session_id,
-                                prepend_audio,
-                                recording_context,
-                            )
-                            .await;
-                        });
-                    } else {
+                    if !cancel_recording(&app_hk, &state_hk) {
                         if pipeline::take_cancelled_capture_if_fresh(&state_hk).is_some() {
                             pipeline::failover::discard_durable();
                             pipeline::emit_cancelled_capture_cleared(&app_hk);
@@ -488,32 +452,20 @@ mod tests {
         }
         assert!(!guard.suppresses(HotkeyEvent::EscapeCancel, now + Duration::from_millis(1)));
         assert!(!guard.suppresses(HotkeyEvent::CopyLast, now + Duration::from_millis(1)));
+        assert!(!guard.suppresses(HotkeyEvent::Press, now + HANDSFREE_STOP_GUARD + Duration::from_millis(1)));
     }
 
     #[test]
-    fn handsfree_stop_guard_expires_after_the_double_tap_window() {
-        let now = Instant::now();
-        let mut guard = HandsfreeStopGuard::default();
-        guard.arm(now);
-
-        assert!(!guard.suppresses(
-            HotkeyEvent::Press,
-            now + HANDSFREE_STOP_GUARD + Duration::from_millis(1),
-        ));
-        assert!(!guard.suppresses(
-            HotkeyEvent::Press,
-            now + HANDSFREE_STOP_GUARD + Duration::from_millis(2),
-        ));
-    }
-
-    #[test]
-    fn handsfree_conversion_guard_swallows_stale_stop_events_for_three_seconds() {
+    fn handsfree_conversion_guard_swallows_only_stale_stop_events_for_three_seconds() {
         let now = Instant::now();
         let mut guard = HandsfreeConversionGuard::default();
         guard.arm(now);
 
         assert!(guard.suppresses(HotkeyEvent::Release, now + Duration::from_secs(1)));
         assert!(guard.suppresses(HotkeyEvent::Cancel, now + Duration::from_secs(2)));
+        for event in [HotkeyEvent::EscapeCancel, HotkeyEvent::HandlessToggle, HotkeyEvent::CopyLast] {
+            assert!(!guard.suppresses(event, now + Duration::from_secs(2)));
+        }
         assert!(!guard.suppresses(
             HotkeyEvent::Cancel,
             now + HANDSFREE_CONVERSION_GUARD + Duration::from_millis(1),
@@ -529,16 +481,5 @@ mod tests {
 
         assert!(!guard.suppresses(HotkeyEvent::Press, now + Duration::from_millis(500)));
         assert!(!guard.suppresses(HotkeyEvent::Cancel, now + Duration::from_millis(900)));
-    }
-
-    #[test]
-    fn handsfree_conversion_guard_does_not_block_escape_or_toggle_events() {
-        let now = Instant::now();
-        let mut guard = HandsfreeConversionGuard::default();
-        guard.arm(now);
-
-        assert!(!guard.suppresses(HotkeyEvent::EscapeCancel, now + Duration::from_millis(1)));
-        assert!(!guard.suppresses(HotkeyEvent::HandlessToggle, now + Duration::from_millis(1)));
-        assert!(!guard.suppresses(HotkeyEvent::CopyLast, now + Duration::from_millis(1)));
     }
 }

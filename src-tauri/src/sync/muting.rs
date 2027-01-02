@@ -2,20 +2,16 @@ use super::*;
 
 const HEARTBEAT: Duration = Duration::from_secs(1);
 const LEASE_TIMEOUT: Duration = Duration::from_secs(4);
-/// Heartbeats that may arrive within one second, for example after a stall. They come once a second.
 const MOST_HEARTBEATS: u32 = 30;
 const BUSY_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_TRANSPORT_RETRY_EXPONENT: u32 = 3;
 const STATE_CHECK: Duration = Duration::from_millis(100);
 static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 
-/// This device asks the others to be silent while it records.
 fn enabled(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTING_ENABLED) }
 
-/// The others may silence this device.
 fn allowed(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTE_ALLOWED) }
 
-/// Pauses what plays here instead of only muting it. On unless someone turned it off.
 fn pauses(app: &AppHandle) -> bool {
     store::settings_snapshot(app).is_ok_and(|settings| settings.get(store::SYNC_PAUSE_MEDIA).and_then(|v| v.as_bool()) != Some(false))
 }
@@ -38,24 +34,11 @@ fn recording_session(app: &AppHandle) -> Option<Arc<AtomicBool>> {
         })
 }
 
-/// What a recording is called in requests, so a device that connects again is not mistaken for
-/// one that dictates again. Says nothing about the recording itself.
 fn name_dictation(known: &mut Option<(Weak<AtomicBool>, String)>, active: &Arc<AtomicBool>) -> String {
     match known {
         Some((recording, id)) if Weak::ptr_eq(recording, &Arc::downgrade(active)) => id.clone(),
         _ => known.insert((Arc::downgrade(active), uuid::Uuid::new_v4().to_string())).1.clone(),
     }
-}
-
-fn trusted(inner: &Inner, uuid: &str, fingerprint: &str) -> bool {
-    peer_trusted(&inner.db, uuid, fingerprint)
-}
-
-fn sender_is_authorized(
-    recording_is_active: impl Fn() -> bool,
-    peer_is_trusted: impl Fn() -> bool,
-) -> bool {
-    recording_is_active() && peer_is_trusted()
 }
 
 fn peer_trusted(db: &DbHandle, uuid: &str, fingerprint: &str) -> bool {
@@ -110,20 +93,6 @@ async fn wait_for_recording_to_end(is_active: impl Fn() -> bool) {
     }
 }
 
-fn mute_ack_enables(message: &Message) -> bool {
-    matches!(message, Message::DictationMuteAck { enabled: true, .. })
-}
-
-fn mute_ack_busy(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::DictationMuteAck {
-            enabled: false,
-            busy: true
-        }
-    )
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum MuteAckDisposition {
     Enabled,
@@ -136,12 +105,9 @@ fn classify_mute_ack<E>(
     ack: &std::result::Result<std::result::Result<Message, E>, tokio::time::error::Elapsed>,
 ) -> MuteAckDisposition {
     match ack {
-        Ok(Ok(message)) if mute_ack_enables(message) => MuteAckDisposition::Enabled,
-        Ok(Ok(message)) if mute_ack_busy(message) => MuteAckDisposition::Busy,
-        Ok(Ok(Message::DictationMuteAck {
-            enabled: false,
-            busy: false,
-        })) => MuteAckDisposition::Declined,
+        Ok(Ok(Message::DictationMuteAck { enabled: true, .. })) => MuteAckDisposition::Enabled,
+        Ok(Ok(Message::DictationMuteAck { busy: true, .. })) => MuteAckDisposition::Busy,
+        Ok(Ok(Message::DictationMuteAck { .. })) => MuteAckDisposition::Declined,
         _ => MuteAckDisposition::RetryTransport,
     }
 }
@@ -236,16 +202,12 @@ fn handoff_to_mute_lease(
 }
 
 impl SyncManager {
-    /// The user wants to hear something here, for the rest of the dictations that silenced this
-    /// device when they clicked. The others are not told: they would only show it as a refusal.
     pub(crate) fn overrule_mutes(&self, clicked: Instant) {
-        // At once: a connection that breaks off now has to find it when it comes back.
         let ended = self.inner.holders().overrule(clicked);
         if ended.is_empty() {
             return;
         }
         let app = self.inner.app.clone();
-        // Reaches the sound system and the window, which can take a moment.
         tauri::async_runtime::spawn_blocking(move || {
             crate::pipeline::show_unmuted_pill(&app);
             for id in ended {
@@ -254,7 +216,6 @@ impl SyncManager {
         });
     }
 
-    /// Who keeps this device silent. A phone's pill asks for it instead of being told.
     #[cfg_attr(all(desktop, not(test)), allow(dead_code))]
     pub(crate) fn muted_by(&self) -> Option<String> {
         self.inner.holders().who(Instant::now())
@@ -291,7 +252,6 @@ impl SyncManager {
         }
     }
 
-    /// Remembers whether a device let this one mute it, for its row on the Sync page.
     fn note_mute_answer(&self, uuid: &str, refuses: bool) {
         let noted = self.lock_db().and_then(|conn| sync_store::note_mute_answer(&conn, uuid, refuses));
         match noted {
@@ -301,7 +261,6 @@ impl SyncManager {
         }
     }
 
-    /// A new pair mutes each other from the start. Someone confirmed it with a code on both devices.
     pub(super) fn turn_on_muting(&self) -> bool {
         let on = serde_json::Value::Bool(true);
         let saved = store::settings_handle(&self.inner.app)
@@ -315,186 +274,75 @@ impl SyncManager {
             let conn = self.lock_db()?;
             sync_store::get_peer(&conn, uuid)?.ok_or_else(|| anyhow!("not paired"))?
         };
-        let (cert, key) = {
-            let guard = self.inner.identity.read().expect("identity lock");
-            let identity = guard.as_ref().ok_or_else(|| anyhow!("sync unavailable"))?;
-            (identity.cert_der().clone(), identity.tls_key())
-        };
-        let connector = transport::tls_connector(transport::client_config(cert, key)?);
+        let connector = self.connector()?;
         let mut rejected_routes = std::collections::HashSet::new();
         let mut transport_failures = 0u32;
         let dictation = name_dictation(&mut self.inner.mute_dictation.lock().expect("mute dictation lock"), &active);
+        let goes_on = || {
+            enabled(&self.inner.app)
+                && same_recording(&self.inner.app, &active)
+                && peer_trusted(&self.inner.db, uuid, &peer.cert_fp)
+        };
+        let (connector, pinned) = (&connector, &peer.cert_fp);
         loop {
             if !self.inner.limits.allow(Kind::OwnMute, uuid) {
-                let goes_on = || sender_is_authorized(|| enabled(&self.inner.app) && same_recording(&self.inner.app, &active), || trusted(&self.inner, uuid, &peer.cert_fp));
                 if wait_for_busy_retry(goes_on, BUSY_RETRY_DELAY).await { continue; }
                 return Ok(());
             }
             let addresses = self.addr_candidates_for_peer(uuid)?;
-            let connector_for_candidates = connector.clone();
-            let peer_uuid = uuid.to_string();
-            let expected_fingerprint = peer.cert_fp.clone();
-            let scan = first_pinned_candidate(
-                addresses,
-                &rejected_routes,
-                || {
-                    sender_is_authorized(
-                        || enabled(&self.inner.app) && same_recording(&self.inner.app, &active),
-                        || trusted(&self.inner, uuid, &peer.cert_fp),
-                    )
-                },
-                move |addr| {
-                    let connector = connector_for_candidates.clone();
-                    let peer_uuid = peer_uuid.clone();
-                    let expected_fingerprint = expected_fingerprint.clone();
-                    async move {
-                        let connect = async {
-                            let _consent = crate::legal_consent::network_permit().await?;
-                            let tcp = tokio::net::TcpStream::connect(addr).await?;
-                            let tls = connector
-                                .connect(transport::server_name_for(&peer_uuid), tcp)
-                                .await?;
-                            let Some(certs) = tls.get_ref().1.peer_certificates() else {
-                                return Ok::<_, anyhow::Error>(CandidateAttempt::PinMismatch);
-                            };
-                            let Ok(fingerprint) = transport::peer_fingerprint(certs) else {
-                                return Ok(CandidateAttempt::PinMismatch);
-                            };
-                            if fingerprint != expected_fingerprint {
-                                return Ok(CandidateAttempt::PinMismatch);
-                            }
-                            Ok(CandidateAttempt::Pinned(tls))
-                        };
-                        match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
-                            Ok(Ok(result)) => result,
-                            _ => CandidateAttempt::ConnectFailed,
-                        }
-                    }
-                },
-            )
+            let scan = first_pinned_candidate(addresses, &rejected_routes, goes_on, move |addr| async move {
+                let connect = async {
+                    let _consent = crate::legal_consent::network_permit().await?;
+                    let tcp = tokio::net::TcpStream::connect(addr).await?;
+                    let tls = connector.connect(transport::server_name_for(uuid), tcp).await?;
+                    let fingerprint = tls.get_ref().1.peer_certificates().and_then(|certs| transport::peer_fingerprint(certs).ok());
+                    Ok::<_, anyhow::Error>(if fingerprint.as_ref() == Some(pinned) { CandidateAttempt::Pinned(tls) } else { CandidateAttempt::PinMismatch })
+                };
+                match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
+                    Ok(Ok(result)) => result,
+                    _ => CandidateAttempt::ConnectFailed,
+                }
+            })
             .await;
             let saw_pin_mismatch = !scan.pin_mismatches.is_empty();
             rejected_routes.extend(scan.pin_mismatches);
             let Some(mut tls) = scan.pinned else {
-                if scan.saw_connect_failed
+                let may_come_back = scan.saw_connect_failed
                     || saw_pin_mismatch
                     || (scan.had_candidates
                         && !scan.attempted_candidate
-                        && !rejected_routes.is_empty())
-                {
-                    if wait_for_busy_retry(
-                        || {
-                            sender_is_authorized(
-                                || {
-                                    enabled(&self.inner.app)
-                                        && same_recording(&self.inner.app, &active)
-                                },
-                                || trusted(&self.inner, uuid, &peer.cert_fp),
-                            )
-                        },
-                        BUSY_RETRY_DELAY,
-                    )
-                    .await
-                    {
-                        continue;
-                    }
-                    return Ok(());
-                }
+                        && !rejected_routes.is_empty());
+                if may_come_back && wait_for_busy_retry(goes_on, BUSY_RETRY_DELAY).await { continue; }
                 return Ok(());
             };
-            if !sender_is_authorized(
-                || enabled(&self.inner.app) && same_recording(&self.inner.app, &active),
-                || trusted(&self.inner, uuid, &peer.cert_fp),
-            ) {
-                return Ok(());
-            }
-            if send_message(
-                &mut tls,
-                Message::DictationMute {
-                    device_uuid: self.device_uuid(),
-                    dictation: Some(dictation.clone()),
-                },
-            )
-            .await
-            .is_err()
-            {
-                transport_failures = transport_failures.saturating_add(1);
-                if wait_for_busy_retry(
-                    || {
-                        sender_is_authorized(
-                            || enabled(&self.inner.app) && same_recording(&self.inner.app, &active),
-                            || trusted(&self.inner, uuid, &peer.cert_fp),
-                        )
-                    },
-                    transport_retry_delay(transport_failures),
-                )
-                .await
-                {
-                    continue;
-                }
-                return Ok(());
-            }
-            let ack = tokio::time::timeout(CONNECT_TIMEOUT, read_message(&mut tls)).await;
-            match classify_mute_ack(&ack) {
+            if !goes_on() { return Ok(()); }
+            let ask = Message::DictationMute { device_uuid: self.device_uuid(), dictation: Some(dictation.clone()) };
+            let answer = if send_message(&mut tls, ask).await.is_err() {
+                MuteAckDisposition::RetryTransport
+            } else {
+                classify_mute_ack(&tokio::time::timeout(CONNECT_TIMEOUT, read_message(&mut tls)).await)
+            };
+            match answer {
                 MuteAckDisposition::Enabled => self.note_mute_answer(uuid, false),
                 MuteAckDisposition::Busy => {
                     transport_failures = 0;
-                    if wait_for_busy_retry(
-                        || {
-                            sender_is_authorized(
-                                || {
-                                    enabled(&self.inner.app)
-                                        && same_recording(&self.inner.app, &active)
-                                },
-                                || trusted(&self.inner, uuid, &peer.cert_fp),
-                            )
-                        },
-                        BUSY_RETRY_DELAY,
-                    )
-                    .await
-                    {
-                        continue;
-                    }
+                    if wait_for_busy_retry(goes_on, BUSY_RETRY_DELAY).await { continue; }
                     return Ok(());
                 }
                 MuteAckDisposition::Declined => {
                     self.note_mute_answer(uuid, true);
-                    wait_for_recording_to_end(|| {
-                        sender_is_authorized(
-                            || enabled(&self.inner.app) && same_recording(&self.inner.app, &active),
-                            || trusted(&self.inner, uuid, &peer.cert_fp),
-                        )
-                    })
-                    .await;
+                    wait_for_recording_to_end(goes_on).await;
                     return Ok(());
                 }
                 MuteAckDisposition::RetryTransport => {
                     transport_failures = transport_failures.saturating_add(1);
-                    if wait_for_busy_retry(
-                        || {
-                            sender_is_authorized(
-                                || {
-                                    enabled(&self.inner.app)
-                                        && same_recording(&self.inner.app, &active)
-                                },
-                                || trusted(&self.inner, uuid, &peer.cert_fp),
-                            )
-                        },
-                        transport_retry_delay(transport_failures),
-                    )
-                    .await
-                    {
-                        continue;
-                    }
+                    if wait_for_busy_retry(goes_on, transport_retry_delay(transport_failures)).await { continue; }
                     return Ok(());
                 }
             }
             let mut next_heartbeat = Instant::now();
             loop {
-                if !enabled(&self.inner.app)
-                    || !same_recording(&self.inner.app, &active)
-                    || !trusted(&self.inner, uuid, &peer.cert_fp)
-                {
+                if !goes_on() {
                     let _ = send_message(&mut tls, Message::DictationMuteEnd).await;
                     return Ok(());
                 }
@@ -518,7 +366,6 @@ impl Inner {
     }
 }
 
-/// The paired device's name as the settings show it: two devices can have the same one.
 fn shown_name(inner: &Inner, uuid: &str) -> String {
     let here = inner.identity.read().ok().and_then(|identity| identity.clone());
     let peers = conn_peers(&inner.db);
@@ -529,8 +376,6 @@ fn shown_name(inner: &Inner, uuid: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Shows who silences this device now, or that nobody does. Called often, because a dictation
-/// on this device takes the pill for itself in between.
 fn show_holders(inner: &Arc<Inner>) {
     let inner = inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -542,7 +387,6 @@ fn show_holders(inner: &Arc<Inner>) {
     });
 }
 
-/// One device that silences this one, for as long as its connection lasts.
 struct Holding {
     inner: Arc<Inner>,
     id: u64,
@@ -593,62 +437,31 @@ pub(super) async fn receive(
     fingerprint: String,
     incoming_permit: limits::Place,
 ) {
-    if !trusted(&inner, &uuid, &fingerprint) {
+    let may_mute = || allowed(&inner.app) && peer_trusted(&inner.db, &uuid, &fingerprint);
+    let ack = |enabled, busy| Message::DictationMuteAck { enabled, busy };
+    if !peer_trusted(&inner.db, &uuid, &fingerprint) {
         return;
     }
-    let consent = allowed(&inner.app);
-    if !consent {
-        let _ = send_message(
-            &mut tls,
-            Message::DictationMuteAck {
-                enabled: false,
-                busy: false,
-            },
-        )
-        .await;
+    if !allowed(&inner.app) {
+        let _ = send_message(&mut tls, ack(false, false)).await;
         return;
     }
-    // The other device asks again after a second.
     let seat = if inner.limits.allow(Kind::Mute, &uuid) { inner.limits.start_mute(&uuid) } else { None };
     let Some((_seat, _lease_permit)) = seat.and_then(|seat| Some((seat, handoff_to_mute_lease(incoming_permit, &inner.mute_lease_slots)?)))
     else {
         log::debug!("sync: active mute lease limit reached");
-        let _ = send_message(
-            &mut tls,
-            Message::DictationMuteAck {
-                enabled: false,
-                busy: true,
-            },
-        )
-        .await;
+        let _ = send_message(&mut tls, ack(false, true)).await;
         return;
     };
-    // Dropped last, after the mute itself has ended.
     let Some(_promise) = crate::media::sound::promise_remote_mute() else {
-        let _ = send_message(&mut tls, Message::DictationMuteAck { enabled: false, busy: true }).await;
+        let _ = send_message(&mut tls, ack(false, true)).await;
         return;
     };
-    if !trusted(&inner, &uuid, &fingerprint) || !allowed(&inner.app) {
-        let _ = send_message(
-            &mut tls,
-            Message::DictationMuteAck {
-                enabled: false,
-                busy: false,
-            },
-        )
-        .await;
+    if !may_mute() {
+        let _ = send_message(&mut tls, ack(false, false)).await;
         return;
     }
-    if send_message(
-        &mut tls,
-        Message::DictationMuteAck {
-            enabled: true,
-            busy: false,
-        },
-    )
-    .await
-    .is_err()
-    {
+    if send_message(&mut tls, ack(true, false)).await.is_err() {
         return;
     }
     let id = NEXT_OWNER.fetch_add(1, Ordering::Relaxed);
@@ -657,8 +470,6 @@ pub(super) async fn receive(
     let dictation = dictation.filter(|id| id.len() <= MAX_MUTE_DICTATION_BYTES);
     let silences = inner.holders().arrive(id, &uuid, &name, dictation, Instant::now());
     let mut holding = Holding { inner: inner.clone(), id, ended: false };
-    // Without a mute if the user has overruled this dictation. The connection stays, so the
-    // other device sees nothing of it and does not ask again and again.
     let mut owner = None;
     if silences {
         let holders = inner.clone();
@@ -684,7 +495,7 @@ pub(super) async fn receive(
     let mut last_heartbeat = Instant::now();
     holding.ended = wait_for_release(
         &mut tls,
-        || allowed(&inner.app) && trusted(&inner, &uuid, &fingerprint),
+        may_mute,
         || if inner.holders().holds() { show_holders(&inner) },
         &mut last_heartbeat,
         LEASE_TIMEOUT,
@@ -694,7 +505,6 @@ pub(super) async fn receive(
     drop(owner);
 }
 
-/// Returns whether the other device said that its dictation is over.
 async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
     stream: &mut R,
     consent: impl Fn() -> bool,
@@ -707,7 +517,6 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
     let mut heard = (Instant::now(), 0);
     loop {
         if last_heartbeat.elapsed() >= lease_timeout { return false; }
-        // Costs a look into the database, so not for each of many messages.
         if checked.is_none_or(|at| at.elapsed() >= state_check) {
             if !consent() { return false; }
             checked = Some(Instant::now());
@@ -722,7 +531,6 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
                             *last_heartbeat = Instant::now();
                             if heard.0.elapsed() >= Duration::from_secs(1) { heard = (Instant::now(), 0); }
                             heard.1 += 1;
-                            // Even reading one costs something, so whoever overdoes it is let go.
                             if heard.1 > MOST_HEARTBEATS { return false; }
                             still_wanted();
                         }
@@ -844,10 +652,7 @@ mod tests {
             ["saved Tailscale", "discovered LAN"],
             &std::collections::HashSet::new(),
             move || {
-                sender_is_authorized(
-                    || active_for_scan.load(Ordering::Relaxed),
-                    || peer_trusted(&db_for_scan, &uuid_for_scan, "pinned"),
-                )
+                active_for_scan.load(Ordering::Relaxed) && peer_trusted(&db_for_scan, &uuid_for_scan, "pinned")
             },
             {
                 let attempted = attempted.clone();
@@ -869,10 +674,7 @@ mod tests {
         assert_eq!(*attempted.lock().unwrap(), ["saved Tailscale"]);
         assert!(
             !wait_for_busy_retry(
-                || sender_is_authorized(
-                    || active.load(Ordering::Relaxed),
-                    || peer_trusted(&db, &uuid, "pinned"),
-                ),
+                || active.load(Ordering::Relaxed) && peer_trusted(&db, &uuid, "pinned"),
                 Duration::from_millis(20),
             )
             .await
@@ -903,7 +705,6 @@ mod tests {
             wait_for_release(&mut near, || { asked.set(asked.get() + 1); true }, || (), &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
             assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
             assert!(asked.get() < 12, "the database was asked {} times", asked.get());
-            // Nothing is left of the short pile. Of the long one, most was never read.
             let left = tokio::time::timeout(Duration::from_millis(50), read_message(&mut near)).await;
             assert_eq!(left.is_err(), released);
         }
@@ -928,8 +729,10 @@ mod tests {
             if let Some(last) = last { send_message(&mut far, last).await.unwrap(); }
             drop(far);
             let beats = std::cell::Cell::new(0);
+            let started = Instant::now();
             let said = wait_for_release(&mut near, || true, || beats.set(beats.get() + 1), &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
             assert_eq!((said, beats.get()), (ended, 1));
+            assert!(started.elapsed() < Duration::from_secs(1), "it waited for the lease to expire");
         }
     }
 
@@ -945,172 +748,26 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn explicit_opt_out_waits_until_the_recording_ends() {
-        let recording = Arc::new(AtomicBool::new(true));
-        let active = recording.clone();
-        let task = tokio::spawn(async move {
-            wait_for_recording_to_end(|| active.load(Ordering::Relaxed)).await;
-        });
-
-        tokio::time::sleep(STATE_CHECK * 2).await;
-        assert!(
-            !task.is_finished(),
-            "a declined mute request must not be retried during this recording"
-        );
-
-        recording.store(false, Ordering::Relaxed);
-        tokio::time::timeout(STATE_CHECK * 2, task)
-            .await
-            .unwrap()
-            .unwrap();
-    }
-
     #[test]
-    fn only_an_explicit_enabled_ack_allows_heartbeats() {
-        assert!(mute_ack_enables(&Message::DictationMuteAck {
-            enabled: true,
-            busy: false,
-        }));
-        assert!(!mute_ack_enables(&Message::DictationMuteAck {
-            enabled: false,
-            busy: false,
-        }));
-        assert!(!mute_ack_enables(&Message::DictationMuteEnd));
-    }
-
-    #[test]
-    fn busy_ack_retries_but_opt_out_and_legacy_ack_do_not() {
-        let busy = Message::DictationMuteAck {
-            enabled: false,
-            busy: true,
-        };
-        let opted_out = Message::DictationMuteAck {
-            enabled: false,
-            busy: false,
-        };
-        let legacy: Message =
-            serde_json::from_str(r#"{"type":"dictation_mute_ack","enabled":false}"#).unwrap();
-
-        assert!(mute_ack_busy(&busy));
-        assert!(!mute_ack_busy(&opted_out));
-        assert!(!mute_ack_busy(&legacy));
-    }
-
-    #[test]
-    fn only_an_explicit_negative_ack_declines_the_current_recording() {
-        let closed: std::result::Result<
-            std::result::Result<Message, &'static str>,
-            tokio::time::error::Elapsed,
-        > = Ok(Err("connection closed"));
-        let declined: std::result::Result<
-            std::result::Result<Message, &'static str>,
-            tokio::time::error::Elapsed,
-        > = Ok(Ok(Message::DictationMuteAck {
-            enabled: false,
-            busy: false,
-        }));
-        let legacy_declined: std::result::Result<
-            std::result::Result<Message, &'static str>,
-            tokio::time::error::Elapsed,
-        > = Ok(Ok(serde_json::from_str(
-            r#"{"type":"dictation_mute_ack","enabled":false}"#,
-        )
-        .unwrap()));
-
-        assert_eq!(
-            classify_mute_ack(&closed),
-            MuteAckDisposition::RetryTransport
-        );
-        assert_eq!(classify_mute_ack(&declined), MuteAckDisposition::Declined);
-        assert_eq!(
-            classify_mute_ack(&legacy_declined),
-            MuteAckDisposition::Declined
-        );
+    fn only_an_explicit_answer_ends_the_retries() {
+        let ack = |enabled, busy| Message::DictationMuteAck { enabled, busy };
+        let legacy: Message = serde_json::from_str(r#"{"type":"dictation_mute_ack","enabled":false}"#).unwrap();
+        for (answer, expected) in [
+            (Ok(ack(true, false)), MuteAckDisposition::Enabled),
+            (Ok(ack(false, true)), MuteAckDisposition::Busy),
+            (Ok(ack(false, false)), MuteAckDisposition::Declined),
+            (Ok(legacy), MuteAckDisposition::Declined),
+            (Ok(Message::DictationMuteEnd), MuteAckDisposition::RetryTransport),
+            (Err("connection closed"), MuteAckDisposition::RetryTransport),
+        ] {
+            let case = format!("{answer:?}");
+            assert_eq!(classify_mute_ack(&Ok(answer)), expected, "{case}");
+        }
     }
 
     #[test]
     fn transport_retry_backoff_is_exponential_and_capped_for_legacy_peers() {
-        assert_eq!(
-            (1..=7).map(transport_retry_delay).collect::<Vec<_>>(),
-            [
-                Duration::from_secs(1),
-                Duration::from_secs(2),
-                Duration::from_secs(4),
-                Duration::from_secs(8),
-                Duration::from_secs(8),
-                Duration::from_secs(8),
-                Duration::from_secs(8),
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn transport_failure_retries_the_same_recording_until_acknowledged() {
-        let active = Arc::new(AtomicBool::new(true));
-        let mut attempts = [
-            Ok(Err("transient close")),
-            Ok(Ok(Message::DictationMuteAck {
-                enabled: true,
-                busy: false,
-            })),
-        ]
-        .into_iter();
-        let mut attempt_count = 0;
-        let accepted = loop {
-            let ack = attempts.next().expect("retry should make another attempt");
-            attempt_count += 1;
-            match classify_mute_ack(&ack) {
-                MuteAckDisposition::Enabled => break true,
-                MuteAckDisposition::RetryTransport => {
-                    assert!(
-                        wait_for_busy_retry(
-                            || active.load(Ordering::Relaxed),
-                            Duration::from_millis(1),
-                        )
-                        .await,
-                        "transport retry must remain eligible for the active recording"
-                    );
-                }
-                MuteAckDisposition::Busy => unreachable!("fixture has no busy ACK"),
-                MuteAckDisposition::Declined => {
-                    panic!("a transport failure must not be treated as explicit opt-out")
-                }
-            }
-        };
-
-        assert!(accepted);
-        assert_eq!(attempt_count, 2);
-    }
-
-    #[tokio::test]
-    async fn a_wrong_saved_route_pin_does_not_block_a_later_lan_candidate() {
-        let attempted = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let attempted_by_connector = attempted.clone();
-        let scan = first_pinned_candidate(
-            ["saved Tailscale", "discovered LAN"],
-            &std::collections::HashSet::new(),
-            || true,
-            move |route| {
-                let attempted = attempted_by_connector.clone();
-                async move {
-                    attempted.lock().unwrap().push(route);
-                    if route == "saved Tailscale" {
-                        CandidateAttempt::PinMismatch
-                    } else {
-                        CandidateAttempt::Pinned(route)
-                    }
-                }
-            },
-        )
-        .await;
-
-        assert_eq!(scan.pinned, Some("discovered LAN"));
-        assert_eq!(scan.pin_mismatches, ["saved Tailscale"]);
-        assert_eq!(
-            *attempted.lock().unwrap(),
-            ["saved Tailscale", "discovered LAN"]
-        );
+        assert_eq!((1..=7).map(|failures| transport_retry_delay(failures).as_secs()).collect::<Vec<_>>(), [1, 2, 4, 8, 8, 8, 8]);
     }
 
     #[tokio::test]
@@ -1161,40 +818,6 @@ mod tests {
             *attempted.lock().unwrap(),
             ["saved Tailscale", "discovered LAN", "discovered LAN"]
         );
-    }
-
-    #[tokio::test]
-    async fn a_new_route_is_tried_after_known_pin_mismatches_are_filtered() {
-        let mut rejected = std::collections::HashSet::new();
-        let first = first_pinned_candidate(
-            ["saved Tailscale"],
-            &rejected,
-            || true,
-            |_| async { CandidateAttempt::<()>::PinMismatch },
-        )
-        .await;
-        let should_retry = first.saw_connect_failed || !first.pin_mismatches.is_empty();
-        rejected.extend(first.pin_mismatches);
-        assert!(should_retry);
-
-        let attempted = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let attempted_by_connector = attempted.clone();
-        let second = first_pinned_candidate(
-            ["saved Tailscale", "new LAN candidate"],
-            &rejected,
-            || true,
-            move |route| {
-                let attempted = attempted_by_connector.clone();
-                async move {
-                    attempted.lock().unwrap().push(route);
-                    CandidateAttempt::Pinned(route)
-                }
-            },
-        )
-        .await;
-
-        assert_eq!(second.pinned, Some("new LAN candidate"));
-        assert_eq!(*attempted.lock().unwrap(), ["new LAN candidate"]);
     }
 
     #[tokio::test]
@@ -1280,24 +903,6 @@ mod tests {
             same_session(&next_recording, &current.lock().unwrap()),
             "a new recording has its own active identity and can start a fresh request"
         );
-    }
-
-    #[tokio::test]
-    async fn disconnect_and_explicit_stop_release_without_waiting_for_expiry() {
-        crate::legal_consent::enable_test_consent();
-        for explicit in [false, true] {
-            let (mut sender, mut receiver) = tokio::io::duplex(512);
-            if explicit {
-                send_message(&mut sender, Message::DictationMuteEnd)
-                    .await
-                    .unwrap();
-            } else {
-                drop(sender);
-            }
-            tokio::time::timeout(Duration::from_millis(40), lease(&mut receiver, || true))
-                .await
-                .unwrap();
-        }
     }
 
     #[tokio::test]

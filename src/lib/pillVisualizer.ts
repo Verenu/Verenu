@@ -1,14 +1,3 @@
-/**
- * Turns the microphone's level into the pill's voice bars.
- *
- * The backend sends one unclipped level per 10 ms. Nothing in it says how loud
- * the speaker is or how noisy the room is, so this file keeps two estimates: the
- * room's floor and the voice's top. The bars show where the voice is between
- * them, which makes a whisper and a shout move the same way.
- *
- * Every number in TUNING was chosen by scripts/pill-motion. Change one, run the
- * score, and keep it only when both the tuning and the held-out clips agree.
- */
 export const BARS = 12;
 export const BAR_MIN_H = 3;
 export const BAR_MAX_H = 20;
@@ -16,33 +5,25 @@ export const BAR_MAX_H = 20;
 export const ENVELOPE_WINDOW_MS = 10;
 
 export const TUNING = {
-  /** The floor is the quietest stretch of the last few seconds. */
   floorBlockMs: 350,
   floorBlocks: 10,
   floorSmoothMs: 40,
-  /** A level has to clear the floor by this much before a bar moves. */
   marginDb: 4,
-  /** The voice's top follows a louder voice quickly and a quieter one slowly. */
   topRiseMs: 80,
   topFallMs: 750,
   headroomDb: 5,
-  /** How much of the voice's own range fills the bars. */
   rangeDb: 20,
   leastRangeDb: 14,
   curve: 1.2,
-  /** A sound this even for this long is a fan or a hum, so it becomes the floor. */
   steadyMs: 500,
   steadyDb: 4.5,
-  /** Sound the speech detector does not take for a voice only reaches `unvoiced`. */
   voiceRiseMs: 8,
   voiceFallMs: 700,
   unvoiced: 0.15,
-  /** Syllables stand out from the level of the last moment. */
   contrast: 0.7,
   contrastMs: 200,
   attackMs: 24,
   releaseMs: 70,
-  /** Bars away from the middle show slightly older sound, so a word travels outwards. */
   ageStepMs: 40,
   latencyMs: 14,
   springOmega: 55,
@@ -61,7 +42,6 @@ export function toDb(linear: number): number {
 const follow = (tauMs: number) => 1 - Math.exp(-ENVELOPE_WINDOW_MS / tauMs);
 
 export interface PillVisualizer {
-  /** `speech` is the live speech detector's answer, true when there is none. */
   pushEnvelope(samples: ArrayLike<number>, speech?: boolean): void;
   step(nowMs: number): number[];
   reset(): void;
@@ -111,7 +91,6 @@ export function createPillVisualizer(tuning = TUNING): PillVisualizer {
 
   function hear(value: number, speech: boolean): number {
     voice += speech ? (1 - voice) * kVoice : -voice * kQuiet;
-    // Pure zeros are a muted or still-opening microphone. They say nothing about the room.
     if (value <= 0) return 0;
     const db = toDb(value);
     if (!heard) {

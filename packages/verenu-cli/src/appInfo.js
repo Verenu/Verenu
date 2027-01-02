@@ -1,16 +1,9 @@
 import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-// The app writes this line at startup, in every session log:
-//   [timestamp] INFO  [verenu] verenu 0.21.0-beta.1 starting — linux x86_64, release build — verbose logging off
 const startupLine = /verenu (\S+) starting — (\S+) (\S+), (\w+) build/;
 const HEAD_BYTES = 4096;
 
-/**
- * Read the app version, platform, and build mode from the newest session log.
- * Only those four fields leave this function. No other log text is returned.
- * Returns null when no session log has a startup line.
- */
 export async function readAppInfo(dataDir) {
   let names;
   try {

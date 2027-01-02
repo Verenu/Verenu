@@ -9,8 +9,6 @@ import { invokeSession, startOwnedSession } from '../../scripts/verification/ses
 
 test('a dev session never reaches api.verenu.com', { timeout: 960_000 }, async () => {
   const directory = path.join(root, 'test-results', `verenu-api-${randomUUID()}`);
-  // Every outside request from the backend goes through this proxy, which
-  // records the host and refuses it. A regression never leaves this machine.
   const hosts = [];
   const proxy = http.createServer((request, response) => { hosts.push(request.url); response.writeHead(403).end(); });
   proxy.on('connect', (request, socket) => { hosts.push(request.url); socket.on('error', () => {}); socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); });
@@ -24,16 +22,13 @@ test('a dev session never reaches api.verenu.com', { timeout: 960_000 }, async (
     await fs.mkdir(directory, { recursive: true });
     session = await startOwnedSession({ id: `verenu-api-${randomUUID()}`, directory, synthetic: true });
     const consent = await invokeSession(session, 'get_consent_state');
-    // With the terms accepted, only the build guard stops these.
     await invokeSession(session, 'accept_legal', { termsVersion: consent.termsVersion, privacyVersion: consent.privacyVersion });
     const results = [];
     for (const command of ['check_provider_status', 'check_global_message', 'check_verenu_api_health', 'check_provider_status_raw', 'check_connectivity']) {
-      // A refused request can reject the command. Report the host, not that.
       results.push(await invokeSession(session, command).catch((error) => error.message));
     }
     assert.deepEqual(hosts.filter((host) => host.includes('api.verenu.com')), []);
     assert.deepEqual(results.slice(0, 3), [[], null, false]);
-    // The connectivity check's GitHub probe shows the proxy sees backend traffic.
     assert.ok(hosts.includes('github.com:443'), `Proxy saw: ${hosts}`);
   } finally {
     await session?.stop();

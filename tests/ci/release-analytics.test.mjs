@@ -37,20 +37,9 @@ test('release analytics preflight accepts an ingestion token and HTTPS host with
 });
 
 test('release analytics preflight rejects invalid hosts', () => {
-  const result = runPreflight({
-    POSTHOG_PROJECT_TOKEN: 'test-ingestion-token',
-    POSTHOG_HOST: 'http://us.i.posthog.com',
-  });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /POSTHOG_HOST must be an HTTPS ingestion base URL/);
-  assert.doesNotMatch(result.stdout + result.stderr, /test-ingestion-token/);
-
-  for (const host of [' https://us.i.posthog.com', 'https://us.i.posthog.com/path']) {
-    const invalidHost = runPreflight({
-      POSTHOG_PROJECT_TOKEN: 'test-ingestion-token',
-      POSTHOG_HOST: host,
-    });
-    assert.equal(invalidHost.status, 1);
+  for (const host of ['http://us.i.posthog.com', ' https://us.i.posthog.com', 'https://us.i.posthog.com/path']) {
+    const invalidHost = runPreflight({ POSTHOG_PROJECT_TOKEN: 'test-ingestion-token', POSTHOG_HOST: host });
+    assert.equal(invalidHost.status, 1, host);
     assert.match(invalidHost.stderr, /POSTHOG_HOST must be an HTTPS ingestion base URL/);
     assert.doesNotMatch(invalidHost.stdout + invalidHost.stderr, /test-ingestion-token/);
   }

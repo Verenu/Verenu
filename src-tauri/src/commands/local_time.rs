@@ -4,12 +4,9 @@
 use chrono::{DateTime, Offset, TimeZone, Utc};
 
 const DAY: i64 = 86_400;
-/// Verenu is younger than this.
 const FIRST: i64 = 1_704_067_200;
 const AHEAD: i64 = 550 * DAY;
 
-/// The moments since 2024 when the offset changed, in milliseconds since 1970, and the seconds
-/// ahead of UTC from then on.
 #[tauri::command]
 pub async fn get_local_offsets() -> Vec<(i64, i32)> {
     super::run_blocking("get_local_offsets", || Ok(steps(&chrono::Local, FIRST, Utc::now().timestamp() + AHEAD))).await.unwrap_or_default()
@@ -42,7 +39,6 @@ mod tests {
     use super::*;
     use chrono::{FixedOffset, MappedLocalTime, NaiveDate, NaiveDateTime};
 
-    /// UTC-8, and UTC-7 from 2026-03-08 10:00 UTC on for good.
     #[derive(Clone)]
     struct Vancouver;
 

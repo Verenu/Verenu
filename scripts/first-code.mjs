@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Writes src-tauri/linux/first-code.txt: the functions Verenu runs in the tray and while
-// dictating. The Linux release puts them next to each other, so the other 25 MB of code
-// never have to be read from disk or stay in memory. docs/MEMORY.md explains when to run it.
-//
-//   node scripts/first-code.mjs prepare APP FOLDER     APP: a release build with symbols
-//   node scripts/first-code.mjs write APP TRACE... [--tests PROGRAM TRACE]
-//                                                      one or more traces of that build, and
-//                                                      one of Rust tests, for code that is
-//                                                      hard to reach by hand, such as sync
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -16,7 +7,6 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const target = join(here, "../src-tauri/linux/first-code.txt");
 
-/** Address to names, for every function in the program. */
 export function functions(table) {
   const found = new Map();
   for (const line of table.split("\n")) {
@@ -28,7 +18,6 @@ export function functions(table) {
   return found;
 }
 
-/** A name without the parts that change when a dependency or the compiler does. */
 export function pattern(name) {
   if (!name.startsWith("_R")) return name;
   return name
@@ -54,7 +43,6 @@ Close its window, wait until it has restarted into the tray, dictate a few times
   node scripts/first-code.mjs write ${app} ${join(resolve(folder), "ran")}.<process number>`);
 }
 
-/** The names of the functions in a trace, in the order they ran. */
 function* names(known, trace) {
   const bytes = readFileSync(trace);
   for (let at = 0; at + 4 <= bytes.length; at += 4) {

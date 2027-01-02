@@ -5,7 +5,6 @@ import type { Step } from './steps';
 
 const say = (state: PillView['state'], message = '', copied = false, steps: Step[] = []) => noticeOf({ state, message, copied, steps })!;
 
-/** Sentences the backend really sends, with the words the pill should show. */
 const ERRORS: [raw: string, text: string][] = [
   ['No speech detected', 'Didn’t hear anything'],
   ['Audio too quiet — check your mic', 'Too quiet to hear'],
@@ -58,7 +57,6 @@ describe('errors', () => {
     const notice = say('error', raw);
     expect(notice).toMatchObject({ text, action: text === 'No mic input' ? null : 'retry' });
     tidy(notice);
-    // The explanation is a real sentence, not the few words again.
     expect(notice.detail.length).toBeGreaterThan(notice.text.length);
   });
 
@@ -87,7 +85,6 @@ it('keeps notices short', () => {
   for (const raw of [
     'Copied last dictation to clipboard', 'Failed to copy last dictation', 'Nothing to copy yet', 'Text copied — press Ctrl+V to paste',
   ]) tidy(say('copied', raw));
-  // A failure never gets the check.
   expect(say('copied', 'Failed to copy last dictation').sign).toBe('bang');
 });
 
